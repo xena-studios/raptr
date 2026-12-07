@@ -413,6 +413,11 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                 settings,
             })
         }
+        "subscribe" => Err(RpcError::new(
+            RpcError::FAILED,
+            "subscribe works on a connection (the control socket); in this process, use \
+             Server::events",
+        )),
         m if super::game::METHODS.contains(&m) => super::game::dispatch(core, m, params).await,
         m if super::eggs::METHODS.contains(&m) => super::eggs::dispatch(core, m, params).await,
         _ => Err(RpcError::new(
@@ -488,13 +493,18 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
         autostart: s.config.autostart,
         addon_kinds: core.addon_kinds(&s.config.id),
         java_needed: s.java_hint,
-        diagnosis: s.diagnosis.as_deref().map(|d| p::DiagnosisView {
-            title: d.title.clone(),
-            explanation: d.explanation.clone(),
-            fix_label: d.fix.as_ref().map(|f| f.label()),
-            fix: d.fix.clone(),
-            details: d.details.clone(),
-        }),
+        diagnosis: s.diagnosis.as_deref().map(diagnosis_view),
+    }
+}
+
+/// A diagnosis as the protocol shows it.
+pub(super) fn diagnosis_view(d: &crate::server::diagnose::Diagnosis) -> p::DiagnosisView {
+    p::DiagnosisView {
+        title: d.title.clone(),
+        explanation: d.explanation.clone(),
+        fix_label: d.fix.as_ref().map(|f| f.label()),
+        fix: d.fix.clone(),
+        details: d.details.clone(),
     }
 }
 

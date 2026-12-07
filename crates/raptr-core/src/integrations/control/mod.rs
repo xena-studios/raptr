@@ -31,12 +31,13 @@ use serde_json::{Value, json};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _,
 };
-use tokio::sync::watch;
+use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::Core;
+use crate::protocol as proto;
 use crate::storage::paths::Paths;
 
-use console::{Consoles, console_tap};
+use console::{Consoles, event_tap};
 use methods::dispatch;
 
 pub use client::{Client, Tail, TailLine};
@@ -156,6 +157,45 @@ pub struct Server {
     /// Dropping it tells the accept loop and the console watcher to end.
     _stop: watch::Sender<()>,
     endpoint: PathBuf,
+    ctx: Arc<Ctx>,
+}
+
+/// How many events a subscriber may fall behind before it's told it lagged.
+const EVENT_BUFFER: usize = 4096;
+
+/// A method call that failed, in this process (see [`Server::call`]).
+#[derive(Debug, Clone)]
+pub struct CallError {
+    /// The JSON-RPC error code.
+    pub code: i64,
+    pub message: String,
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CallError {}
+
+impl Server {
+    /// Calls a method in this process, exactly as a client on the socket would (the
+    /// desktop app's window uses this).
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value, CallError> {
+        dispatch(&self.ctx, method, &params)
+            .await
+            .map_err(|e| CallError {
+                code: e.code,
+                message: e.message,
+            })
+    }
+
+    /// The engine's events from now on, as protocol events (what `subscribe` sends).
+    /// Falling more than a few thousand behind yields `RecvError::Lagged`: re-read state.
+    pub fn events(&self) -> broadcast::Receiver<proto::Event> {
+        self.ctx.events.subscribe()
+    }
 }
 
 impl Drop for Server {
@@ -177,14 +217,16 @@ impl Server {
         core.inner.playit.take_ownership();
         let (stop_tx, stop) = watch::channel(());
         let consoles = Arc::new(Consoles::default());
+        let (events, _) = broadcast::channel(EVENT_BUFFER);
         let ctx = Arc::new(Ctx {
             core: core.clone(),
             consoles: consoles.clone(),
+            events: events.clone(),
             token: listener.token.clone(),
             on_show,
         });
-        core.set_event_tap(Some(console_tap(&consoles)));
-        drop(core.spawn(accept_loop(listener.inner, ctx, stop)));
+        core.set_event_tap(Some(event_tap(&consoles, events)));
+        drop(core.spawn(accept_loop(listener.inner, ctx.clone(), stop)));
         // Refresh each server's CLAUDE.md, unless someone edited it.
         for server in core.servers() {
             if let Some(recipe) = core.recipe(&server.config.recipe) {
@@ -198,6 +240,7 @@ impl Server {
         Ok(Server {
             _stop: stop_tx,
             endpoint: listener.endpoint,
+            ctx,
         })
     }
 }
@@ -349,15 +392,38 @@ async fn accept_loop(
 struct Ctx {
     core: Core,
     consoles: Arc<Consoles>,
+    /// Every event, for subscribers.
+    events: broadcast::Sender<proto::Event>,
     token: Option<String>,
     on_show: Option<Hook>,
 }
 
-/// Answers one client's requests, one at a time, until it hangs up.
-async fn connection<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ctx: Arc<Ctx>) {
+/// One connection's state.
+struct Conn {
+    authed: bool,
+    /// Lines to write: replies, and events once it subscribed.
+    out: mpsc::Sender<Vec<u8>>,
+    subscription: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// Answers one client's requests, one at a time, until it hangs up; after `subscribe`,
+/// its events go out on the same connection between replies.
+async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream: S, ctx: Arc<Ctx>) {
     let (read, mut write) = tokio::io::split(stream);
+    let (out, mut lines) = mpsc::channel::<Vec<u8>>(256);
+    let writer = tokio::spawn(async move {
+        while let Some(line) = lines.recv().await {
+            if write.write_all(&line).await.is_err() {
+                return;
+            }
+        }
+    });
     let mut reader = tokio::io::BufReader::new(read);
-    let mut authed = ctx.token.is_none();
+    let mut conn = Conn {
+        authed: ctx.token.is_none(),
+        out,
+        subscription: None,
+    };
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -366,7 +432,7 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ctx: Arc<Ctx>)
             .read_until(b'\n', &mut buf)
             .await
         {
-            Ok(0) | Err(_) => return,
+            Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
         let too_big = n as u64 >= MAX_LINE && buf.last() != Some(&b'\n');
@@ -382,11 +448,58 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ctx: Arc<Ctx>)
                 )),
             )
         } else {
-            handle_line(&buf, &ctx, &mut authed).await
+            handle_line(&buf, &ctx, &mut conn).await
         };
-        let mut out = response.to_string().into_bytes();
-        out.push(b'\n');
-        if write.write_all(&out).await.is_err() || too_big {
+        if conn.out.send(line_of(&response)).await.is_err() || too_big {
+            break;
+        }
+    }
+    if let Some(subscription) = conn.subscription.take() {
+        subscription.abort();
+    }
+    drop(conn);
+    let _ = writer.await;
+}
+
+/// A JSON value as one line.
+fn line_of(value: &Value) -> Vec<u8> {
+    let mut out = value.to_string().into_bytes();
+    out.push(b'\n');
+    out
+}
+
+/// Sends `ctx`'s events that `filter` wants down `out` as `event` notifications, until
+/// the connection closes. Chatty events are dropped while the connection is backed up;
+/// falling behind the broadcast sends a `lagged` event.
+async fn forward(
+    mut events: broadcast::Receiver<proto::Event>,
+    filter: proto::Subscribe,
+    out: mpsc::Sender<Vec<u8>>,
+) {
+    loop {
+        let event = match events.recv().await {
+            Ok(event) => event,
+            Err(broadcast::error::RecvError::Lagged(missed)) => proto::Event::Lagged { missed },
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        let wanted = match &event {
+            proto::Event::Console { .. } => filter.console,
+            proto::Event::Stats { .. } | proto::Event::Players { .. } => filter.stats,
+            _ => true,
+        } && match (&filter.servers, event.server()) {
+            (Some(servers), Some(id)) => servers.iter().any(|s| s == id),
+            _ => true,
+        };
+        if !wanted {
+            continue;
+        }
+        let chatty = event.is_chatty();
+        let line = line_of(&json!({ "jsonrpc": "2.0", "method": "event", "params": event }));
+        if chatty {
+            if let Err(mpsc::error::TrySendError::Closed(_)) = out.try_send(line) {
+                return;
+            }
+        } else if out.send(line).await.is_err() {
             return;
         }
     }
@@ -438,7 +551,7 @@ pub(crate) fn parse_request(line: &[u8]) -> Result<(Value, String, Value), Value
     Ok((id, method.to_string(), params))
 }
 
-async fn handle_line(line: &[u8], ctx: &Ctx, authed: &mut bool) -> Value {
+async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
     let (id, method, params) = match parse_request(line) {
         Ok(request) => request,
         Err(reply) => return reply,
@@ -452,9 +565,9 @@ async fn handle_line(line: &[u8], ctx: &Ctx, authed: &mut bool) -> Value {
                     Err(RpcError::new(RpcError::UNAUTHORIZED, "wrong token")),
                 );
             }
-            *authed = true;
+            conn.authed = true;
         }
-    } else if !*authed {
+    } else if !conn.authed {
         return reply(
             id,
             Err(RpcError::new(
@@ -467,6 +580,23 @@ async fn handle_line(line: &[u8], ctx: &Ctx, authed: &mut bool) -> Value {
     let mut params = params;
     if let Some(fields) = params.as_object_mut() {
         fields.remove("token");
+    }
+    if method == "subscribe" {
+        let result = methods::parse::<proto::Subscribe>(&params).map(|filter| {
+            if let Some(old) = conn.subscription.take() {
+                old.abort();
+            }
+            conn.subscription = Some(tokio::spawn(forward(
+                ctx.events.subscribe(),
+                filter,
+                conn.out.clone(),
+            )));
+            json!(proto::Subscribed {
+                subscribed: true,
+                method: "event".into(),
+            })
+        });
+        return reply(id, result);
     }
     reply(id, dispatch(ctx, method, &params).await)
 }

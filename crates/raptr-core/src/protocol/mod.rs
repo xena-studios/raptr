@@ -243,6 +243,12 @@ pub static METHODS: &[Method] = &[
         "Back up a stopped Minecraft server, then delete a world so a new one is made at the next start. Destructive: ask the user first.",
     )
     .destructive(),
+    method::<Subscribe, Subscribed>(
+        "subscribe",
+        "Receive the engine's events on this connection from now on (state changes, console lines, stats, players, jobs, backups, diagnoses), as JSON-RPC notifications named \"event\". Console lines and stats may be dropped when the client falls behind (a \"lagged\" event says so); nothing else is.",
+    )
+    .read_only()
+    .not_a_tool(),
     method::<WorldSeed, SeedSet>(
         "world_seed",
         "Set the seed (level-seed) for worlds made from now on; existing worlds don't change. Empty for random.",
@@ -255,7 +261,8 @@ pub fn method_named(name: &str) -> Option<&'static Method> {
 }
 
 /// The whole protocol as one JSON document: every method with its parameter and result
-/// schemas. The TypeScript client is generated from it.
+/// schemas, and the events subscribers receive. The TypeScript client is generated from
+/// it.
 pub fn document() -> Value {
     let methods: serde_json::Map<String, Value> = METHODS
         .iter()
@@ -272,7 +279,7 @@ pub fn document() -> Value {
             )
         })
         .collect();
-    serde_json::json!({ "version": VERSION, "methods": methods })
+    serde_json::json!({ "version": VERSION, "methods": methods, "event": schema_of::<Event>() })
 }
 
 #[cfg(test)]
