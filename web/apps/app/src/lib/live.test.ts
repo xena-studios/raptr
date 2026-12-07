@@ -1,0 +1,61 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { onConsole, onEvent } from "./live";
+import { queryClient } from "./queries";
+import type { ServerDetails, ServerSummary } from "./types";
+
+const summary: ServerSummary = {
+  id: "smp",
+  name: "Survival",
+  game: "Minecraft",
+  recipe: "minecraft-paper",
+  version: "1.21.4",
+  state: "stopped",
+  port: 25565,
+  players: null,
+};
+
+describe("live events patch the cache", () => {
+  beforeEach(() => {
+    queryClient.clear();
+    queryClient.setQueryData(["servers"], [summary]);
+    queryClient.setQueryData(["server", "smp"], { ...summary } as unknown as ServerDetails);
+  });
+
+  it("state changes reach the list and the details", () => {
+    onEvent({ type: "state", id: "smp", state: "crashed", error: "exit 1" });
+    expect(queryClient.getQueryData<ServerSummary[]>(["servers"])?.[0]?.state).toBe("crashed");
+    const details = queryClient.getQueryData<ServerDetails>(["server", "smp"]);
+    expect(details?.state).toBe("crashed");
+    expect(details?.last_error).toBe("exit 1");
+  });
+
+  it("players, busy and stats", () => {
+    onEvent({ type: "players", id: "smp", players: { online: 2, max: 20, names: ["a", "b"] } });
+    onEvent({ type: "busy", id: "smp", busy: "Backing up" });
+    onEvent({ type: "stats", id: "smp", cpu_percent: 12.5, memory_mb: 1024 });
+    const d = queryClient.getQueryData<ServerDetails>(["server", "smp"]);
+    expect(d?.players?.online).toBe(2);
+    expect(d?.busy).toBe("Backing up");
+    expect(d?.cpu_percent).toBe(12.5);
+  });
+
+  it("a deleted server leaves the cache", () => {
+    onEvent({ type: "server_deleted", id: "smp" });
+    expect(queryClient.getQueryData(["server", "smp"])).toBeUndefined();
+  });
+
+  it("console lines go to whoever listens", () => {
+    const seen: string[] = [];
+    const stop = onConsole("smp", (l) => seen.push(l.text));
+    onEvent({ type: "console", id: "smp", line: { seq: 1, source: "server", text: "hi" } });
+    onEvent({ type: "console", id: "other", line: { seq: 1, source: "server", text: "no" } });
+    stop();
+    onEvent({ type: "console", id: "smp", line: { seq: 2, source: "server", text: "gone" } });
+    expect(seen).toEqual(["hi"]);
+  });
+
+  it("lagged invalidates everything", () => {
+    onEvent({ type: "lagged", missed: 10 });
+    expect(queryClient.getQueryState(["servers"])?.isInvalidated).toBe(true);
+  });
+});

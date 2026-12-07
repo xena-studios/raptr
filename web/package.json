@@ -15,7 +15,8 @@
     "check": "biome check && pnpm --filter @raptr/tokens check && pnpm --filter @raptr/protocol check && pnpm --filter @raptr/app check && pnpm --filter @raptr/cloud check && pnpm --filter @raptr/site check",
     "format": "biome check --write",
     "cloud": "pnpm --filter @raptr/cloud dev",
-    "test": "pnpm --filter @raptr/protocol test"
+    "test": "pnpm --filter @raptr/protocol test && pnpm --filter @raptr/app test",
+    "e2e": "pnpm --filter @raptr/app e2e"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

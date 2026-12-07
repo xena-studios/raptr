@@ -1,7 +1,7 @@
 name: Web
 
-# web/: Biome, design tokens, TypeScript, astro check, the builds (app and site), and the
-# install script. Deploying to Cloudflare is done by hand (web/README.md).
+# web/: Biome, design tokens, TypeScript, astro check, unit tests, the app's flows and
+# accessibility checks, the builds (app and site), and the install script. Deploying to Cloudflare is done by hand (web/README.md).
 on:
   push:
     branches: [main]
@@ -31,8 +31,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Biome, tokens, TypeScript, generated types and astro check
         run: pnpm check
-      - name: Unit tests (the fake engine and client)
+      - name: Unit tests (the fake engine, the client and the app's data layer)
         run: pnpm test
+      - name: Browsers for the app's flows
+        run: pnpm --filter @raptr/app exec playwright install --with-deps webkit chromium
+      - name: App flows and accessibility (Playwright and axe, on the fake engine)
+        run: pnpm e2e
       - name: Build
         run: pnpm build
         env:
