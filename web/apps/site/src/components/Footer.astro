@@ -1,0 +1,68 @@
+---
+import Logo from "./Logo.astro";
+import { REPO_URL } from "../data/release";
+
+const year = new Date().getFullYear();
+const groups: { title: string; links: [string, string][] }[] = [
+  {
+    title: "Raptr",
+    links: [
+      ["/features/", "Features"],
+      ["/download/", "Download"],
+      ["/pricing/", "Pricing"],
+      ["/blog/", "Blog"],
+    ],
+  },
+  {
+    title: "Docs",
+    links: [
+      ["/docs/getting-started/install/", "Getting started"],
+      ["/docs/library/", "The server library"],
+      ["/docs/ai-tools/", "AI tools"],
+      ["/docs/troubleshooting/", "Troubleshooting"],
+    ],
+  },
+  {
+    title: "Project",
+    links: [
+      [REPO_URL, "Source code"],
+      [`${REPO_URL}/blob/main/docs/ROADMAP.md`, "Roadmap"],
+      ["/legal/", "Licence and marks"],
+      ["/privacy/", "Privacy"],
+    ],
+  },
+];
+---
+
+<footer class="mt-24 border-t border-rule bg-sunken">
+  <div class="wrap grid gap-10 py-14 md:grid-cols-[1.4fr_repeat(3,1fr)]">
+    <div class="max-w-xs">
+      <a href="/" class="inline-flex text-text" aria-label="Raptr home"><Logo class="h-5 w-auto" /></a>
+      <p class="mt-4 text-[0.9375rem] text-text-muted">
+        Game servers on your own computer. Free and open source under the AGPL-3.0.
+      </p>
+    </div>
+    {
+      groups.map((g) => (
+        <nav aria-label={g.title}>
+          <h2 class="kicker">{g.title}</h2>
+          <ul class="mt-4 space-y-2.5 text-[0.9375rem]">
+            {g.links.map(([href, label]) => (
+              <li>
+                <a href={href} class="text-text-muted no-underline hover:text-text">
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      ))
+    }
+  </div>
+  <div class="border-t border-rule">
+    <div class="wrap flex flex-col gap-2 py-6 font-mono text-xs tracking-wide text-text-muted uppercase sm:flex-row sm:justify-between">
+      <p>&copy; {year} Xena Studios</p>
+      <p>No telemetry. No account needed.</p>
+    </div>
+  </div>
+</footer>

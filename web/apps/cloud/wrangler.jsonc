@@ -1,0 +1,12 @@
+// Raptr Cloud (api.raptr.dev): a Cloudflare Worker (Hono). Release 2; nothing here is
+// deployed yet. Planned bindings (decisions 0002, 0005, 0007):
+//   - a Durable Object per machine (WebSocket hibernation, live state in its SQLite)
+//   - D1 for accounts, organisations and the machine registry
+//   - R2, Queues, Turnstile, email
+{
+  "name": "raptr-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false
+}

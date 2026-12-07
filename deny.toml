@@ -1,0 +1,37 @@
+# `cargo deny check`: known vulnerabilities, licences and duplicate/unknown sources.
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+  # glib 0.18: `VariantStrIter` is unsound (fixed in 0.20). It only comes in on Linux,
+  # through tray-icon's GTK 3 menu bar icon (gtk 0.18 is the last GTK 3 binding, and
+  # tray-icon needs it), and nothing there uses `VariantStrIter`. Not reported by
+  # default (unsound, not a direct dependency); listed so the choice is written down.
+  { id = "RUSTSEC-2024-0429", reason = "glib 0.18 via GTK 3 on Linux (Tauri, tray); VariantStrIter unused, no GTK 3 binding past 0.18" },
+  # chrono is unmaintained, with no replacement crate yet. No known vulnerability; we use
+  # it for local times in schedules and the activity log, and the desktop's dependencies use it too.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no known vulnerability or safe successor" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+  "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
+  "ISC", "Zlib", "Unicode-3.0", "Unicode-DFS-2016", "MPL-2.0", "CC0-1.0", "BSL-1.0",
+  "OFL-1.1", "CDLA-Permissive-2.0", "0BSD", "bzip2-1.0.6", "AGPL-3.0-only", "AGPL-3.0-or-later",
+]
+
+# Our own crates are `publish = false` (AGPL-3.0, see LICENSE).
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = []

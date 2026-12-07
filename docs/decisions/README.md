@@ -1,0 +1,14 @@
+# Decisions
+
+Short records of decisions that shape Raptr: why, not just what.
+
+- [0001: One control protocol everywhere](0001-control-protocol.md)
+- [0002: Remote access and the relay: one product, two networks](0002-link-and-tunnel.md)
+- [0003: AGPL-3.0 with DCO](0003-licence.md)
+- [0004: Website (Astro) and web app: side by side](0004-website-and-web-app.md)
+- [0005: Organisations, roles and permissions](0005-organisations.md)
+- [0006: Naming](0006-naming.md)
+- [0007: Stack](0007-stack.md)
+- [0008: Eggs and runtimes](0008-eggs-and-runtimes.md)
+
+New decision: copy the shape of an existing one, take the next number, status `proposed`.

@@ -1,0 +1,59 @@
+---
+// Every page outside the docs: head (title, description, social card, canonical),
+// the header, the page, the footer. No client JS beyond the small scripts a page
+// adds itself (OS detection, copy buttons).
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import "../styles/site.css";
+
+interface Props {
+  title: string;
+  description: string;
+  /** "article" for blog posts. */
+  type?: "website" | "article";
+  /** Leave out of search results (the 404 page). */
+  noindex?: boolean;
+}
+
+const { title, description, type = "website", noindex = false } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const fullTitle = title === "Raptr" ? "Raptr: game servers on your own computer" : `${title} · Raptr`;
+const og = new URL("/og.png", Astro.site);
+---
+
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <link rel="alternate" type="application/rss+xml" title="Raptr blog" href="/blog/rss.xml" />
+    <meta name="theme-color" content="#0F0808" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F9F6F5" media="(prefers-color-scheme: light)" />
+    <meta name="color-scheme" content="dark light" />
+    <meta property="og:type" content={type} />
+    <meta property="og:site_name" content="Raptr" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={og} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The Raptr logo: game servers on your own computer." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <slot name="head" />
+  </head>
+  <body class="min-h-dvh flex flex-col">
+    <a class="skip-link btn btn-primary btn-sm" href="#main">Skip to content</a>
+    <Header />
+    <main id="main" class="flex-1">
+      <slot />
+    </main>
+    <Footer />
+  </body>
+</html>

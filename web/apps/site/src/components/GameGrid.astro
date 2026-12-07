@@ -1,0 +1,31 @@
+---
+// The featured games from the server library, with their icons.
+import { Image } from "astro:assets";
+import library from "../data/library.json";
+
+interface Props {
+  limit?: number;
+  class?: string;
+}
+const { limit, class: className } = Astro.props;
+const icons = import.meta.glob<{ default: ImageMetadata }>("../assets/games/*.png", { eager: true });
+const byId = new Map(library.entries.map((e) => [e.id, e]));
+const games = library.featured.slice(0, limit).map((id) => {
+  const entry = byId.get(id);
+  const icon = icons[`../assets/games/${id.replace("/", "--")}.png`];
+  if (!entry || !icon) throw new Error(`featured game ${id} is missing from library.json or assets/games`);
+  // "Minecraft: Paper" reads as just "Minecraft" in a grid of games.
+  return { id, name: id === "minecraft/paper" ? "Minecraft" : entry.name, icon: icon.default };
+});
+---
+
+<ul class:list={["grid grid-cols-3 gap-2 xs:grid-cols-4 sm:grid-cols-6 lg:grid-cols-8", className]}>
+  {
+    games.map((g) => (
+      <li class="card flex flex-col items-center gap-2 px-2 py-3 text-center">
+        <Image src={g.icon} alt="" width={48} height={48} densities={[1, 2]} class="size-12 rounded-md" />
+        <span class="text-[0.8125rem] leading-tight font-medium">{g.name}</span>
+      </li>
+    ))
+  }
+</ul>

@@ -1,0 +1,248 @@
+use crate::Installed;
+
+use super::*;
+
+fn core_with_server() -> (tempfile::TempDir, Core) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let config = ServerConfig {
+        id: "s".into(),
+        name: "S".into(),
+        recipe: "missing".into(),
+        version: String::new(),
+        values: Default::default(),
+        eula_accepted: false,
+        installed: Some(Installed::default()),
+        auto_restart: false,
+        upnp: false,
+        backend: Default::default(),
+        autostart: false,
+        restart_at: None,
+        group: None,
+        schedules: Vec::new(),
+        modpack: None,
+        loader_version: None,
+        stop_when_empty_minutes: None,
+        backups: Default::default(),
+    };
+    store::save(&paths, &config).unwrap();
+    let core = Core::new(paths).unwrap();
+    // The recipe is missing, so it loads as InstallFailed; make it startable.
+    core.inner.set_state("s", ServerState::Offline, None);
+    (dir, core)
+}
+
+fn handle() -> ProcessHandle {
+    ProcessHandle {
+        stdin: tokio::sync::mpsc::unbounded_channel().0,
+        kill: Default::default(),
+        interrupt: Default::default(),
+        generation: 1,
+        pid: None,
+        container: None,
+        lines: tokio::sync::broadcast::channel(1).0,
+    }
+}
+
+#[test]
+fn a_process_attached_after_stop_was_pressed_is_reported() {
+    let (_dir, core) = core_with_server();
+    core.inner.set_state("s", ServerState::Starting, None);
+    core.stop("s").unwrap(); // no process yet: nothing to send to
+    assert!(core.inner.attach_process("s", Some(handle())));
+    // A normal start isn't.
+    core.inner.set_state("s", ServerState::Starting, None);
+    assert!(!core.inner.attach_process("s", Some(handle())));
+}
+
+#[test]
+fn only_one_install_at_a_time_and_it_can_be_cancelled() {
+    let (_dir, core) = core_with_server();
+    core.inner.begin_install("s").unwrap();
+    assert!(core.inner.begin_install("s").is_err());
+    assert!(core.inner.claim_stopped("s", "x", "stop first").is_err());
+    core.stop("s").unwrap();
+    assert_eq!(core.server("s").unwrap().state, ServerState::InstallFailed);
+    core.inner.begin_install("s").unwrap();
+}
+
+#[test]
+fn deleting_claims_the_server_so_it_cant_start() {
+    let (_dir, core) = core_with_server();
+    core.inner
+        .claim_stopped("s", "Deleting…", "stop first")
+        .unwrap();
+    assert!(core.inner.start("s").is_err());
+    assert!(core.inner.begin_install("s").is_err());
+}
+
+#[test]
+fn a_full_queue_drops_console_lines_but_never_state_changes() {
+    let (_dir, core) = core_with_server();
+    for _ in 0..MAX_QUEUED_LOSSY + 100 {
+        core.inner.say("s", "line".into());
+    }
+    let queued = core.events().len();
+    assert!(queued <= MAX_QUEUED_LOSSY + 10, "{queued}");
+    core.inner
+        .set_state("s", ServerState::Crashed, Some("x".into()));
+    let events = core.events();
+    let mut crashed = false;
+    while let Ok(event) = events.try_recv() {
+        crashed |= matches!(
+            event,
+            Event::StateChanged {
+                state: ServerState::Crashed,
+                ..
+            }
+        );
+    }
+    assert!(crashed);
+}
+
+#[test]
+fn an_empty_server_stops_after_its_limit_and_says_why() {
+    let (_dir, core) = core_with_server();
+    let mut config = core.inner.config("s").unwrap();
+    config.stop_when_empty_minutes = Some(15);
+    core.inner.update_config(config).unwrap();
+    let (stdin, mut typed) = tokio::sync::mpsc::unbounded_channel();
+    core.inner
+        .attach_process("s", Some(ProcessHandle { stdin, ..handle() }));
+    core.inner.set_state("s", ServerState::Running, None);
+    core.inner.set_players(
+        "s",
+        Some(Players {
+            online: 0,
+            max: 20,
+            names: Vec::new(),
+        }),
+    );
+
+    // The first empty sample starts the countdown.
+    core.inner.check_empty_servers();
+    let left = core.stops_when_empty_in("s").unwrap();
+    assert!(left > Duration::from_secs(14 * 60), "{left:?}");
+    assert_eq!(core.server("s").unwrap().state, ServerState::Running);
+
+    // Fifteen minutes later it stops.
+    if let Some(entry) = core.inner.servers.lock().unwrap().get_mut("s") {
+        entry.empty_since = Some(Instant::now() - Duration::from_secs(15 * 60));
+    }
+    core.inner.check_empty_servers();
+    assert_eq!(core.server("s").unwrap().state, ServerState::Stopping);
+    assert_eq!(typed.try_recv().unwrap(), "stop");
+    assert_eq!(core.stops_when_empty_in("s"), None);
+    let log = core.activity("s", 10);
+    assert!(
+        log.iter()
+            .any(|e| e.text == "Stopped: no players for 15 minutes"),
+        "{log:?}"
+    );
+}
+
+#[test]
+fn the_countdown_is_off_unless_set_and_running() {
+    let (_dir, core) = core_with_server();
+    core.inner.set_state("s", ServerState::Running, None);
+    core.inner.set_players(
+        "s",
+        Some(Players {
+            online: 0,
+            max: 20,
+            names: Vec::new(),
+        }),
+    );
+    core.inner.check_empty_servers();
+    assert_eq!(core.stops_when_empty_in("s"), None);
+    // Its recipe is missing, so its players can't be counted: the setting is refused.
+    assert!(core.set_stop_when_empty("s", Some(10)).is_err());
+    core.set_stop_when_empty("s", None).unwrap();
+}
+
+#[test]
+fn stop_when_empty_is_saved_with_the_server() {
+    let (dir, core) = core_with_server();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let mut config = core.inner.config("s").unwrap();
+    assert_eq!(
+        store::load_all(&paths).unwrap()[0].stop_when_empty_minutes,
+        None
+    );
+    config.stop_when_empty_minutes = Some(30);
+    core.inner.update_config(config).unwrap();
+    assert_eq!(
+        store::load_all(&paths).unwrap()[0].stop_when_empty_minutes,
+        Some(30)
+    );
+}
+
+#[test]
+fn restart_waits_while_a_job_holds_the_server() {
+    let (_dir, core) = core_with_server();
+    core.inner.set_state("s", ServerState::Running, None);
+    core.inner.set_busy("s", Some("Updating…".into())).unwrap();
+    assert!(core.restart("s").is_err());
+    // Left alone: a safe update watching it doesn't see a stop.
+    assert_eq!(core.inner.state("s").unwrap(), ServerState::Running);
+}
+
+#[test]
+fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let temp = paths.temp();
+    // No process has this PID.
+    for name in [
+        "import-4294967294-1",
+        "import-4294967294",
+        "world-upload-4294967294-1",
+        "extract-x",
+    ] {
+        std::fs::create_dir_all(temp.join(name).join("inside")).unwrap();
+    }
+    let own = format!("import-{}-1", std::process::id());
+    std::fs::create_dir_all(temp.join(&own)).unwrap();
+    let _core = Core::new(paths).unwrap();
+    let mut left: Vec<String> = std::fs::read_dir(&temp)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["extract-x".to_string(), own]);
+}
+
+#[test]
+fn an_install_that_ends_early_removes_its_staging_folder() {
+    let (dir, core) = core_with_server();
+    let staging = dir.path().join("tmp/import-1-1");
+    std::fs::create_dir_all(staging.join("world")).unwrap();
+    core.inner.begin_install("s").unwrap();
+    core.spawn_install_with(
+        "s",
+        super::install::Extras {
+            copy_from: Some(staging.clone()),
+            remove_after: Some(staging.clone()),
+            ..Default::default()
+        },
+    );
+    // The recipe is missing, so the install fails at once.
+    for _ in 0..100 {
+        if !staging.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!staging.exists());
+}
+
+#[test]
+fn a_world_upload_waits_while_a_job_holds_the_server() {
+    let (dir, core) = core_with_server();
+    core.inner.set_busy("s", Some("Restoring…".into())).unwrap();
+    let err = core
+        .block_on(core.upload_world("s", dir.path().to_path_buf()))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Wait until it's done"), "{err}");
+}

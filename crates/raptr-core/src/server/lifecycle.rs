@@ -1,0 +1,374 @@
+//! Start, stop, restart, kill and delete: the public calls on [`Core`] and the
+//! `Inner` side that checks the state machine and talks to the supervisor.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::model::BackendKind;
+use crate::runtime::docker;
+use crate::runtime::supervisor::{self, ProcessHandle};
+use crate::storage::trash;
+use crate::{ConsoleLine, Error, Event, LineSource, Result, ServerState};
+
+use super::install::{Extras, install};
+use super::{Core, Inner, STOP_TIMEOUT, blocking};
+
+impl Core {
+    /// Starts every server marked to start with the app. The app calls this once; the
+    /// CLI doesn't, so running a CLI command never starts servers by surprise.
+    /// Servers an app update stopped start again too.
+    pub fn start_autostart_servers(&self) {
+        let resume = crate::integrations::updates::take_resume(&self.inner.paths);
+        for server in self.servers() {
+            let wanted = server.config.autostart || resume.contains(&server.config.id);
+            if wanted && server.state.can_start() {
+                let _ = self.start(&server.config.id);
+            }
+        }
+    }
+
+    /// Stops the server gracefully, then starts it again.
+    pub fn restart(&self, id: &str) -> Result<()> {
+        self.inner.restart(id)
+    }
+
+    /// Installs (or repairs) a server that isn't running.
+    pub fn reinstall(&self, id: &str) -> Result<()> {
+        self.inner.begin_install(id)?;
+        self.spawn_install(id);
+        Ok(())
+    }
+
+    /// Runs the install of a server already in the `Installing` state.
+    pub(super) fn spawn_install(&self, id: &str) {
+        self.spawn_install_with(id, Extras::default());
+    }
+
+    /// [`Self::spawn_install`], copying in an imported server or adding a preset's add-ons.
+    pub(super) fn spawn_install_with(&self, id: &str, extras: Extras) {
+        let inner = self.inner.clone();
+        let id = id.to_string();
+        let task = {
+            let (inner, id) = (inner.clone(), id.clone());
+            self.runtime.spawn(async move {
+                if let Err(e) = install(&inner, &id, &extras).await {
+                    inner.say(&id, format!("Install failed: {e}"));
+                    inner.set_state(&id, ServerState::InstallFailed, Some(e.to_string()));
+                    inner.diagnose(&id, None);
+                }
+            })
+        };
+        if let Some(entry) = inner.servers.lock().unwrap().get_mut(&id) {
+            entry.install_task = Some(task.abort_handle());
+        }
+    }
+
+    /// Whether an earlier run of Raptr left this server's process (or Docker
+    /// container) running. Such a server is shown as crashed and can't start until
+    /// [`Self::end_leftover`] ends it.
+    pub fn has_leftover(&self, id: &str) -> bool {
+        self.inner
+            .servers
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|e| e.leftover)
+    }
+
+    /// Ends the process or container an earlier run left behind, then marks the server
+    /// offline so it can start again.
+    pub fn end_leftover(&self, id: &str) -> impl Future<Output = Result<()>> + 'static {
+        let inner = self.inner.clone();
+        let id = id.to_string();
+        self.spawn(async move {
+            let (backend, recipe) = {
+                let servers = inner.servers.lock().unwrap();
+                let entry = servers
+                    .get(&id)
+                    .ok_or_else(|| Error::UnknownServer(id.clone()))?;
+                if !entry.leftover {
+                    return Err(Error::InvalidState(
+                        "Nothing was left running by an earlier run.".into(),
+                    ));
+                }
+                (entry.config.backend, entry.config.recipe.clone())
+            };
+            match backend {
+                BackendKind::Native => {
+                    let folder = inner.paths.server(&id);
+                    let recipe = inner.recipe(&recipe);
+                    blocking(move || supervisor::end_leftover_process(&folder, recipe.as_ref()))
+                        .await?;
+                }
+                BackendKind::Docker => {
+                    let docker = docker::connect().await?;
+                    docker::remove(&docker, &format!("raptr-{id}")).await;
+                }
+            }
+            if let Some(entry) = inner.servers.lock().unwrap().get_mut(&id) {
+                entry.leftover = false;
+            }
+            inner.say(&id, "Ended what an earlier run left running.".into());
+            inner.set_state(&id, ServerState::Offline, None);
+            Ok(())
+        })
+    }
+
+    /// Deletes a stopped server and its whole folder, worlds included.
+    pub fn delete(&self, id: &str) -> impl Future<Output = Result<()>> + 'static {
+        let inner = self.inner.clone();
+        let id = id.to_string();
+        self.spawn(async move {
+            // The check and the claim are one step, so nothing can start meanwhile.
+            inner.claim_stopped(&id, "Deleting…", "Stop the server first.")?;
+            let folder = inner.paths.server(&id);
+            if let Err(e) = tokio::fs::remove_dir_all(&folder).await {
+                let _ = inner.set_busy(&id, None);
+                return Err(Error::io("delete", &folder)(e));
+            }
+            // Its trash goes with it; backups stay.
+            let _ = trash::empty(&inner.paths, &id);
+            crate::storage::activity::remove(&inner.paths, &id);
+            inner.servers.lock().unwrap().remove(&id);
+            // Not shared any more, and its tunnel isn't handed to a new server.
+            crate::integrations::playit::forget(&inner, &id);
+            inner.emit(Event::ServerDeleted { id: id.clone() });
+            inner.emit(Event::ServersChanged);
+            Ok(())
+        })
+    }
+
+    pub fn start(&self, id: &str) -> Result<()> {
+        self.inner.start(id)
+    }
+
+    /// Sends the stop command, and kills the server if it hasn't exited after 30 seconds.
+    pub fn stop(&self, id: &str) -> Result<()> {
+        self.inner.stop(id)
+    }
+
+    /// Ends the process and everything it started, right away. Unsaved changes are lost.
+    pub fn kill(&self, id: &str) -> Result<()> {
+        if self.inner.cancel_install(id) {
+            return Ok(());
+        }
+        let mut servers = self.inner.servers.lock().unwrap();
+        let entry = servers
+            .get_mut(id)
+            .ok_or_else(|| Error::UnknownServer(id.into()))?;
+        if let Some(process) = &entry.process {
+            // The user ended it on purpose: that's a stop, not a crash.
+            let changed = entry.state != ServerState::Stopping;
+            entry.state = ServerState::Stopping;
+            process.kill.notify_one();
+            drop(servers);
+            if changed {
+                self.inner.emit_state(id);
+            }
+        } else if entry.state == ServerState::Starting {
+            // No process yet (downloading Java or the image): like stop, the
+            // supervisor sees Stopping and doesn't start it.
+            entry.state = ServerState::Stopping;
+            drop(servers);
+            self.inner.emit_state(id);
+        }
+        Ok(())
+    }
+
+    /// Types `command` into the server's console.
+    pub fn send_command(&self, id: &str, command: &str) -> Result<()> {
+        self.inner.send_command(id, command)
+    }
+}
+
+impl Inner {
+    pub fn start(self: &Arc<Self>, id: &str) -> Result<()> {
+        self.start_as(id, false)
+    }
+
+    /// Starts the server as a step of a job that holds its busy state (a safe update).
+    pub(crate) fn start_for_job(self: &Arc<Self>, id: &str) -> Result<()> {
+        self.start_as(id, true)
+    }
+
+    fn start_as(self: &Arc<Self>, id: &str, job: bool) -> Result<()> {
+        {
+            let mut servers = self.servers.lock().unwrap();
+            let entry = servers
+                .get_mut(id)
+                .ok_or_else(|| Error::UnknownServer(id.into()))?;
+            if let Some(busy) = entry.busy.as_ref().filter(|_| !job) {
+                return Err(Error::InvalidState(format!("Wait until it's done: {busy}")));
+            }
+            if entry.leftover {
+                return Err(Error::InvalidState(
+                    "An earlier run of this server may still be running. End it first.".into(),
+                ));
+            }
+            if !entry.state.can_start() {
+                return Err(Error::InvalidState(format!(
+                    "Can't start a server that is {}.",
+                    entry.state.label().to_lowercase()
+                )));
+            }
+            entry.state = ServerState::Starting;
+            entry.last_error = None;
+        }
+        self.clear_diagnosis(id);
+        self.emit(Event::StateChanged {
+            id: id.into(),
+            state: ServerState::Starting,
+            error: None,
+        });
+        self.rt.spawn(supervisor::run(self.clone(), id.to_string()));
+        Ok(())
+    }
+
+    pub fn restart(self: &Arc<Self>, id: &str) -> Result<()> {
+        // Like start: a job holding the server (a safe update watching it) owns its state.
+        self.check_not_busy(id)?;
+        if !self.state(id)?.can_stop() {
+            return Err(Error::InvalidState("The server isn't running.".into()));
+        }
+        self.say(id, "Restarting…".into());
+        let process = self.process(id);
+        let stop = self
+            .recipe(&self.config(id)?.recipe)
+            .map_or_else(|| "stop".to_string(), |r| r.startup.stop);
+        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+            entry.state = ServerState::Stopping;
+        }
+        self.emit_state(id);
+        if let Some(process) = &process {
+            if stop == "^C" {
+                process.interrupt.notify_one();
+            } else {
+                let _ = process.stdin.send(stop);
+            }
+        }
+        let inner = self.clone();
+        let id = id.to_string();
+        self.rt.spawn(async move {
+            let started = Instant::now();
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                match inner.state(&id) {
+                    Ok(ServerState::Offline) => break,
+                    Ok(ServerState::Stopping) if started.elapsed() > STOP_TIMEOUT => {
+                        if let Some(p) = inner.process(&id) {
+                            p.kill.notify_one();
+                        }
+                    }
+                    Ok(_) if started.elapsed() > STOP_TIMEOUT * 2 => return,
+                    Err(_) => return,
+                    _ => {}
+                }
+            }
+            if let Err(e) = inner.start(&id) {
+                inner.say(&id, format!("Couldn't start again: {e}"));
+            }
+        });
+        Ok(())
+    }
+
+    /// Sends the stop command, and kills the server if it hasn't exited after 30 seconds.
+    pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> {
+        if self.cancel_install(id) {
+            return Ok(());
+        }
+        let process = {
+            let mut servers = self.servers.lock().unwrap();
+            let entry = servers
+                .get_mut(id)
+                .ok_or_else(|| Error::UnknownServer(id.into()))?;
+            if !entry.state.can_stop() {
+                return Ok(());
+            }
+            entry.state = ServerState::Stopping;
+            entry.process.clone()
+        };
+        self.emit_state(id);
+        // No process yet (still downloading Java, or spawning): the supervisor sees
+        // Stopping before it spawns, or right after (see `attach_process`).
+        if let Some(process) = process {
+            self.send_stop(id, process);
+        }
+        Ok(())
+    }
+
+    /// Sends the stop command to a server that was told to stop before its process
+    /// existed.
+    pub fn deliver_stop(self: &Arc<Self>, id: &str) {
+        if let Some(process) = self.process(id) {
+            self.send_stop(id, process);
+        }
+    }
+
+    fn send_stop(self: &Arc<Self>, id: &str, process: ProcessHandle) {
+        let stop_command = self
+            .config(id)
+            .ok()
+            .and_then(|c| self.recipe(&c.recipe))
+            .map_or_else(|| "stop".to_string(), |r| r.startup.stop);
+        self.say(id, "Stopping the server…".into());
+        if stop_command == "^C" {
+            process.interrupt.notify_one();
+        } else {
+            let _ = process.stdin.send(stop_command);
+        }
+        let inner = self.clone();
+        let id = id.to_string();
+        self.rt.spawn(async move {
+            tokio::time::sleep(STOP_TIMEOUT).await;
+            if inner.is_same_process(&id, process.generation) {
+                inner.say(
+                    &id,
+                    "The server didn't stop in 30 seconds, so it was killed.".into(),
+                );
+                process.kill.notify_one();
+            }
+        });
+    }
+
+    /// Types `command` into the server's console.
+    pub fn send_command(&self, id: &str, command: &str) -> Result<()> {
+        let command = command.trim();
+        if command.is_empty() {
+            return Ok(());
+        }
+        let (process, stopping) = {
+            let mut servers = self.servers.lock().unwrap();
+            let entry = servers
+                .get_mut(id)
+                .ok_or_else(|| Error::UnknownServer(id.into()))?;
+            let process = entry
+                .process
+                .clone()
+                .filter(|_| entry.state.accepts_commands())
+                .ok_or_else(|| Error::InvalidState("The server isn't running.".into()))?;
+            // Typing the stop command is a normal stop, not a crash.
+            let stopping = self
+                .recipe(&entry.config.recipe)
+                .is_some_and(|r| r.startup.stop == command);
+            if stopping {
+                entry.state = ServerState::Stopping;
+            }
+            (process, stopping)
+        };
+        if stopping {
+            self.emit_state(id);
+        }
+        self.emit(Event::Console {
+            id: id.into(),
+            line: ConsoleLine {
+                source: LineSource::Raptr,
+                text: format!("> {command}"),
+            },
+        });
+        process
+            .stdin
+            .send(command.to_string())
+            .map_err(|_| Error::InvalidState("The server isn't running.".into()))
+    }
+}

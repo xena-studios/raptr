@@ -1,0 +1,78 @@
+---
+title: The server library
+description: Raptr can make 350+ kinds of server, Minecraft and Steam games, voice chat and apps. How native recipes and Docker eggs differ, and what runs on Apple Silicon.
+---
+
+**New server** opens Raptr's library: Minecraft first, then 350+ other games and apps.
+Search for anything, pick a version, and Raptr downloads it and everything it needs.
+
+## Two ways a server runs
+
+### Built in: runs on your computer
+
+The games people host most have **built-in recipes**. They run as a normal program on
+your computer (**On this computer**), with nothing else to install: Raptr downloads the
+server and, for Minecraft, the right Java (Eclipse Temurin) itself.
+
+- **Minecraft Java:** Paper, Purpur, Folia, Fabric, Forge, NeoForge, Vanilla and the
+  Velocity proxy, plus servers from [Modrinth modpacks](/docs/running/addons/#modpacks).
+- **Minecraft Bedrock**
+- **Terraria**
+- **Steam games:** Valheim, Palworld, Satisfactory, Project Zomboid and Rust, downloaded
+  through SteamCMD.
+
+These are marked **Runs without Docker** in the library.
+
+### From the egg library: runs in Docker
+
+Everything else comes from Raptr's eggs: 350+ entries across Minecraft (proxies,
+forks, Bedrock servers), Steam games, other games, voice chat (TeamSpeak, Mumble), apps
+and services (Uptime Kuma, ntfy and many more) and language runtimes (Node.js, Python,
+Go). These are **eggs**, the server definitions Pterodactyl made popular, and they run in
+**Docker** exactly the way a Pterodactyl panel would run them.
+
+Docker keeps each server in its own container, so you need a Docker engine running:
+
+- **macOS:** Docker Desktop, OrbStack, Colima or Rancher Desktop
+- **Windows:** Docker Desktop
+- **Linux:** Docker Engine, Docker Desktop or Podman
+
+Raptr finds the usual ones itself (or uses `DOCKER_HOST`). If none is running, it offers
+**GET DOCKER DESKTOP** (and **GET ORBSTACK** on a Mac).
+
+Containers are locked down: they don't run as root and only see their own server's
+folder.
+
+### Your own eggs and recipes
+
+- **Other ways to add…** → **Import a Pterodactyl egg (.json)…** turns any Pterodactyl
+  or Pelican egg into a server type. It runs in Docker, unchanged.
+- Recipes are small TOML files saying what a server is; you can add one from a URL.
+
+## What runs where
+
+| | macOS | Windows | Linux (x64) |
+|---|---|---|---|
+| Minecraft Java (Paper, Fabric, Forge, …) | Yes | Yes | Yes |
+| Minecraft Bedrock | Docker only | Yes | Yes |
+| Terraria | Yes | Yes | Yes |
+| Built-in Steam games | Docker, Intel Macs only | Yes | Yes |
+| Eggs | Docker | Docker | Docker |
+
+When a game has no build for your computer, Raptr offers to run it in Docker instead.
+
+## Apple Silicon
+
+Macs with Apple chips run most servers natively. A few things to know:
+
+- **Rosetta.** Some servers are made only for Intel, and old Minecraft versions need
+  Java 8, which has no Apple Silicon build. Both need Rosetta. Install it once with
+  `softwareupdate --install-rosetta`; `raptr doctor` checks for it.
+- **Intel-only eggs** (about 150 of them) run in Docker under emulation. They work, just
+  slower than on an Intel or AMD machine.
+- **Steam games don't run on Apple Silicon.** Nearly every Steam egg installs through
+  SteamCMD, which is 32-bit and crashes under Docker's x86 emulation. This isn't
+  something Raptr can fix from its side, so on an Apple Silicon Mac those entries are
+  dimmed and marked **Not on Apple Silicon**, and Raptr explains why instead of starting
+  an install that would fail. Host Steam games on an Intel/AMD or Linux machine, for
+  example with [Raptr headless](/docs/headless/).

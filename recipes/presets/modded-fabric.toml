@@ -1,0 +1,35 @@
+# Preset: Fabric with the usual performance mods. Each mod is looked up on Modrinth for
+# the version picked; mods with no version for it are skipped.
+id = "modded-fabric"
+name = "Modded: Fabric + performance"
+description = "Fabric with Fabric API, Lithium, FerriteCore, Krypton and C2ME."
+recipe = "minecraft-fabric"
+modded = true
+
+[values]
+MOTD = "A modded Minecraft server"
+
+[[addons]]
+kind = "mod"
+project = "fabric-api"
+name = "Fabric API"
+
+[[addons]]
+kind = "mod"
+project = "lithium"
+name = "Lithium"
+
+[[addons]]
+kind = "mod"
+project = "ferrite-core"
+name = "FerriteCore"
+
+[[addons]]
+kind = "mod"
+project = "krypton"
+name = "Krypton"
+
+[[addons]]
+kind = "mod"
+project = "c2me-fabric"
+name = "C2ME"

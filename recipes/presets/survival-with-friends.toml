@@ -1,0 +1,18 @@
+# Preset: a starting point on the New Server page. Plain data: the server type, its
+# settings, server.properties lines, add-ons from Modrinth and an automatic backup.
+id = "survival-with-friends"
+name = "Survival with friends"
+description = "Paper with a whitelist, normal difficulty and a daily backup."
+recipe = "minecraft-paper"
+backup_every_hours = 24
+
+[values]
+MOTD = "Survival with friends"
+
+# Lines set in server.properties before the first start.
+[properties]
+white-list = "true"
+enforce-whitelist = "true"
+difficulty = "normal"
+view-distance = "8"
+simulation-distance = "6"

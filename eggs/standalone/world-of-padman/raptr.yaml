@@ -1,0 +1,16 @@
+source:
+  repo: xena-studios/raptr
+  path: eggs/standalone/world-of-padman/egg-world-of-padman.json
+license: MIT
+credits:
+  - "Based on the World of PADMAN egg in https://github.com/pelican-eggs/games-standalone (MIT)"
+  - "Icon: World of PADMAN's icon, from https://github.com/PadWorld-Entertainment/worldofpadman"
+certified: true
+# The server is x86_64 only: on arm64 it runs through Box64.
+arch: [amd64, arm64]
+test:
+  tier: fast
+  memory_mib: 1024
+  done_timeout: 10m
+  command: "status"
+  expect: "map: wop_"

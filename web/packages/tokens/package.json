@@ -1,0 +1,26 @@
+{
+  "name": "@raptr/tokens",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Raptr's design tokens (colours, fonts, radii, spacing) as one JSON file and the CSS made from it.",
+  "exports": {
+    "./tokens.json": "./tokens.json",
+    "./tokens.css": "./css/tokens.css",
+    "./tailwind.css": "./css/tailwind.css",
+    "./fonts.css": "./fonts.css"
+  },
+  "files": [
+    "tokens.json",
+    "css",
+    "fonts.css"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check"
+  },
+  "dependencies": {
+    "@fontsource-variable/hanken-grotesk": "5.3.0",
+    "@fontsource-variable/jetbrains-mono": "5.3.0"
+  }
+}

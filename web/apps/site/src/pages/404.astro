@@ -1,0 +1,18 @@
+---
+import Mark from "../components/Mark.astro";
+import Base from "../layouts/Base.astro";
+---
+
+<Base title="Page not found" description="This page doesn't exist." noindex>
+  <section class="wrap flex flex-col items-start py-24 sm:py-32">
+    <Mark class="h-auto w-20 text-accent" />
+    <p class="chip mt-8 text-danger">404 · Not found</p>
+    <h1 class="mt-3 text-4xl font-bold sm:text-5xl">This page ran off.</h1>
+    <p class="mt-4 max-w-xl text-lg text-text-muted">The link may be old, or the page has moved. Try one of these instead.</p>
+    <div class="mt-8 flex flex-wrap gap-3">
+      <a href="/" class="btn btn-primary">Home</a>
+      <a href="/docs/" class="btn">Docs</a>
+      <a href="/download/" class="btn">Download</a>
+    </div>
+  </section>
+</Base>

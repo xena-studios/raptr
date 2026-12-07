@@ -1,0 +1,51 @@
+---
+import Base from "../layouts/Base.astro";
+---
+
+<Base title="Privacy" description="Raptr has no telemetry. What the app and this website do and don't collect, and which other services they talk to.">
+  <article class="wrap pt-14 pb-8 sm:pt-20">
+    <p class="kicker">Privacy</p>
+    <h1 class="mt-4 text-[clamp(2.2rem,5vw,3.25rem)] leading-[1.08] font-bold">No telemetry. Your servers stay yours.</h1>
+    <div class="prose mt-8">
+      <p class="text-lg text-text-muted">Last updated 7 December 2026.</p>
+
+      <h2>The Raptr app</h2>
+      <ul>
+        <li><strong>No telemetry, no analytics, no account.</strong> Raptr doesn't send us anything about you, your computer or your servers.</li>
+        <li><strong>Your data stays on your computer.</strong> Servers, worlds, backups, settings and logs live in Raptr's data folder and nowhere else.</li>
+        <li><strong>Crash reports are opt-in.</strong> If Raptr ever offers to send one, it asks first and shows you what's in it.</li>
+      </ul>
+
+      <h3>Services Raptr talks to, and why</h3>
+      <p>Raptr connects to other services only to do what you asked:</p>
+      <ul>
+        <li><strong>Game and server downloads</strong> (for example PaperMC, Mojang, Fabric, Forge, Modrinth, SteamCMD, Eclipse Temurin for Java, Docker registries) when you make, update or add to a server.</li>
+        <li><strong>playit.gg</strong>, only when you turn on Share online and link your playit.gg account. playit.gg then carries your players' traffic; its own privacy policy applies.</li>
+        <li><strong>mclo.gs</strong>, only when you choose to share a log.</li>
+        <li><strong>Your router</strong> (UPnP), only when you ask Raptr to open a port or test the connection.</li>
+        <li><strong>GitHub</strong>, to check for Raptr updates.</li>
+        <li><strong>Webhooks</strong> you set up yourself, for alerts.</li>
+      </ul>
+      <p>
+        AI tools you connect with <code>raptr mcp</code> (Claude Code, Codex, Gemini CLI, Cursor and others) run under their own terms. Raptr
+        only answers the requests they make on your computer; what they send to their providers is up to them and you.
+      </p>
+
+      <h2>This website</h2>
+      <ul>
+        <li>No cookies, no analytics, no trackers, and no third-party scripts or fonts. Everything is served from raptr.dev.</li>
+        <li>Our host, Cloudflare, keeps standard server logs (such as IP addresses) for security and reliability, under its own policy.</li>
+        <li>The download page works out your operating system in your browser and stores nothing. The files themselves come from GitHub Releases, under GitHub's policy.</li>
+      </ul>
+
+      <h2>Raptr Cloud</h2>
+      <p>
+        Raptr Cloud (remote access, teams, public addresses) isn't available yet. It will be optional, and it will have its own
+        privacy policy before it launches.
+      </p>
+
+      <h2>Questions</h2>
+      <p>Email <a href="mailto:hello@raptr.dev">hello@raptr.dev</a>.</p>
+    </div>
+  </article>
+</Base>

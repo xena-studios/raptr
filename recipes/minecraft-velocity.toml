@@ -1,0 +1,47 @@
+# Built-in recipe: Velocity, PaperMC's proxy. Players join Velocity, which links your
+# Minecraft servers into one network.
+id = "minecraft-velocity"
+name = "Velocity"
+game = "Minecraft: Java Edition"
+description = "A proxy that links several servers into one network. Players join it, then move between your servers."
+provider = "velocity"
+runtime = "java"
+platforms = ["windows", "macos", "linux"]
+backends = ["native", "docker"]
+
+[docker]
+image = "ghcr.io/pterodactyl/yolks:java_{{java_major}}"
+
+[startup]
+command = "{{java}} -Xms{{MEMORY}}M -Xmx{{MEMORY}}M -XX:+UseG1GC -jar server.jar --port {{PORT}}"
+done = ["Done ("]
+stop = "end"
+
+# Plugins for the proxy, from Modrinth.
+[[addons]]
+kind = "plugin"
+loaders = ["velocity"]
+folder = "plugins"
+
+[[variables]]
+key = "MEMORY"
+label = "Memory (MB)"
+help = "A proxy needs little: 512 is fine for most networks."
+type = "int"
+default = "512"
+min = 256
+max = 16384
+
+[[variables]]
+key = "PORT"
+label = "Port"
+help = "Players join on this port."
+type = "port"
+default = "25577"
+
+# velocity.toml is made on the first start; after that, keep its address on our port.
+[[config_files]]
+path = "velocity.toml"
+format = "file"
+[config_files.set]
+"bind =" = 'bind = "0.0.0.0:{{PORT}}"'

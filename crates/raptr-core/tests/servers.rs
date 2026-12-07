@@ -1,0 +1,122 @@
+//! Managing servers: settings, groups, deleting, export and import, and what a running
+//! server refuses.
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use raptr_core::ServerState;
+use raptr_core::storage::store;
+
+use common::*;
+
+#[test]
+fn settings_are_checked_and_saved() {
+    let (dir, core, id) = setup();
+    let bad = BTreeMap::from([("PORT".to_string(), "80".to_string())]);
+    assert!(core.update_settings(&id, "Fake", &bad).is_err());
+    let good = BTreeMap::from([("PORT".to_string(), "25600".to_string())]);
+    core.update_settings(&id, "Renamed", &good).unwrap();
+    let saved = store::load(&dir.path().join("servers/fake")).unwrap();
+    assert_eq!(saved.name, "Renamed");
+    assert_eq!(saved.values["PORT"], "25600");
+}
+
+#[test]
+fn delete_removes_the_folder() {
+    let (dir, core, id) = setup();
+    core.block_on(core.delete(&id)).unwrap();
+    assert!(!dir.path().join("servers/fake").exists());
+    assert!(core.server(&id).is_none());
+}
+
+/// A deleted server stops being shared online and its tunnel is forgotten, so a new
+/// server that gets the same id isn't put online with the old address.
+#[test]
+fn delete_stops_sharing_and_forgets_the_tunnel() {
+    use raptr_core::Core;
+    use raptr_core::integrations::playit::SharePhase;
+    use raptr_core::storage::paths::Paths;
+
+    let (dir, core, id) = setup();
+    drop(core);
+    let state = dir.path().join("playit/state.toml");
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    std::fs::write(
+        &state,
+        "shared = [\"fake\"]\n\n[tunnels.fake]\nid = \"t-1\"\nkind = \"minecraft-java\"\n",
+    )
+    .unwrap();
+    let core = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+    assert!(core.playit_status(&id).shared());
+    let events = core.events();
+    core.block_on(core.delete(&id)).unwrap();
+    assert_eq!(core.playit_status(&id).phase, SharePhase::Off);
+    let saved = std::fs::read_to_string(&state).unwrap();
+    assert!(!saved.contains("fake"), "{saved}");
+    // Whoever keeps things per server (the console ring, the app) is told.
+    let mut deleted = false;
+    while let Ok(event) = events.try_recv() {
+        deleted |= matches!(event, raptr_core::Event::ServerDeleted { id: ref d } if *d == id);
+    }
+    assert!(deleted);
+}
+
+#[test]
+fn export_and_import_round_trip() {
+    let (dir, core, id) = setup();
+    std::fs::write(dir.path().join("servers/fake/world.dat"), b"world").unwrap();
+    let archive = dir.path().join("fake-export.zip");
+    core.block_on(core.export_server(&id, &archive)).unwrap();
+    let new_id = core.block_on(core.import_server(&archive)).unwrap();
+    assert_eq!(new_id, "fake-2");
+    let imported = core.server(&new_id).unwrap();
+    assert_eq!(
+        imported.config.values["PORT"],
+        core.server(&id).unwrap().config.values["PORT"]
+    );
+    assert_eq!(imported.state, ServerState::Offline);
+    assert_eq!(
+        std::fs::read(dir.path().join("servers/fake-2/world.dat")).unwrap(),
+        b"world"
+    );
+}
+
+#[test]
+fn groups_rename_and_ungroup() {
+    let (dir, core, id) = setup();
+    core.set_group(&id, Some(" Survival ")).unwrap();
+    assert_eq!(core.groups(), ["Survival"]);
+    core.set_group_collapsed("Survival", true).unwrap();
+    core.rename_group("Survival", "SMPs").unwrap();
+    assert_eq!(
+        core.server(&id).unwrap().config.group.as_deref(),
+        Some("SMPs")
+    );
+    assert_eq!(core.settings().collapsed_groups, ["SMPs"]);
+    core.rename(&id, "Main SMP").unwrap();
+    let saved = store::load(&dir.path().join("servers/fake")).unwrap();
+    assert_eq!(
+        (saved.name.as_str(), saved.group.as_deref()),
+        ("Main SMP", Some("SMPs"))
+    );
+    core.ungroup("SMPs").unwrap();
+    assert!(core.groups().is_empty());
+}
+
+#[test]
+fn a_running_server_cant_be_deleted_reinstalled_or_restored() {
+    let (_dir, core, id) = setup();
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    assert!(core.block_on(core.delete(&id)).is_err());
+    assert!(core.reinstall(&id).is_err());
+    wait_for(&core, ServerState::Running, &mut console);
+    assert!(
+        core.block_on(core.restore_backup(&id, "2026-01-01_00-00-00"))
+            .is_err()
+    );
+    core.stop(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+    assert!(core.server(&id).is_some());
+}

@@ -1,0 +1,44 @@
+---
+// A command to paste, with a COPY button. Works without JS (select and copy);
+// the button appears once the script runs.
+interface Props {
+  command: string;
+  label?: string;
+  class?: string;
+}
+const { command, label = "Copy the command", class: className } = Astro.props;
+---
+
+<div class:list={["term flex items-center gap-3 py-2.5 pr-2.5 pl-4", className]} data-copy-root>
+  <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap"><span class="text-[#8c8584] select-none">$ </span>{command}</code>
+  <button
+    type="button"
+    class="copy-btn hidden shrink-0 rounded-sm border border-terminal-rule px-2.5 py-1.5 font-mono text-[0.6875rem] tracking-wider text-terminal-text hover:border-terminal-dim"
+    data-copy={command}
+    aria-label={label}
+  >
+    COPY
+  </button>
+  <span class="sr-only" aria-live="polite" data-copy-status></span>
+</div>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-copy]")) {
+    if (!navigator.clipboard) continue;
+    button.classList.remove("hidden");
+    const status = button.parentElement?.querySelector("[data-copy-status]");
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? "");
+        button.textContent = "COPIED";
+        if (status) status.textContent = "Copied to the clipboard";
+        setTimeout(() => {
+          button.textContent = "COPY";
+          if (status) status.textContent = "";
+        }, 1600);
+      } catch {
+        button.textContent = "SELECT AND COPY";
+      }
+    });
+  }
+</script>

@@ -1,0 +1,470 @@
+//! Reading a backup: browsing its files and restoring all of it or a few paths.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use crate::server::Inner;
+use crate::storage::paths::Paths;
+use crate::{Error, Event, Result};
+
+use super::create::run_backup;
+use super::{
+    Manifest, SKIP, checked_name, disk_usage, is_hash, is_legacy, list, object_path, objects_dir,
+    read_manifest, snapshots_dir,
+};
+
+/// One file or folder inside a backup, for browsing it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupEntry {
+    /// Relative to the server folder, with `/` separators.
+    pub path: String,
+    pub is_dir: bool,
+    /// Uncompressed size (0 for folders).
+    pub size: u64,
+}
+
+impl BackupEntry {
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+}
+
+/// A zip entry's or manifest's path as a clean relative path ("world/level.dat"), or
+/// `None` when it is absolute, climbs out, or is otherwise unsafe.
+pub(crate) fn clean_entry_path(enclosed: &Path) -> Option<String> {
+    use std::path::Component;
+    let mut parts: Vec<String> = Vec::new();
+    for component in enclosed.components() {
+        match component {
+            Component::Normal(part) => {
+                let part = part.to_str()?;
+                if part.contains(['/', '\\', '\0']) {
+                    return None;
+                }
+                parts.push(part.to_string());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// Whether a backup path is one Raptr never restores (the server's own settings).
+fn is_skipped(path: &str) -> bool {
+    SKIP.contains(&path)
+}
+
+/// Something in a backup that can be put back.
+struct Item {
+    /// Index in the zip or the manifest.
+    key: usize,
+    path: String,
+    is_dir: bool,
+    size: u64,
+    /// Unix permissions; only restored on Unix.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    mode: Option<u32>,
+    mtime: Option<i64>,
+}
+
+/// A backup opened for reading: an old zip or a snapshot.
+enum Source {
+    Zip(zip::ZipArchive<std::io::BufReader<File>>),
+    Snapshot {
+        manifest: Manifest,
+        objects: PathBuf,
+    },
+}
+
+impl Source {
+    fn open(paths: &Paths, id: &str, name: &str) -> Result<Self> {
+        let name = checked_name(name)?;
+        let gone = || Error::InvalidState("That backup doesn't exist any more.".into());
+        if is_legacy(name) {
+            let archive = paths.backups(id).join(name);
+            let file = File::open(&archive).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => gone(),
+                _ => Error::io("open", &archive)(e),
+            })?;
+            let zip = zip::ZipArchive::new(std::io::BufReader::new(file))
+                .map_err(|e| Error::Other(format!("the backup is damaged: {e}")))?;
+            Ok(Source::Zip(zip))
+        } else {
+            let path = snapshots_dir(paths, id).join(format!("{name}.json"));
+            if !path.is_file() {
+                return Err(gone());
+            }
+            Ok(Source::Snapshot {
+                manifest: read_manifest(&path)?,
+                objects: objects_dir(paths, id),
+            })
+        }
+    }
+
+    /// Everything safe to put back; unsafe names and links are left out.
+    fn items(&mut self) -> Vec<Item> {
+        let mut items = Vec::new();
+        match self {
+            Source::Zip(zip) => {
+                for key in 0..zip.len() {
+                    let Ok(entry) = zip.by_index_raw(key) else {
+                        continue;
+                    };
+                    if entry.is_symlink() {
+                        continue;
+                    }
+                    let Some(path) = entry.enclosed_name().as_deref().and_then(clean_entry_path)
+                    else {
+                        continue;
+                    };
+                    let is_dir = entry.is_dir();
+                    items.push(Item {
+                        key,
+                        path,
+                        is_dir,
+                        size: if is_dir { 0 } else { entry.size() },
+                        mode: entry.unix_mode().map(|m| m & 0o777),
+                        mtime: None,
+                    });
+                }
+            }
+            Source::Snapshot { manifest, .. } => {
+                for (key, entry) in manifest.entries.iter().enumerate() {
+                    let Some(path) = clean_entry_path(Path::new(&entry.path)) else {
+                        continue;
+                    };
+                    if !entry.is_dir && !entry.sha256.as_deref().is_some_and(is_hash) {
+                        continue;
+                    }
+                    items.push(Item {
+                        key,
+                        path,
+                        is_dir: entry.is_dir,
+                        size: entry.size,
+                        mode: entry.mode.map(|m| m & 0o777),
+                        mtime: entry.mtime,
+                    });
+                }
+            }
+        }
+        items.retain(|i| !is_skipped(&i.path));
+        items
+    }
+
+    /// Writes a file item's content to `out`.
+    fn copy(&mut self, item: &Item, out: &mut impl Write) -> Result<()> {
+        let damaged =
+            |e: &dyn std::fmt::Display| Error::Other(format!("the backup is damaged: {e}"));
+        match self {
+            Source::Zip(zip) => {
+                let mut entry = zip.by_index(item.key).map_err(|e| damaged(&e))?;
+                std::io::copy(&mut entry, out).map_err(|e| damaged(&e))?;
+            }
+            Source::Snapshot { manifest, objects } => {
+                let hash = manifest.entries[item.key]
+                    .sha256
+                    .as_deref()
+                    .filter(|h| is_hash(h))
+                    .ok_or_else(|| damaged(&"a file has no content"))?;
+                let path = object_path(objects, hash);
+                let file = File::open(&path)
+                    .map_err(|_| damaged(&format!("the content of {} is missing", item.path)))?;
+                let mut decoder = zstd::stream::Decoder::new(file).map_err(|e| damaged(&e))?;
+                let copied = std::io::copy(&mut decoder, out).map_err(|e| damaged(&e))?;
+                if copied != item.size {
+                    return Err(damaged(&format!("{} has the wrong size", item.path)));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Everything in a backup, without unpacking it (a zip's central directory or a
+/// snapshot's manifest). Folders implied by their files are listed too. Sorted by path.
+pub fn entries(paths: &Paths, id: &str, name: &str) -> Result<Vec<BackupEntry>> {
+    let mut source = Source::open(paths, id, name)?;
+    let mut found: BTreeMap<String, BackupEntry> = BTreeMap::new();
+    for item in source.items() {
+        // Every folder above it, even when the backup has no entry of its own for it.
+        let mut parent = item.path.as_str();
+        while let Some((up, _)) = parent.rsplit_once('/') {
+            found.entry(up.to_string()).or_insert_with(|| BackupEntry {
+                path: up.to_string(),
+                is_dir: true,
+                size: 0,
+            });
+            parent = up;
+        }
+        found.insert(
+            item.path.clone(),
+            BackupEntry {
+                path: item.path,
+                is_dir: item.is_dir,
+                size: item.size,
+            },
+        );
+    }
+    Ok(found.into_values().collect())
+}
+
+/// "Dec 6, 9:30 PM", for the activity log.
+fn backup_when(paths: &Paths, id: &str, name: &str) -> String {
+    list(paths, id)
+        .into_iter()
+        .find(|b| b.name == name)
+        .map(|b| b.created.format("%b %-d, %-I:%M %p").to_string())
+        .unwrap_or_else(|| name.trim_end_matches(".zip").to_string())
+}
+
+fn is_under(path: &str, folder: &str) -> bool {
+    path == folder
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Writes items from a backup into `root`, never outside it (links in the way are
+/// checked). Existing files at those paths are replaced.
+fn write_items(source: &mut Source, items: &[Item], root: &Path) -> Result<()> {
+    let real_root = root.canonicalize().map_err(Error::io("open", root))?;
+    for item in items {
+        let target = root.join(&item.path);
+        let folder = if item.is_dir {
+            target.clone()
+        } else {
+            target
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| root.to_path_buf())
+        };
+        crate::storage::files::ensure_inside(&real_root, &folder)?;
+        std::fs::create_dir_all(&folder).map_err(Error::io("create folder", &folder))?;
+        // Check again now it exists: a link in the way could point anywhere.
+        crate::storage::files::ensure_inside(&real_root, &folder)?;
+        if item.is_dir {
+            continue;
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&target) {
+            if meta.is_dir() {
+                return Err(Error::InvalidState(format!(
+                    "{} is a folder now. Move it out of the way first.",
+                    item.path
+                )));
+            }
+            std::fs::remove_file(&target).map_err(Error::io("replace", &target))?;
+        }
+        let file = File::create(&target).map_err(Error::io("create", &target))?;
+        let mut out = std::io::BufWriter::new(file);
+        source.copy(item, &mut out)?;
+        let file = out
+            .into_inner()
+            .map_err(|e| Error::io("write", &target)(e.into_error()))?;
+        // The same modified time means the next backup won't need to read it again.
+        if let Some(nanos) = item.mtime.and_then(|n| u64::try_from(n).ok()) {
+            let _ = file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_nanos(nanos));
+        }
+        #[cfg(unix)]
+        if let Some(mode) = item.mode.filter(|m| *m != 0) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(mode | 0o200));
+        }
+    }
+    Ok(())
+}
+
+/// Puts chosen files and folders back from a backup. Each chosen path is a file or a
+/// folder (everything under it comes back). Whatever is at that path now goes to the
+/// trash first, so this can be undone. Returns how many chosen items came back.
+pub(crate) fn restore_paths(
+    paths: &Paths,
+    id: &str,
+    name: &str,
+    chosen: &[String],
+) -> Result<usize> {
+    // Clean the choices, and drop ones inside another chosen folder.
+    let mut wanted: Vec<String> = Vec::new();
+    for path in chosen {
+        let clean = clean_entry_path(Path::new(path.trim_matches('/')))
+            .ok_or_else(|| Error::InvalidState(format!("{path} isn't a path in this backup.")))?;
+        if is_skipped(&clean) {
+            return Err(Error::InvalidState(format!(
+                "{clean} isn't part of backups."
+            )));
+        }
+        wanted.push(clean);
+    }
+    wanted.sort();
+    wanted.dedup();
+    let wanted: Vec<String> = wanted
+        .iter()
+        .filter(|p| !wanted.iter().any(|other| *p != other && is_under(p, other)))
+        .cloned()
+        .collect();
+    if wanted.is_empty() {
+        return Err(Error::InvalidState("Choose something to restore.".into()));
+    }
+
+    let mut source = Source::open(paths, id, name)?;
+    let picked: Vec<Item> = source
+        .items()
+        .into_iter()
+        .filter(|item| wanted.iter().any(|w| is_under(&item.path, w)))
+        .collect();
+    if let Some(missing) = wanted
+        .iter()
+        .find(|w| !picked.iter().any(|item| is_under(&item.path, w)))
+    {
+        return Err(Error::InvalidState(format!(
+            "{missing} isn't in this backup."
+        )));
+    }
+
+    // What's there now goes to the trash (one entry each, so each can be put back).
+    for w in &wanted {
+        let current = crate::storage::files::resolve(paths, id, w)?;
+        if std::fs::symlink_metadata(&current).is_ok() {
+            crate::storage::trash::delete(paths, id, std::slice::from_ref(w))?;
+        }
+    }
+    write_items(&mut source, &picked, &paths.server(id))?;
+    Ok(wanted.len())
+}
+
+/// Replaces everything in `folder` (except the server's own settings) with a backup.
+pub(crate) fn restore_all(paths: &Paths, id: &str, name: &str, folder: &Path) -> Result<()> {
+    let mut source = Source::open(paths, id, name)?;
+    let items = source.items();
+    for entry in std::fs::read_dir(folder)
+        .map_err(Error::io("read", folder))?
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if SKIP.contains(&name.as_str()) {
+            continue;
+        }
+        let path = entry.path();
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        let removed = if is_dir {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        removed.map_err(Error::io("delete", &path))?;
+    }
+    write_items(&mut source, &items, folder)
+}
+
+/// Replaces the server's files with a backup's, after backing up the current ones.
+pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()> {
+    let name = checked_name(name)?.to_string();
+    // One busy state for the whole job (the pre-restore backup too), claimed together
+    // with the check that the server is stopped, so nothing can start in between.
+    inner.claim_stopped(
+        id,
+        "Restoring a backup…",
+        "Stop the server before restoring a backup.",
+    )?;
+    let result = restore_claimed(inner, id, &name).await;
+    let _ = inner.set_busy(id, None);
+    inner.emit(Event::BackupsChanged { id: id.into() });
+    result
+}
+
+async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()> {
+    let name = name.to_string();
+    // Opening it first checks it exists and can be read.
+    {
+        let (paths, id, name) = (inner.paths.clone(), id.to_string(), name.clone());
+        tokio::task::spawn_blocking(move || Source::open(&paths, &id, &name).map(|_| ()))
+            .await
+            .map_err(|e| Error::Other(format!("restore task failed: {e}")))??;
+    }
+    let when = backup_when(&inner.paths, id, &name);
+    inner.say(id, "Backing up the current files before restoring…".into());
+    run_backup(inner, id, false).await?;
+
+    inner.say(id, format!("Restoring the backup of {when}…"));
+    let result = {
+        let (paths, id, name) = (inner.paths.clone(), id.to_string(), name.clone());
+        let folder = inner.paths.server(&id);
+        tokio::task::spawn_blocking(move || restore_all(&paths, &id, &name, &folder))
+            .await
+            .map_err(|e| Error::Other(format!("restore task failed: {e}")))
+            .and_then(|r| r)
+    };
+    match &result {
+        Ok(()) => {
+            inner.say(id, "Restored.".into());
+            inner.record(
+                id,
+                crate::storage::activity::Kind::Backup,
+                format!("Restored the backup of {when}"),
+            );
+        }
+        Err(e) => inner.say(id, format!("Restore failed: {e}")),
+    }
+    result
+}
+
+impl crate::Core {
+    /// Everything in one of the server's backups, for browsing it.
+    pub fn backup_entries(&self, id: &str, name: &str) -> Result<Vec<BackupEntry>> {
+        entries(&self.inner.paths, id, name)
+    }
+
+    /// How much space the server's backups take on disk, all together.
+    pub fn backups_disk_usage(&self, id: &str) -> u64 {
+        disk_usage(&self.inner.paths, id)
+    }
+
+    /// Puts chosen files and folders back from a backup, while the server is stopped.
+    /// What's at those paths now goes to the trash first. Returns how many came back.
+    pub fn restore_from_backup(
+        &self,
+        id: &str,
+        name: &str,
+        paths: Vec<String>,
+    ) -> impl std::future::Future<Output = Result<usize>> + 'static {
+        let inner = self.inner.clone();
+        let (id, name) = (id.to_string(), name.to_string());
+        self.spawn(async move { restore_some(&inner, &id, &name, paths).await })
+    }
+}
+
+async fn restore_some(
+    inner: &Arc<Inner>,
+    id: &str,
+    name: &str,
+    chosen: Vec<String>,
+) -> Result<usize> {
+    inner.claim_stopped(
+        id,
+        "Restoring files from a backup…",
+        "Stop the server to restore files.",
+    )?;
+    let result = {
+        let (paths, id, name) = (inner.paths.clone(), id.to_string(), name.to_string());
+        tokio::task::spawn_blocking(move || restore_paths(&paths, &id, &name, &chosen))
+            .await
+            .map_err(|e| Error::Other(format!("restore task failed: {e}")))
+            .and_then(|r| r)
+    };
+    let _ = inner.set_busy(id, None);
+    let when = backup_when(&inner.paths, id, name);
+    let text = match &result {
+        Ok(1) => format!("Restored 1 item from the backup of {when}"),
+        Ok(n) => format!("Restored {n} items from the backup of {when}"),
+        Err(e) => format!("Restoring files from the backup of {when} failed: {e}"),
+    };
+    inner.record(id, crate::storage::activity::Kind::Backup, text);
+    result
+}

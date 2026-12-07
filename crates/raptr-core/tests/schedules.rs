@@ -1,0 +1,212 @@
+//! Schedules run against the fake server: steps in order, failures, and the scheduler.
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use chrono::NaiveDate;
+use raptr_core::schedules::{Schedule, Step, WEEK, When};
+use raptr_core::storage::activity;
+use raptr_core::storage::store;
+use raptr_core::{Core, Event, ServerState};
+
+use common::*;
+
+fn drain(core: &Core, console: &mut Vec<String>) {
+    while let Ok(event) = core.events().try_recv() {
+        if let Event::Console { line, .. } = event {
+            console.push(line.text);
+        }
+    }
+}
+
+/// Waits until `done` holds, collecting console text on the way.
+fn wait_until(core: &Core, console: &mut Vec<String>, secs: u64, done: impl Fn(&Core) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while !done(core) {
+        assert!(
+            Instant::now() < deadline,
+            "timed out; console: {console:#?}"
+        );
+        drain(core, console);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drain(core, console);
+}
+
+fn state(core: &Core, id: &str) -> ServerState {
+    core.server(id).unwrap().state
+}
+
+fn log(core: &Core, id: &str) -> Vec<String> {
+    activity::list(core.paths(), id, 100)
+        .into_iter()
+        .map(|e| e.text)
+        .collect()
+}
+
+fn schedule(name: &str, when: When, steps: Vec<Step>) -> Schedule {
+    Schedule {
+        name: name.into(),
+        when,
+        steps,
+        ..Default::default()
+    }
+}
+
+fn command(text: &str) -> Step {
+    Step::Command { text: text.into() }
+}
+
+#[test]
+fn steps_run_in_order_against_the_fake_server() {
+    let (_dir, core, id) = setup();
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_until(&core, &mut console, 10, |c| {
+        state(c, &id) == ServerState::Running
+    });
+
+    let steps = vec![
+        command("hello"),
+        Step::Wait { seconds: 1 },
+        Step::Backup,
+        Step::Restart,
+        command("after restart"),
+        Step::Stop,
+    ];
+    let s = core
+        .add_schedule(
+            &id,
+            schedule("Everything", When::Every { minutes: 60 }, steps),
+        )
+        .unwrap();
+    assert!(!s.id.is_empty());
+    core.run_schedule_now(&id, &s.id).unwrap();
+    assert!(core.schedule_running(&id, &s.id));
+    // One run at a time.
+    assert!(core.run_schedule_now(&id, &s.id).is_err());
+
+    wait_until(&core, &mut console, 90, |c| !c.schedule_running(&id, &s.id));
+    assert_eq!(state(&core, &id), ServerState::Offline, "{console:#?}");
+    // Each line shows up after the one before it.
+    let mut from = 0;
+    for want in [
+        "echo: hello",
+        "Backing up…",
+        "Restarting…",
+        "Done (0.01s)! For help, type \"help\"",
+        "> after restart",
+        "Stopping the server…",
+        "Saving and stopping",
+        "Schedule \"Everything\" is done.",
+    ] {
+        from += console[from..]
+            .iter()
+            .position(|l| l == want)
+            .unwrap_or_else(|| panic!("no {want:?} after line {from} in {console:#?}"))
+            + 1;
+    }
+    assert_eq!(core.backups(&id).len(), 1);
+    let log = log(&core, &id);
+    assert!(
+        log.iter().any(|l| l == "Ran schedule \"Everything\""),
+        "{log:#?}"
+    );
+    // RUN NOW counts as a run.
+    assert!(core.schedules(&id).unwrap()[0].last_run.is_some());
+}
+
+#[test]
+fn a_failed_step_stops_the_run_and_says_why() {
+    let (_dir, core, id) = setup();
+    let mut console = Vec::new();
+    // The server is stopped, so the command can't be sent.
+    let steps = vec![command("say hi"), Step::Backup];
+    let s = core
+        .add_schedule(&id, schedule("Warn", When::Every { minutes: 5 }, steps))
+        .unwrap();
+    core.run_schedule_now(&id, &s.id).unwrap();
+    wait_until(&core, &mut console, 10, |c| !c.schedule_running(&id, &s.id));
+    assert!(core.backups(&id).is_empty(), "the backup step must not run");
+    let log = log(&core, &id);
+    assert!(
+        log.iter()
+            .any(|l| l.contains("stopped at step 1") && l.contains("isn't running")),
+        "{log:#?}"
+    );
+}
+
+#[test]
+fn the_scheduler_runs_due_schedules_and_skips_stopped_servers() {
+    let (_dir, core, id) = setup();
+    let mut console = Vec::new();
+    let backup = core
+        .add_schedule(
+            &id,
+            schedule("Backup", When::Every { minutes: 5 }, vec![Step::Backup]),
+        )
+        .unwrap();
+    let morning = When::Daily {
+        time: "08:00".into(),
+        days: WEEK.to_vec(),
+    };
+    let start = core
+        .add_schedule(&id, schedule("Morning start", morning, vec![Step::Start]))
+        .unwrap();
+    let day = NaiveDate::from_ymd_opt(2030, 1, 7).unwrap();
+
+    // 07:55: the backup is due but the server is stopped, so it's skipped.
+    core.block_on(core.tick_schedules_at(day.and_hms_opt(7, 55, 0).unwrap()));
+    assert!(!core.schedule_running(&id, &backup.id));
+    assert!(core.schedules(&id).unwrap()[0].last_run.is_none());
+
+    // 08:00: the start schedule runs although the server is stopped (it starts it);
+    // the backup is skipped again, since the server was stopped at that tick.
+    core.block_on(core.tick_schedules_at(day.and_hms_opt(8, 0, 0).unwrap()));
+    assert!(core.schedules(&id).unwrap()[1].last_run.is_some());
+    wait_until(&core, &mut console, 10, |c| {
+        state(c, &id) == ServerState::Running && !c.schedule_running(&id, &start.id)
+    });
+    assert!(core.backups(&id).is_empty());
+
+    // 08:05 with the server running: the backup runs, once.
+    core.block_on(core.tick_schedules_at(day.and_hms_opt(8, 5, 0).unwrap()));
+    core.block_on(core.tick_schedules_at(day.and_hms_opt(8, 5, 30).unwrap()));
+    wait_until(&core, &mut console, 20, |c| {
+        !c.schedule_running(&id, &backup.id)
+    });
+    assert_eq!(core.backups(&id).len(), 1, "{console:#?}");
+
+    core.kill(&id).unwrap();
+    wait_until(&core, &mut console, 10, |c| {
+        state(c, &id) == ServerState::Offline
+    });
+}
+
+#[test]
+fn schedules_are_checked_saved_and_edited() {
+    let (_dir, core, id) = setup();
+    let unnamed = schedule("", When::Every { minutes: 60 }, vec![Step::Backup]);
+    assert!(core.add_schedule(&id, unnamed).is_err());
+    let fast = schedule("Fast", When::Every { minutes: 1 }, vec![Step::Backup]);
+    assert!(core.add_schedule(&id, fast).is_err());
+    for t in core.schedule_templates(&id) {
+        core.add_schedule(&id, t).unwrap();
+    }
+    let list = core.schedules(&id).unwrap();
+    assert_eq!(list.len(), 3);
+    // Saved to raptr.toml and read back.
+    let saved = store::load_all(core.paths()).unwrap();
+    assert_eq!(saved[0].schedules, list);
+
+    let mut edited = list[0].clone();
+    edited.name = "Renamed".into();
+    core.update_schedule(&id, edited).unwrap();
+    core.set_schedule_enabled(&id, &list[1].id, false).unwrap();
+    core.delete_schedule(&id, &list[2].id).unwrap();
+    let list = core.schedules(&id).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].name, "Renamed");
+    assert!(!list[1].enabled);
+}

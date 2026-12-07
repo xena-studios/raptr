@@ -1,0 +1,207 @@
+//! A small blocking client for the control API (used by the CLI and the MCP server).
+
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::storage::paths::Paths;
+
+#[cfg(not(unix))]
+use super::ENDPOINT_FILE;
+#[cfg(unix)]
+use super::socket_path;
+use super::{ControlError, RpcError};
+
+#[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+type Stream = std::net::TcpStream;
+
+/// A blocking client for the control API. Used by the CLI and the MCP server.
+pub struct Client {
+    stream: BufReader<Stream>,
+    next_id: u64,
+    /// What the owner said in `hello`.
+    pub hello: Value,
+}
+
+/// One console line from [`Client::console_tail`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct TailLine {
+    pub seq: u64,
+    pub source: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Tail {
+    pub lines: Vec<TailLine>,
+    /// Pass back as `since` to get only newer lines.
+    pub cursor: u64,
+}
+
+impl Client {
+    /// Connects to whoever serves this data folder, or [`ControlError::NotRunning`].
+    pub fn connect(paths: &Paths) -> Result<Client, ControlError> {
+        let (stream, token) = open(paths)?;
+        let mut client = Client {
+            stream: BufReader::new(stream),
+            next_id: 0,
+            hello: Value::Null,
+        };
+        client.hello = client.call("hello", json!({ "token": token }))?;
+        Ok(client)
+    }
+
+    /// Calls `method` and returns its result.
+    pub fn call(&mut self, method: &str, params: Value) -> Result<Value, ControlError> {
+        let io = |e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+                ControlError::Io(format!("no answer to {method} in time"))
+            }
+            _ => ControlError::Io(e.to_string()),
+        };
+        self.next_id += 1;
+        let id = self.next_id;
+        let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let mut line = request.to_string().into_bytes();
+        line.push(b'\n');
+        let timeout = if matches!(
+            method,
+            "create_server"
+                | "library_search"
+                | "delete_server"
+                | "backup_create"
+                | "backup_restore"
+                | "addons_install"
+                | "addons_search"
+                | "addons_list"
+                | "versions"
+        ) {
+            Duration::from_secs(15 * 60)
+        } else {
+            Duration::from_secs(60)
+        };
+        let not_sent = |e: std::io::Error| ControlError::NotSent(e.to_string());
+        let stream = self.stream.get_mut();
+        stream.set_read_timeout(Some(timeout)).map_err(not_sent)?;
+        stream.write_all(&line).map_err(not_sent)?;
+        stream.flush().map_err(not_sent)?;
+        loop {
+            let mut reply = String::new();
+            if self.stream.read_line(&mut reply).map_err(io)? == 0 {
+                return Err(ControlError::Io("Raptr closed the connection".into()));
+            }
+            let reply: Value = serde_json::from_str(&reply)
+                .map_err(|e| ControlError::Io(format!("bad reply: {e}")))?;
+            // A late answer to an earlier call that timed out.
+            if reply.get("id").and_then(Value::as_u64) != Some(id) {
+                continue;
+            }
+            if let Some(error) = reply.get("error") {
+                return Err(ControlError::Remote {
+                    code: error
+                        .get("code")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(RpcError::FAILED),
+                    message: error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("failed")
+                        .to_string(),
+                });
+            }
+            return Ok(reply.get("result").cloned().unwrap_or(Value::Null));
+        }
+    }
+
+    fn id_call(&mut self, method: &str, id: &str) -> Result<Value, ControlError> {
+        self.call(method, json!({ "id": id }))
+    }
+
+    pub fn list_servers(&mut self) -> Result<Value, ControlError> {
+        self.call("list_servers", json!({}))
+    }
+
+    pub fn server_status(&mut self, id: &str) -> Result<Value, ControlError> {
+        self.id_call("server_status", id)
+    }
+
+    pub fn start(&mut self, id: &str) -> Result<Value, ControlError> {
+        self.id_call("start", id)
+    }
+
+    pub fn stop(&mut self, id: &str) -> Result<Value, ControlError> {
+        self.id_call("stop", id)
+    }
+
+    pub fn restart(&mut self, id: &str) -> Result<Value, ControlError> {
+        self.id_call("restart", id)
+    }
+
+    pub fn kill(&mut self, id: &str) -> Result<Value, ControlError> {
+        self.id_call("kill", id)
+    }
+
+    pub fn send_command(&mut self, id: &str, command: &str) -> Result<Value, ControlError> {
+        self.call("send_command", json!({ "id": id, "command": command }))
+    }
+
+    /// The last `lines` lines, or with `since`, the lines after that cursor.
+    pub fn console_tail(
+        &mut self,
+        id: &str,
+        lines: usize,
+        since: Option<u64>,
+    ) -> Result<Tail, ControlError> {
+        let value = self.call(
+            "console_tail",
+            json!({ "id": id, "lines": lines, "since": since }),
+        )?;
+        serde_json::from_value(value).map_err(|e| ControlError::Io(format!("bad reply: {e}")))
+    }
+}
+
+#[cfg(unix)]
+fn open(paths: &Paths) -> Result<(Stream, Option<String>), ControlError> {
+    let path = socket_path(paths);
+    match Stream::connect(&path) {
+        Ok(stream) => Ok((stream, None)),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            Err(ControlError::NotRunning(format!(
+                "nothing is listening at {}",
+                path.display()
+            )))
+        }
+        Err(e) => Err(ControlError::Io(format!("{}: {e}", path.display()))),
+    }
+}
+
+#[cfg(not(unix))]
+fn open(paths: &Paths) -> Result<(Stream, Option<String>), ControlError> {
+    let file = paths.root().join(ENDPOINT_FILE);
+    let not_running =
+        || ControlError::NotRunning(format!("no live endpoint in {}", file.display()));
+    let text = std::fs::read_to_string(&file).map_err(|_| not_running())?;
+    let endpoint: Value = serde_json::from_str(&text).map_err(|_| not_running())?;
+    let port = endpoint
+        .get("port")
+        .and_then(Value::as_u64)
+        .and_then(|p| u16::try_from(p).ok())
+        .ok_or_else(not_running)?;
+    let token = endpoint
+        .get("token")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let stream =
+        Stream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|_| not_running())?;
+    Ok((stream, token))
+}

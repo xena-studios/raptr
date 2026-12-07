@@ -1,0 +1,192 @@
+//! The control API end to end: a Core serving its socket, driven through `Client`.
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use raptr_core::integrations::control::{Client, ControlError, Server, StartError};
+use raptr_core::storage::paths::Paths;
+use serde_json::{Value, json};
+
+use common::*;
+
+fn wait_state(client: &mut Client, id: &str, want: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = client.server_status(id).unwrap();
+        if status["state"] == want {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {want}: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn control_round_trip() {
+    let (dir, core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    assert!(matches!(
+        Client::connect(&paths),
+        Err(ControlError::NotRunning(_))
+    ));
+
+    let server = Server::start(&core, None).unwrap();
+    // A second owner is refused while the first answers.
+    assert!(matches!(
+        Server::start(&core, None),
+        Err(StartError::AlreadyRunning)
+    ));
+
+    let mut client = Client::connect(&paths).unwrap();
+    assert_eq!(client.hello["app"], "raptr");
+    let recipes = client.call("list_recipes", json!({})).unwrap();
+    assert!(
+        recipes["recipes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == "fake")
+    );
+
+    // The library is searchable, by words and category.
+    let found = client
+        .call(
+            "library_search",
+            json!({ "query": "uptime kuma", "category": "apps" }),
+        )
+        .unwrap();
+    let entries = found["entries"].as_array().unwrap();
+    assert!(
+        entries.iter().any(|e| e["id"] == "software/uptime-kuma"),
+        "{found}"
+    );
+    assert!(entries.iter().all(|e| e["category"] == "apps"));
+    assert!(entries[0]["variables"].as_array().is_some());
+    let err = client
+        .call("library_search", json!({ "category": "nope" }))
+        .unwrap_err();
+    assert!(err.to_string().contains("category"), "{err}");
+    let err = client
+        .call(
+            "create_server",
+            json!({ "name": "X", "library": "nope/nothing" }),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("library_search"), "{err}");
+
+    // Bad input is an error, never a crash.
+    let err = client.call("start", json!({})).unwrap_err();
+    assert!(err.to_string().contains("missing \"id\""), "{err}");
+    let err = client.call("no_such_method", json!({})).unwrap_err();
+    assert!(matches!(err, ControlError::Remote { code: -32601, .. }));
+
+    let created = client
+        .call(
+            "create_server",
+            json!({ "name": "Fake One", "recipe": "fake", "values": { "PORT": free_port() } }),
+        )
+        .unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    wait_state(&mut client, &id, "stopped");
+
+    // The server got a CLAUDE.md.
+    let guide = std::fs::read_to_string(paths.server(&id).join("CLAUDE.md")).unwrap();
+    assert!(guide.contains(&format!("Server id: `{id}`")), "{guide}");
+    // And an AGENTS.md saying the same, for other coding agents.
+    let agents = std::fs::read_to_string(paths.server(&id).join("AGENTS.md")).unwrap();
+    assert!(agents.contains(&format!("Server id: `{id}`")), "{agents}");
+
+    client.start(&id).unwrap();
+    wait_state(&mut client, &id, "running");
+    let before = client.console_tail(&id, 10, None).unwrap().cursor;
+    client.send_command(&id, "hello").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let tail = client.console_tail(&id, 100, Some(before)).unwrap();
+        if tail.lines.iter().any(|l| l.text == "echo: hello") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no echo: {:?}", tail.lines);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The cursor send_command returns is from before the command: its echo comes after.
+    let sent = client.send_command(&id, "again").unwrap();
+    let since = sent["cursor"].as_u64().unwrap();
+    let tail = client.console_tail(&id, 100, Some(since)).unwrap();
+    assert!(
+        tail.lines.iter().any(|l| l.text == "> again"),
+        "{:?}",
+        tail.lines
+    );
+
+    // Files are confined to the server's folder.
+    client
+        .call(
+            "write_file",
+            json!({ "id": id, "path": "notes.txt", "content": "hi" }),
+        )
+        .unwrap();
+    let read = client
+        .call("read_file", json!({ "id": id, "path": "notes.txt" }))
+        .unwrap();
+    assert_eq!(read["content"], "hi");
+    assert!(
+        client
+            .call("read_file", json!({ "id": id, "path": "../../x" }))
+            .is_err()
+    );
+    // Destructive calls need confirm.
+    let err = client
+        .call("delete_file", json!({ "id": id, "path": "notes.txt" }))
+        .unwrap_err();
+    assert!(matches!(err, ControlError::Remote { code: -32001, .. }));
+
+    client.stop(&id).unwrap();
+    wait_state(&mut client, &id, "stopped");
+    let tail = client.console_tail(&id, 100, Some(before)).unwrap();
+    assert!(
+        tail.lines.iter().any(|l| l.text == "Saving and stopping"),
+        "{:?}",
+        tail.lines
+    );
+    let deleted = client
+        .call("delete_server", json!({ "id": id, "confirm": true }))
+        .unwrap();
+    assert_eq!(deleted["deleted"], Value::String(id.clone()));
+
+    drop(server);
+    #[cfg(unix)]
+    assert!(!paths.root().join("control.sock").exists());
+}
+
+/// Only the process that owns the data folder (won the control endpoint) ends a
+/// playit agent left behind: a CLI command, or a second app, must not end the agent
+/// of the app that runs.
+#[test]
+fn only_the_owner_touches_the_playit_agent() {
+    use raptr_core::Core;
+
+    let (dir, core) = setup_empty();
+    drop(core);
+    let paths = Paths::at(dir.path().to_path_buf());
+    let pid_file = dir.path().join("playit/playitd.pid");
+    std::fs::create_dir_all(pid_file.parent().unwrap()).unwrap();
+    std::fs::write(&pid_file, std::process::id().to_string()).unwrap();
+
+    let guest = Core::new(paths.clone()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    guest.shutdown(Duration::ZERO);
+    assert!(
+        pid_file.exists(),
+        "a core that doesn't own the folder ended the agent"
+    );
+    drop(guest);
+
+    let owner = Core::new(paths).unwrap();
+    let _server = Server::start(&owner, None).unwrap();
+    assert!(!pid_file.exists());
+}

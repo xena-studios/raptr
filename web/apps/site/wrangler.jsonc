@@ -1,0 +1,20 @@
+// raptr.dev: the site's build (dist/) as a Cloudflare Worker with static assets
+// only, no Worker code. Headers (the CSP among them) are in public/_headers;
+// unknown paths get dist/404.html with a 404 status.
+//
+// Deploying is the owner's call (not done by CI):
+//   pnpm --dir web build && pnpm --dir web/apps/site exec wrangler deploy
+// then attach the custom domain raptr.dev to the "raptr-site" Worker by hand.
+{
+  "name": "raptr-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  // Only the custom domain, attached once by hand: no workers.dev or preview
+  // addresses.
+  "workers_dev": false,
+  "preview_urls": false
+}

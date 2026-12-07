@@ -1,0 +1,615 @@
+//! Giving AI coding tools Raptr's MCP server (`raptr mcp`): Claude Code,
+//! Cursor, VS Code (Copilot), Windsurf, Zed, Codex and Gemini CLI, and T3 Code (which
+//! runs Claude Code and Codex, so their setup covers it).
+//!
+//! Claude Code is set up with its own CLI. The rest by adding one entry, `raptr`, to
+//! the tool's config file: parsed, merged, written atomically, with a one-time copy of
+//! the original at `<file>.raptr-backup`. A file we can't parse (JSON with comments,
+//! say) is never rewritten; the person gets the snippet to paste instead.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use super::tools::{self, Detected, home};
+use crate::{Error, Result};
+
+/// The name of our entry in every tool's config.
+pub const NAME: &str = "raptr";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    /// `claude mcp add` (reads `~/.claude.json`).
+    ClaudeCli,
+    /// A JSON object under `container`; VS Code wants `"type": "stdio"` too.
+    Json {
+        container: &'static str,
+        typed: bool,
+    },
+    /// `[mcp_servers.raptr]` in TOML (Codex).
+    Toml,
+    /// Nothing of its own to set up (T3 Code: its agents load their own configs).
+    Derived,
+}
+
+/// One AI tool and whether it can use Raptr.
+#[derive(Debug, Clone)]
+pub struct AiTool {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Found on this computer.
+    pub installed: bool,
+    /// Raptr is in its config already.
+    pub registered: bool,
+    /// The file we'd change, if it's set up through a file.
+    pub config: Option<PathBuf>,
+    /// What to paste (a terminal command, or the entry for the config file).
+    pub snippet: String,
+    /// SET UP can do it for the person.
+    pub can_set_up: bool,
+    /// A word on how it's set up, when it isn't the usual.
+    pub note: Option<&'static str>,
+    format: Format,
+}
+
+/// The `raptr` command the tools run as `raptr mcp`: this process if it is `raptr`,
+/// else the one shipped next to the app (in `Raptr.app/Contents/MacOS`, the install
+/// folder, `/usr/bin`). Falls back to `raptr` on the `PATH`.
+pub fn raptr_binary() -> PathBuf {
+    let name = format!("raptr{}", std::env::consts::EXE_SUFFIX);
+    let Ok(exe) = std::env::current_exe() else {
+        return PathBuf::from(name);
+    };
+    if exe.file_name().is_some_and(|n| n == name.as_str()) {
+        return exe;
+    }
+    exe.parent()
+        .map(|dir| dir.join(&name))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// `claude mcp add …` for this copy of the app, to paste into a terminal.
+pub fn claude_command(app: &Path) -> String {
+    format!(
+        "claude mcp add --scope user {NAME} -- \"{}\" mcp",
+        app.display()
+    )
+}
+
+fn env_dir(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The OS's per-user config folder (`~/Library/Application Support`, `%APPDATA%`,
+/// `~/.config`).
+fn config_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        home().map(|h| h.join("Library/Application Support"))
+    } else if cfg!(windows) {
+        env_dir("APPDATA")
+    } else {
+        env_dir("XDG_CONFIG_HOME").or_else(|| home().map(|h| h.join(".config")))
+    }
+}
+
+fn zed_settings() -> Option<PathBuf> {
+    if cfg!(windows) {
+        env_dir("APPDATA").map(|d| d.join("Zed/settings.json"))
+    } else {
+        // Zed uses ~/.config/zed on macOS too.
+        env_dir("XDG_CONFIG_HOME")
+            .filter(|_| cfg!(target_os = "linux"))
+            .or_else(|| home().map(|h| h.join(".config")))
+            .map(|d| d.join("zed/settings.json"))
+    }
+}
+
+/// VS Code's profile `mcp.json` (written by `code --add-mcp`; older setups).
+fn vscode_profile_mcp() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("Code/User/mcp.json"))
+}
+
+/// The entry for a JSON config.
+fn json_entry(app: &Path, typed: bool) -> Value {
+    let mut entry = Map::new();
+    if typed {
+        entry.insert("type".into(), json!("stdio"));
+    }
+    entry.insert("command".into(), json!(app.to_string_lossy()));
+    entry.insert("args".into(), json!(["mcp"]));
+    Value::Object(entry)
+}
+
+fn toml_snippet(app: &Path) -> String {
+    let mut doc = toml_edit::DocumentMut::new();
+    let mut table = toml_edit::Table::new();
+    table["command"] = toml_edit::value(app.to_string_lossy().as_ref());
+    let mut args = toml_edit::Array::new();
+    args.push("mcp");
+    table["args"] = toml_edit::value(args);
+    let mut servers = toml_edit::Table::new();
+    servers.set_implicit(true);
+    servers.insert(NAME, toml_edit::Item::Table(table));
+    doc.insert("mcp_servers", toml_edit::Item::Table(servers));
+    doc.to_string()
+}
+
+fn snippet(format: Format, app: &Path) -> String {
+    match format {
+        Format::ClaudeCli => claude_command(app),
+        Format::Json { container, typed } => {
+            let doc = json!({ container: { NAME: json_entry(app, typed) } });
+            serde_json::to_string_pretty(&doc).unwrap_or_default()
+        }
+        Format::Toml => toml_snippet(app),
+        Format::Derived => String::new(),
+    }
+}
+
+fn read(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+/// Every AI tool Raptr knows, and how each stands. Reads a few small files and looks
+/// for commands: call it off the UI thread.
+pub fn statuses(found: &Detected, app: &Path) -> Vec<AiTool> {
+    let home = home().unwrap_or_default();
+    let probe = tools::Probe::system();
+    let editor = |id: &str| found.editors.iter().any(|e| e.id == id);
+    let codex_home = env_dir("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
+    let copilot_home = env_dir("COPILOT_HOME").unwrap_or_else(|| home.join(".copilot"));
+
+    let claude_registered =
+        read(&home.join(".claude.json")).is_some_and(|t| json_has(&t, "mcpServers", NAME));
+    let codex_config = codex_home.join("config.toml");
+    let codex_registered = read(&codex_config).is_some_and(|t| toml_has(&t, NAME));
+
+    let json = |container, typed| Format::Json { container, typed };
+    let mut list = vec![
+        (
+            "claude",
+            "Claude Code",
+            Format::ClaudeCli,
+            None,
+            found.assistant_path("claude").is_some(),
+            claude_registered,
+        ),
+        (
+            "cursor",
+            "Cursor",
+            json("mcpServers", false),
+            Some(home.join(".cursor/mcp.json")),
+            editor("cursor") || home.join(".cursor").is_dir(),
+            false,
+        ),
+        (
+            "vscode",
+            "VS Code (Copilot)",
+            json("mcpServers", true),
+            Some(copilot_home.join("mcp-config.json")),
+            editor("vscode") || copilot_home.is_dir(),
+            vscode_profile_mcp()
+                .and_then(|p| read(&p))
+                .is_some_and(|t| json_has(&t, "servers", NAME)),
+        ),
+        (
+            "windsurf",
+            "Windsurf",
+            json("mcpServers", false),
+            Some(home.join(".codeium/windsurf/mcp_config.json")),
+            editor("windsurf") || home.join(".codeium/windsurf").is_dir(),
+            false,
+        ),
+        (
+            "zed",
+            "Zed",
+            json("context_servers", false),
+            zed_settings(),
+            editor("zed")
+                || zed_settings().and_then(|p| p.parent().map(Path::is_dir)) == Some(true),
+            false,
+        ),
+        (
+            "codex",
+            "Codex CLI",
+            Format::Toml,
+            Some(codex_config),
+            probe.command(&["codex"]).is_some() || codex_home.is_dir(),
+            codex_registered,
+        ),
+        (
+            "gemini",
+            "Gemini CLI",
+            json("mcpServers", false),
+            Some(home.join(".gemini/settings.json")),
+            probe.command(&["gemini"]).is_some() || home.join(".gemini").is_dir(),
+            false,
+        ),
+        (
+            "t3code",
+            "T3 Code",
+            Format::Derived,
+            None,
+            editor("t3code"),
+            claude_registered || codex_registered,
+        ),
+    ];
+    // Tools set up through a JSON file: registered if our entry is there.
+    for (_, _, format, config, _, registered) in &mut list {
+        if let (Format::Json { container, .. }, Some(path)) = (*format, config.as_ref()) {
+            *registered |= read(path).is_some_and(|t| json_has(&t, container, NAME));
+        }
+    }
+    list.into_iter()
+        .map(|(id, name, format, config, installed, registered)| AiTool {
+            id,
+            name,
+            installed,
+            registered,
+            snippet: snippet(format, app),
+            can_set_up: match format {
+                Format::ClaudeCli => found.assistant_path("claude").is_some(),
+                Format::Derived => false,
+                // Only a file we could merge into.
+                _ => config.as_deref().is_some_and(|p| match read(p) {
+                    None => true,
+                    Some(t) => match format {
+                        Format::Toml => t.parse::<toml_edit::DocumentMut>().is_ok(),
+                        _ => serde_json::from_str::<Value>(&t).is_ok_and(|v| v.is_object()),
+                    },
+                }),
+            },
+            note: match id {
+                "t3code" => Some("Uses your Claude Code and Codex setup."),
+                "zed" => Some("Zed's settings often have comments; then add this by hand."),
+                _ => None,
+            },
+            config,
+            format,
+        })
+        .collect()
+}
+
+/// Adds Raptr to `tool`. Returns what to tell the person.
+pub fn set_up(tool: &AiTool, found: &Detected, app: &Path) -> Result<String> {
+    match tool.format {
+        Format::ClaudeCli => {
+            let cli = found
+                .assistant_path("claude")
+                .ok_or_else(|| Error::Other("Claude Code isn't installed.".into()))?;
+            register_claude(cli, app)?;
+            Ok("Done. Start a new Claude Code session and ask it about your servers.".into())
+        }
+        Format::Derived => Err(Error::Other(
+            "Set up Claude Code or Codex; T3 Code uses theirs.".into(),
+        )),
+        Format::Json { container, typed } => {
+            let path = config_of(tool)?;
+            let merged = merge_json(
+                read(&path).as_deref(),
+                container,
+                NAME,
+                json_entry(app, typed),
+            )
+            .map_err(|e| couldnt(&path, e))?;
+            write_config(&path, &merged)?;
+            Ok(format!(
+                "Added to {}. Restart {} to pick it up.",
+                path.display(),
+                tool.name
+            ))
+        }
+        Format::Toml => {
+            let path = config_of(tool)?;
+            let merged = merge_toml(
+                read(&path).as_deref(),
+                NAME,
+                &app.to_string_lossy(),
+                &["mcp"],
+            )
+            .map_err(|e| couldnt(&path, e))?;
+            write_config(&path, &merged)?;
+            Ok(format!(
+                "Added to {}. Start a new {} session.",
+                path.display(),
+                tool.name
+            ))
+        }
+    }
+}
+
+fn config_of(tool: &AiTool) -> Result<PathBuf> {
+    tool.config
+        .clone()
+        .ok_or_else(|| Error::Other(format!("couldn't find {}'s settings", tool.name)))
+}
+
+fn couldnt(path: &Path, why: String) -> Error {
+    Error::Other(format!(
+        "{} wasn't changed: {why}. Add the snippet by hand.",
+        path.display()
+    ))
+}
+
+/// Runs `claude mcp add --scope user raptr -- <app> mcp`, replacing an older entry.
+pub fn register_claude(cli: &Path, app: &Path) -> Result<()> {
+    let _ = std::process::Command::new(cli)
+        .args(["mcp", "remove", "--scope", "user", NAME])
+        .output();
+    let output = std::process::Command::new(cli)
+        .args(["mcp", "add", "--scope", "user", NAME, "--"])
+        .arg(app)
+        .arg("mcp")
+        .output()
+        .map_err(|e| Error::Other(format!("couldn't run Claude Code: {e}")))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&output.stderr);
+    let out = String::from_utf8_lossy(&output.stdout);
+    Err(Error::Other(
+        if err.trim().is_empty() { out } else { err }
+            .trim()
+            .to_string(),
+    ))
+}
+
+// Merging ---------------------------------------------------------------------------
+
+/// Sets `container.name = entry` in a JSON document, keeping everything else (and its
+/// order). `None` or blank text starts a new document. Text that isn't a plain JSON
+/// object (comments, trailing commas, an array) is refused.
+pub fn merge_json(
+    existing: Option<&str>,
+    container: &str,
+    name: &str,
+    entry: Value,
+) -> Result<String, String> {
+    let mut doc = match existing.filter(|t| !t.trim().is_empty()) {
+        None => Value::Object(Map::new()),
+        Some(text) => {
+            serde_json::from_str::<Value>(text).map_err(|e| format!("it isn't plain JSON ({e})"))?
+        }
+    };
+    let root = doc
+        .as_object_mut()
+        .ok_or("it isn't a JSON object".to_string())?;
+    let servers = root
+        .entry(container)
+        .or_insert_with(|| Value::Object(Map::new()));
+    let servers = servers
+        .as_object_mut()
+        .ok_or(format!("\"{container}\" isn't an object"))?;
+    servers.insert(name.to_string(), entry);
+    let mut text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// Whether `container.name` is an object. Comments and trailing commas (JSONC, as in
+/// Zed's and VS Code's settings) are fine here: this only reads.
+pub fn json_has(text: &str, container: &str, name: &str) -> bool {
+    serde_json::from_str::<Value>(&strip_jsonc(text)).is_ok_and(|v| v[container][name].is_object())
+}
+
+/// Drops `//` and `/* */` comments and trailing commas, leaving strings alone.
+fn strip_jsonc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                out.push(c);
+                while let Some(c) = chars.next() {
+                    out.push(c);
+                    match c {
+                        '\\' => out.extend(chars.next()),
+                        '"' => break,
+                        _ => {}
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut last = ' ';
+                for c in chars.by_ref() {
+                    if last == '*' && c == '/' {
+                        break;
+                    }
+                    last = c;
+                }
+            }
+            ']' | '}' => {
+                let trimmed = out.trim_end().len();
+                if out[..trimmed].ends_with(',') {
+                    out.truncate(trimmed - 1);
+                }
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Sets `[mcp_servers.<name>]` in a TOML document, keeping its formatting and comments.
+pub fn merge_toml(
+    existing: Option<&str>,
+    name: &str,
+    command: &str,
+    args: &[&str],
+) -> Result<String, String> {
+    let mut doc = existing
+        .unwrap_or("")
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("it isn't valid TOML ({})", e.message()))?;
+    let servers = doc
+        .entry("mcp_servers")
+        .or_insert_with(|| {
+            let mut t = toml_edit::Table::new();
+            t.set_implicit(true);
+            toml_edit::Item::Table(t)
+        })
+        .as_table_like_mut()
+        .ok_or("mcp_servers isn't a table".to_string())?;
+    let mut table = toml_edit::Table::new();
+    table["command"] = toml_edit::value(command);
+    let mut list = toml_edit::Array::new();
+    for arg in args {
+        list.push(*arg);
+    }
+    table["args"] = toml_edit::value(list);
+    servers.insert(name, toml_edit::Item::Table(table));
+    Ok(doc.to_string())
+}
+
+pub fn toml_has(text: &str, name: &str) -> bool {
+    text.parse::<toml_edit::DocumentMut>()
+        .ok()
+        .and_then(|doc| doc.get("mcp_servers")?.get(name).map(|e| e.is_table_like()))
+        .unwrap_or(false)
+}
+
+/// Writes another app's config: keeps a copy of the original the first time
+/// (`<file>.raptr-backup`), then replaces the file atomically. A symlinked file
+/// (dotfiles) is written where it points.
+pub fn write_config(path: &Path, text: &str) -> Result<()> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
+    }
+    if path.is_file() {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(".raptr-backup");
+        let backup = path.with_file_name(name);
+        if !backup.exists() {
+            std::fs::copy(&path, &backup).map_err(Error::io("back up", &backup))?;
+        }
+    }
+    crate::storage::store::write_atomic(&path, text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry() -> Value {
+        json_entry(Path::new("/Apps/Raptr"), false)
+    }
+
+    #[test]
+    fn json_merge_keeps_other_keys_and_order() {
+        let existing = r#"{
+  "theme": "dark",
+  "mcpServers": {
+    "other": { "command": "x" }
+  },
+  "z": 1
+}"#;
+        let merged = merge_json(Some(existing), "mcpServers", NAME, entry()).unwrap();
+        let v: Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(v["theme"], "dark");
+        assert_eq!(v["z"], 1);
+        assert_eq!(v["mcpServers"]["other"]["command"], "x");
+        assert_eq!(v["mcpServers"]["raptr"]["command"], "/Apps/Raptr");
+        assert_eq!(v["mcpServers"]["raptr"]["args"], json!(["mcp"]));
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["theme", "mcpServers", "z"]);
+        assert!(json_has(&merged, "mcpServers", NAME));
+        // Again: replaced, not duplicated.
+        let again = merge_json(Some(&merged), "mcpServers", NAME, entry()).unwrap();
+        assert_eq!(again, merged);
+    }
+
+    #[test]
+    fn json_merge_starts_new_files_and_refuses_what_it_cannot_parse() {
+        let new = merge_json(None, "context_servers", NAME, entry()).unwrap();
+        assert!(json_has(&new, "context_servers", NAME));
+        assert!(merge_json(Some("  \n"), "mcpServers", NAME, entry()).is_ok());
+        let commented = "// Zed settings\n{\n  \"theme\": \"One Dark\",\n}\n";
+        assert!(merge_json(Some(commented), "context_servers", NAME, entry()).is_err());
+        assert!(merge_json(Some("[1, 2]"), "mcpServers", NAME, entry()).is_err());
+        assert!(merge_json(Some(r#"{"mcpServers": 3}"#), "mcpServers", NAME, entry()).is_err());
+    }
+
+    #[test]
+    fn jsonc_is_read_for_status() {
+        let text = r#"// comment
+{
+  /* block */ "url": "http://a//b", // not a comment inside a string
+  "context_servers": {
+    "raptr": { "command": "/x", "args": ["mcp",], },
+  },
+}"#;
+        assert!(json_has(text, "context_servers", NAME));
+        assert!(!json_has(text, "context_servers", "other"));
+        assert!(strip_jsonc(text).contains("http://a//b"));
+    }
+
+    #[test]
+    fn toml_merge_keeps_formatting() {
+        let existing =
+            "# my codex config\nmodel = \"o4\"  # fast\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+        let merged = merge_toml(Some(existing), NAME, "/Apps/Raptr", &["mcp"]).unwrap();
+        assert!(merged.starts_with(existing), "{merged}");
+        assert!(
+            merged.contains("[mcp_servers.raptr]\ncommand = \"/Apps/Raptr\"\nargs = [\"mcp\"]")
+        );
+        assert!(toml_has(&merged, NAME));
+        assert!(toml_has(&merged, "other"));
+        let again = merge_toml(Some(&merged), NAME, "/Apps/Raptr", &["mcp"]).unwrap();
+        assert_eq!(again.matches("[mcp_servers.raptr]").count(), 1);
+
+        let fresh = merge_toml(None, NAME, "/a", &["mcp"]).unwrap();
+        assert_eq!(
+            fresh,
+            "[mcp_servers.raptr]\ncommand = \"/a\"\nargs = [\"mcp\"]\n"
+        );
+        assert_eq!(fresh, toml_snippet(Path::new("/a")));
+        assert!(merge_toml(Some("model = [oops"), NAME, "/a", &["mcp"]).is_err());
+        assert!(merge_toml(Some("mcp_servers = 1"), NAME, "/a", &["mcp"]).is_err());
+    }
+
+    #[test]
+    fn writing_keeps_one_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cfg/mcp.json");
+        write_config(&path, "{}\n").unwrap();
+        // A new file: nothing to back up.
+        assert!(!dir.path().join("cfg/mcp.json.raptr-backup").exists());
+        write_config(&path, "{\"a\":1}\n").unwrap();
+        write_config(&path, "{\"a\":2}\n").unwrap();
+        let backup = std::fs::read_to_string(dir.path().join("cfg/mcp.json.raptr-backup")).unwrap();
+        assert_eq!(backup, "{}\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":2}\n");
+    }
+
+    #[test]
+    fn snippets() {
+        let app = Path::new("/Apps/Raptr");
+        let vscode: Value = serde_json::from_str(&snippet(
+            Format::Json {
+                container: "mcpServers",
+                typed: true,
+            },
+            app,
+        ))
+        .unwrap();
+        assert_eq!(vscode["mcpServers"]["raptr"]["type"], "stdio");
+        assert_eq!(
+            claude_command(app),
+            "claude mcp add --scope user raptr -- \"/Apps/Raptr\" mcp"
+        );
+    }
+}

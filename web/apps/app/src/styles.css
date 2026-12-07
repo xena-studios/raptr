@@ -1,0 +1,15 @@
+@import "tailwindcss";
+@import "@raptr/tokens/tokens.css";
+@import "@raptr/tokens/tailwind.css";
+@import "@raptr/tokens/fonts.css";
+
+html,
+body {
+  margin: 0;
+  background: var(--raptr-bg);
+  color: var(--raptr-text);
+  font-family: var(--raptr-font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}

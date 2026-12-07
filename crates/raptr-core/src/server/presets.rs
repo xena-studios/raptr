@@ -1,0 +1,118 @@
+//! Making a server from a preset (see `catalog::presets`): the normal create, then its
+//! `server.properties` lines, its automatic backup, and its add-ons once installed.
+
+use crate::catalog::presets::{self, Preset};
+use crate::{Error, NewServer, Result};
+
+use super::Core;
+
+impl Core {
+    /// The presets whose server type runs on this computer.
+    pub fn presets(&self) -> Vec<Preset> {
+        presets::all()
+            .into_iter()
+            .filter(|p| self.recipe(&p.recipe).is_some_and(|r| r.supports_this_os()))
+            .collect()
+    }
+
+    /// Makes a server from a preset. `new` holds the form's name, version and values
+    /// (missing values come from the preset); its recipe is the preset's. Returns the
+    /// new id at once, like [`Core::create`]; the add-ons are added during the install.
+    pub fn create_from_preset(&self, preset: &str, mut new: NewServer) -> Result<String> {
+        let preset = presets::get(preset)
+            .ok_or_else(|| Error::InvalidState(format!("There's no preset called {preset}.")))?;
+        new.recipe = preset.recipe.clone();
+        for (key, value) in &preset.values {
+            new.values
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
+        }
+        let extras = super::install::Extras {
+            addons: preset.addons.clone(),
+            ..Default::default()
+        };
+        let id = self.add_new_server(new)?;
+        // Before the install starts, so nothing else writes these files meanwhile. The
+        // server exists by now: a step that fails is reported, and the install goes on.
+        if let Err(e) = self.apply_preset(&id, &preset) {
+            self.inner
+                .say(&id, format!("Couldn't apply all of the preset: {e}"));
+        }
+        self.spawn_install_with(&id, extras);
+        self.inner.record(
+            &id,
+            crate::storage::activity::Kind::Settings,
+            format!("Made from the preset \"{}\"", preset.name),
+        );
+        Ok(id)
+    }
+
+    /// The preset's `server.properties` lines and automatic backup.
+    fn apply_preset(&self, id: &str, preset: &Preset) -> Result<()> {
+        if !preset.properties.is_empty() {
+            let folder = self.inner.paths.server(id);
+            let pairs: Vec<(&str, String)> = preset
+                .properties
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.clone()))
+                .collect();
+            crate::minecraft::properties::set(&folder, &folder.join("server.properties"), &pairs)?;
+        }
+        if let Some(hours) = preset.backup_every_hours {
+            let mut schedule = crate::schedules::automatic_backup(hours.min(24));
+            if hours >= 24 {
+                schedule.name = "Daily backup".into();
+            }
+            self.add_schedule(id, schedule)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::storage::paths::Paths;
+    use crate::{Core, NewServer, ServerState};
+
+    #[test]
+    fn a_preset_sets_its_properties_and_backup_before_installing() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing is downloaded: every request goes to a closed port.
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap())
+            .build()
+            .unwrap();
+        let core = Core::with_http(Paths::at(dir.path().to_path_buf()), http).unwrap();
+        let new = NewServer {
+            name: "Friends".into(),
+            recipe: String::new(),
+            version: "1.21.4".into(),
+            values: Default::default(),
+            eula_accepted: true,
+            backend: None,
+            modpack: None,
+            loader_version: None,
+        };
+        let id = core
+            .create_from_preset("survival-with-friends", new)
+            .unwrap();
+        let properties =
+            std::fs::read_to_string(core.paths().server(&id).join("server.properties")).unwrap();
+        assert!(properties.contains("white-list=true"), "{properties}");
+        assert!(properties.contains("difficulty=normal"), "{properties}");
+        let schedules = core.server(&id).unwrap().config.schedules;
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].name, "Daily backup");
+        // The install can't download anything and fails; the settings stay.
+        for _ in 0..500 {
+            if core.server(&id).unwrap().state == ServerState::InstallFailed {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(core.server(&id).unwrap().state, ServerState::InstallFailed);
+        let after =
+            std::fs::read_to_string(core.paths().server(&id).join("server.properties")).unwrap();
+        assert_eq!(after, properties);
+    }
+}

@@ -1,0 +1,215 @@
+//! Java runtimes from Eclipse Adoptium (Temurin), one per major version, shared by
+//! every server that needs it.
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::runtime::download::{self, Progress};
+use crate::storage::paths::Paths;
+use crate::{Error, Result};
+
+const ADOPTIUM: &str = "https://api.adoptium.net/v3";
+
+fn adoptium_os() -> Result<&'static str> {
+    Ok(match std::env::consts::OS {
+        "macos" => "mac",
+        "linux" => "linux",
+        "windows" => "windows",
+        other => {
+            return Err(Error::Other(format!(
+                "Java downloads aren't available for {other}"
+            )));
+        }
+    })
+}
+
+fn adoptium_arch() -> Result<&'static str> {
+    Ok(match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "aarch64",
+        other => {
+            return Err(Error::Other(format!(
+                "Java downloads aren't available for {other}"
+            )));
+        }
+    })
+}
+
+fn java_binary_name() -> &'static str {
+    if cfg!(windows) { "java.exe" } else { "java" }
+}
+
+/// The `java` executable for `major`, if it's already installed.
+pub fn installed(paths: &Paths, major: u32) -> Option<PathBuf> {
+    find_java(&paths.java_runtime(major))
+}
+
+/// Finds `bin/java` inside an extracted JDK/JRE. macOS builds nest it under
+/// `Contents/Home`.
+fn find_java(root: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        for candidate in [
+            dir.join("bin").join(java_binary_name()),
+            dir.join("Contents")
+                .join("Home")
+                .join("bin")
+                .join(java_binary_name()),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    binary: Binary,
+}
+
+#[derive(Deserialize)]
+struct Binary {
+    package: Package,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    link: String,
+    checksum: Option<String>,
+    name: String,
+}
+
+async fn latest_package(
+    http: &reqwest::Client,
+    major: u32,
+    arch: &str,
+    image: &str,
+) -> Result<Option<Package>> {
+    let url = format!(
+        "{ADOPTIUM}/assets/latest/{major}/hotspot?os={}&architecture={arch}&image_type={image}&vendor=eclipse",
+        adoptium_os()?,
+    );
+    let assets: Vec<Asset> = http
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(assets.into_iter().next().map(|a| a.binary.package))
+}
+
+/// Returns the `java` executable for `major`, downloading it first if needed.
+pub async fn ensure(
+    http: &reqwest::Client,
+    paths: &Paths,
+    major: u32,
+    on_progress: impl FnMut(Progress),
+) -> Result<PathBuf> {
+    if let Some(java) = installed(paths, major) {
+        return Ok(java);
+    }
+    // One download per major at a time; whoever waits finds it installed.
+    let lock = download::lock_for(&format!("java-{major}"));
+    let _guard = lock.lock().await;
+    if let Some(java) = installed(paths, major) {
+        return Ok(java);
+    }
+
+    // Prefer the smaller JRE; some versions/platforms only ship a JDK. Java 8 has no
+    // Apple Silicon build, so Macs fall back to the Intel one (it runs under Rosetta).
+    let mut tries = vec![(adoptium_arch()?, "jre"), (adoptium_arch()?, "jdk")];
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        tries.extend([("x64", "jre"), ("x64", "jdk")]);
+    }
+    let mut found = None;
+    for (arch, image) in tries {
+        found = latest_package(http, major, arch, image).await?;
+        if found.is_some() {
+            break;
+        }
+    }
+    let package = found
+        .ok_or_else(|| Error::Other(format!("Java {major} isn't available for this computer")))?;
+
+    let temp = paths.temp();
+    let archive = temp.join(&package.name);
+    let checksum = package.checksum.clone().map(download::Checksum::Sha256);
+    download::download(
+        http,
+        &package.link,
+        checksum.as_ref(),
+        &archive,
+        on_progress,
+    )
+    .await?;
+
+    let staging = temp.join(format!("java-{major}-extract"));
+    let final_dir = paths.java_runtime(major);
+    let archive_for_task = archive.clone();
+    let staging_for_task = staging.clone();
+    tokio::task::spawn_blocking(move || extract(&archive_for_task, &staging_for_task))
+        .await
+        .map_err(|e| Error::Other(format!("extracting Java failed: {e}")))??;
+
+    if let Some(parent) = final_dir.parent() {
+        std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
+    }
+    let _ = std::fs::remove_dir_all(&final_dir);
+    std::fs::rename(&staging, &final_dir).map_err(Error::io("move", &final_dir))?;
+    let _ = std::fs::remove_file(&archive);
+
+    installed(paths, major).ok_or_else(|| {
+        Error::Other(format!(
+            "Java {major} was downloaded but has no java executable"
+        ))
+    })
+}
+
+/// Extracts a `.tar.gz` or `.zip` into `dest` (replacing it).
+pub(crate) fn extract(archive: &Path, dest: &Path) -> Result<()> {
+    let _ = std::fs::remove_dir_all(dest);
+    std::fs::create_dir_all(dest).map_err(Error::io("create folder", dest))?;
+    let file = std::fs::File::open(archive).map_err(Error::io("open", archive))?;
+    let name = archive.to_string_lossy();
+    if name.to_lowercase().ends_with(".zip") {
+        let mut zip = zip::ZipArchive::new(file)
+            .map_err(|e| Error::Other(format!("couldn't open {name}: {e}")))?;
+        zip.extract(dest)
+            .map_err(|e| Error::Other(format!("couldn't extract {name}: {e}")))?;
+    } else {
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        tar.set_preserve_permissions(true);
+        tar.unpack(dest).map_err(Error::io("extract", dest))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    #[test]
+    fn a_zip_is_a_zip_whatever_the_case_of_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("Server.ZIP");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        zip.start_file(
+            "server.properties",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"motd=hi").unwrap();
+        zip.finish().unwrap();
+        let dest = dir.path().join("out");
+        super::extract(&archive, &dest).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dest.join("server.properties")).unwrap(),
+            "motd=hi"
+        );
+    }
+}

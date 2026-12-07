@@ -1,0 +1,120 @@
+//! What the integration tests share: a data folder in a temp dir with the fake server
+//! as a recipe (`raptr-fake-server`, so nothing is downloaded), free ports, and
+//! waiting for states. Each test gets its own folder and port, so tests can run in
+//! parallel and in any order.
+
+// Each test file uses a different part of this.
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use raptr_core::storage::paths::Paths;
+use raptr_core::storage::store;
+use raptr_core::{Core, Event, Installed, ServerConfig, ServerState};
+
+/// The fake server as a recipe: started with a port, stops on `stop`, and answers the
+/// backup pause commands like Minecraft does.
+pub fn write_fake_recipe(paths: &Paths) {
+    std::fs::create_dir_all(paths.recipes()).unwrap();
+    let exe = env!("CARGO_BIN_EXE_raptr-fake-server").replace('\\', "\\\\");
+    std::fs::write(
+        paths.recipes().join("fake.toml"),
+        format!(
+            r#"
+id = "fake"
+name = "Fake"
+game = "Test"
+
+[startup]
+command = '"{exe}" --port {{{{PORT}}}}'
+done = ["Done ("]
+stop = "stop"
+
+[backup]
+pause = ["save-off", "save-all flush"]
+wait_for = "Saved the game"
+resume = ["save-on"]
+
+[[variables]]
+key = "PORT"
+label = "Port"
+type = "port"
+default = "25565"
+
+[[config_files]]
+path = "server.properties"
+format = "properties"
+[config_files.set]
+server-port = "{{{{PORT}}}}"
+"#
+        ),
+    )
+    .unwrap();
+}
+
+/// A data folder with no servers yet, and a core on it.
+pub fn setup_empty() -> (tempfile::TempDir, Core) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf());
+    write_fake_recipe(&paths);
+    let core = Core::new(paths).unwrap();
+    (dir, core)
+}
+
+/// A data folder with one installed fake server (`fake`) on a free port.
+pub fn setup() -> (tempfile::TempDir, Core, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf());
+    write_fake_recipe(&paths);
+    let config = ServerConfig {
+        id: "fake".into(),
+        name: "Fake".into(),
+        recipe: "fake".into(),
+        version: String::new(),
+        values: BTreeMap::from([("PORT".into(), free_port().to_string())]),
+        eula_accepted: false,
+        installed: Some(Installed::default()),
+        auto_restart: false,
+        upnp: false,
+        backend: Default::default(),
+        autostart: false,
+        restart_at: None,
+        group: None,
+        schedules: Vec::new(),
+        modpack: None,
+        loader_version: None,
+        stop_when_empty_minutes: None,
+        backups: Default::default(),
+    };
+    store::save(&paths, &config).unwrap();
+    let core = Core::new(paths).unwrap();
+    (dir, core, "fake".into())
+}
+
+/// A port nothing is using, so tests running side by side don't collide.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// Waits for the server to reach `state`, collecting console text on the way.
+pub fn wait_for(core: &Core, state: ServerState, console: &mut Vec<String>) {
+    let events = core.events();
+    core.block_on(async {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                match events.recv().await.unwrap() {
+                    Event::StateChanged { state: s, .. } if s == state => return,
+                    Event::Console { line, .. } => console.push(line.text),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {state:?}; console: {console:#?}"))
+    });
+}

@@ -1,0 +1,487 @@
+//! Each server's live state: busy jobs, the process, crashes, stats and players,
+//! config reads and writes, state transitions, and the events they send.
+
+use std::time::{Duration, Instant};
+
+use crate::catalog::recipe::{self, Recipe};
+use crate::model::{Players, Stats};
+use crate::runtime::supervisor::ProcessHandle;
+use crate::storage::store;
+use crate::{ConsoleLine, Error, Event, LineSource, Result, ServerConfig, ServerState};
+
+use super::{Inner, MAX_QUEUED_LOSSY};
+
+impl Inner {
+    /// Cancels a running install (Stop and Kill do this). Returns whether there was one.
+    pub fn cancel_install(&self, id: &str) -> bool {
+        let task = {
+            let mut servers = self.servers.lock().unwrap();
+            match servers.get_mut(id) {
+                Some(entry) if entry.state == ServerState::Installing => {
+                    entry.state = ServerState::InstallFailed;
+                    entry.last_error = Some("The install was cancelled.".into());
+                    entry.install_task.take()
+                }
+                _ => return false,
+            }
+        };
+        if let Some(task) = task {
+            task.abort();
+        }
+        self.say(id, "The install was cancelled.".into());
+        self.emit_state(id);
+        true
+    }
+
+    /// Moves a stopped server to `Installing`, failing if it runs, installs, or is busy.
+    /// The check and the change happen under one lock.
+    pub fn begin_install(&self, id: &str) -> Result<()> {
+        {
+            let mut servers = self.servers.lock().unwrap();
+            let entry = servers
+                .get_mut(id)
+                .ok_or_else(|| Error::UnknownServer(id.into()))?;
+            if entry.state.can_kill() || entry.state == ServerState::Installing {
+                return Err(Error::InvalidState("Stop the server first.".into()));
+            }
+            if let Some(busy) = &entry.busy {
+                return Err(Error::InvalidState(format!("Wait until it's done: {busy}")));
+            }
+            entry.state = ServerState::Installing;
+            entry.last_error = None;
+        }
+        self.clear_diagnosis(id);
+        self.emit_state(id);
+        Ok(())
+    }
+
+    /// Takes the busy state for a job that needs the server stopped (restore, delete),
+    /// checking both in one step so a start can't slip in between.
+    pub fn claim_stopped(&self, id: &str, busy: &str, running_message: &str) -> Result<()> {
+        {
+            let mut servers = self.servers.lock().unwrap();
+            let entry = servers
+                .get_mut(id)
+                .ok_or_else(|| Error::UnknownServer(id.into()))?;
+            if entry.state.can_kill() || entry.state == ServerState::Installing {
+                return Err(Error::InvalidState(running_message.into()));
+            }
+            if let Some(current) = &entry.busy {
+                return Err(Error::InvalidState(format!(
+                    "Wait until it's done: {current}"
+                )));
+            }
+            entry.busy = Some(busy.to_string());
+        }
+        self.emit(Event::BusyChanged {
+            id: id.into(),
+            busy: Some(busy.to_string()),
+        });
+        Ok(())
+    }
+
+    /// Marks a long job as running, failing if another one is. Clear it with `None`.
+    pub fn set_busy(&self, id: &str, busy: Option<String>) -> Result<()> {
+        {
+            let mut servers = self.servers.lock().unwrap();
+            let entry = servers
+                .get_mut(id)
+                .ok_or_else(|| Error::UnknownServer(id.into()))?;
+            if busy.is_some()
+                && let Some(current) = &entry.busy
+            {
+                return Err(Error::InvalidState(format!(
+                    "Wait until it's done: {current}"
+                )));
+            }
+            entry.busy = busy.clone();
+        }
+        self.emit(Event::BusyChanged {
+            id: id.into(),
+            busy,
+        });
+        Ok(())
+    }
+
+    pub fn check_not_busy(&self, id: &str) -> Result<()> {
+        match self
+            .servers
+            .lock()
+            .unwrap()
+            .get(id)
+            .and_then(|e| e.busy.clone())
+        {
+            Some(busy) => Err(Error::InvalidState(format!("Wait until it's done: {busy}"))),
+            None => Ok(()),
+        }
+    }
+
+    pub fn process(&self, id: &str) -> Option<ProcessHandle> {
+        self.servers
+            .lock()
+            .unwrap()
+            .get(id)
+            .and_then(|e| e.process.clone())
+    }
+
+    /// Records a crash; returns whether auto-restart should try again.
+    pub fn record_crash(&self, id: &str) -> bool {
+        let mut servers = self.servers.lock().unwrap();
+        let Some(entry) = servers.get_mut(id) else {
+            return false;
+        };
+        let now = Instant::now();
+        entry.crashes.push_back(now);
+        while entry
+            .crashes
+            .front()
+            .is_some_and(|t| now.duration_since(*t) > Duration::from_secs(600))
+        {
+            entry.crashes.pop_front();
+        }
+        entry.config.auto_restart && entry.crashes.len() <= 3
+    }
+
+    pub fn set_stats(&self, id: &str, stats: Option<Stats>) {
+        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+            entry.stats = stats;
+        }
+        self.emit(Event::Stats {
+            id: id.into(),
+            stats,
+        });
+    }
+
+    /// Running Minecraft Java servers that are ready, and their ports, for player counts.
+    pub fn minecraft_ports(&self) -> Vec<(String, u16)> {
+        let running: Vec<(String, ServerConfig)> = self
+            .servers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, e)| e.state == ServerState::Running)
+            .map(|(id, e)| (id.clone(), e.config.clone()))
+            .collect();
+        running
+            .into_iter()
+            .filter_map(|(id, config)| {
+                let recipe = self.recipe(&config.recipe)?;
+                recipe.game.starts_with("Minecraft: Java").then_some(())?;
+                Some((id, recipe.main_port(&config.values)?))
+            })
+            .collect()
+    }
+
+    /// Running egg servers that answer Steam's player query, and the port to ask.
+    pub fn source_query_ports(&self) -> Vec<(String, u16)> {
+        let running: Vec<(String, ServerConfig)> = self
+            .servers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, e)| e.state == ServerState::Running)
+            .map(|(id, e)| (id.clone(), e.config.clone()))
+            .collect();
+        running
+            .into_iter()
+            .filter_map(|(id, config)| {
+                let recipe = self.recipe(&config.recipe)?;
+                let key = recipe.egg.as_ref()?.source_query.as_ref()?;
+                Some((id, config.values.get(key)?.parse().ok()?))
+            })
+            .collect()
+    }
+
+    pub fn is_running(&self, id: &str) -> bool {
+        self.servers
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|e| e.process.is_some())
+    }
+
+    /// Whether any server is starting, running or stopping.
+    pub fn any_running(&self) -> bool {
+        self.servers
+            .lock()
+            .unwrap()
+            .values()
+            .any(|e| e.state.can_kill())
+    }
+
+    /// Running servers' process ids.
+    pub fn running_pids(&self) -> Vec<(String, u32)> {
+        self.servers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(id, e)| Some((id.clone(), e.process.as_ref()?.pid?)))
+            .collect()
+    }
+
+    pub fn server_ids(&self) -> Vec<String> {
+        self.servers.lock().unwrap().keys().cloned().collect()
+    }
+
+    /// Saves a user recipe (`toml`) or egg (`json`) and makes it available now. A
+    /// built-in recipe can't be replaced.
+    pub fn add_recipe(&self, recipe: Recipe, source: &str, ext: &str) -> Result<Recipe> {
+        let builtin = recipe::is_built_in(&recipe.id);
+        if builtin {
+            return Err(Error::InvalidState(format!(
+                "A built-in recipe is already called {}.",
+                recipe.id
+            )));
+        }
+        let dir = if ext == "json" {
+            self.paths.eggs()
+        } else {
+            self.paths.recipes()
+        };
+        std::fs::create_dir_all(&dir).map_err(Error::io("create folder", &dir))?;
+        let dest = dir.join(format!("{}.{ext}", recipe.id));
+        store::write_atomic(&dest, source.as_bytes())?;
+        let mut recipes = self.recipes.write().unwrap();
+        recipes.retain(|r| r.id != recipe.id);
+        recipes.push(recipe.clone());
+        drop(recipes);
+        self.emit(Event::ServersChanged);
+        Ok(recipe)
+    }
+
+    pub fn recipe(&self, id: &str) -> Option<Recipe> {
+        self.recipes
+            .read()
+            .unwrap()
+            .iter()
+            .find(|r| r.id == id)
+            .cloned()
+    }
+
+    /// Running servers' containers.
+    pub fn running_containers(&self) -> Vec<(String, bollard::Docker, String)> {
+        self.servers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(id, e)| {
+                let (docker, name) = e.process.as_ref()?.container.clone()?;
+                Some((id.clone(), docker, name))
+            })
+            .collect()
+    }
+
+    pub fn emit(&self, event: Event) {
+        self.note_event(&event);
+        if matches!(event, Event::StateChanged { .. }) {
+            // The stats loop sleeps while nothing runs; a start wakes it.
+            self.stats_wake.notify_one();
+        }
+        if let Some(tap) = self.tap.read().unwrap().as_ref() {
+            tap(&event);
+        }
+        // The queue is unbounded so a state change is never lost, but the chatty events
+        // are dropped if nobody is reading them.
+        if matches!(event, Event::Console { .. } | Event::Stats { .. })
+            && self.events.len() >= MAX_QUEUED_LOSSY
+        {
+            return;
+        }
+        let _ = self.events.try_send(event);
+    }
+
+    /// A line from Raptr in the server's console.
+    pub fn say(&self, id: &str, text: String) {
+        self.emit(Event::Console {
+            id: id.into(),
+            line: ConsoleLine {
+                source: LineSource::Raptr,
+                text,
+            },
+        });
+    }
+
+    pub fn config(&self, id: &str) -> Result<ServerConfig> {
+        self.servers
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|e| e.config.clone())
+            .ok_or_else(|| Error::UnknownServer(id.into()))
+    }
+
+    pub fn update_config(&self, config: ServerConfig) -> Result<()> {
+        store::save(&self.paths, &config)?;
+        if let Some(entry) = self.servers.lock().unwrap().get_mut(&config.id) {
+            entry.config = config;
+        }
+        self.emit(Event::ServersChanged);
+        Ok(())
+    }
+
+    pub fn state(&self, id: &str) -> Result<ServerState> {
+        self.servers
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|e| e.state)
+            .ok_or_else(|| Error::UnknownServer(id.into()))
+    }
+
+    pub fn set_state(&self, id: &str, state: ServerState, error: Option<String>) {
+        let before = match self.servers.lock().unwrap().get_mut(id) {
+            Some(entry) => {
+                let before = entry.state;
+                entry.state = state;
+                entry.last_error = error.clone();
+                Some(before)
+            }
+            None => None,
+        };
+        if let Some(before) = before {
+            self.on_state_change(id, before, state, error.as_deref());
+        }
+        self.emit(Event::StateChanged {
+            id: id.into(),
+            state,
+            error,
+        });
+    }
+
+    /// The activity log and webhook alerts, for state changes worth telling.
+    fn on_state_change(
+        &self,
+        id: &str,
+        before: ServerState,
+        now: ServerState,
+        error: Option<&str>,
+    ) {
+        crate::integrations::playit::on_state(self, id, now);
+        use crate::integrations::alerts::AlertEvent;
+        use crate::storage::activity::Kind;
+        let name = self
+            .config(id)
+            .map(|c| c.name)
+            .unwrap_or_else(|_| id.to_string());
+        let (kind, text, alert) = match (before, now) {
+            (ServerState::Starting, ServerState::Running) => (
+                Kind::Power,
+                "Started".to_string(),
+                Some(AlertEvent::Started),
+            ),
+            (ServerState::Stopping, ServerState::Offline) => (
+                Kind::Power,
+                "Stopped".to_string(),
+                Some(AlertEvent::Stopped),
+            ),
+            (_, ServerState::Crashed) => (
+                Kind::Crash,
+                format!("Crashed: {}", error.unwrap_or("it stopped unexpectedly")),
+                Some(AlertEvent::Crashed),
+            ),
+            (ServerState::Installing, ServerState::Offline) => {
+                (Kind::Install, "Installed".to_string(), None)
+            }
+            (_, ServerState::InstallFailed) => (
+                Kind::Install,
+                format!("Install failed: {}", error.unwrap_or("unknown error")),
+                None,
+            ),
+            _ => return,
+        };
+        self.record(id, kind, text.clone());
+        if let Some(event) = alert {
+            let settings = crate::storage::settings::load(&self.paths);
+            if crate::integrations::alerts::wanted(&settings, event) {
+                let http = self.http.clone();
+                let message = format!("**{name}** · {text}");
+                self.rt.spawn(async move {
+                    crate::integrations::alerts::send(&http, &settings, &message).await
+                });
+            }
+        }
+    }
+
+    /// Adds a line to the server's activity log.
+    pub fn record(&self, id: &str, kind: crate::storage::activity::Kind, text: impl Into<String>) {
+        crate::storage::activity::record(&self.paths, id, kind, text);
+        self.emit(Event::Activity { id: id.into() });
+    }
+
+    pub fn set_players(&self, id: &str, players: Option<Players>) {
+        let changed = match self.servers.lock().unwrap().get_mut(id) {
+            Some(entry) if entry.players != players => {
+                entry.players = players.clone();
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.emit(Event::Players {
+                id: id.into(),
+                players,
+            });
+        }
+    }
+
+    pub fn set_java_hint(&self, id: &str, major: Option<u32>) {
+        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+            entry.java_hint = major;
+        }
+        self.emit(Event::JavaHint {
+            id: id.into(),
+            major,
+        });
+    }
+
+    /// Moves `from` to `to` only if the server is still in `from`.
+    pub fn transition(&self, id: &str, from: ServerState, to: ServerState) -> bool {
+        let changed = match self.servers.lock().unwrap().get_mut(id) {
+            Some(entry) if entry.state == from => {
+                entry.state = to;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.on_state_change(id, from, to, None);
+            self.emit(Event::StateChanged {
+                id: id.into(),
+                state: to,
+                error: None,
+            });
+        }
+        changed
+    }
+
+    pub(crate) fn emit_state(&self, id: &str) {
+        if let Some(entry) = self.servers.lock().unwrap().get(id) {
+            self.emit(Event::StateChanged {
+                id: id.into(),
+                state: entry.state,
+                error: entry.last_error.clone(),
+            });
+        }
+    }
+
+    /// Sets or clears the running process. Returns true if a process was attached to a
+    /// server that was told to stop meanwhile: its stop press found nothing to send to.
+    pub fn attach_process(&self, id: &str, process: Option<ProcessHandle>) -> bool {
+        match self.servers.lock().unwrap().get_mut(id) {
+            Some(entry) => {
+                entry.process = process;
+                entry.process.is_some() && entry.state == ServerState::Stopping
+            }
+            None => false,
+        }
+    }
+
+    pub fn is_same_process(&self, id: &str, generation: u64) -> bool {
+        self.servers
+            .lock()
+            .unwrap()
+            .get(id)
+            .and_then(|e| e.process.as_ref())
+            .is_some_and(|p| p.generation == generation)
+    }
+}

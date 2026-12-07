@@ -1,0 +1,30 @@
+---
+import { getCollection } from "astro:content";
+import Base from "../../layouts/Base.astro";
+
+const posts = (await getCollection("blog")).sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
+const fmt = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+---
+
+<Base title="Blog" description="News from the Raptr team: releases, how things work, and what's next.">
+  <section class="wrap pt-14 pb-16 sm:pt-20">
+    <p class="kicker">Blog</p>
+    <h1 class="mt-4 text-[clamp(2.2rem,5vw,3.5rem)] leading-[1.06] font-bold">News from Raptr</h1>
+    <p class="mt-4 text-text-muted"><a class="link" href="/blog/rss.xml">RSS feed</a></p>
+    <ul class="mt-10 divide-y divide-rule border-y border-rule">
+      {
+        posts.map((p) => (
+          <li>
+            <a href={`/blog/${p.id}/`} class="group block py-7 no-underline">
+              <time datetime={p.data.date.toISOString().slice(0, 10)} class="font-mono text-xs tracking-wide text-text-muted uppercase">
+                {fmt(p.data.date)}
+              </time>
+              <h2 class="mt-2 text-2xl font-bold group-hover:text-accent">{p.data.title}</h2>
+              <p class="mt-2 max-w-2xl text-text-muted">{p.data.description}</p>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+</Base>

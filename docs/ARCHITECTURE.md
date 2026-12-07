@@ -1,0 +1,188 @@
+# Architecture
+
+How Raptr fits together, and where to put new things. For what the app does,
+see the [README](../README.md); for per-OS details, [PLATFORMS.md](PLATFORMS.md).
+
+## Coming from Pterodactyl
+
+| Pterodactyl | Raptr |
+|---|---|
+| Panel | The Raptr app: `raptr-desktop` and the React app in `web/apps/app` |
+| Wings | The engine, `raptr-core` (headless: `raptr serve`) |
+| Eggs | `eggs/` (`egg-<name>.json` in `RPTR_v1`, plus `raptr.yaml`) |
+| Yolks, installers | `yolks/`: `raptr-yolks:<lang>_<version>`, `raptr-installers:debian`, `raptr-steamcmd:debian` |
+
+Unlike Pterodactyl, the panel and the engine usually run on the same computer, in one
+app. See [0006 Naming](decisions/0006-naming.md).
+
+## Crates
+
+| Crate | Binary | Role |
+|---|---|---|
+| `crates/raptr-core` | `raptr-fake-server` (tests only, `src/bin/fake_server.rs`) | The engine. No UI code: servers on disk, downloads, processes and containers, backups, schedules, the control API, Raptr's own updates and crash reports. |
+| `crates/raptr-cli` | `raptr` | `raptr serve` (the engine headless), `raptr mcp` (the MCP server for AI tools), and every other command: a client of the owner when one runs, else the engine in-process. |
+| `crates/raptr-desktop` | `raptr-desktop` | The Tauri 2 shell: owns a `Core`, the tray / menu-bar icon and the control socket, and serves `rpc` and `subscribe` to the web view ([0007](decisions/0007-stack.md)). Ships as `Raptr.app` / Raptr for Windows and Linux, with `raptr` bundled. |
+
+| `crates/raptr-relay` | `raptr-relay` | The game relay for `name.raptr.games` addresses (release 3; a placeholder today). Separate from Raptr Cloud by design ([0002](decisions/0002-link-and-tunnel.md)). |
+
+Raptr Cloud (`api.raptr.dev`, release 2) is a Cloudflare Worker in `web/apps/cloud`.
+The UI is the React app in `web/apps/app`; it reaches the engine only through
+`@raptr/protocol` (see [The desktop app](#the-desktop-app)).
+
+Everything the app and CLI can do is a call on the core. Keep logic there; the app
+only lays things out and reacts to events.
+
+The desktop binary isn't called `raptr`/`Raptr` because it sits in the same folder as
+the `raptr` command, and Windows and macOS file names ignore case.
+
+### `crates/raptr-core/src`
+
+| Module | What lives there |
+|---|---|
+| `server/` | [`Core`], the handle, and everything it does to a server: `create`, `presets` (making one from a preset), `import` (bringing in an existing server), `config`, `files`, `addons`, `lifecycle` (start/stop/kill), `state` (the state machine and events), `install`, `update` (safe updates: check for newer builds, update with automatic rollback), `idle` (stop when nobody is playing), `memory` (the memory guide), `players` and `worlds` (Minecraft); plus `tools` (Java choice, MOTD, version changes, mclo.gs), `doctor`, and `diagnose/` (the crash explainer: rules in `diagnose/rules.rs`, fixes). |
+| `runtime/` | What a server runs on: `backend` (Native or Docker), `supervisor` (one running process), `stats` (samples running servers; also keeps the computer awake via `awake` and stops empty servers via `server/idle`), `awake`, `docker/`, `java`, `steam`, `download`, `archive`. |
+| `catalog/` | Kinds of server: `recipe`, `eggs`, `library` (also which entries can run on this CPU), `configfile`, `presets` (read from `recipes/presets/`), `detect` (what kind of server an imported folder holds), and `providers/` (versions and downloads per game). |
+| `storage/` | On disk: `paths`, `store` (`raptr.toml`), `files/` (paths kept inside the server's folder, archives, downloads), `trash`, `backup/`, `activity`, `settings`. |
+| `minecraft/` | `ping` and `motd`, `properties`, `modrinth` (add-ons), `modpack` (`.mrpack`), `players` (whitelist, ops, bans, console replies) and `worlds`. |
+| `integrations/` | `control/` (the control API: `methods`, `game` for players and worlds, `console` capture, the blocking `client`), `agent_guide` (`AGENTS.md` and `CLAUDE.md` in each server folder), `tools` (finding editors, terminals and AI assistants (Claude Code, Codex, Gemini CLI), opening paths in them, "Ask AI"), `ai_tools` (adding `raptr mcp` to AI tools' configs), `playit/` (share online), `network` (UPnP), `alerts` (webhooks), `updates/` (Raptr's own updates: the signed `latest.json` manifest, channels, installing per OS). |
+| `schedules/` | Multi-step schedules (the daily restart and automatic backups are schedules too) and the one scheduler loop (`run.rs`): schedules once a minute, old trash hourly. |
+| `crash.rs` | Raptr's own crashes: the panic hook that writes `<data>/crashes/`, and reading the last one back. |
+| `fuzzing.rs` | What the fuzz targets in `fuzz/` call (feature `fuzzing`); not an API. |
+| `model.rs`, `error.rs` | Shared types (`ServerConfig`, `ServerState`, `Event`, …) and the one `Error` type. |
+
+### `crates/raptr-cli/src`
+
+| Module | What lives there |
+|---|---|
+| `main.rs` | Argument parsing, the usage text, and which commands go to the owner. |
+| `commands/` | One module per group: `serve`, `run`, `remote` (status/start/stop/send/console, and list/create/import, through the owner), `create` (recipes, library, presets, import, modpacks), `game` (players and worlds), `addons`, `schedules`, `share`, `tools`. |
+| `mcp/` | `raptr mcp`: the stdio MCP protocol and launching an owner (`mod.rs`), the tool table and reply summaries (`tools.rs`). |
+
+### The desktop app
+
+*Being built: see the [roadmap](ROADMAP.md), phases 1–4.*
+
+| Where | What lives there |
+|---|---|
+| `crates/raptr-desktop` | `main.rs` (startup, the `Core`, plugins), the `rpc` command and the `subscribe` channel, the tray, window lifecycle (closing destroys the web view), `tauri.conf.json`, `capabilities/` (what the web view may call). No app logic. |
+| `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). |
+| `web/packages/protocol` | `gen/` (types generated from Rust by ts-rs; never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine for UI work and tests), later `websocket`. |
+| `web/packages/tokens` | The design tokens, shared with the site. |
+
+## The core handle, its runtime, and events
+
+`Core::new(paths)` loads recipes and saved servers and starts a small multi-threaded
+tokio runtime that the core owns. `Core` is cheap to clone. Its methods are either
+plain calls (`servers()`, `start(id)`, `rename(…)`) or return a `'static` future that
+runs on the core's runtime and can be awaited from any executor (the CLI uses
+`Core::block_on`).
+
+State changes come back as `Event`s on `Core::events()`: `ServersChanged`,
+`StateChanged`, `Console`, `Stats`, `Players`, `BusyChanged`, `BackupsChanged`,
+`Activity`, … Past 20,000 queued events, console lines and stats are dropped; state
+changes never are.
+
+In the desktop app, `subscribe` forwards these events to the web view in batches (at
+most ~60 a second); the React app keeps live data (state, stats, console) in small stores
+that each widget subscribes to, and writes console lines straight into xterm.js.
+
+Each server has a state machine (`ServerState`: Installing, InstallFailed, Offline,
+Starting, Running, Stopping, Crashed) kept in `server/state.rs`; `server/lifecycle.rs` checks
+it before doing anything, and `runtime/supervisor.rs` drives one process from spawn to
+exit.
+
+## Recipes, eggs and the library
+
+- **Recipes** (`catalog/recipe.rs`) say what a kind of server is, as TOML: variables,
+  the start command, when it's ready, how to stop it, config files to write, add-on
+  kinds, which backends it supports. Built-in ones are in `recipes/` and compiled in;
+  users add their own in `<data>/recipes` or from a URL. Presets
+  (`recipes/presets/`, `catalog/presets.rs`) are a recipe plus settings, add-ons and a
+  backup schedule. A recipe's `provider`
+  (`catalog/providers/`) lists versions and resolves downloads (PaperMC, Mojang,
+  Fabric, Forge, SteamCMD, …).
+- **Eggs** (`catalog/eggs.rs`) are egg JSON (Raptr's `RPTR_v1`, Pterodactyl's `PTDL_v1`
+  and `PTDL_v2`, Pelican's), imported as recipes. They always run in Docker, with the
+  egg's own images and install script, the way Pterodactyl's Wings runs them.
+- **The library** (`catalog/library.rs`) is Raptr's eggs in `eggs/` (each with its
+  `raptr.yaml`), packed into the binary by `crates/raptr-core/build.rs`. Where a built-in
+  recipe covers the same game it is shown instead of the egg, because it runs without
+  Docker. The images they run in are built from `yolks/` (`raptr-yolks`,
+  `raptr-installers`, `raptr-steamcmd`).
+
+## Native and Docker backends
+
+A server runs on one backend (`model::BackendKind`, chosen when it's made; the default
+is the recipe's first). **Native** (`runtime/backend.rs`) runs a normal child process
+in its own process group (a job object on Windows), so stopping and killing reach
+everything it started. **Docker** (`runtime/docker/`) talks to any Docker-API engine
+(Docker Desktop, OrbStack, Colima, Podman) and runs hardened containers. The supervisor
+sees the same calls for both.
+
+## The control API, `raptr serve` and MCP
+
+Exactly one process owns a data folder's servers: the desktop app, or `raptr serve`
+on a machine without a window ([decision 0001](decisions/0001-control-protocol.md)).
+`integrations/control/` serves JSON-RPC 2.0, one object per line, on `<data>/control.sock`
+(owner-only) or, on Windows, a loopback port with a token in `<data>/control.json`.
+Destructive methods need `"confirm": true`. Winning that endpoint (`control::Server::start`)
+is what makes a process the owner: only then does it run the playit.gg agent or end one
+left behind, so a CLI command that makes its own `Core` never touches the owner's. The
+`hello` reply says `"window": true` for the app.
+
+- `raptr serve` (`crates/raptr-cli/src/commands/serve.rs`) makes a `Core`, wins the
+  endpoint (or refuses: the app or another `serve` has it), starts the servers set to
+  start with Raptr, and runs until Ctrl-C or SIGTERM, then stops them so they save.
+  Schedules, alerts and playit.gg run inside the core, so they work the same headless.
+- `raptr mcp` (`crates/raptr-cli/src/mcp/`) is a stdio MCP server for Claude Code, Codex, Gemini CLI and
+  other AI tools. It owns nothing: each tool is a control call. When nothing listens, it
+  starts the desktop app with `--background` if it's installed (next to `raptr`, or in
+  the usual install folders), else `raptr serve`, detached, and waits for it.
+- The other commands send `status`, `start`, `stop`, `send`, `console`… to the owner
+  with `control::Client`; `list` and `create` go through the owner when one runs; the
+  rest (`run`, `versions`, `addons`, …) start a `Core` of their own.
+- Settings → AI tools registers `"<the raptr next to the app>" mcp` under the name
+  `raptr` (`integrations/ai_tools.rs`).
+
+## The data folder
+
+`storage::paths::Paths` (`RAPTR_HOME` overrides the location; by default
+`~/Library/Application Support/dev.raptr.Raptr`, `%APPDATA%\raptr\Raptr\data`, or
+`~/.local/share/raptr`):
+
+```
+servers/<id>/          the server's own files, raptr.toml (its settings), CLAUDE.md and AGENTS.md
+backups/<id>/          objects/ (deduplicated, zstd) and snapshots/ (one manifest each)
+trash/<id>/            deleted files, kept 7 days
+activity/<id>.jsonl    the activity log
+recipes/  eggs/        the user's own recipes and imported eggs
+runtimes/java/<major>  runtimes/steamcmd
+cache/icons/           add-on icons
+playit/                the playit.gg agent and its secret
+logs/                  the app's daily logs (7 kept)
+crashes/               Raptr's own crash reports
+tmp/                   downloads in progress
+settings.toml          app settings
+control.sock | control.json
+```
+
+## Where to add things
+
+- **A server type.** Usually just a recipe: a `.toml` in `recipes/`, listed in
+  `BUILT_IN` in `catalog/recipe.rs`. If it needs version lists or downloads, add a
+  provider (below). A game that needs Docker is an egg in `eggs/` instead (see
+  CONTRIBUTING.md).
+- **A provider.** A module in `catalog/providers/` with `versions` and `resolve`
+  functions, a `ProviderKind` variant in `catalog/recipe.rs`, and match arms in
+  `catalog/providers/mod.rs`.
+- **A server tab.** A folder in `web/apps/app/src/features/` and a route in
+  `src/routes/`. It reads and writes through `@raptr/protocol`; if it needs something
+  the protocol lacks, add a method first (below), then use it.
+- **A protocol method** (for the app, the CLI and MCP). A method in `integrations/control/methods.rs` (`dispatch` and
+  `METHODS`), then a `Tool` entry in `crates/raptr-cli/src/mcp/tools.rs` (and a line in
+  `summarize` if the reply needs one). The CLI can call the same method; its commands
+  are in `crates/raptr-cli/src/commands/`.
+- **A core feature.** Put the logic in the module that owns the data, and the public
+  call on `Core` in the matching `server/*.rs` file.
+
+[`Core`]: ../crates/raptr-core/src/server/mod.rs

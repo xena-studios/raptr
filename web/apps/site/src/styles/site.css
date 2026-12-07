@@ -1,0 +1,254 @@
+/* raptr.dev outside the docs: Tailwind v4 on Raptr's tokens. The Console in
+   the dark, Daylight in the light (following the system), one red, Hanken
+   Grotesk for words and JetBrains Mono for anything the machine says. */
+@import "tailwindcss";
+@import "@raptr/tokens/tailwind.css";
+@import "@raptr/tokens/tokens.css";
+@import "@raptr/tokens/fonts.css";
+
+@theme {
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --breakpoint-xs: 30rem;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 5rem;
+  }
+  body {
+    background: var(--raptr-bg);
+    color: var(--raptr-text);
+    font-family: var(--raptr-font-sans);
+    font-size: 1.0625rem;
+    line-height: 1.6;
+    font-kerning: normal;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--raptr-accent);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+  /* Grid items shrink to their track instead of growing to fit a long line of
+     code (commands scroll inside their box). */
+  .grid > * {
+    min-width: 0;
+  }
+  ::selection {
+    background: var(--raptr-accent);
+    color: var(--raptr-on-accent);
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+    letter-spacing: -0.015em;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  code,
+  kbd,
+  pre {
+    font-family: var(--raptr-font-mono);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .wrap {
+    width: 100%;
+    max-width: 74rem;
+    margin-inline: auto;
+    padding-inline: clamp(1rem, 4vw, 2.5rem);
+  }
+
+  /* `// SECTION`: the app's kicker, mono, small, uppercase, after a red //. */
+  .kicker {
+    font-family: var(--raptr-font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--raptr-text-muted);
+  }
+  .kicker::before {
+    content: "// ";
+    color: var(--raptr-accent);
+  }
+
+  /* `[ RUNNING ]`: state spelled out, never colour alone. */
+  .chip {
+    font-family: var(--raptr-font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .chip::before {
+    content: "[ ";
+  }
+  .chip::after {
+    content: " ]";
+  }
+
+  /* Buttons as in the app: mono, uppercase, 4px corners. */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0 1.125rem;
+    border: 1px solid var(--raptr-rule);
+    border-radius: var(--raptr-radius-sm);
+    font-family: var(--raptr-font-mono);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    text-decoration: none;
+    white-space: nowrap;
+    color: var(--raptr-text);
+    transition:
+      background-color 160ms var(--ease-out-quint),
+      border-color 160ms var(--ease-out-quint),
+      color 160ms var(--ease-out-quint);
+  }
+  .btn:hover {
+    border-color: var(--raptr-text-muted);
+  }
+  .btn-primary {
+    background: var(--raptr-accent);
+    border-color: var(--raptr-accent);
+    color: var(--raptr-on-accent);
+  }
+  .btn-primary:hover {
+    background: var(--raptr-accent-strong);
+    border-color: var(--raptr-accent-strong);
+  }
+  .btn-sm {
+    min-height: 2.25rem;
+    padding: 0 0.875rem;
+    font-size: 0.75rem;
+  }
+  .btn-lg {
+    min-height: 3.125rem;
+    padding: 0 1.5rem;
+    font-size: 0.875rem;
+  }
+
+  .card {
+    background: var(--raptr-raised);
+    border: 1px solid var(--raptr-rule);
+    border-radius: var(--raptr-radius-md);
+  }
+
+  .link {
+    color: var(--raptr-accent);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  /* A command to paste, in the terminal's colours in both themes. */
+  .term {
+    background: var(--raptr-terminal);
+    color: var(--raptr-terminal-text);
+    border: 1px solid var(--raptr-terminal-rule);
+    border-radius: var(--raptr-radius-md);
+    font-family: var(--raptr-font-mono);
+    font-size: 0.875rem;
+    line-height: 1.7;
+  }
+  :root[data-theme="light"] .term,
+  .term {
+    color-scheme: dark;
+  }
+
+  /* Long-form text: blog posts and legal pages. */
+  .prose {
+    max-width: 68ch;
+    line-height: 1.7;
+  }
+  .prose > * + * {
+    margin-top: 1.1em;
+  }
+  .prose h2 {
+    margin-top: 2em;
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .prose h3 {
+    margin-top: 1.6em;
+    font-size: 1.1875rem;
+    font-weight: 700;
+  }
+  .prose a {
+    color: var(--raptr-accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .prose ul {
+    list-style: disc;
+    padding-left: 1.25rem;
+  }
+  .prose ol {
+    list-style: decimal;
+    padding-left: 1.25rem;
+  }
+  .prose li + li {
+    margin-top: 0.35em;
+  }
+  .prose code {
+    font-size: 0.875em;
+    padding: 0.1em 0.35em;
+    border-radius: var(--raptr-radius-sm);
+    background: var(--raptr-muted);
+  }
+  .prose pre {
+    padding: 1rem 1.25rem;
+    overflow-x: auto;
+    background: var(--raptr-terminal);
+    color: var(--raptr-terminal-text);
+    border-radius: var(--raptr-radius-md);
+    font-size: 0.875rem;
+  }
+  .prose pre code {
+    padding: 0;
+    background: none;
+  }
+  .prose strong {
+    font-weight: 700;
+  }
+  .prose blockquote {
+    border-left: 2px solid var(--raptr-accent);
+    padding-left: 1rem;
+    color: var(--raptr-text-muted);
+  }
+
+  .skip-link {
+    position: absolute;
+    left: 1rem;
+    top: -4rem;
+    z-index: 50;
+  }
+  .skip-link:focus {
+    top: 1rem;
+  }
+}

@@ -1,0 +1,459 @@
+//! `raptr mcp`: a stdio MCP server for Claude Code and other AI tools.
+//!
+//! It owns nothing: every tool is a call on the control socket of whatever owns the
+//! servers ([`raptr_core::integrations::control`]): the desktop app or `raptr serve`.
+//! When nothing is listening, the first tool call starts the app in the background
+//! (menu bar icon only) if it's installed, else `raptr serve`, and waits for it.
+//!
+//! The protocol is JSON-RPC 2.0, one message per line on stdin/stdout. Nothing else
+//! may be written to stdout.
+
+mod tools;
+
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use raptr_core::integrations::control::{Client, ControlError};
+use raptr_core::storage::paths::Paths;
+use serde_json::{Value, json};
+
+use tools::{TOOLS, read_only, summarize, tools};
+
+const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+
+const INSTRUCTIONS: &str = "Raptr runs game servers (Minecraft, Terraria, Steam games, \
+Pterodactyl eggs) on this computer. Start with list_servers. Servers are named by `id`. \
+After start/stop/restart, poll server_status for the state and read console_tail (pass its \
+`cursor` back as `since` for only new lines). Ask the user before delete_server, \
+backup_restore or delete_file; they need \"confirm\": true. Stop a server before editing \
+its world files, and make a backup first.";
+
+/// How long a freshly started owner gets to answer.
+const LAUNCH_WAIT: Duration = Duration::from_secs(20);
+
+/// Runs the MCP server on stdin/stdout until stdin closes.
+pub fn run(paths: Paths) -> i32 {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    serve(stdin.lock(), stdout.lock(), |launch| {
+        if launch {
+            connect_or_launch(&paths)
+        } else {
+            Client::connect(&paths)
+        }
+    });
+    0
+}
+
+/// Connects to the owner, starting one in the background if nothing is listening.
+fn connect_or_launch(paths: &Paths) -> Result<Client, ControlError> {
+    match Client::connect(paths) {
+        Err(ControlError::NotRunning(_)) => {}
+        other => return other,
+    }
+    let what =
+        launch_owner().map_err(|e| ControlError::Io(format!("couldn't start Raptr: {e}")))?;
+    let deadline = Instant::now() + LAUNCH_WAIT;
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        match Client::connect(paths) {
+            Err(ControlError::NotRunning(why)) if Instant::now() >= deadline => {
+                return Err(ControlError::NotRunning(format!(
+                    "started {what}, but it didn't answer within {} seconds: {why}",
+                    LAUNCH_WAIT.as_secs()
+                )));
+            }
+            Err(ControlError::NotRunning(_)) => {}
+            other => return other,
+        }
+    }
+}
+
+/// Starts the desktop app with `--background` if it's installed, else `raptr serve`,
+/// detached from us. Says which.
+fn launch_owner() -> std::io::Result<&'static str> {
+    let (mut command, what) = match desktop_app() {
+        Some(app) => {
+            let mut c = Command::new(app);
+            c.arg("--background");
+            (c, "the Raptr app")
+        }
+        None => {
+            let mut c = Command::new(std::env::current_exe()?);
+            c.arg("serve");
+            (c, "`raptr serve`")
+        }
+    };
+    // It inherits RAPTR_HOME, so it serves the data folder we connect to.
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    detach(&mut command);
+    command.spawn().map(|_| what)
+}
+
+/// Its own process group (Unix) or no console (Windows), so the AI tool closing us
+/// doesn't close the owner.
+fn detach(command: &mut Command) {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    {
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        std::os::windows::process::CommandExt::creation_flags(
+            command,
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+        );
+    }
+}
+
+/// The desktop app's executable: next to this `raptr` (inside `Raptr.app`, the install
+/// folder, `/usr/bin`), or where the installers put it.
+fn desktop_app() -> Option<PathBuf> {
+    let name = format!("raptr-desktop{}", std::env::consts::EXE_SUFFIX);
+    let mut candidates = Vec::new();
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(PathBuf::from))
+    {
+        candidates.push(dir.join(&name));
+    }
+    if cfg!(target_os = "macos") {
+        let app = "Raptr.app/Contents/MacOS";
+        candidates.push(PathBuf::from("/Applications").join(app).join(&name));
+        if let Some(home) = std::env::var_os("HOME") {
+            candidates.push(
+                PathBuf::from(home)
+                    .join("Applications")
+                    .join(app)
+                    .join(&name),
+            );
+        }
+    } else if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(local).join("Raptr").join(&name));
+        }
+        if let Some(programs) = std::env::var_os("ProgramFiles") {
+            candidates.push(PathBuf::from(programs).join("Raptr").join(&name));
+        }
+    } else {
+        candidates.push(PathBuf::from("/usr/bin").join(&name));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Answers MCP messages from `input` on `output`. `connect(launch)` opens the control
+/// client (lazily, on the first tool call, and again if the app went away); `launch`
+/// says whether it may start the app.
+pub fn serve(
+    input: impl BufRead,
+    mut output: impl Write,
+    mut connect: impl FnMut(bool) -> Result<Client, ControlError>,
+) {
+    let mut client: Option<Client> = None;
+    for line in input.lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let response = match serde_json::from_str::<Value>(&line) {
+            Ok(Value::Array(batch)) => {
+                let replies: Vec<Value> = batch
+                    .iter()
+                    .filter_map(|m| handle(m, &mut client, &mut connect))
+                    .collect();
+                (!replies.is_empty()).then_some(Value::Array(replies))
+            }
+            Ok(message) => handle(&message, &mut client, &mut connect),
+            Err(e) => Some(error(Value::Null, -32700, &format!("not JSON: {e}"))),
+        };
+        if let Some(response) = response
+            && (writeln!(output, "{response}").is_err() || output.flush().is_err())
+        {
+            break;
+        }
+    }
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+fn handle(
+    message: &Value,
+    client: &mut Option<Client>,
+    connect: &mut impl FnMut(bool) -> Result<Client, ControlError>,
+) -> Option<Value> {
+    let method = message.get("method").and_then(Value::as_str);
+    // Notifications (no id) and responses get no answer.
+    let id = message.get("id").cloned()?;
+    let Some(method) = method else {
+        return Some(error(id, -32600, "missing \"method\""));
+    };
+    let params = message.get("params").cloned().unwrap_or(json!({}));
+    let result = match method {
+        "initialize" => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str);
+            let version = asked
+                .filter(|v| PROTOCOL_VERSIONS.contains(v))
+                .unwrap_or(PROTOCOL_VERSIONS[0]);
+            Ok(json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": {}, "resources": {} },
+                "serverInfo": { "name": "raptr", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": INSTRUCTIONS,
+            }))
+        }
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": tools() })),
+        "tools/call" => Ok(call_tool(&params, client, connect)),
+        "resources/list" => resources(client, connect),
+        "resources/templates/list" => Ok(json!({
+            "resourceTemplates": [{
+                "uriTemplate": "raptr://servers/{id}/console",
+                "name": "Server console",
+                "description": "The last 200 console lines of a server.",
+                "mimeType": "text/plain",
+            }]
+        })),
+        "resources/read" => read_resource(&params, client, connect),
+        _ => Err((-32601, format!("no method {method}"))),
+    };
+    Some(match result {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err((code, message)) => error(id, code, &message),
+    })
+}
+
+/// One control call, connecting (or reconnecting once) as needed.
+fn control(
+    method: &str,
+    args: Value,
+    launch: bool,
+    client: &mut Option<Client>,
+    connect: &mut impl FnMut(bool) -> Result<Client, ControlError>,
+) -> Result<Value, ControlError> {
+    for attempt in 0..2 {
+        if client.is_none() {
+            *client = Some(connect(launch)?);
+        }
+        let c = client.as_mut().expect("just connected");
+        match c.call(method, args.clone()) {
+            // The app went away (quit, restarted): try a fresh connection once, but
+            // only if the request can't have been done already.
+            Err(ControlError::NotSent(_)) if attempt == 0 => *client = None,
+            Err(ControlError::Io(_)) if attempt == 0 && read_only(method) => *client = None,
+            other => return other,
+        }
+    }
+    unreachable!("the loop returns on its second pass")
+}
+
+fn call_tool(
+    params: &Value,
+    client: &mut Option<Client>,
+    connect: &mut impl FnMut(bool) -> Result<Client, ControlError>,
+) -> Value {
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return tool_error("missing tool name");
+    };
+    if !TOOLS.iter().any(|t| t.name == name) {
+        return tool_error(&format!("no tool called {name}"));
+    }
+    let args = match params.get("arguments") {
+        None | Some(Value::Null) => json!({}),
+        Some(a @ Value::Object(_)) => a.clone(),
+        Some(_) => return tool_error("arguments must be an object"),
+    };
+    match control(name, args, true, client, connect) {
+        Ok(result) => {
+            let structured = match &result {
+                Value::Object(_) => result.clone(),
+                other => json!({ "result": other }),
+            };
+            json!({
+                "content": [{ "type": "text", "text": summarize(name, &result) }],
+                "structuredContent": structured,
+                "isError": false,
+            })
+        }
+        Err(e) => tool_error(&e.to_string()),
+    }
+}
+
+fn tool_error(message: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": message }], "isError": true })
+}
+
+fn resources(
+    client: &mut Option<Client>,
+    connect: &mut impl FnMut(bool) -> Result<Client, ControlError>,
+) -> Result<Value, (i64, String)> {
+    // Listing resources shouldn't start the app; with it closed there are none.
+    let servers = match control("list_servers", json!({}), false, client, connect) {
+        Ok(v) => v,
+        Err(_) => return Ok(json!({ "resources": [] })),
+    };
+    let resources: Vec<Value> = servers
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|s| {
+            json!({
+                "uri": format!("raptr://servers/{}/console", s["id"].as_str().unwrap_or("")),
+                "name": format!("{} console", s["name"].as_str().unwrap_or("")),
+                "mimeType": "text/plain",
+            })
+        })
+        .collect();
+    Ok(json!({ "resources": resources }))
+}
+
+fn read_resource(
+    params: &Value,
+    client: &mut Option<Client>,
+    connect: &mut impl FnMut(bool) -> Result<Client, ControlError>,
+) -> Result<Value, (i64, String)> {
+    let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+    let id = uri
+        .strip_prefix("raptr://servers/")
+        .and_then(|rest| rest.strip_suffix("/console"))
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| (-32602, format!("unknown resource {uri}")))?;
+    let tail = control(
+        "console_tail",
+        json!({ "id": id, "lines": 200 }),
+        true,
+        client,
+        connect,
+    )
+    .map_err(|e| (-32603, e.to_string()))?;
+    Ok(json!({
+        "contents": [{ "uri": uri, "mimeType": "text/plain", "text": summarize("console_tail", &tail) }]
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use raptr_core::Core;
+    use raptr_core::integrations::control::Server;
+
+    #[test]
+    fn every_tool_is_a_control_method() {
+        for tool in TOOLS {
+            assert!(
+                raptr_core::integrations::control::METHODS.contains(&tool.name),
+                "{}",
+                tool.name
+            );
+        }
+    }
+
+    /// A call the owner received but never answered is retried only if it changes
+    /// nothing.
+    #[cfg(unix)]
+    #[test]
+    fn only_read_only_calls_are_retried_after_sending() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::os::unix::net::UnixListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        let listener = UnixListener::bind(paths.root().join("control.sock")).unwrap();
+        // Answers hello, reads one request, and hangs up without answering it.
+        let received = Arc::new(AtomicUsize::new(0));
+        let counter = received.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut reader = BufReader::new(stream.unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let hello: Value = serde_json::from_str(&line).unwrap();
+                let reply = json!({ "jsonrpc": "2.0", "id": hello["id"], "result": {} });
+                writeln!(reader.get_mut(), "{reply}").unwrap();
+                line.clear();
+                if reader.read_line(&mut line).unwrap() > 0 {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        let mut connect = |_| Client::connect(&paths);
+
+        let mut client = None;
+        assert!(
+            control(
+                "start",
+                json!({ "id": "x" }),
+                false,
+                &mut client,
+                &mut connect
+            )
+            .is_err()
+        );
+        assert_eq!(received.load(Ordering::SeqCst), 1, "start was sent twice");
+
+        let mut client = None;
+        assert!(control("list_servers", json!({}), false, &mut client, &mut connect).is_err());
+        assert_eq!(
+            received.load(Ordering::SeqCst),
+            3,
+            "list_servers wasn't retried"
+        );
+    }
+
+    #[test]
+    fn initialize_list_and_call_over_stdio() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        let core = Core::new(paths.clone()).unwrap();
+        let _server = Server::start(&core, None).unwrap();
+
+        let input = [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_servers","arguments":{}}}),
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"start","arguments":{"id":"nope"}}}),
+            json!({"jsonrpc":"2.0","id":5,"method":"nope"}),
+        ]
+        .iter()
+        .map(|m| m.to_string() + "\n")
+        .collect::<String>()
+            + "this is not json\n";
+        let mut output = Vec::new();
+        serve(input.as_bytes(), &mut output, |_| Client::connect(&paths));
+        let replies: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+
+        // The notification got no reply.
+        assert_eq!(replies.len(), 6, "{replies:#?}");
+        assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(replies[0]["result"]["serverInfo"]["name"], "raptr");
+        let tools = replies[1]["result"]["tools"].as_array().unwrap();
+        assert!(tools.iter().any(|t| t["name"] == "console_tail"));
+        assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
+        let listed = &replies[2]["result"];
+        assert_eq!(listed["isError"], false);
+        assert!(
+            listed["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("No servers yet")
+        );
+        assert_eq!(listed["structuredContent"]["result"], json!([]));
+        assert_eq!(replies[3]["result"]["isError"], true);
+        assert_eq!(replies[4]["error"]["code"], -32601);
+        assert_eq!(replies[5]["error"]["code"], -32700);
+    }
+}

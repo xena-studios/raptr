@@ -1,0 +1,51 @@
+# Built-in recipe: a Java server you already have (made by "Import an existing server"
+# when Raptr can't tell what kind it is). Nothing is downloaded; it runs the jar that
+# came with the server. Not shown in the server library.
+id = "custom-java"
+name = "Custom Java server"
+game = "Minecraft: Java Edition"
+description = "Runs a server .jar you already have."
+provider = "none"
+runtime = "java"
+eula = "minecraft"
+platforms = ["windows", "macos", "linux"]
+backends = ["native"]
+
+[startup]
+command = "{{java}} -Xms{{MEMORY}}M -Xmx{{MEMORY}}M -jar {{JAR}} nogui"
+# Empty: running as soon as it starts (an unknown server may not say "Done").
+done = []
+stop = "stop"
+
+[[variables]]
+key = "JAR"
+label = "Server jar"
+help = "The .jar in the server's folder that starts it."
+type = "string"
+default = "server.jar"
+required = true
+# A plain file name in the server's folder.
+pattern = '^[A-Za-z0-9][A-Za-z0-9._+-]*\.jar$'
+
+[[variables]]
+key = "MEMORY"
+label = "Memory (MB)"
+help = "2048 is plenty for a few friends; modded servers want 4096 or more."
+type = "int"
+default = "2048"
+min = 512
+max = 65536
+
+[[variables]]
+key = "PORT"
+advanced = true
+label = "Port"
+help = "Players join on this port."
+type = "port"
+default = "25565"
+
+[[config_files]]
+path = "server.properties"
+format = "properties"
+[config_files.set]
+server-port = "{{PORT}}"

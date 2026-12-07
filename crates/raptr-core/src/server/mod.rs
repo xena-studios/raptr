@@ -1,0 +1,469 @@
+//! The engine's handle, [`Core`], and everything it does to a server: create, configure,
+//! install, start and stop, with the state machine and the events the UI listens to.
+
+mod addons;
+mod config;
+mod create;
+pub mod diagnose;
+pub mod doctor;
+mod files;
+mod idle;
+pub mod import;
+mod install;
+mod lifecycle;
+pub mod memory;
+mod players;
+mod presets;
+mod state;
+pub mod tools;
+pub mod update;
+mod worlds;
+
+pub use worlds::Worlds;
+
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tokio::runtime::Runtime;
+
+use crate::catalog::recipe::{self, Recipe};
+use crate::model::{Players, Stats};
+use crate::runtime::supervisor::{self, ProcessHandle};
+use crate::runtime::{docker, stats};
+use crate::storage::paths::Paths;
+use crate::storage::store;
+use crate::{Error, Event, Result, ServerConfig, ServerInfo, ServerState, USER_AGENT};
+
+use install::find_orphan_containers;
+
+pub use idle::STOP_WHEN_EMPTY_CHOICES;
+pub(crate) use install::ensure_java;
+
+/// How long a server gets to save and exit after its stop command before it's killed.
+pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The handle to Raptr's engine. Cheap to clone.
+#[derive(Clone)]
+pub struct Core {
+    pub(crate) inner: Arc<Inner>,
+    runtime: Arc<Runtime>,
+    events: async_channel::Receiver<Event>,
+}
+
+/// What a spawned core task can return, so a panicked task can be reported as a value.
+pub trait TaskOutput: Send + 'static {
+    fn failed(error: Error) -> Self;
+}
+
+impl<T: Send + 'static> TaskOutput for Result<T> {
+    fn failed(error: Error) -> Self {
+        Err(error)
+    }
+}
+
+impl TaskOutput for () {
+    fn failed(error: Error) -> Self {
+        tracing::error!("{error}");
+    }
+}
+
+impl<T: Send + 'static> TaskOutput for Vec<T> {
+    fn failed(error: Error) -> Self {
+        tracing::error!("{error}");
+        Vec::new()
+    }
+}
+
+impl<T: Send + 'static> TaskOutput for Option<T> {
+    fn failed(error: Error) -> Self {
+        tracing::error!("{error}");
+        None
+    }
+}
+
+/// Past this many waiting events, console lines and stats are dropped (the UI has
+/// stopped listening or is far behind). State changes are never dropped.
+const MAX_QUEUED_LOSSY: usize = 20_000;
+
+pub(crate) struct Inner {
+    /// For spawning from any thread, including the UI's.
+    rt: tokio::runtime::Handle,
+    pub paths: Paths,
+    pub http: reqwest::Client,
+    recipes: std::sync::RwLock<Vec<Recipe>>,
+    events: async_channel::Sender<Event>,
+    /// Sees every event first (the control API's console buffers).
+    tap: std::sync::RwLock<Option<EventTap>>,
+    servers: Mutex<HashMap<String, Entry>>,
+    /// Each server's recent console, for the crash explainer.
+    recent: Mutex<HashMap<String, diagnose::Recent>>,
+    pub playit: crate::integrations::playit::Playit,
+    /// Keeps the computer awake while servers run.
+    pub awake: crate::runtime::awake::KeepAwake,
+    /// Wakes the stats loop when a server's state changes (it waits while none runs).
+    pub stats_wake: tokio::sync::Notify,
+}
+
+/// A second listener for the core's events, called on the emitting thread: keep it quick.
+pub type EventTap = Arc<dyn Fn(&Event) + Send + Sync>;
+
+struct Entry {
+    config: ServerConfig,
+    state: ServerState,
+    last_error: Option<String>,
+    process: Option<ProcessHandle>,
+    /// A long job that blocks starting: "Backing up…", "Restoring a backup…".
+    busy: Option<String>,
+    /// When recent crashes happened, so auto-restart can give up on a crash loop.
+    crashes: VecDeque<Instant>,
+    stats: Option<Stats>,
+    players: Option<Players>,
+    java_hint: Option<u32>,
+    /// Why it last crashed or failed to install, until the next start.
+    diagnosis: Option<Arc<diagnose::Diagnosis>>,
+    /// A process or container from an earlier run of Raptr may still be running.
+    leftover: bool,
+    /// The running install, so Stop and Kill can cancel it.
+    install_task: Option<tokio::task::AbortHandle>,
+    /// Since when it's had no players, for "stop when empty".
+    empty_since: Option<Instant>,
+}
+
+impl Entry {
+    fn new(config: ServerConfig, state: ServerState, last_error: Option<String>) -> Self {
+        Self {
+            config,
+            state,
+            last_error,
+            process: None,
+            busy: None,
+            crashes: VecDeque::new(),
+            stats: None,
+            players: None,
+            java_hint: None,
+            diagnosis: None,
+            leftover: false,
+            install_task: None,
+            empty_since: None,
+        }
+    }
+}
+
+impl Core {
+    /// Loads recipes and saved servers from `paths` and starts the background runtime.
+    pub fn new(paths: Paths) -> Result<Self> {
+        let http = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(30))
+            .build()?;
+        Self::with_http(paths, http)
+    }
+
+    /// [`Self::new`] with a given HTTP client (tests use one that can't reach anything).
+    pub(crate) fn with_http(paths: Paths, http: reqwest::Client) -> Result<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("raptr-core")
+            .enable_all()
+            .build()
+            .map_err(Error::io("start runtime", paths.root()))?;
+        remove_stale_staging(&paths);
+        let recipes = recipe::load_all(&paths.recipes(), &paths.eggs());
+
+        let mut servers = HashMap::new();
+        for config in store::load_all(&paths)? {
+            let mut leftover = false;
+            let (state, last_error) = if !recipes.iter().any(|r| r.id == config.recipe) {
+                (
+                    ServerState::InstallFailed,
+                    Some(format!(
+                        "This server uses a recipe that isn't installed ({}).",
+                        config.recipe
+                    )),
+                )
+            } else if config.installed.is_none() {
+                (
+                    ServerState::InstallFailed,
+                    Some("The install didn't finish. Try installing again.".to_string()),
+                )
+            } else if let Some(pid) = supervisor::leftover_process(
+                &paths.server(&config.id),
+                recipes.iter().find(|r| r.id == config.recipe),
+            ) {
+                leftover = true;
+                (
+                    ServerState::Crashed,
+                    Some(format!(
+                        "Raptr closed while this server was running, and its process \
+                         (PID {pid}) may still be running. End it before starting the server again."
+                    )),
+                )
+            } else {
+                (ServerState::Offline, None)
+            };
+            let mut entry = Entry::new(config, state, last_error);
+            entry.leftover = leftover;
+            servers.insert(entry.config.id.clone(), entry);
+        }
+
+        let (tx, rx) = async_channel::unbounded();
+        let keep_awake = crate::storage::settings::load(&paths).keep_awake;
+        let inner = Arc::new(Inner {
+            awake: crate::runtime::awake::KeepAwake::new(keep_awake),
+            stats_wake: tokio::sync::Notify::new(),
+            playit: crate::integrations::playit::Playit::new(
+                runtime.handle().clone(),
+                paths.clone(),
+                http.clone(),
+                tx.clone(),
+            ),
+            rt: runtime.handle().clone(),
+            paths,
+            http,
+            recipes: std::sync::RwLock::new(recipes),
+            events: tx,
+            tap: Default::default(),
+            servers: Mutex::new(servers),
+            recent: Default::default(),
+        });
+        runtime.spawn(stats::run(inner.clone()));
+        runtime.spawn(crate::schedules::scheduler(inner.clone()));
+        runtime.spawn(find_orphan_containers(inner.clone()));
+        Ok(Self {
+            inner,
+            runtime: Arc::new(runtime),
+            events: rx,
+        })
+    }
+
+    /// The event stream. Every event goes to exactly one receiver, so the app should
+    /// have a single listener.
+    pub fn events(&self) -> async_channel::Receiver<Event> {
+        self.events.clone()
+    }
+
+    /// Sets (or clears) a second listener that sees every event, including console
+    /// lines and Raptr's own messages.
+    pub fn set_event_tap(&self, tap: Option<EventTap>) {
+        *self.inner.tap.write().unwrap() = tap;
+    }
+
+    pub fn paths(&self) -> &Paths {
+        &self.inner.paths
+    }
+
+    /// Whether Docker is installed and running, and which.
+    pub fn docker_info(&self) -> impl Future<Output = Result<docker::DockerInfo>> + 'static {
+        self.spawn(docker::info())
+    }
+
+    /// Whether Docker is running, installed but stopped, or not installed (see
+    /// [`docker::DockerStatus::problem`] for what to tell the user).
+    pub fn docker_status(&self) -> impl Future<Output = docker::DockerStatus> + 'static {
+        let status = self.runtime.spawn(docker::docker_status());
+        async move { status.await.unwrap_or(docker::DockerStatus::NotRunning) }
+    }
+
+    /// Runs `future` on the core's runtime and waits for it from any executor. If the
+    /// task panics, the waiter gets an error value instead of a panic of its own.
+    pub fn spawn<T: TaskOutput>(
+        &self,
+        future: impl Future<Output = T> + Send + 'static,
+    ) -> impl Future<Output = T> + 'static {
+        let handle = self.runtime.spawn(future);
+        async move {
+            handle.await.unwrap_or_else(|e| {
+                T::failed(Error::Other(format!("a background task failed: {e}")))
+            })
+        }
+    }
+
+    /// Blocks the current thread on `future`. For the CLI; never call it from the UI thread.
+    pub fn block_on<T>(&self, future: impl Future<Output = T>) -> T {
+        self.runtime.block_on(future)
+    }
+
+    pub fn servers(&self) -> Vec<ServerInfo> {
+        let servers = self.inner.servers.lock().unwrap();
+        let mut list: Vec<ServerInfo> = servers.values().map(Entry::info).collect();
+        list.sort_by_key(|s| s.config.name.to_lowercase());
+        list
+    }
+
+    pub fn server(&self, id: &str) -> Option<ServerInfo> {
+        self.inner.servers.lock().unwrap().get(id).map(Entry::info)
+    }
+
+    /// Text to paste into a bug report ("Copy report"): versions, OS, settings, servers,
+    /// the end of the log and the last crash. Holds no passwords: server values and the
+    /// webhook aren't included, and secret-looking values and the home folder are hidden.
+    pub fn diagnostics(&self) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        let _ = writeln!(out, "Raptr {}", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(
+            out,
+            "OS: {} {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        let _ = writeln!(out, "Data folder: {}", self.inner.paths.root().display());
+        let _ = writeln!(out, "{}", crate::crash::settings_summary(&self.settings()));
+        let javas: Vec<String> = std::fs::read_dir(self.inner.paths.java_runtimes())
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "Java runtimes: {}",
+            if javas.is_empty() {
+                "none".into()
+            } else {
+                javas.join(", ")
+            }
+        );
+        let _ = writeln!(out, "\nServers:");
+        for s in self.servers() {
+            let _ = writeln!(
+                out,
+                "  {} | {} {} | {:?} | {}{}",
+                s.config.id,
+                s.config.recipe,
+                s.config.version,
+                s.config.backend,
+                s.state.label(),
+                s.last_error.map(|e| format!(" | {e}")).unwrap_or_default()
+            );
+        }
+        let logs = self.inner.paths.logs();
+        let newest = std::fs::read_dir(&logs).ok().and_then(|d| {
+            d.flatten()
+                .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+        });
+        if let Some(log) = newest
+            && let Ok(text) = std::fs::read_to_string(log.path())
+        {
+            let lines: Vec<&str> = text.lines().collect();
+            let _ = writeln!(
+                out,
+                "\nLast log lines ({}):",
+                log.file_name().to_string_lossy()
+            );
+            for line in &lines[lines.len().saturating_sub(200)..] {
+                let _ = writeln!(out, "  {line}");
+            }
+        }
+        if let Some(crash) = crate::crash::latest(&self.inner.paths)
+            && let Ok(text) = std::fs::read_to_string(&crash)
+        {
+            let _ = writeln!(out, "\nLast crash ({}):\n{text}", crash.display());
+        }
+        crate::crash::redact(&out)
+    }
+
+    /// Servers with a process right now.
+    pub fn running_count(&self) -> usize {
+        self.servers().iter().filter(|s| s.state.can_kill()).count()
+    }
+
+    /// Stops every running server and waits up to `timeout` for them to exit, killing
+    /// whatever is left. Call before quitting.
+    pub fn shutdown(&self, timeout: Duration) {
+        let running: Vec<String> = self
+            .servers()
+            .into_iter()
+            .filter(|s| s.state.can_kill())
+            .map(|s| s.config.id)
+            .collect();
+        for id in &running {
+            let _ = self.stop(id);
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < deadline && self.running_count() > 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for id in &running {
+            let _ = self.kill(id);
+        }
+        self.inner.playit.shutdown();
+        self.inner.awake.release();
+        // Give killed processes a moment to be reaped.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline && self.running_count() > 0 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Entry {
+    fn info(&self) -> ServerInfo {
+        ServerInfo {
+            config: self.config.clone(),
+            state: self.state,
+            last_error: self.last_error.clone(),
+            busy: self.busy.clone(),
+            stats: self.stats,
+            players: self.players.clone(),
+            java_hint: self.java_hint,
+            diagnosis: self.diagnosis.clone(),
+        }
+    }
+}
+
+/// At startup: removes unpacked imports and world uploads (`tmp/import-<pid>…`,
+/// `tmp/world-upload-<pid>-…`) left behind when Raptr quit or an install was stopped.
+/// Ones whose process still runs (another Raptr on the same data folder) are kept.
+fn remove_stale_staging(paths: &Paths) {
+    let Ok(entries) = std::fs::read_dir(paths.temp()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = ["import-", "world-upload-"]
+            .iter()
+            .find_map(|prefix| name.strip_prefix(prefix))
+        else {
+            continue;
+        };
+        let pid = rest.split('-').next().and_then(|p| p.parse::<u32>().ok());
+        if pid.is_some_and(process_exists) {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn process_exists(pid: u32) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    if pid == std::process::id() {
+        return true;
+    }
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    system.process(pid).is_some()
+}
+
+/// Runs file work on tokio's blocking pool, so big copies never hold up the runtime.
+pub(super) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| Error::Other(format!("file task failed: {e}")))?
+}
+
+#[cfg(test)]
+mod tests;

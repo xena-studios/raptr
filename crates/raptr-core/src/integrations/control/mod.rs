@@ -1,0 +1,475 @@
+//! The control API: how other programs (the MCP server, the CLI) drive the one process
+//! that owns the servers.
+//!
+//! Exactly one process owns a data folder's servers: the desktop app or `raptr serve`.
+//! It serves this API; everything else is a thin client.
+//!
+//! - **Transport.** Unix: a socket at `<data>/control.sock`, readable by its owner
+//!   only (0600). Windows: `127.0.0.1` on a random port, written with a random token to
+//!   `<data>/control.json` (inside the user's own profile); the first request must be
+//!   `hello` with that token.
+//! - **Protocol.** JSON-RPC 2.0, one JSON object per line, in both directions:
+//!   `{"jsonrpc":"2.0","id":1,"method":"start","params":{"id":"my-smp"}}` →
+//!   `{"jsonrpc":"2.0","id":1,"result":{…}}` or `{…,"error":{"code":…,"message":…}}`.
+//! - **Safety.** Destructive methods (`delete_server`, `backup_restore`, `delete_file`)
+//!   need `"confirm": true`. Files are confined to the server's folder by
+//!   [`crate::storage::files`].
+//!
+//! [`Client`] is a small blocking client for it.
+
+mod client;
+mod console;
+mod game;
+mod methods;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{
+    AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _,
+};
+use tokio::sync::watch;
+
+use crate::Core;
+use crate::storage::paths::Paths;
+
+use console::{Consoles, console_tap};
+use methods::dispatch;
+
+pub use client::{Client, Tail, TailLine};
+pub use game::call as call_game;
+pub use methods::{METHODS, list_recipes, server_json, state_word};
+
+/// The socket's file name in the data folder (Unix).
+pub const SOCKET_FILE: &str = "control.sock";
+/// Where the port and token are written (Windows).
+pub const ENDPOINT_FILE: &str = "control.json";
+
+/// Requests bigger than this are refused (it bounds `write_file`).
+const MAX_LINE: u64 = 32 * 1024 * 1024;
+/// Console lines kept per server for `console_tail`.
+const CONSOLE_KEEP: usize = 2000;
+/// Longer console lines are cut.
+const MAX_CONSOLE_LINE: usize = 4096;
+/// Text files bigger than this aren't returned by `read_file`.
+const MAX_READ: u64 = 1024 * 1024;
+
+// Errors -------------------------------------------------------------------------
+
+/// Why a control request failed, from the client's side.
+#[derive(Debug, Clone)]
+pub enum ControlError {
+    /// Nothing is serving this data folder: the app isn't running.
+    NotRunning(String),
+    /// The socket broke, timed out, or something else went wrong on the way. The
+    /// request may have reached the owner (and been done).
+    Io(String),
+    /// The request couldn't be sent, so the owner never saw it: safe to retry.
+    NotSent(String),
+    /// The owner answered with an error (bad input, "Stop the server first", …).
+    Remote { code: i64, message: String },
+}
+
+impl std::fmt::Display for ControlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ControlError::NotRunning(why) => write!(
+                f,
+                "Raptr isn't running ({why}). Open the app, or run `raptr serve`."
+            ),
+            ControlError::Io(message) | ControlError::NotSent(message) => {
+                write!(f, "couldn't talk to Raptr: {message}")
+            }
+            ControlError::Remote { message, .. } => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for ControlError {}
+
+/// Why the control server couldn't start.
+#[derive(Debug)]
+pub enum StartError {
+    /// Another process (the app, or `raptr run`) already serves this data
+    /// folder and answered.
+    AlreadyRunning,
+    Io(String),
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartError::AlreadyRunning => f.write_str(
+                "Raptr is already running for this data folder (the app, or `raptr serve`)",
+            ),
+            StartError::Io(message) => write!(f, "couldn't start the control socket: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for StartError {}
+
+#[derive(Debug)]
+struct RpcError {
+    code: i64,
+    message: String,
+}
+
+impl RpcError {
+    const PARSE: i64 = -32700;
+    const INVALID_REQUEST: i64 = -32600;
+    const NO_METHOD: i64 = -32601;
+    const INVALID_PARAMS: i64 = -32602;
+    /// The engine refused (unknown server, wrong state, IO error).
+    pub const FAILED: i64 = -32000;
+    /// A destructive method without `"confirm": true`.
+    pub const NEEDS_CONFIRM: i64 = -32001;
+    const UNAUTHORIZED: i64 = -32002;
+
+    fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    fn params(message: impl Into<String>) -> Self {
+        Self::new(Self::INVALID_PARAMS, message)
+    }
+}
+
+impl From<crate::Error> for RpcError {
+    fn from(e: crate::Error) -> Self {
+        Self::new(Self::FAILED, e.to_string())
+    }
+}
+
+type RpcResult = Result<Value, RpcError>;
+
+// The server ---------------------------------------------------------------------
+
+/// The running control server. Dropping it stops listening and removes the socket.
+pub struct Server {
+    /// Dropping it tells the accept loop and the console watcher to end.
+    _stop: watch::Sender<()>,
+    endpoint: PathBuf,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.endpoint);
+    }
+}
+
+/// Something the owner does on request, like showing its window.
+pub type Hook = Arc<dyn Fn() + Send + Sync>;
+
+impl Server {
+    /// Serves `core` on the data folder's control endpoint. Fails with
+    /// [`StartError::AlreadyRunning`] when another live owner answers there.
+    /// `on_show` handles `show_window` (the app brings its window forward).
+    pub fn start(core: &Core, on_show: Option<Hook>) -> Result<Server, StartError> {
+        let listener = bind(core.paths())?;
+        // This process owns the data folder now: it alone runs the playit agent.
+        core.inner.playit.take_ownership();
+        let (stop_tx, stop) = watch::channel(());
+        let consoles = Arc::new(Consoles::default());
+        let ctx = Arc::new(Ctx {
+            core: core.clone(),
+            consoles: consoles.clone(),
+            token: listener.token.clone(),
+            on_show,
+        });
+        core.set_event_tap(Some(console_tap(&consoles)));
+        drop(core.spawn(accept_loop(listener.inner, ctx, stop)));
+        // Refresh each server's CLAUDE.md, unless someone edited it.
+        for server in core.servers() {
+            if let Some(recipe) = core.recipe(&server.config.recipe) {
+                let _ = crate::integrations::agent_guide::write_guide(
+                    core.paths(),
+                    &server.config,
+                    &recipe,
+                );
+            }
+        }
+        Ok(Server {
+            _stop: stop_tx,
+            endpoint: listener.endpoint,
+        })
+    }
+}
+
+struct Bound {
+    #[cfg(unix)]
+    inner: std::os::unix::net::UnixListener,
+    #[cfg(not(unix))]
+    inner: std::net::TcpListener,
+    endpoint: PathBuf,
+    token: Option<String>,
+}
+
+#[cfg(unix)]
+fn bind(paths: &Paths) -> Result<Bound, StartError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let io = |e: std::io::Error| StartError::Io(e.to_string());
+    std::fs::create_dir_all(paths.root()).map_err(io)?;
+    let path = socket_path(paths);
+    // macOS allows 104 bytes in a socket path, Linux 108.
+    if path.as_os_str().len() > 100 {
+        return Err(StartError::Io(format!(
+            "the data folder's path is too long for a socket ({}); set RAPTR_HOME to a shorter one",
+            path.display()
+        )));
+    }
+    if path.exists() {
+        if UnixStream::connect(&path).is_ok() {
+            return Err(StartError::AlreadyRunning);
+        }
+        // Left over from a crash: nobody is listening.
+        std::fs::remove_file(&path).map_err(io)?;
+    }
+    let listener = UnixListener::bind(&path).map_err(io)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
+    listener.set_nonblocking(true).map_err(io)?;
+    Ok(Bound {
+        inner: listener,
+        endpoint: path,
+        token: None,
+    })
+}
+
+#[cfg(not(unix))]
+fn bind(paths: &Paths) -> Result<Bound, StartError> {
+    let io = |e: std::io::Error| StartError::Io(e.to_string());
+    std::fs::create_dir_all(paths.root()).map_err(io)?;
+    if Client::connect(paths).is_ok() {
+        return Err(StartError::AlreadyRunning);
+    }
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(io)?;
+    listener.set_nonblocking(true).map_err(io)?;
+    let port = listener.local_addr().map_err(io)?.port();
+    let token = random_token();
+    let endpoint = paths.root().join(ENDPOINT_FILE);
+    let body = json!({ "port": port, "token": token, "pid": std::process::id() });
+    // The data folder is in the user's own profile, which other users can't read.
+    let tmp = endpoint.with_extension("json.tmp");
+    std::fs::write(&tmp, body.to_string()).map_err(io)?;
+    std::fs::rename(&tmp, &endpoint).map_err(io)?;
+    Ok(Bound {
+        inner: listener,
+        endpoint,
+        token: Some(token),
+    })
+}
+
+/// 128 random-enough bits from the standard library's seeded hasher (no `rand`).
+#[cfg(not(unix))]
+fn random_token() -> String {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let mut out = String::new();
+    for i in 0..2u64 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(i);
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default(),
+        );
+        h.write_u32(std::process::id());
+        out.push_str(&format!("{:016x}", h.finish()));
+    }
+    out
+}
+
+#[cfg(unix)]
+fn socket_path(paths: &Paths) -> PathBuf {
+    paths.root().join(SOCKET_FILE)
+}
+
+#[cfg(unix)]
+async fn accept_loop(
+    listener: std::os::unix::net::UnixListener,
+    ctx: Arc<Ctx>,
+    mut stop: watch::Receiver<()>,
+) {
+    let listener = match tokio::net::UnixListener::from_std(listener) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!("control socket: {e}");
+            return;
+        }
+    };
+    loop {
+        tokio::select! {
+            _ = stop.changed() => return,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => { tokio::spawn(connection(stream, ctx.clone())); }
+                Err(e) => {
+                    tracing::warn!("control socket: {e}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+async fn accept_loop(
+    listener: std::net::TcpListener,
+    ctx: Arc<Ctx>,
+    mut stop: watch::Receiver<()>,
+) {
+    let listener = match tokio::net::TcpListener::from_std(listener) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!("control socket: {e}");
+            return;
+        }
+    };
+    loop {
+        tokio::select! {
+            _ = stop.changed() => return,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => { tokio::spawn(connection(stream, ctx.clone())); }
+                Err(e) => {
+                    tracing::warn!("control socket: {e}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        }
+    }
+}
+
+struct Ctx {
+    core: Core,
+    consoles: Arc<Consoles>,
+    token: Option<String>,
+    on_show: Option<Hook>,
+}
+
+/// Answers one client's requests, one at a time, until it hangs up.
+async fn connection<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ctx: Arc<Ctx>) {
+    let (read, mut write) = tokio::io::split(stream);
+    let mut reader = tokio::io::BufReader::new(read);
+    let mut authed = ctx.token.is_none();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let n = match (&mut reader)
+            .take(MAX_LINE)
+            .read_until(b'\n', &mut buf)
+            .await
+        {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        let too_big = n as u64 >= MAX_LINE && buf.last() != Some(&b'\n');
+        if buf.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let response = if too_big {
+            reply(
+                Value::Null,
+                Err(RpcError::new(
+                    RpcError::INVALID_REQUEST,
+                    "request too large",
+                )),
+            )
+        } else {
+            handle_line(&buf, &ctx, &mut authed).await
+        };
+        let mut out = response.to_string().into_bytes();
+        out.push(b'\n');
+        if write.write_all(&out).await.is_err() || too_big {
+            return;
+        }
+    }
+}
+
+fn reply(id: Value, result: RpcResult) -> Value {
+    match result {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err(e) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": e.code, "message": e.message },
+        }),
+    }
+}
+
+/// A request line split into its `id`, `method` and `params` (an object), or the error
+/// reply to send for it.
+pub(crate) fn parse_request(line: &[u8]) -> Result<(Value, String, Value), Value> {
+    let request: Value = match serde_json::from_slice(line) {
+        Ok(v) => v,
+        Err(e) => {
+            return Err(reply(
+                Value::Null,
+                Err(RpcError::new(RpcError::PARSE, format!("not JSON: {e}"))),
+            ));
+        }
+    };
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let Some(method) = request.get("method").and_then(Value::as_str) else {
+        return Err(reply(
+            id,
+            Err(RpcError::new(
+                RpcError::INVALID_REQUEST,
+                "missing \"method\"",
+            )),
+        ));
+    };
+    let params = match request.get("params") {
+        None | Some(Value::Null) => Value::Object(Default::default()),
+        Some(p @ Value::Object(_)) => p.clone(),
+        Some(_) => {
+            return Err(reply(
+                id,
+                Err(RpcError::params("\"params\" must be an object")),
+            ));
+        }
+    };
+    Ok((id, method.to_string(), params))
+}
+
+async fn handle_line(line: &[u8], ctx: &Ctx, authed: &mut bool) -> Value {
+    let (id, method, params) = match parse_request(line) {
+        Ok(request) => request,
+        Err(reply) => return reply,
+    };
+    let method = method.as_str();
+    if method == "hello" {
+        if let Some(token) = &ctx.token {
+            if params.get("token").and_then(Value::as_str) != Some(token.as_str()) {
+                return reply(
+                    id,
+                    Err(RpcError::new(RpcError::UNAUTHORIZED, "wrong token")),
+                );
+            }
+            *authed = true;
+        }
+    } else if !*authed {
+        return reply(
+            id,
+            Err(RpcError::new(
+                RpcError::UNAUTHORIZED,
+                "say hello with the token first",
+            )),
+        );
+    }
+    reply(id, dispatch(ctx, method, &params).await)
+}
+
+// Params --------------------------------------------------------------------------
+
+// Console capture ------------------------------------------------------------------
+
+// The client ---------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests;

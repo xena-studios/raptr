@@ -1,0 +1,101 @@
+//! The Docker backend, when Docker is available (skips itself otherwise).
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use raptr_core::model::BackendKind;
+use raptr_core::storage::paths::Paths;
+use raptr_core::storage::store;
+use raptr_core::{Core, Event, Installed, ServerConfig, ServerState};
+
+use common::*;
+
+/// Runs only when Docker is available: a busybox "server" in a container.
+#[test]
+fn docker_backend_runs_a_container() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let probe = Core::new(paths.clone()).unwrap();
+    if probe.block_on(probe.docker_info()).is_err() {
+        eprintln!("Docker isn't running; skipping");
+        return;
+    }
+    drop(probe);
+    std::fs::create_dir_all(paths.recipes()).unwrap();
+    std::fs::write(
+        paths.recipes().join("box.toml"),
+        r#"
+id = "box"
+name = "Box"
+game = "Test"
+backends = ["docker"]
+
+[docker]
+image = "busybox:1.36"
+
+[startup]
+command = "sh /home/container/fake.sh"
+done = ["Done ("]
+stop = "stop"
+"#,
+    )
+    .unwrap();
+    let config = ServerConfig {
+        id: "box".into(),
+        name: "Box".into(),
+        recipe: "box".into(),
+        version: String::new(),
+        values: BTreeMap::new(),
+        eula_accepted: false,
+        installed: Some(Installed::default()),
+        auto_restart: false,
+        upnp: false,
+        backend: BackendKind::Docker,
+        autostart: false,
+        restart_at: None,
+        group: None,
+        schedules: Vec::new(),
+        modpack: None,
+        loader_version: None,
+        stop_when_empty_minutes: None,
+        backups: Default::default(),
+    };
+    store::save(&paths, &config).unwrap();
+    std::fs::write(
+        paths.server("box").join("fake.sh"),
+        "echo \"Done (0.1s)! ready\"\nwhile read line; do\n  if [ \"$line\" = stop ]; then echo bye; exit 0; fi\n  echo \"echo: $line\"\ndone\n",
+    )
+    .unwrap();
+    let core = Core::new(paths).unwrap();
+    let mut console = Vec::new();
+    core.start("box").unwrap();
+    let events = core.events();
+    core.block_on(async {
+        tokio::time::timeout(Duration::from_secs(120), async {
+            loop {
+                match events.recv().await.unwrap() {
+                    Event::StateChanged {
+                        state: ServerState::Running,
+                        ..
+                    } => return,
+                    Event::StateChanged {
+                        state: ServerState::Crashed,
+                        error,
+                        ..
+                    } => panic!("crashed: {error:?}"),
+                    Event::Console { line, .. } => console.push(line.text),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("container never got ready: {console:#?}"))
+    });
+    core.send_command("box", "hello").unwrap();
+    core.stop("box").unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+    assert!(console.iter().any(|l| l == "echo: hello"), "{console:#?}");
+    assert!(console.iter().any(|l| l == "bye"), "{console:#?}");
+}

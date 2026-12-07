@@ -1,0 +1,230 @@
+//! App-wide settings, in `<data>/settings.toml`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::storage::paths::Paths;
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Raptr's three looks: the standard one, high contrast (stronger text and borders),
+/// and calm (true greys, quieter colours).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeStyle {
+    #[default]
+    Standard,
+    HighContrast,
+    Calm,
+}
+
+/// Which releases the update check offers: stable ones, or betas too.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppSettings {
+    #[serde(default)]
+    pub theme: ThemeChoice,
+    #[serde(default)]
+    pub theme_style: ThemeStyle,
+    /// Look for a new version on start and every 12 hours (one request to GitHub).
+    #[serde(default = "yes")]
+    pub check_for_updates: bool,
+    #[serde(default)]
+    pub update_channel: UpdateChannel,
+    /// Open Raptr when the user logs in.
+    #[serde(default)]
+    pub open_at_login: bool,
+    /// Sidebar groups that are folded shut.
+    #[serde(default)]
+    pub collapsed_groups: Vec<String>,
+    /// Closing the window leaves Raptr (and its servers) running in the menu
+    /// bar / notification area.
+    #[serde(default = "yes")]
+    pub keep_running_in_menu_bar: bool,
+    /// System notifications for crashes, failed installs, and servers becoming ready.
+    #[serde(default = "yes")]
+    pub notifications: bool,
+    /// The app's base text size in points; everything scales with it.
+    #[serde(default = "default_text_size")]
+    pub text_size: u32,
+    /// A Discord/Slack webhook for alerts (crashes always; starts and stops if on).
+    #[serde(default)]
+    pub webhook_url: Option<String>,
+    #[serde(default)]
+    pub webhook_power_events: bool,
+    /// The editor "Open in" uses (an id from `integrations::tools`); `None` picks one.
+    #[serde(default)]
+    pub preferred_editor: Option<String>,
+    /// The terminal "Terminal here" uses; `None` picks one.
+    #[serde(default)]
+    pub preferred_terminal: Option<String>,
+    /// The AI assistant "Ask AI" opens (`claude`, `codex`, `gemini`); `None` picks the
+    /// first one installed.
+    #[serde(default)]
+    pub preferred_assistant: Option<String>,
+    /// Stop the computer from going to sleep by itself while a server runs.
+    #[serde(default = "yes")]
+    pub keep_awake: bool,
+}
+
+pub const DEFAULT_TEXT_SIZE: u32 = 16;
+pub const MIN_TEXT_SIZE: u32 = 12;
+pub const MAX_TEXT_SIZE: u32 = 24;
+
+fn default_text_size() -> u32 {
+    DEFAULT_TEXT_SIZE
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::System,
+            theme_style: ThemeStyle::Standard,
+            check_for_updates: true,
+            update_channel: UpdateChannel::Stable,
+            open_at_login: false,
+            collapsed_groups: Vec::new(),
+            keep_running_in_menu_bar: true,
+            notifications: true,
+            text_size: DEFAULT_TEXT_SIZE,
+            webhook_url: None,
+            webhook_power_events: false,
+            preferred_editor: None,
+            preferred_terminal: None,
+            preferred_assistant: None,
+            keep_awake: true,
+        }
+    }
+}
+
+fn path(paths: &Paths) -> std::path::PathBuf {
+    paths.root().join("settings.toml")
+}
+
+pub fn load(paths: &Paths) -> AppSettings {
+    let path = path(paths);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return AppSettings::default();
+    };
+    match toml::from_str(&text) {
+        Ok(settings) => settings,
+        Err(e) => {
+            // Don't silently lose the person's settings: keep what was there.
+            let backup = path.with_extension("toml.bak");
+            tracing::warn!(
+                "settings.toml couldn't be read ({e}); keeping it as {} and using defaults",
+                backup.display()
+            );
+            let _ = std::fs::rename(&path, &backup);
+            AppSettings::default()
+        }
+    }
+}
+
+pub fn save(paths: &Paths, settings: &AppSettings) -> Result<()> {
+    let path = path(paths);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
+    }
+    let text = toml::to_string_pretty(settings).map_err(|e| Error::Other(e.to_string()))?;
+    crate::storage::store::write_atomic(&path, text.as_bytes())
+}
+
+/// Registers (or removes) Raptr as a login item for this user.
+pub fn set_open_at_login(on: bool) -> Result<()> {
+    let exe = std::env::current_exe().map_err(|e| Error::Other(e.to_string()))?;
+    // Inside a macOS app bundle, register the bundle rather than the binary in it.
+    let app_path = exe
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+        .map(|p| p.to_path_buf())
+        .unwrap_or(exe);
+    // An AppImage runs from a temporary mount that changes every launch; register the
+    // AppImage file itself.
+    #[cfg(target_os = "linux")]
+    let app_path = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(app_path);
+    let app_path = app_path.to_string_lossy().into_owned();
+    // Linux's `Exec=` line and Windows' Run key are command lines: quote spaces
+    // ("C:\Program Files\…"). macOS takes the path as a single argument.
+    #[cfg(not(target_os = "macos"))]
+    let app_path = if app_path.contains(' ') {
+        format!("\"{app_path}\"")
+    } else {
+        app_path
+    };
+    let launcher = auto_launch::AutoLaunchBuilder::new()
+        .set_app_name("Raptr")
+        .set_app_path(&app_path)
+        .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
+        .build()
+        .map_err(|e| Error::Other(format!("couldn't set up opening at login: {e}")))?;
+    let result = if on {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    };
+    match result {
+        Ok(()) => Ok(()),
+        // Turning off something that isn't on is fine.
+        Err(_) if !on => Ok(()),
+        Err(e) => Err(Error::Other(format!(
+            "couldn't change opening at login: {e}"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_settings_file_is_kept_as_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        std::fs::write(path(&paths), "text_size = [oops").unwrap();
+        assert_eq!(load(&paths), AppSettings::default());
+        let kept = std::fs::read_to_string(dir.path().join("settings.toml.bak")).unwrap();
+        assert_eq!(kept, "text_size = [oops");
+        let changed = AppSettings {
+            text_size: 20,
+            ..Default::default()
+        };
+        save(&paths, &changed).unwrap();
+        assert_eq!(load(&paths), changed);
+    }
+
+    #[test]
+    fn keep_awake_is_on_unless_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        // Files from before the setting existed keep the computer awake.
+        std::fs::write(path(&paths), "text_size = 16\n").unwrap();
+        assert!(load(&paths).keep_awake);
+        let off = AppSettings {
+            keep_awake: false,
+            ..Default::default()
+        };
+        save(&paths, &off).unwrap();
+        assert!(!load(&paths).keep_awake);
+    }
+}

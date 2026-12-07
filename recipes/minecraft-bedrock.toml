@@ -1,0 +1,51 @@
+# Built-in recipe: Minecraft Bedrock Edition's dedicated server, from Mojang.
+id = "minecraft-bedrock"
+name = "Bedrock"
+game = "Minecraft: Bedrock Edition"
+description = "For players on phones, consoles and Windows. Mojang ships it for Windows and Linux."
+provider = "bedrock"
+eula = "minecraft"
+platforms = ["windows", "linux"]
+executables = ["bedrock_server"]
+keep_files = ["server.properties", "allowlist.json", "permissions.json"]
+
+[env]
+LD_LIBRARY_PATH = "{{server_dir}}"
+
+[startup]
+command.windows = '"{{server_dir}}/bedrock_server.exe"'
+command.linux = '"{{server_dir}}/bedrock_server"'
+done = ["Server started."]
+stop = "stop"
+
+[[variables]]
+key = "MOTD"
+label = "Server name"
+help = "Shown in the server list."
+type = "string"
+default = "A Bedrock server"
+
+[[variables]]
+key = "PLAYERS"
+label = "Max players"
+type = "int"
+default = "10"
+min = 1
+max = 200
+
+[[variables]]
+key = "PORT"
+advanced = true
+label = "Port"
+help = "Players join on this port (UDP)."
+type = "port"
+protocol = "udp"
+default = "19132"
+
+[[config_files]]
+path = "server.properties"
+format = "properties"
+[config_files.set]
+server-name = "{{MOTD}}"
+max-players = "{{PLAYERS}}"
+server-port = "{{PORT}}"

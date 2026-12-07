@@ -1,0 +1,6 @@
+[
+  { "separator": ".", "build": 2, "maven": "net.fabricmc:fabric-loader:0.18.0-beta.2", "version": "0.18.0-beta.2", "stable": false },
+  { "separator": ".", "build": 12, "maven": "net.fabricmc:fabric-loader:0.17.12", "version": "0.17.12", "stable": true },
+  { "separator": ".", "build": 9, "maven": "net.fabricmc:fabric-loader:0.17.9", "version": "0.17.9", "stable": true },
+  { "separator": ".", "build": 2, "maven": "net.fabricmc:fabric-loader:0.16.2", "version": "0.16.2", "stable": true }
+]

@@ -1,0 +1,83 @@
+{
+    "_comment": "Raptr's eggs (eggs/README.md). Based on pterodactyl/game-eggs (MIT).",
+    "meta": {
+        "version": "RPTR_v1"
+    },
+    "exported_at": "2026-11-15T00:00:00+00:00",
+    "name": "Mindustry",
+    "author": "support@raptr.dev",
+    "description": "The tower-defense factory game, hosting a multiplayer map. Installs any Mindustry release, checked against GitHub's checksum.",
+    "features": [],
+    "docker_images": {
+        "Java 21": "ghcr.io/xena-studios/raptr-yolks:java_21",
+        "Java 25": "ghcr.io/xena-studios/raptr-yolks:java_25",
+        "Java 17": "ghcr.io/xena-studios/raptr-yolks:java_17"
+    },
+    "file_denylist": [],
+    "startup": "java -Xms128M -XX:MaxRAMPercentage=85.0 -jar server-release.jar \"config port {{SERVER_PORT}},config name {{SERVER_NAME}},config desc {{SERVER_DESC}},host {{MAPNAME}} {{GAMEMODE}}\"",
+    "config": {
+        "files": "{}",
+        "startup": "{\"done\": \"Opened a server on port\"}",
+        "logs": "{}",
+        "stop": "exit"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# Mindustry. Downloads the server jar of the chosen release from Anuken's\n# GitHub releases and checks it against GitHub's checksum. Maps, saves and\n# settings in config/ are never touched.\nset -euo pipefail\ncd /mnt/server\nfail() { echo \"$1\"; exit 1; }\n\nwant=\"${VERSION:-latest}\"\ncase \"$want\" in latest | v*) ;; *) want=\"v$want\" ;; esac\ntag=$(gh-release tag Anuken/Mindustry \"$want\" 2>/dev/null) ||\n    fail \"Mindustry has no release $want. Set Version to latest, or to a release such as v146.\"\nsum=$(gh-release assets Anuken/Mindustry \"$tag\" | awk '$1 == \"server-release.jar\" { print $2 }')\n[ -n \"$sum\" ] || fail \"Mindustry $tag has no server download. Choose another version.\"\n\nif [ -f server-release.jar ] && [ \"$(sha256sum server-release.jar | cut -d' ' -f1)\" = \"$sum\" ]; then\n    echo \"Mindustry $tag is already installed.\"\nelse\n    echo \"Downloading the Mindustry $tag server\"\n    gh-release download Anuken/Mindustry \"$tag\" server-release.jar server-release.jar ||\n        fail \"The download failed. Reinstall to try again.\"\nfi\necho \"Installed Mindustry $tag.\"\n",
+            "container": "ghcr.io/xena-studios/raptr-installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Version",
+            "description": "The Mindustry release, such as v146, or latest for the newest. Reinstall the server after changing it.",
+            "env_variable": "VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:20|regex:/^(latest|v?[0-9][0-9.]*)$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Server name",
+            "description": "The name players see in the server list.",
+            "env_variable": "SERVER_NAME",
+            "default_value": "A Mindustry server",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:40|regex:/^[^,]+$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Description",
+            "description": "The description players see in the server list, or off for none.",
+            "env_variable": "SERVER_DESC",
+            "default_value": "off",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:100|regex:/^[^,]+$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Map",
+            "description": "The map to host, with _ for spaces: Ancient_Caldera, Fortress, Glacier, Islands, Labyrinth, Maze, Tendrils, Veins, or one of your own in config/maps.",
+            "env_variable": "MAPNAME",
+            "default_value": "Tendrils",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:60|regex:/^[^, ]+$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Game mode",
+            "description": "survival, attack, pvp or sandbox.",
+            "env_variable": "GAMEMODE",
+            "default_value": "survival",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:survival,attack,pvp,sandbox",
+            "field_type": "text"
+        }
+    ]
+}

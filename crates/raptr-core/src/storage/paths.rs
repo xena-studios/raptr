@@ -1,0 +1,74 @@
+use std::path::{Path, PathBuf};
+
+use crate::{Error, Result};
+
+/// Where Raptr keeps its files.
+///
+/// - macOS: `~/Library/Application Support/dev.raptr.Raptr`
+/// - Windows: `%APPDATA%\raptr\Raptr\data`
+/// - Linux: `~/.local/share/raptr` (`$XDG_DATA_HOME/raptr`)
+#[derive(Debug, Clone)]
+pub struct Paths {
+    root: PathBuf,
+}
+
+/// Points the data folder somewhere else (tests, a second copy, a server).
+pub const HOME_VAR: &str = "RAPTR_HOME";
+impl Paths {
+    /// The platform's default data directory, or `RAPTR_HOME` if it's set.
+    pub fn default_location() -> Result<Self> {
+        if let Some(home) = std::env::var_os(HOME_VAR).filter(|h| !h.is_empty()) {
+            return Ok(Self::at(PathBuf::from(home)));
+        }
+        let dirs = directories::ProjectDirs::from("dev", "raptr", "Raptr")
+            .ok_or_else(|| Error::Other("couldn't find your home folder".into()))?;
+        Ok(Self::at(dirs.data_dir().to_path_buf()))
+    }
+
+    pub fn at(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn servers(&self) -> PathBuf {
+        self.root.join("servers")
+    }
+
+    pub fn server(&self, id: &str) -> PathBuf {
+        self.servers().join(id)
+    }
+
+    pub fn java_runtimes(&self) -> PathBuf {
+        self.root.join("runtimes").join("java")
+    }
+
+    pub fn java_runtime(&self, major: u32) -> PathBuf {
+        self.java_runtimes().join(major.to_string())
+    }
+
+    /// The user's own recipes, `*.toml`.
+    pub fn recipes(&self) -> PathBuf {
+        self.root.join("recipes")
+    }
+
+    /// A server's backups. Kept outside the server's folder, so they survive deleting it.
+    pub fn backups(&self, id: &str) -> PathBuf {
+        self.root.join("backups").join(id)
+    }
+
+    /// Imported Pterodactyl eggs, kept as the original JSON.
+    pub fn eggs(&self) -> PathBuf {
+        self.root.join("eggs")
+    }
+
+    pub fn logs(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+
+    pub fn temp(&self) -> PathBuf {
+        self.root.join("tmp")
+    }
+}

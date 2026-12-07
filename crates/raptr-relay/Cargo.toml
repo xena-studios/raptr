@@ -1,0 +1,16 @@
+[package]
+name = "raptr-relay"
+description = "Raptr's game relay: public addresses on raptr.games without opening ports (release 3)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "raptr-relay"
+path = "src/main.rs"

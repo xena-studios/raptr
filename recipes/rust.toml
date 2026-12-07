@@ -1,0 +1,61 @@
+# Built-in recipe: Rust's dedicated server, from Steam.
+id = "rust"
+name = "Rust"
+game = "Rust"
+description = "Rust's dedicated server (vanilla). The first start generates the map and takes a while."
+provider = "steamcmd"
+platforms = ["windows", "linux"]
+executables = ["RustDedicated"]
+
+[steam]
+app_id = 258550
+
+[env]
+LD_LIBRARY_PATH = "{{server_dir}}/RustDedicated_Data/Plugins/x86_64"
+
+[startup]
+command.windows = '"{{server_dir}}/RustDedicated.exe" -batchmode +server.port {{PORT}} +server.identity raptr +server.hostname "{{NAME}}" +server.maxplayers {{PLAYERS}} +server.worldsize {{WORLD_SIZE}} +server.seed {{SEED}}'
+command.linux = '"{{server_dir}}/RustDedicated" -batchmode +server.port {{PORT}} +server.identity raptr +server.hostname "{{NAME}}" +server.maxplayers {{PLAYERS}} +server.worldsize {{WORLD_SIZE}} +server.seed {{SEED}}'
+done = ["Server startup complete"]
+stop = "quit"
+
+[[variables]]
+key = "NAME"
+label = "Server name"
+type = "string"
+default = "A Rust server"
+
+[[variables]]
+key = "PLAYERS"
+label = "Max players"
+type = "int"
+default = "50"
+min = 1
+max = 500
+
+[[variables]]
+key = "WORLD_SIZE"
+advanced = true
+label = "World size"
+type = "int"
+default = "3000"
+min = 1000
+max = 6000
+
+[[variables]]
+key = "SEED"
+advanced = true
+label = "Seed"
+type = "int"
+default = "12345"
+min = 0
+max = 2147483647
+
+[[variables]]
+key = "PORT"
+advanced = true
+label = "Port"
+help = "Players join on this port (UDP)."
+type = "port"
+protocol = "udp"
+default = "28015"

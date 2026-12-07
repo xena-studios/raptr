@@ -1,0 +1,162 @@
+/* The docs in Raptr's look: Starlight's variables mapped onto @raptr/tokens, which
+   already switch between the Console (dark) and Daylight (light). Flat: depth from
+   tone and hairlines, one red, Hanken Grotesk for words, JetBrains Mono for code
+   and labels. */
+@import "@raptr/tokens/tokens.css";
+@import "@raptr/tokens/fonts.css";
+
+:root,
+::backdrop,
+:root[data-theme="light"],
+[data-theme="light"] ::backdrop {
+  --sl-font: var(--raptr-font-sans);
+  --sl-font-mono: var(--raptr-font-mono);
+
+  --sl-color-white: var(--raptr-text);
+  --sl-color-gray-1: color-mix(in oklch, var(--raptr-text) 88%, var(--raptr-bg));
+  --sl-color-gray-2: color-mix(in oklch, var(--raptr-text) 76%, var(--raptr-bg));
+  --sl-color-gray-3: var(--raptr-text-muted);
+  --sl-color-gray-4: color-mix(in oklch, var(--raptr-text-muted) 70%, var(--raptr-bg));
+  --sl-color-gray-5: var(--raptr-rule);
+  --sl-color-gray-6: var(--raptr-raised);
+  --sl-color-gray-7: var(--raptr-sunken);
+  --sl-color-black: var(--raptr-bg);
+  --sl-color-bg-sidebar: var(--raptr-sunken);
+  --sl-color-bg-nav: var(--raptr-sunken);
+  --sl-color-hairline: var(--raptr-rule);
+  --sl-color-hairline-light: var(--raptr-rule);
+  --sl-color-hairline-shade: var(--raptr-rule);
+
+  --sl-color-accent-low: var(--raptr-accent-wash);
+  --sl-color-accent: var(--raptr-accent);
+  --sl-color-accent-high: var(--raptr-accent-strong);
+  --sl-color-text-accent: var(--raptr-accent);
+
+  --sl-color-green: var(--raptr-ok);
+  --sl-color-orange: var(--raptr-warn);
+  --sl-color-red: var(--raptr-danger);
+  --sl-color-blue: var(--raptr-text-muted);
+  --sl-color-purple: var(--raptr-accent);
+
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--raptr-accent);
+  outline-offset: 2px;
+}
+
+.site-title {
+  gap: 0.75rem;
+}
+.site-title img {
+  height: 1.25rem;
+  width: auto;
+}
+/* The logo, then which part of the site this is, as a mono label. */
+.site-title::after {
+  content: "Docs";
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--raptr-rule);
+  font-family: var(--raptr-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--raptr-text-muted);
+}
+
+/* Sidebar group labels as the app's: mono, small, after a red `//`. */
+.sidebar-content .group-label .large {
+  font-family: var(--raptr-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--raptr-text-muted);
+}
+.sidebar-content .group-label .large::before {
+  content: "// ";
+  color: var(--raptr-accent);
+}
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:hover,
+.sidebar-content a[aria-current="page"]:focus {
+  color: var(--raptr-text);
+  background-color: var(--raptr-accent-wash);
+  font-weight: 600;
+}
+
+.sl-link-button {
+  font-family: var(--raptr-font-mono);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: var(--raptr-radius-sm);
+}
+.sl-link-button.primary {
+  background: var(--raptr-accent);
+  border-color: var(--raptr-accent);
+  color: var(--raptr-on-accent);
+}
+
+.card {
+  --sl-card-border: var(--raptr-accent);
+  --sl-card-bg: var(--raptr-accent-wash);
+  border-radius: var(--raptr-radius-md);
+  background-color: var(--raptr-raised);
+}
+
+.sl-markdown-content :is(h1, h2, h3) {
+  text-wrap: balance;
+}
+.sl-markdown-content p {
+  text-wrap: pretty;
+}
+.sl-markdown-content table {
+  font-size: var(--sl-text-sm);
+}
+.sl-markdown-content thead th {
+  font-family: var(--raptr-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--raptr-text-muted);
+}
+.sl-markdown-content :is(th, td) {
+  border-color: var(--raptr-rule);
+}
+
+.sl-link-card {
+  border-color: var(--raptr-rule);
+  border-radius: var(--raptr-radius-md);
+  background: var(--raptr-raised);
+  box-shadow: none;
+}
+.sl-link-card:hover {
+  border-color: var(--raptr-accent);
+  background: var(--raptr-accent-wash);
+}
+
+.sl-steps > li::before {
+  font-family: var(--raptr-font-mono);
+}
+
+.starlight-aside {
+  border: 1px solid;
+  border-radius: var(--raptr-radius-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

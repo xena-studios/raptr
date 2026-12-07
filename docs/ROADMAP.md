@@ -1,0 +1,163 @@
+# Raptr roadmap
+
+Raptr is the easiest way to run a game server (or anything else) yourself: on your own
+computer first, then on any machine you own, then reachable by anyone without touching a
+router. Fast, light, robust, simple by default, with every tool there when you need it,
+and first-class control from the AI tools people already use (Claude Code, Codex, Gemini
+CLI, Cursor, VS Code, Zed, …).
+
+How it's built: [0007 Stack](decisions/0007-stack.md). How things are named:
+[0006 Naming](decisions/0006-naming.md). Every decision and its reasons:
+[docs/decisions](decisions/).
+
+| Release | What people get |
+|---|---|
+| **1.0** | Raptr for Mac, Windows and Linux (Tauri + React), with playit.gg sharing, and raptr.dev |
+| **2** | Your servers on any machine, from desktop, web and phone; teams (Raptr Cloud) |
+| **3** | Share online with our own addresses (`name.raptr.games`) |
+
+Rules throughout: light, fast, robust, polished, **not over-engineered**; no telemetry by
+default; AGPL-3.0; [Conventional Commits](https://www.conventionalcommits.org), every
+commit signed off (DCO), no AI co-author lines.
+
+---
+
+## Release 1: Raptr 1.0
+
+### Where we are
+Done and tested: the engine (`raptr-core`), the `raptr` command (`serve`, `mcp` with 33
+tools, control commands), 352 eggs and their yolks, presets, the crash explainer and "Ask
+AI", safe updates, players and worlds, the memory guide, importing existing servers,
+keep-awake and auto-stop, backups and schedules, playit.gg, AI tools setup, fuzz targets,
+cargo-deny, CI, and the raptr.dev site. What's missing is the desktop app.
+
+### Layout
+```
+crates/
+  raptr-core/        the engine; its protocol module is the contract every client uses
+  raptr-cli/         the `raptr` binary: serve, mcp, control commands
+  raptr-desktop/     the Tauri 2 shell: engine in-process, tray, rpc + subscribe, plugins
+  raptr-relay/       the game relay (release 3; a placeholder for now)
+web/                 pnpm workspace
+  apps/app/          the React app (desktop now; web and phone in release 2)
+  apps/site/         raptr.dev (Astro + Starlight)
+  apps/cloud/        Raptr Cloud, api.raptr.dev (release 2; a placeholder for now)
+  packages/protocol/ generated types, the typed client, transports (tauri, fake)
+  packages/tokens/   design tokens → CSS variables and the Tailwind theme
+eggs/               every kind of server: <category>/<name>/{egg.yaml, install.sh, icon.png}
+presets/            ready-made setups that name an egg (survival with friends, …)
+yolks/              the images eggs run in: raptr-yolks, raptr-installers, raptr-steamcmd
+fuzz/  assets/  docs/  scripts/  .github/
+```
+
+### Phase 0: eggs and runtimes ([0008](decisions/0008-eggs-and-runtimes.md))
+Before the protocol, because its types (server types, "run in", create) depend on it.
+1. [ ] The `egg.yaml` model (`RPTR_v2`), its JSON Schema, `install.sh` loading, and
+       Pterodactyl/Pelican import and `PTDL_v2` export, with round-trip tests.
+2. [ ] Convert the 352 eggs with the importer (JSON + `raptr.yaml` → `egg.yaml` +
+       `install.sh`); every egg round-trips YAML → PTDL JSON → YAML unchanged.
+3. [ ] `native:`: the 16 recipes move into eggs, `recipes/` goes, presets become YAML.
+4. [ ] One catalog entry per egg; "Run in" (Automatic, on this computer, in a container)
+       and the "Prefer containers" setting; servers store their egg and runtime.
+5. [ ] Container engines: Docker contexts, Podman (rootless `keep-id`, SELinux labels,
+       Podman machine sockets and pipes), Rancher Desktop on Windows; Settings →
+       Containers to pick one; per-OS install suggestions; Podman in CI.
+6. [ ] `raptr egg import|export|check|test`; protocol and MCP use `egg` and `run_in`
+       (`eggs_search`, `egg_import`, `egg_export` replace `list_recipes` and
+       `library_search`); the fuzz target reads YAML and checks export → import.
+7. [ ] Docs: `eggs/README.md` (the format), "Write or import an egg" on raptr.dev, the
+       site's game list from `egg.yaml`.
+
+### Phase 1: the protocol as a contract
+- [ ] A `protocol` module in `raptr-core`: typed params and results for every method
+      (today they're `serde_json::Value`), shared by the control socket, MCP and the app.
+- [ ] `subscribe`: the core's events as a stream on the control socket, with the existing
+      back-pressure rules; protocol version in `hello`.
+- [ ] ts-rs export into `@raptr/protocol` (`pnpm gen:protocol`), checked in CI so the
+      generated file can't drift.
+- [ ] `raptr mcp` builds its tools from the same types (JSON Schema via schemars), so
+      the app, the CLI and AI tools can't disagree.
+- [ ] `@raptr/protocol`: the typed client (`raptr.call("start", { id })`), the `tauri`
+      transport and the `fake` engine.
+- [ ] Contract test: the real engine over the socket against the generated client.
+
+### Phase 2: the desktop shell
+- [ ] `raptr-desktop` owns a `Core`, wins the control endpoint (or explains who owns it),
+      and serves `rpc` and `subscribe` to the web view.
+- [ ] Window lifecycle: close destroys the web view; tray / menu-bar icon with servers and
+      quick actions; quit asks when servers run, then stops them so they save.
+- [ ] `--background` (what `raptr mcp` starts), single instance, window state, autostart,
+      notifications (crashes, failed installs, "ready" when not in front).
+- [ ] Logs (Tauri's log plugin, engine and web view in one daily file) and crash reports
+      in the data folder.
+- [ ] Linux from the start: tray, console flood and packaging checked on WebKitGTK; the
+      Windows memory budget measured and set.
+- [ ] Capabilities and CSP locked down.
+
+### Phase 3: the frame and design system
+- [ ] Tailwind theme from `@raptr/tokens`; fonts (Hanken Grotesk, JetBrains Mono, Latin
+      only); shadcn/ui on Base UI themed from the tokens, light and dark.
+- [ ] Data layer: TanStack Query for calls, one store fed by `subscribe` for live state;
+      console lines straight into xterm.js (WebGL, DOM fallback).
+- [ ] App frame: sidebar (servers, state, new server), server page with tabs, Settings,
+      routing, keyboard shortcuts (⌘1…⌘9, ⌘N, ⌘,, text size), empty and error states.
+- [ ] Fake-engine mode (`pnpm dev` in a browser) for every screen.
+
+### Phase 4: the screens
+- [ ] **Welcome** and **New server**: pick a game, presets, import (folder, backup),
+      the library picker, configure (version, memory guide, port), install progress.
+- [ ] **Server page**: header and banners (state, address, start/stop, updates,
+      crash diagnosis with fix buttons and "Ask AI"), **Console** (xterm.js, history,
+      command input), **Network** (LAN, UPnP, playit.gg), **Players and worlds**,
+      **Files** (tree, list, CodeMirror editor, upload, trash), **Backups** (browser,
+      restore), **Schedules** (editor), **Add-ons and modpacks** (Modrinth), **Activity**,
+      **Settings** (server and Minecraft settings, auto-stop, memory).
+- [ ] **App settings**: general, your tools (editors, terminals, "Open in…"), AI tools
+      (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed, Windsurf, T3 Code; which
+      assistant "Ask AI" opens), updates, about. No AI tool gets top billing anywhere.
+
+### Phase 5: release quality
+- [ ] Updater plugin with beta and stable channels (replaces the engine's `updates`
+      module); crash log with "copy report".
+- [ ] Yolks published (`raptr-yolks`, `raptr-installers`, `raptr-steamcmd`) and every
+      egg pinned to their digests.
+- [ ] Release workflow: `tauri build` on macOS (arm64, x64), Windows, Linux; `raptr` as a
+      sidecar; the CLI-only tarballs for `install.sh`; `SHA256SUMS`; draft release;
+      signing and notarisation when secrets exist (Windows through
+      `.github/scripts/sign-windows.ps1`). The Tauri updater key replaces
+      `scripts/update-key.sh` and the engine's minisign manifest.
+- [ ] Playwright flows on the fake engine; axe checks; Vitest for the data layer.
+- [ ] Budgets from [0007](decisions/0007-stack.md#budgets-checked-before-10)
+      measured and written to `docs/PERFORMANCE.md`.
+- [ ] Review pass, polish pass, real Windows and Linux runs.
+- [ ] Site: screenshots of the new app, download page and docs checked; version 1.0.0,
+      changelog, release notes.
+
+### The owner's checklist before shipping
+1. **GitHub Actions billing**, so CI and releases run.
+2. **Domains:** `raptr.dev` and `raptr.games`; trademark search for "Raptr".
+3. **Signing secrets:** Apple Developer ID and notarisation, Windows code signing, the
+   Tauri updater key (`TAURI_SIGNING_PRIVATE_KEY`).
+4. **playit.gg:** confirm launching their downloaded agent is fine.
+5. **Test** on real Windows and Linux machines.
+6. **Go public**, turn on private vulnerability reporting, tag `v1.0.0`, publish the draft
+   release, deploy the site.
+
+---
+
+## Release 2: remote servers and teams
+Per-device tokens, roles and per-server grants checked in the engine
+([0005](decisions/0005-organisations.md)), chunked files; `raptr serve` as a system
+service; SSH remote; Raptr Cloud ([0002](decisions/0002-link-and-tunnel.md)): accounts,
+passkeys, pairing, organisations, audit log, API tokens; the same React app on the web
+(`app.raptr.dev`, `websocket` transport, separate from the Astro site:
+[0004](decisions/0004-website-and-web-app.md)) and phones (installable first; Tauri
+mobile or Capacitor only when push needs it); a live demo on raptr.dev from the fake
+engine; move servers between machines; push notifications; status pages; org templates.
+
+## Release 3: Share online with our own relay
+Minecraft Java MVP on `raptr.games`, UDP games, regions, wake on join, custom domains,
+plans. playit.gg stays an option.
+
+## Watch list
+Tauri mobile vs Capacitor for the phone app; Lingui once there's a translator.

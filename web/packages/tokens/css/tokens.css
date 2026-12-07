@@ -1,0 +1,90 @@
+/* Generated from tokens.json by build.mjs: don't edit by hand. */
+
+:root {
+  --raptr-font-sans: "Hanken Grotesk Variable", "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --raptr-font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --raptr-radius-sm: 4px;
+  --raptr-radius-md: 6px;
+  --raptr-radius-lg: 10px;
+  --raptr-radius-pill: 999px;
+  --raptr-space-1: 4px;
+  --raptr-space-2: 8px;
+  --raptr-space-3: 12px;
+  --raptr-space-4: 16px;
+  --raptr-space-5: 24px;
+  --raptr-space-6: 32px;
+  --raptr-space-7: 48px;
+  --raptr-space-8: 64px;
+  --raptr-space-9: 96px;
+}
+
+/* The Console (dark) is the default. */
+:root {
+  color-scheme: dark;
+  --raptr-bg: #0F0808;
+  --raptr-raised: #181110;
+  --raptr-sunken: #0A0505;
+  --raptr-muted: #221918;
+  --raptr-rule: #342C2B;
+  --raptr-text: #F5F0F0;
+  --raptr-text-muted: #A39A99;
+  --raptr-accent: #F05653;
+  --raptr-accent-strong: #F47C79;
+  --raptr-accent-wash: #3A1716;
+  --raptr-on-accent: #1B0A09;
+  --raptr-ok: #66DA85;
+  --raptr-warn: #F7B83D;
+  --raptr-danger: #FB718C;
+  --raptr-terminal: #0A0C11;
+  --raptr-terminal-text: #E3DEDD;
+  --raptr-terminal-dim: #8C8584;
+  --raptr-terminal-rule: #1F2127;
+}
+
+/* Daylight when the system is light, unless a page pinned dark... */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --raptr-bg: #F9F6F5;
+    --raptr-raised: #F4EFEE;
+    --raptr-sunken: #EFE9E8;
+    --raptr-muted: #E9E2E1;
+    --raptr-rule: #DED5D4;
+    --raptr-text: #190F0E;
+    --raptr-text-muted: #5F5554;
+    --raptr-accent: #D01025;
+    --raptr-accent-strong: #A50A1C;
+    --raptr-accent-wash: #FBE3E2;
+    --raptr-on-accent: #FFFFFF;
+    --raptr-ok: #1D7A3F;
+    --raptr-warn: #8A5A00;
+    --raptr-danger: #B4123A;
+    --raptr-terminal: #0A0C11;
+    --raptr-terminal-text: #E3DEDD;
+    --raptr-terminal-dim: #8C8584;
+    --raptr-terminal-rule: #1F2127;
+  }
+}
+
+/* ...and whenever a page pins light (Starlight's theme picker sets data-theme). */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --raptr-bg: #F9F6F5;
+  --raptr-raised: #F4EFEE;
+  --raptr-sunken: #EFE9E8;
+  --raptr-muted: #E9E2E1;
+  --raptr-rule: #DED5D4;
+  --raptr-text: #190F0E;
+  --raptr-text-muted: #5F5554;
+  --raptr-accent: #D01025;
+  --raptr-accent-strong: #A50A1C;
+  --raptr-accent-wash: #FBE3E2;
+  --raptr-on-accent: #FFFFFF;
+  --raptr-ok: #1D7A3F;
+  --raptr-warn: #8A5A00;
+  --raptr-danger: #B4123A;
+  --raptr-terminal: #0A0C11;
+  --raptr-terminal-text: #E3DEDD;
+  --raptr-terminal-dim: #8C8584;
+  --raptr-terminal-rule: #1F2127;
+}

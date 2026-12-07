@@ -1,0 +1,243 @@
+//! SteamCMD: Valve's command-line Steam client, downloaded once and shared, used to
+//! install and update Steam dedicated servers (anonymous login only).
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+use crate::catalog::recipe::SteamApp;
+use crate::runtime::download::{self, ProgressGate};
+use crate::storage::paths::Paths;
+use crate::{Error, Result};
+
+const CDN: &str = "https://steamcdn-a.akamaihd.net/client/installer";
+
+fn package() -> Result<(&'static str, &'static str)> {
+    Ok(match std::env::consts::OS {
+        "windows" => ("steamcmd.zip", "steamcmd.exe"),
+        "macos" => ("steamcmd_osx.tar.gz", "steamcmd.sh"),
+        "linux" => ("steamcmd_linux.tar.gz", "steamcmd.sh"),
+        other => return Err(Error::Other(format!("SteamCMD doesn't run on {other}"))),
+    })
+}
+
+fn dir(paths: &Paths) -> PathBuf {
+    paths.root().join("runtimes").join("steamcmd")
+}
+
+/// SteamCMD's launcher, downloading it first if needed.
+pub async fn ensure(
+    http: &reqwest::Client,
+    paths: &Paths,
+    mut say: impl FnMut(String),
+) -> Result<PathBuf> {
+    let (archive_name, binary) = package()?;
+    let dir = dir(paths);
+    let launcher = dir.join(binary);
+    if launcher.is_file() {
+        return Ok(launcher);
+    }
+    let lock = download::lock_for("steamcmd");
+    let _guard = lock.lock().await;
+    if launcher.is_file() {
+        return Ok(launcher);
+    }
+    say("Downloading SteamCMD…".into());
+    let archive = paths.temp().join(archive_name);
+    let mut gate = ProgressGate::new();
+    download::download(
+        http,
+        &format!("{CDN}/{archive_name}"),
+        None,
+        &archive,
+        |p| {
+            if let Some(msg) = gate.step("SteamCMD", p) {
+                say(msg);
+            }
+        },
+    )
+    .await?;
+    let (from, to) = (archive.clone(), dir.clone());
+    tokio::task::spawn_blocking(move || crate::runtime::java::extract(&from, &to))
+        .await
+        .map_err(|e| Error::Other(e.to_string()))??;
+    let _ = std::fs::remove_file(&archive);
+    crate::runtime::archive::make_executable(&launcher);
+    Ok(launcher)
+}
+
+/// Installs or updates `app` into `folder`. SteamCMD updates itself on its first run,
+/// which sometimes ends that run early, so a run without "Success!" is tried once more.
+pub async fn app_update(
+    steamcmd: &Path,
+    folder: &Path,
+    app: &SteamApp,
+    mut say: impl FnMut(String),
+) -> Result<()> {
+    for attempt in 0..2 {
+        let mut args: Vec<String> = vec![
+            "+force_install_dir".into(),
+            folder.to_string_lossy().into_owned(),
+            "+login".into(),
+            "anonymous".into(),
+            "+app_update".into(),
+            app.app_id.to_string(),
+        ];
+        if let Some(beta) = &app.beta {
+            args.extend(["-beta".into(), beta.clone()]);
+        }
+        args.extend(["validate".into(), "+quit".into()]);
+        if attempt == 1 {
+            say("SteamCMD updated itself; running it again…".into());
+        }
+        let mut child = crate::runtime::backend::helper_command(steamcmd)
+            .args(&args)
+            .current_dir(steamcmd.parent().unwrap_or(folder))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            // Never read, so a full pipe would stall SteamCMD: it prints to stdout anyway.
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| {
+                Error::Other(format!(
+                    "couldn't run SteamCMD ({e}). On Linux it needs 32-bit libraries (lib32gcc-s1)."
+                ))
+            })?;
+        let stdout = child.stdout.take().expect("piped");
+        let mut lines = BufReader::new(stdout).lines();
+        let mut success = false;
+        let mut last_percent = -10.0f32;
+        while let Ok(Some(line)) = lines.next_line().await {
+            let line = line.trim().to_string();
+            if line.contains("Success! App") {
+                success = true;
+            }
+            // "Update state (0x61) downloading, progress: 12.34 (…)": show every 5%.
+            if let Some(rest) = line.split("progress: ").nth(1) {
+                let percent: f32 = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|p| p.parse().ok())
+                    .unwrap_or(0.0);
+                if percent - last_percent >= 5.0 {
+                    last_percent = percent;
+                    say(format!("Downloading the server: {percent:.0}%"));
+                }
+                continue;
+            }
+            if !line.is_empty()
+                && (line.contains("Success") || line.contains("ERROR") || line.contains("Error!"))
+            {
+                say(line);
+            }
+        }
+        let status = child.wait().await.map_err(Error::io("run", steamcmd))?;
+        if success {
+            return Ok(());
+        }
+        if status.code() == Some(126) && cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            return Err(Error::Other(
+                "SteamCMD is built for Intel Macs: install Rosetta by running \
+                 `softwareupdate --install-rosetta` in Terminal, then install again."
+                    .into(),
+            ));
+        }
+        if attempt == 1 {
+            return Err(Error::Other(format!(
+                "SteamCMD didn't finish installing (exit code {})",
+                status.code().unwrap_or(-1)
+            )));
+        }
+    }
+    unreachable!()
+}
+
+/// Asks a Source-engine (Steam) game server how many players it has, with Valve's
+/// A2S_INFO query over UDP: `(online, max)`.
+pub async fn query_players(host: &str, port: u16) -> Result<(u32, u32)> {
+    let socket = tokio::net::UdpSocket::bind("0.0.0.0:0")
+        .await
+        .map_err(|e| Error::Other(e.to_string()))?;
+    socket
+        .connect((host, port))
+        .await
+        .map_err(|e| Error::Other(e.to_string()))?;
+    let mut request = a2s_info_request(None);
+    let mut buf = [0u8; 1400];
+    // Newer servers answer the first request with a challenge to send back.
+    for _ in 0..2 {
+        socket
+            .send(&request)
+            .await
+            .map_err(|e| Error::Other(e.to_string()))?;
+        let len = tokio::time::timeout(std::time::Duration::from_secs(2), socket.recv(&mut buf))
+            .await
+            .map_err(|_| Error::Other("no answer to the player query".into()))?
+            .map_err(|e| Error::Other(e.to_string()))?;
+        match parse_a2s(&buf[..len])? {
+            A2s::Challenge(challenge) => request = a2s_info_request(Some(challenge)),
+            A2s::Players(online, max) => return Ok((online, max)),
+        }
+    }
+    Err(Error::Other(
+        "the server kept asking for a challenge".into(),
+    ))
+}
+
+fn a2s_info_request(challenge: Option<[u8; 4]>) -> Vec<u8> {
+    let mut request = b"\xFF\xFF\xFF\xFFTSource Engine Query\0".to_vec();
+    request.extend(challenge.iter().flatten());
+    request
+}
+
+#[derive(Debug, PartialEq)]
+enum A2s {
+    Challenge([u8; 4]),
+    Players(u32, u32),
+}
+
+/// An A2S_INFO reply: header, protocol, four strings (name, map, folder, game), the
+/// app id, then the player count and the maximum.
+fn parse_a2s(reply: &[u8]) -> Result<A2s> {
+    let bad = || Error::Other("not a Source query reply".into());
+    let body = reply.strip_prefix(b"\xFF\xFF\xFF\xFF").ok_or_else(bad)?;
+    match body.split_first().ok_or_else(bad)? {
+        (b'A', rest) => Ok(A2s::Challenge(
+            rest.get(..4)
+                .and_then(|c| c.try_into().ok())
+                .ok_or_else(bad)?,
+        )),
+        (b'I', rest) => {
+            let mut rest = rest.get(1..).ok_or_else(bad)?; // protocol
+            for _ in 0..4 {
+                let end = rest.iter().position(|b| *b == 0).ok_or_else(bad)?;
+                rest = &rest[end + 1..];
+            }
+            match rest.get(2..4) {
+                Some([online, max]) => Ok(A2s::Players(u32::from(*online), u32::from(*max))),
+                _ => Err(bad()),
+            }
+        }
+        _ => Err(bad()),
+    }
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    #[test]
+    fn source_queries_read_players_and_challenges() {
+        let mut reply =
+            b"\xFF\xFF\xFF\xFFI\x11My Server\0de_dust2\0csgo\0Counter-Strike\0".to_vec();
+        reply.extend([0xDA, 0x02, 3, 16, 0, b'd', b'l']);
+        assert_eq!(parse_a2s(&reply).unwrap(), A2s::Players(3, 16));
+        let challenge = b"\xFF\xFF\xFF\xFFA\x01\x02\x03\x04";
+        assert_eq!(parse_a2s(challenge).unwrap(), A2s::Challenge([1, 2, 3, 4]));
+        assert!(parse_a2s(b"\xFF\xFF\xFF\xFFI\x11cut").is_err());
+        assert!(parse_a2s(b"junk").is_err());
+        assert!(a2s_info_request(Some([1, 2, 3, 4])).ends_with(&[0, 1, 2, 3, 4]));
+    }
+}

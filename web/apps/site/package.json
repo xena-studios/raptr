@@ -1,0 +1,29 @@
+{
+  "name": "@raptr/site",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build && node scripts/postbuild.mjs",
+    "preview": "astro preview",
+    "check": "astro check",
+    "og": "node scripts/og.mjs",
+    "library": "node scripts/library.mjs"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "@raptr/tokens": "workspace:*",
+    "@tailwindcss/vite": "4.3.5",
+    "astro": "7.4.14",
+    "tailwindcss": "4.3.5"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@fontsource/hanken-grotesk": "5.3.1",
+    "@fontsource/jetbrains-mono": "5.3.1",
+    "@resvg/resvg-js": "2.6.2",
+    "starlight-links-validator": "0.27.1",
+    "typescript": "6.0.3"
+  }
+}

@@ -1,0 +1,48 @@
+---
+import { REPO_URL } from "../data/release";
+import Base from "../layouts/Base.astro";
+---
+
+<Base title="Licence and marks" description="Raptr is free software under the GNU AGPL-3.0. The Raptr name and logos are Xena Studios marks. Fonts, game names and icons, and third-party services.">
+  <article class="wrap pt-14 pb-8 sm:pt-20">
+    <p class="kicker">Legal</p>
+    <h1 class="mt-4 text-[clamp(2.2rem,5vw,3.25rem)] leading-[1.08] font-bold">Licence and marks</h1>
+    <div class="prose mt-8">
+      <h2>The code: GNU AGPL-3.0</h2>
+      <p>
+        Raptr is free and open source under the <a href={`${REPO_URL}/blob/main/LICENSE`}>GNU Affero General Public License v3.0</a>.
+        You can use it, study it, change it and share it. If you share a modified version, or run one as a service for other
+        people, you must publish its source under the same licence, so it stays open source.
+      </p>
+      <p>Contributions are accepted under the Developer Certificate of Origin (every commit signed off).</p>
+
+      <h2>The name and logos</h2>
+      <p>
+        The licence covers the code, not the brand. “Raptr”, the RAPTR wordmark and the Raptr logo are marks of Xena
+        Studios. Forks are welcome; please give yours its own name and icon so people can tell them apart. You may use the
+        logos unmodified to refer to Raptr (in articles, videos, listings and links).
+      </p>
+
+      <h2>Fonts</h2>
+      <p>
+        This site and the app use Hanken Grotesk and JetBrains Mono, both under the SIL Open Font License 1.1, served from
+        raptr.dev.
+      </p>
+
+      <h2>Games, icons and other services</h2>
+      <p>
+        Game names, logos and icons in the server library belong to their owners and are shown only to say which games
+        Raptr can host. Raptr isn't affiliated with or endorsed by them. Minecraft is a trademark of Mojang AB; Steam is a
+        trademark of Valve Corporation. playit.gg, Modrinth, Docker and the AI tools Raptr works with are their owners'
+        products and services, with their own terms.
+      </p>
+      <p>
+        The server library's egg files carry their own licences and credits, listed with each entry in the
+        <a href={REPO_URL}>repository</a>.
+      </p>
+
+      <h2>Website content</h2>
+      <p>&copy; Xena Studios. Questions: <a href="mailto:hello@raptr.dev">hello@raptr.dev</a>.</p>
+    </div>
+  </article>
+</Base>

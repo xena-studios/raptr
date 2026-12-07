@@ -1,0 +1,15 @@
+source:
+  repo: xena-studios/raptr
+  path: eggs/software/glance/egg-glance.json
+license: MIT
+credits:
+  - "Written for Raptr from Glance's documentation, https://github.com/glanceapp/glance (AGPL-3.0); no upstream egg"
+  - "Icon: the Glance logo, from https://github.com/glanceapp"
+certified: true
+arch: [amd64, arm64]
+test:
+  tier: fast
+  memory_mib: 256
+  done_timeout: 2m
+  variables:
+    GLANCE_PASSWORD: "raptr-test-password"

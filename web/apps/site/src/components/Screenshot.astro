@@ -1,0 +1,30 @@
+---
+// The product picture on the home page. Until real screenshots exist it shows
+// AppMock (HTML/CSS). To drop real ones in: put PNGs in src/assets/screens/
+// (e.g. server-dark.png and server-light.png, 2400 px wide, the app at its
+// default size) and pass them as `dark` and `light`; Astro makes WebP/AVIF
+// versions and the right one follows the visitor's theme.
+import { Picture } from "astro:assets";
+import AppMock from "./AppMock.astro";
+
+interface Props {
+  label: string;
+  dark?: ImageMetadata;
+  light?: ImageMetadata;
+  class?: string;
+}
+const { label, dark, light, class: className } = Astro.props;
+---
+
+<figure class:list={["relative", className]} role="img" aria-label={label}>
+  {
+    dark ? (
+      <picture>
+        {light && <source media="(prefers-color-scheme: light)" srcset={light.src} />}
+        <Picture src={dark} alt="" formats={["avif", "webp"]} widths={[800, 1200, 2400]} sizes="(min-width: 74rem) 72rem, 100vw" class="h-auto w-full rounded-lg border border-rule" />
+      </picture>
+    ) : (
+      <AppMock />
+    )
+  }
+</figure>

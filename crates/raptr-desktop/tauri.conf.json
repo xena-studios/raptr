@@ -1,0 +1,50 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Raptr",
+  "mainBinaryName": "raptr-desktop",
+  "identifier": "dev.raptr.desktop",
+  "build": {
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../../web/apps/app/dist",
+    "beforeDevCommand": "pnpm --dir ../web --filter @raptr/app dev",
+    "beforeBuildCommand": "pnpm --dir ../web --filter @raptr/app build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Raptr",
+        "width": 1180,
+        "height": 760,
+        "minWidth": 900,
+        "minHeight": 600,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg", "nsis", "deb", "appimage"],
+    "publisher": "Xena Studios",
+    "copyright": "Copyright © Xena Studios",
+    "category": "Utility",
+    "shortDescription": "Run game servers on your own computer.",
+    "longDescription": "Host Minecraft, Terraria, Valheim and other game servers on your own computer: downloads, Java, console, files, backups and add-ons in one app.",
+    "homepage": "https://raptr.dev",
+    "license": "AGPL-3.0-only",
+    "icon": [
+      "../../assets/icons/app/32x32.png",
+      "../../assets/icons/app/128x128.png",
+      "../../assets/icons/app/256x256.png",
+      "../../assets/icons/app/raptr.icns",
+      "../../assets/icons/app/raptr.ico"
+    ],
+    "macOS": { "minimumSystemVersion": "11.0" },
+    "windows": { "nsis": { "installMode": "currentUser" } },
+    "linux": { "deb": { "section": "games" } }
+  }
+}

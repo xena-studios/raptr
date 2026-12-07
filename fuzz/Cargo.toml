@@ -1,0 +1,91 @@
+# Fuzz targets for the parsers that read things Raptr didn't write (eggs, recipes,
+# config files, control requests, archive entry names). Not a workspace member: it
+# needs nightly and cargo-fuzz. See CONTRIBUTING.md ("Fuzzing").
+[package]
+name = "raptr-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+raptr-core = { path = "../crates/raptr-core", features = ["fuzzing"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+tempfile = "3"
+tar = "0.4"
+walkdir = "2"
+flate2 = "1"
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+
+# Its own workspace, so `cargo` in the repository root never builds it.
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "egg"
+path = "fuzz_targets/egg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recipe"
+path = "fuzz_targets/recipe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_properties"
+path = "fuzz_targets/config_properties.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_ini"
+path = "fuzz_targets/config_ini.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_json"
+path = "fuzz_targets/config_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_yaml"
+path = "fuzz_targets/config_yaml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_xml"
+path = "fuzz_targets/config_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control_request"
+path = "fuzz_targets/control_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive_paths"
+path = "fuzz_targets/archive_paths.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,372 @@
+---
+import CopyCommand from "../components/CopyCommand.astro";
+import GameGrid from "../components/GameGrid.astro";
+import library from "../data/library.json";
+import { INSTALL_COMMAND, REPO_URL } from "../data/release";
+import Base from "../layouts/Base.astro";
+
+type Category = keyof typeof library.categories;
+const order: Category[] = ["minecraft", "steam", "standalone", "voice", "software", "generic"];
+const groups = order.map((c) => ({
+  id: c,
+  title: library.categories[c],
+  entries: library.entries.filter((e) => e.category === c).sort((a, b) => a.name.localeCompare(b.name)),
+}));
+
+const minecraft: [string, string][] = [
+  ["Paper, Purpur, Folia", "Fast plugin servers"],
+  ["Fabric, Forge, NeoForge", "Mod loaders"],
+  ["Vanilla", "Exactly what Mojang ships"],
+  ["Velocity", "A proxy to link servers"],
+  ["Bedrock", "For phones, consoles and Windows"],
+  ["Modrinth modpacks", "A whole pack from one .mrpack"],
+];
+
+const sections: { id: string; kicker: string; title: string; points: string[] }[] = [
+  {
+    id: "start",
+    kicker: "Getting started",
+    title: "Start right, or bring your own",
+    points: [
+      "Presets: “Survival with friends”, “Modded: Fabric + performance” and “Creative build server”, add-ons and backups included.",
+      "A memory guide suggests how much to give a server on this computer, and warns before your servers would take too much.",
+      "Import an existing server from a folder, a .zip or .tar.gz, or a Pterodactyl backup. Raptr works out what it is.",
+    ],
+  },
+  {
+    id: "console",
+    kicker: "Console",
+    title: "Watch it run, talk to it",
+    points: [
+      "The live console, with history and a line to type commands into.",
+      "Start, stop, restart and kill. Stopping is graceful, so the world saves first.",
+      "Live CPU, memory and players in the top bar, and a warning when the disk runs low.",
+      "Crashed? Raptr can start it again by itself, and the activity log shows what happened.",
+      "Share a log with one click (mclo.gs) when you need help.",
+    ],
+  },
+  {
+    id: "crashes",
+    kicker: "Crash explainer",
+    title: "When it crashes, it tells you why",
+    points: [
+      "Out of memory, wrong Java, a missing or broken mod, a port in use, the EULA, a damaged world: said in plain words.",
+      "A one-press fix where there is one: more memory, the right Java, install the missing mod, a free port, restore a backup.",
+      "Ask AI opens your assistant (Claude Code, Codex or Gemini CLI) in the server's folder with the crash in its prompt.",
+    ],
+  },
+  {
+    id: "players",
+    kicker: "Players and worlds",
+    title: "Who plays, and where",
+    points: [
+      "Who's on, with kick, ban (with a reason) and op. The whitelist, operators and bans in one place.",
+      "Changes apply at once while the server runs, and at the next start while it's stopped.",
+      "Download, upload, switch, reset and delete worlds, and set the seed for new ones. Resetting backs up first.",
+    ],
+  },
+  {
+    id: "updates",
+    kicker: "Safe updates",
+    title: "Updates that undo themselves",
+    points: [
+      "Raptr notices when a newer build of your server's version is out: Paper, Purpur, Folia, Velocity, Fabric, Forge, NeoForge and Bedrock.",
+      "UPDATE backs up, updates and starts the server, and rolls back by itself if it doesn't run.",
+      "Or let it update automatically every night.",
+    ],
+  },
+  {
+    id: "files",
+    kicker: "Files",
+    title: "A file manager made for servers",
+    points: [
+      "Folder tree, editor, drag and drop, archives and download-from-URL.",
+      "Deleted files go to the trash for 7 days, so a wrong click isn't the end of a world.",
+      "Open any file or folder in your own editor (VS Code, Zed, Cursor, Sublime Text…) or a terminal.",
+    ],
+  },
+  {
+    id: "addons",
+    kicker: "Add-ons",
+    title: "Plugins, mods and datapacks",
+    points: [
+      "Search Modrinth from the server page and install with one click.",
+      "See updates, then update, disable or remove each add-on.",
+      "Make a server straight from a Modrinth modpack; the right loader and version come with it.",
+    ],
+  },
+  {
+    id: "backups",
+    kicker: "Backups",
+    title: "Backups that stay small",
+    points: [
+      "Incremental and deduplicated: each backup stores only what changed, compressed.",
+      "Browse any backup and restore the whole server or a single file.",
+      "Automatic backups keep the newest 10 by default; ones you make by hand are never deleted for you.",
+    ],
+  },
+  {
+    id: "schedules",
+    kicker: "Schedules",
+    title: "Routines that run themselves",
+    points: [
+      "Steps in order: run a command, wait, back up, restart, stop or start.",
+      "Daily at a time you pick, or every so many minutes.",
+      "Ready-made: a daily restart that warns players first, automatic backups, a nightly stop.",
+      "Webhook alerts and notifications when something needs you.",
+    ],
+  },
+];
+---
+
+<Base
+  title="Features"
+  description={`Everything Raptr does: ${library.count} games and apps in the server library, first-class Minecraft, presets and imports, a crash explainer, safe updates, players and worlds, files, backups, schedules, Modrinth add-ons, sharing online through playit.gg, and AI tools (Claude Code, Codex, Gemini CLI, Cursor and more) through raptr mcp.`}
+>
+  <section class="wrap pt-14 pb-10 sm:pt-20">
+    <p class="kicker">Features</p>
+    <h1 class="mt-4 max-w-3xl text-[clamp(2.2rem,5vw,3.5rem)] leading-[1.06] font-bold">Everything you need to run a server. Nothing you have to learn first.</h1>
+    <p class="mt-5 max-w-2xl text-lg text-text-muted">
+      Raptr does the fiddly parts for you: downloading the server, finding the right Java, writing the config, opening it up
+      to friends. When you want more control, it's all there.
+    </p>
+    <nav aria-label="On this page" class="mt-8 flex flex-wrap gap-2">
+      {
+        [
+          ["#library", "Library"],
+          ["#minecraft", "Minecraft"],
+          ["#start", "Getting started"],
+          ["#console", "Console"],
+          ["#crashes", "Crashes"],
+          ["#players", "Players"],
+          ["#updates", "Updates"],
+          ["#files", "Files"],
+          ["#addons", "Add-ons"],
+          ["#backups", "Backups"],
+          ["#schedules", "Schedules"],
+          ["#share", "Share online"],
+          ["#ai", "AI tools"],
+          ["#everywhere", "Platforms"],
+        ].map(([href, label]) => (
+          <a href={href} class="btn btn-sm">
+            {label}
+          </a>
+        ))
+      }
+    </nav>
+  </section>
+
+  <!-- Library -->
+  <section id="library" class="wrap scroll-mt-20 py-12" aria-labelledby="library-title">
+    <p class="kicker">The server library</p>
+    <h2 id="library-title" class="mt-3 text-3xl font-bold sm:text-4xl">{library.count} games and apps</h2>
+    <p class="mt-4 max-w-2xl text-text-muted">
+      Built-in recipes run natively on your computer: Minecraft, Terraria and popular Steam games. The rest of the library
+      runs in Docker, with each game's own installer, exactly as Pterodactyl does it, so any Pterodactyl egg works too.
+    </p>
+    <GameGrid class="mt-8" />
+    <div class="mt-8 space-y-2">
+      {
+        groups.map((g) => (
+          <details class="card group">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 [&::-webkit-details-marker]:hidden">
+              <span class="font-semibold">{g.title}</span>
+              <span class="font-mono text-xs text-text-muted">
+                {g.entries.length} <span class="inline-block transition-transform group-open:rotate-90" aria-hidden="true">›</span>
+              </span>
+            </summary>
+            <ul class="columns-1 gap-6 border-t border-rule px-5 py-4 text-[0.9375rem] text-text-muted xs:columns-2 md:columns-3 lg:columns-4">
+              {g.entries.map((e) => (
+                <li class="break-inside-avoid py-0.5">{e.name}</li>
+              ))}
+            </ul>
+          </details>
+        ))
+      }
+    </div>
+    <p class="mt-4 text-sm text-text-muted">
+      Game names and icons belong to their owners. <a class="link" href="/docs/library/">How the library works</a>
+    </p>
+  </section>
+
+  <!-- Minecraft -->
+  <section id="minecraft" class="scroll-mt-20 border-y border-rule bg-sunken" aria-labelledby="minecraft-title">
+    <div class="wrap grid gap-10 py-16 md:grid-cols-[1fr_1.3fr]">
+      <div>
+        <p class="kicker">Minecraft, first-class</p>
+        <h2 id="minecraft-title" class="mt-3 text-3xl font-bold sm:text-4xl">Every flavour, no Java hunting.</h2>
+        <p class="mt-4 text-text-muted">
+          Pick a type and a version; Raptr downloads the server and the Java it needs (Eclipse Temurin), accepts the EULA
+          with you, and fills in the settings you care about: the world, the MOTD and the server icon. Switch types or
+          versions later and Raptr makes a backup first.
+        </p>
+      </div>
+      <ul class="grid gap-px self-start overflow-hidden rounded-md border border-rule bg-rule sm:grid-cols-2">
+        {
+          minecraft.map(([name, what]) => (
+            <li class="bg-bg px-5 py-4">
+              <p class="font-semibold">{name}</p>
+              <p class="mt-0.5 text-sm text-text-muted">{what}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+  </section>
+
+  <!-- Running a server -->
+  <section class="wrap py-16" aria-label="Running a server">
+    <div class="grid gap-4 md:grid-cols-2">
+      {
+        sections.map((s) => (
+          <article id={s.id} class="card scroll-mt-20 p-6 sm:p-7">
+            <p class="kicker">{s.kicker}</p>
+            <h2 class="mt-3 text-2xl font-bold">{s.title}</h2>
+            <ul class="mt-4 space-y-2.5 text-[0.9375rem] text-text-muted">
+              {s.points.map((p) => (
+                <li class="flex gap-3">
+                  <span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                  <span>{p}</span>
+                </li>
+              ))}
+            </ul>
+          </article>
+        ))
+      }
+      <article class="card p-6 sm:p-7">
+        <p class="kicker">Menu bar</p>
+        <h2 class="mt-3 text-2xl font-bold">Runs quietly in the background</h2>
+        <ul class="mt-4 space-y-2.5 text-[0.9375rem] text-text-muted">
+          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>A menu bar (macOS) or system tray (Windows) icon with every server's state.</span></li>
+          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Close the window and servers keep running; open Raptr at login if you like.</span></li>
+          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Your computer stays awake while a server runs, and a server can stop itself when nobody's playing.</span></li>
+          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Raptr updates itself, signed, when you say so (Stable or Beta), and keeps crash reports on your computer.</span></li>
+          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Native menus and keyboard shortcuts, themes and text sizes.</span></li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <!-- Share -->
+  <section id="share" class="scroll-mt-20 border-y border-rule bg-sunken" aria-labelledby="share-title">
+    <div class="wrap py-16">
+      <p class="kicker">Share online</p>
+      <h2 id="share-title" class="mt-3 max-w-2xl text-3xl font-bold sm:text-4xl">Three ways for friends to join</h2>
+      <ol class="mt-8 grid gap-4 md:grid-cols-3">
+        <li class="card p-6">
+          <p class="font-mono text-xs text-accent">01 · SAME NETWORK</p>
+          <h3 class="mt-2 text-lg font-bold">Your LAN address</h3>
+          <p class="mt-2 text-[0.9375rem] text-text-muted">Friends on your Wi-Fi join with the address Raptr shows. Click to copy.</p>
+        </li>
+        <li class="card p-6">
+          <p class="font-mono text-xs text-accent">02 · ONE TOGGLE</p>
+          <h3 class="mt-2 text-lg font-bold">playit.gg</h3>
+          <p class="mt-2 text-[0.9375rem] text-text-muted">
+            Link a free playit.gg account once; every server you share gets a public address that stays the same. No router
+            changes, and it works behind CGNAT.
+          </p>
+        </li>
+        <li class="card p-6">
+          <p class="font-mono text-xs text-accent">03 · YOUR ROUTER</p>
+          <h3 class="mt-2 text-lg font-bold">UPnP and a connection test</h3>
+          <p class="mt-2 text-[0.9375rem] text-text-muted">Raptr can ask your router to forward the port, and tells you if your provider makes that impossible.</p>
+        </li>
+      </ol>
+      <p class="mt-6 text-sm text-text-muted">Coming with Raptr Cloud: addresses of our own, like <span class="font-mono text-text">yourserver.raptr.games</span>.</p>
+    </div>
+  </section>
+
+  <!-- AI -->
+  <section id="ai" class="wrap scroll-mt-20 py-16" aria-labelledby="ai-title">
+    <div class="grid gap-10 md:grid-cols-2 md:items-start">
+      <div>
+        <p class="kicker">AI tools</p>
+        <h2 id="ai-title" class="mt-3 text-3xl font-bold sm:text-4xl">Built to be driven by AI, safely.</h2>
+        <p class="mt-4 text-text-muted">
+          <code class="font-mono text-[0.9em] text-text">raptr mcp</code> gives AI tools the same controls you have: list,
+          make and import servers, start and stop them, read the console, send commands, edit files, install add-ons, take
+          backups, update servers safely, and manage players and worlds. Deleting a server, restoring a backup, deleting
+          files or resetting a world always needs your yes.
+        </p>
+        <p class="mt-4 text-text-muted">
+          Settings → AI tools sets it up for you, and keeps a backup of each tool's config. Every server folder gets a
+          <code class="font-mono text-[0.9em] text-text">AGENTS.md</code> and a
+          <code class="font-mono text-[0.9em] text-text">CLAUDE.md</code> that explain the server to whichever tool opens it.
+        </p>
+        <a href="/docs/ai-tools/" class="link mt-5 inline-block">AI tools guide</a>
+      </div>
+      <div>
+        <p class="kicker">Works with</p>
+        <ul class="mt-4 grid grid-cols-2 gap-2 text-[0.9375rem]">
+          {
+            ["Claude Code", "Codex", "Gemini CLI", "Cursor", "VS Code (Copilot)", "Zed", "Windsurf", "T3 Code"].map((t) => (
+              <li class="card px-4 py-3 font-medium">{t}</li>
+            ))
+          }
+        </ul>
+        <CopyCommand command="claude mcp add --scope user raptr -- raptr mcp" class="mt-4 text-xs" />
+        <CopyCommand command="codex mcp add raptr -- raptr mcp" class="mt-2 text-xs" />
+        <CopyCommand command="gemini mcp add --scope user raptr raptr mcp" class="mt-2 text-xs" />
+      </div>
+    </div>
+  </section>
+
+  <!-- Platforms -->
+  <section id="everywhere" class="scroll-mt-20 border-t border-rule" aria-labelledby="platforms-title">
+    <div class="wrap py-16">
+      <p class="kicker">Platforms</p>
+      <h2 id="platforms-title" class="mt-3 text-3xl font-bold sm:text-4xl">Mac, Windows, Linux, and headless</h2>
+      <div class="mt-8 overflow-x-auto rounded-md border border-rule">
+        <table class="w-full min-w-[36rem] text-left text-[0.9375rem]">
+          <caption class="sr-only">What runs where</caption>
+          <thead class="bg-sunken font-mono text-xs tracking-wider text-text-muted uppercase">
+            <tr>
+              <th scope="col" class="px-4 py-3 font-medium"></th>
+              <th scope="col" class="px-4 py-3 font-medium">macOS 11+</th>
+              <th scope="col" class="px-4 py-3 font-medium">Windows 10/11</th>
+              <th scope="col" class="px-4 py-3 font-medium">Linux x64</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-rule">
+            {
+              [
+                ["Minecraft Java", "Yes", "Yes", "Yes"],
+                ["Minecraft Bedrock", "In Docker", "Yes", "Yes"],
+                ["Terraria", "Yes", "Yes", "Yes"],
+                ["Steam games", "In Docker*", "Yes", "Yes"],
+                ["Library (Docker)", "Yes", "Yes", "Yes"],
+                ["Menu bar / tray", "Yes", "Yes", "Not yet"],
+              ].map(([what, ...cells]) => (
+                <tr>
+                  <th scope="row" class="px-4 py-3 font-semibold">{what}</th>
+                  {cells.map((c) => (
+                    <td class:list={["px-4 py-3", c === "Yes" ? "text-text" : "text-text-muted"]}>{c}</td>
+                  ))}
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="mt-3 text-sm text-text-muted">
+        * Intel Macs only. Steam servers install through 32-bit SteamCMD, which can't run under emulation on Apple Silicon,
+        so Raptr marks them “Not on Apple Silicon”: run them with <code class="font-mono text-[0.9em] text-text">raptr serve</code>
+        on an Intel/AMD or Linux machine. <a class="link" href="/docs/library/#apple-silicon">Details</a>
+      </p>
+      <div class="mt-10 grid gap-6 md:grid-cols-2 md:items-center">
+        <div>
+          <h3 class="text-xl font-bold">On a server, without a window</h3>
+          <p class="mt-2 text-text-muted">
+            <code class="font-mono text-[0.9em] text-text">raptr serve</code> runs the same engine headless on Linux, with
+            schedules, backups and sharing. One command installs it, with an optional systemd service.
+          </p>
+          <a class="link mt-3 inline-block" href="/docs/headless/">Running headless</a>
+        </div>
+        <CopyCommand command={INSTALL_COMMAND} />
+      </div>
+      <p class="mt-10 text-text-muted">
+        Raptr is free and open source under the AGPL-3.0, with no account and no telemetry. <a class="link" href={REPO_URL}>Read the source</a>.
+      </p>
+    </div>
+  </section>
+</Base>

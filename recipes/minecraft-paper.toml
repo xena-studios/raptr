@@ -1,0 +1,68 @@
+# Built-in recipe: Minecraft (Paper). Recipes are plain data; the provider is Rust code
+# that lists versions and finds the download and the Java it needs.
+id = "minecraft-paper"
+name = "Paper"
+game = "Minecraft: Java Edition"
+description = "Fast, and runs Bukkit and Spigot plugins. The best choice for most servers."
+provider = "papermc"
+runtime = "java"
+eula = "minecraft"
+platforms = ["windows", "macos", "linux"]
+backends = ["native", "docker"]
+
+[docker]
+image = "ghcr.io/pterodactyl/yolks:java_{{java_major}}"
+
+[startup]
+command = "{{java}} -Xms{{MEMORY}}M -Xmx{{MEMORY}}M {{jvm_flags}} -jar server.jar nogui"
+# Every part must appear in one line for the server to count as running.
+done = ["Done (", "For help, type"]
+stop = "stop"
+
+# Add-ons from Modrinth: plugins, and datapacks for the world.
+[[addons]]
+kind = "plugin"
+loaders = ["paper", "spigot", "bukkit"]
+folder = "plugins"
+
+[[addons]]
+kind = "datapack"
+loaders = ["datapack"]
+
+# Pause saving while a running server is backed up, so the world copy is consistent.
+[backup]
+pause = ["save-off", "save-all flush"]
+wait_for = "Saved the game"
+resume = ["save-on"]
+
+[[variables]]
+key = "MEMORY"
+label = "Memory (MB)"
+help = "2048 is plenty for a few friends; modpacks want 4096 or more."
+type = "int"
+default = "2048"
+min = 512
+max = 65536
+
+[[variables]]
+key = "PORT"
+advanced = true
+label = "Port"
+help = "Players join on this port."
+type = "port"
+default = "25565"
+
+[[variables]]
+key = "MOTD"
+advanced = true
+label = "Description"
+help = "Shown under the server's name in the multiplayer list."
+type = "string"
+default = "A Minecraft server"
+
+[[config_files]]
+path = "server.properties"
+format = "properties"
+[config_files.set]
+server-port = "{{PORT}}"
+motd = "{{MOTD}}"

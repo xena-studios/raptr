@@ -1,0 +1,260 @@
+---
+import CopyCommand from "../components/CopyCommand.astro";
+import GameGrid from "../components/GameGrid.astro";
+import OsDetect from "../components/OsDetect.astro";
+import Mark from "../components/Mark.astro";
+import Screenshot from "../components/Screenshot.astro";
+import library from "../data/library.json";
+import { INSTALL_COMMAND, REPO_URL, latestRelease } from "../data/release";
+import Base from "../layouts/Base.astro";
+
+const release = await latestRelease();
+const more = library.count - library.featured.length;
+
+const tools: { kicker: string; title: string; text: string }[] = [
+  {
+    kicker: "Console",
+    title: "A live console",
+    text: "Watch the server log as it happens and type commands straight in. Start, stop, restart, or kill it if it hangs.",
+  },
+  {
+    kicker: "Players and worlds",
+    title: "Your server, your rules",
+    text: "See who's on. Kick, ban, op and whitelist from a list. Upload, download, switch and reset worlds, and pick the seed.",
+  },
+  {
+    kicker: "Crashes",
+    title: "Tells you why it crashed",
+    text: "Out of memory, wrong Java, a missing mod: Raptr says what happened in plain words, with a one-press fix. Or ask your AI.",
+  },
+  {
+    kicker: "Files",
+    title: "Files, with a safety net",
+    text: "A file manager and editor for configs and worlds. Deleted files go to a trash you can undo for 7 days.",
+  },
+  {
+    kicker: "Add-ons",
+    title: "Mods, plugins, modpacks",
+    text: "Search Modrinth, install with one click and keep everything updated. Start a whole server from a modpack.",
+  },
+  {
+    kicker: "Backups",
+    title: "Backups that don't fill your disk",
+    text: "Incremental and deduplicated, so each one only stores what changed. Restore everything, or just one file.",
+  },
+  {
+    kicker: "Schedules",
+    title: "Set it and forget it",
+    text: "Warn players, wait, back up, restart. Build your own steps, or add the daily restart in one click.",
+  },
+  {
+    kicker: "Safe updates",
+    title: "Updates that undo themselves",
+    text: "A newer build is out? Raptr backs up, updates and starts it, and rolls back by itself if it doesn't run.",
+  },
+  {
+    kicker: "Getting started",
+    title: "Presets, or bring your own",
+    text: "Start from “Survival with friends” or a modded preset, with a memory suggestion for your computer, or import a server you already have.",
+  },
+];
+
+const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
+  ["you", "Make a Fabric server for 1.21 called modded, add Sodium and Lithium, and start it"],
+  ["tool", "raptr · create_server  modded (minecraft-fabric 1.21.10)"],
+  ["tool", "raptr · addons_install  sodium, lithium"],
+  ["tool", "raptr · start  modded"],
+  ["tool", "raptr · server_status  modded → RUNNING, 0/20 players"],
+  ["ai", "Done. “modded” is running with Sodium and Lithium. Friends on your network can join at 192.168.1.24:25566."],
+];
+---
+
+<Base
+  title="Raptr"
+  description="Raptr is the easiest way to host a game server on your own computer: Minecraft and 350+ other games, with backups, schedules, mods and one-toggle sharing. Free and open source for macOS, Windows and Linux."
+>
+  <!-- Hero -->
+  <section class="relative overflow-hidden">
+    <div class="wrap pt-14 pb-12 sm:pt-20 md:pt-24">
+      <div class="max-w-3xl">
+        <Mark class="h-auto w-24 text-accent sm:w-28" />
+        <p class="kicker mt-8">Game servers on your own computer</p>
+        <h1 class="mt-4 text-[clamp(2.4rem,6.2vw,4.25rem)] leading-[1.04] font-bold">
+          Your own game server, <span class="text-accent">in a couple of clicks.</span>
+        </h1>
+        <p class="mt-6 max-w-2xl text-lg text-text-muted sm:text-xl">
+          Pick a game, press Start. Raptr downloads the server and everything it needs, then gives you a console, backups,
+          mods and a way for friends to join. Minecraft and {library.count - (library.count % 50)}+ more, on your Mac,
+          Windows or Linux PC.
+        </p>
+        <div class="mt-9 flex flex-wrap items-center gap-3">
+          <a href="/download/" class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
+          <a href="/docs/getting-started/install/" class="btn btn-lg">Read the docs</a>
+        </div>
+        <p class="mt-5 font-mono text-xs tracking-wide text-text-muted uppercase">
+          {
+            release ? (
+              <>
+                Version {release.version} · <span class="text-text">Free</span> · macOS · Windows · Linux
+              </>
+            ) : (
+              <>
+                <span class="chip text-warn">1.0 coming soon</span> · Free and open source · macOS · Windows · Linux
+              </>
+            )
+          }
+        </p>
+      </div>
+      <Screenshot
+        class="mt-14 md:mt-16"
+        label="Raptr's server page: a sidebar of servers (Survival SMP and Valheim running, Terraria stopped), the selected server's top bar with Stop and Restart, its address, players, version, CPU and memory, tabs for Console, Players, Network, Plugins, Files, Backups, Schedules, Activity and Settings, and a live Minecraft console with players joining."
+      />
+    </div>
+  </section>
+
+  <!-- Library -->
+  <section class="wrap py-16 sm:py-20" aria-labelledby="library-title">
+    <div class="grid gap-10 lg:grid-cols-[1fr_1.6fr] lg:items-start">
+      <div>
+        <p class="kicker">The server library</p>
+        <h2 id="library-title" class="mt-3 text-3xl font-bold sm:text-4xl">{library.count} games and apps, ready to go.</h2>
+        <p class="mt-4 text-text-muted">
+          Minecraft is first-class: Paper, Purpur, Fabric, Forge, NeoForge, Vanilla, Bedrock and Modrinth modpacks run right
+          on your computer, with the right Java downloaded for you. Steam games, voice servers and self-hosted apps come from
+          the same library, and any Pterodactyl egg works too.
+        </p>
+        <a href="/features/#library" class="link mt-5 inline-block">See the whole library</a>
+      </div>
+      <div>
+        <GameGrid limit={16} />
+        <p class="mt-3 text-right font-mono text-xs text-text-muted">+ {more} more</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Everything a server needs -->
+  <section class="border-y border-rule bg-sunken" aria-labelledby="tools-title">
+    <div class="wrap py-16 sm:py-20">
+      <p class="kicker">Everything a server needs</p>
+      <h2 id="tools-title" class="mt-3 max-w-2xl text-3xl font-bold sm:text-4xl">Simple by default. Every tool there when you need it.</h2>
+      <ul class="mt-10 grid gap-px overflow-hidden rounded-md border border-rule bg-rule sm:grid-cols-2 lg:grid-cols-3">
+        {
+          tools.map((t) => (
+            <li class="bg-bg p-6">
+              <p class="font-mono text-[0.6875rem] tracking-wider text-accent uppercase">{t.kicker}</p>
+              <h3 class="mt-2 text-lg font-bold">{t.title}</h3>
+              <p class="mt-2 text-[0.9375rem] text-text-muted">{t.text}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+  </section>
+
+  <!-- Share online -->
+  <section class="wrap py-16 sm:py-20" aria-labelledby="share-title">
+    <div class="grid gap-10 md:grid-cols-2 md:items-center">
+      <div>
+        <p class="kicker">Share online</p>
+        <h2 id="share-title" class="mt-3 text-3xl font-bold sm:text-4xl">Friends join from anywhere. No router settings.</h2>
+        <p class="mt-4 text-text-muted">
+          On the same Wi-Fi, friends join with your computer's address. For everyone else, turn on Share online: Raptr links
+          your free playit.gg account and gives the server a public address that stays the same. Prefer port forwarding?
+          Raptr can open the port with UPnP and test the connection for you.
+        </p>
+        <a href="/docs/sharing-online/" class="link mt-5 inline-block">How sharing works</a>
+      </div>
+      <div class="card p-5 sm:p-6" aria-hidden="true">
+        <p class="kicker text-[0.6875rem]">Network · how friends join</p>
+        <dl class="mt-5 space-y-4 font-mono text-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-4">
+            <dt class="text-text-muted">ON THIS COMPUTER</dt>
+            <dd>localhost:25565</dd>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-4">
+            <dt class="text-text-muted">SAME NETWORK</dt>
+            <dd>192.168.1.24:25565</dd>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <dt class="text-text-muted">ONLINE <span class="chip ml-1 text-ok">SHARED</span></dt>
+            <dd class="text-accent">quiet-meadow.joinmc.link</dd>
+          </div>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <!-- AI tools -->
+  <section class="border-y border-rule bg-sunken" aria-labelledby="ai-title">
+    <div class="wrap grid gap-10 py-16 sm:py-20 md:grid-cols-[1fr_1.2fr] md:items-center">
+      <div>
+        <p class="kicker">Works with your AI tools</p>
+        <h2 id="ai-title" class="mt-3 text-3xl font-bold sm:text-4xl">Ask for a server. Get a running one.</h2>
+        <p class="mt-4 text-text-muted">
+          Raptr has an MCP server built in, <code class="font-mono text-[0.9em] text-text">raptr mcp</code>. Set it up from
+          Settings in one click, and Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed or Windsurf can make servers,
+          install mods, read the console, fix crashes, update servers, manage players and take backups. Anything destructive
+          asks you first.
+        </p>
+        <a href="/docs/ai-tools/" class="link mt-5 inline-block">Set up your AI tools</a>
+      </div>
+      <div class="term p-5 text-[0.8125rem] leading-relaxed" role="img" aria-label="An example: you ask an AI tool to make a Fabric server with two mods and start it; it calls Raptr's tools to create the server, install the mods and start it, then tells you the address.">
+        {
+          aiLines.map(([kind, text]) => (
+            <p class:list={["mt-2.5 first:mt-0", kind === "tool" && "pl-4 text-[#8c8584]", kind === "ai" && "text-[#e3dedd]"]} aria-hidden="true">
+              {kind === "you" && <span class="text-[#f05653]">&gt; </span>}
+              {kind === "tool" && <span>⏺ </span>}
+              {text}
+            </p>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <!-- Menu bar, open source, headless -->
+  <section class="wrap py-16 sm:py-20" aria-label="More reasons">
+    <ul class="grid gap-4 md:grid-cols-3">
+      <li class="card p-6">
+        <p class="kicker">Menu bar</p>
+        <h2 class="mt-3 text-xl font-bold">Close the window. Keep playing.</h2>
+        <p class="mt-2 text-[0.9375rem] text-text-muted">
+          Raptr lives in your menu bar or system tray, so servers keep running with the window closed, and keeps your
+          computer awake while they do. Empty servers can stop themselves.
+        </p>
+      </li>
+      <li class="card p-6">
+        <p class="kicker">Open source</p>
+        <h2 class="mt-3 text-xl font-bold">Yours to read and change.</h2>
+        <p class="mt-2 text-[0.9375rem] text-text-muted">
+          Raptr is free and open source under the AGPL-3.0. No account, no telemetry, and your servers never leave your
+          computer.
+        </p>
+        <a href={REPO_URL} class="link mt-4 inline-block text-[0.9375rem]">Source on GitHub</a>
+      </li>
+      <li class="card p-6">
+        <p class="kicker">Headless</p>
+        <h2 class="mt-3 text-xl font-bold">Got a spare Linux box?</h2>
+        <p class="mt-2 text-[0.9375rem] text-text-muted">
+          The same engine runs without a window as <code class="font-mono text-[0.9em] text-text">raptr serve</code>.
+        </p>
+        <CopyCommand command={INSTALL_COMMAND} class="mt-4 text-[0.75rem]" />
+      </li>
+    </ul>
+  </section>
+
+  <!-- Final CTA -->
+  <section class="wrap" aria-labelledby="cta-title">
+    <div class="card relative overflow-hidden px-6 py-12 text-center sm:px-12 sm:py-16">
+      <Mark class="mx-auto h-auto w-16 text-accent" />
+      <h2 id="cta-title" class="mt-6 text-3xl font-bold sm:text-4xl">Start your first server tonight.</h2>
+      <p class="mx-auto mt-3 max-w-xl text-text-muted">Free, open source, and a few minutes from download to your first “Done”.</p>
+      <div class="mt-8 flex flex-wrap justify-center gap-3">
+        <a href="/download/" class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
+        <a href="/features/" class="btn btn-lg">All features</a>
+      </div>
+    </div>
+  </section>
+
+  <OsDetect />
+</Base>

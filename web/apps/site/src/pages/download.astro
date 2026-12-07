@@ -1,0 +1,132 @@
+---
+import CopyCommand from "../components/CopyCommand.astro";
+import OsDetect from "../components/OsDetect.astro";
+import {
+  DOWNLOADS,
+  INSTALL_COMMAND,
+  OS_NAMES,
+  RELEASES_URL,
+  REPO_URL,
+  type OsId,
+  latestAsset,
+  latestRelease,
+} from "../data/release";
+import Base from "../layouts/Base.astro";
+
+const release = await latestRelease();
+const oses: OsId[] = ["mac", "windows", "linux"];
+const notes: Record<OsId, string> = {
+  mac: "Not sure which Mac you have? Apple menu → About This Mac: “Chip: Apple M…” means Apple Silicon.",
+  windows: "Installs just for you, no admin needed. Allow Raptr through the firewall on private networks so friends can join.",
+  linux: "Needs X11 or Wayland and a Vulkan driver (Mesa is fine). The AppImage needs libfuse2.",
+};
+---
+
+<Base
+  title="Download"
+  description="Download Raptr for macOS (Apple Silicon and Intel), Windows and Linux (.deb and AppImage), or install the raptr command on a server with one line."
+>
+  <section class="wrap pt-14 pb-6 sm:pt-20">
+    <p class="kicker">Download</p>
+    <h1 class="mt-4 text-[clamp(2.2rem,5vw,3.5rem)] leading-[1.06] font-bold">Get Raptr</h1>
+    {
+      release ? (
+        <p class="mt-4 max-w-2xl text-lg text-text-muted">
+          Version <span class="font-mono text-text">{release.version}</span>, released {release.date}. Free and open source.{" "}
+          <a class="link" href={release.url}>
+            Release notes
+          </a>
+        </p>
+      ) : (
+        <div class="mt-6 max-w-2xl rounded-md border border-warn/50 bg-raised p-5">
+          <p class="chip text-warn">Coming soon</p>
+          <p class="mt-2 text-text-muted">
+            Raptr 1.0 isn't out yet. The downloads below will work the moment it's released. Watch the{" "}
+            <a class="link" href={REPO_URL}>
+              GitHub repository
+            </a>{" "}
+            (Watch → Custom → Releases) to hear first.
+          </p>
+        </div>
+      )
+    }
+  </section>
+
+  <section class="wrap py-8" aria-label="Downloads">
+    <div class="grid gap-4 lg:grid-cols-3">
+      {
+        oses.map((os) => (
+          <section id={os} data-os-section={os} class="card group scroll-mt-24 p-6 data-[detected]:border-accent" aria-labelledby={`${os}-title`}>
+            <div class="flex items-center justify-between gap-3">
+              <h2 id={`${os}-title`} class="text-2xl font-bold">
+                {OS_NAMES[os]}
+              </h2>
+              <span class="chip hidden text-accent group-data-[detected]:inline">Your system</span>
+            </div>
+            <ul class="mt-5 space-y-2.5">
+              {DOWNLOADS.filter((d) => d.os === os).map((d, i) => (
+                <li>
+                  {release ? (
+                    <a
+                      href={latestAsset(d.file)}
+                      class:list={["btn w-full justify-between", i === 0 && "btn-primary"]}
+                      download
+                    >
+                      <span>{d.label}</span>
+                      <span class="opacity-80" aria-hidden="true">↓</span>
+                    </a>
+                  ) : (
+                    <span class="btn w-full cursor-not-allowed justify-between opacity-60" aria-disabled="true">
+                      <span>{d.label}</span>
+                      <span class="chip">Soon</span>
+                    </span>
+                  )}
+                  <p class="mt-1.5 px-1 font-mono text-[0.6875rem] tracking-wide text-text-muted">
+                    {d.detail} · {d.file}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            <p class="mt-5 text-sm text-text-muted">{notes[os]}</p>
+          </section>
+        ))
+      }
+    </div>
+    <p class="mt-5 text-sm text-text-muted">
+      Early builds may not be signed yet: on macOS, right-click the app and choose Open the first time; on Windows, choose
+      More info → Run anyway. <a class="link" href="/docs/getting-started/install/">Install guide</a> ·{" "}
+      <a class="link" href={RELEASES_URL}>All releases and checksums</a>
+    </p>
+  </section>
+
+  <section class="wrap py-12" aria-labelledby="server-title">
+    <div class="card grid gap-8 p-6 sm:p-8 md:grid-cols-[1fr_1.3fr] md:items-center">
+      <div>
+        <p class="kicker">On a server</p>
+        <h2 id="server-title" class="mt-3 text-2xl font-bold">Headless, with one line</h2>
+        <p class="mt-3 text-[0.9375rem] text-text-muted">
+          For a Linux box (or a Mac) without a screen: installs the <code class="font-mono text-text">raptr</code> command,
+          checks its SHA-256 against the release, and tells you how to start <code class="font-mono text-text">raptr serve</code>.
+          Add <code class="font-mono text-text">--service</code> to set up a systemd user service.
+        </p>
+        <p class="mt-3 text-sm">
+          <a class="link" href="/install.sh">Read the script</a> · <a class="link" href="/docs/headless/">Running headless</a>
+        </p>
+      </div>
+      <div class="space-y-3">
+        <CopyCommand command={INSTALL_COMMAND} />
+        <CopyCommand command={`${INSTALL_COMMAND} -s -- --service`} label="Copy the command with --service" />
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap py-4" aria-labelledby="source-title">
+    <h2 id="source-title" class="text-xl font-bold">Build it yourself</h2>
+    <p class="mt-2 max-w-2xl text-[0.9375rem] text-text-muted">
+      Raptr is open source. With Rust and Node installed, <code class="font-mono text-text">pnpm --dir web install &amp;&amp; pnpm --dir web desktop</code>
+      in a clone of <a class="link" href={REPO_URL}>the repository</a> builds and opens the app.
+    </p>
+  </section>
+
+  <OsDetect />
+</Base>

@@ -1,0 +1,11 @@
+//! One module per group of commands. `main.rs` parses the arguments and calls these.
+
+pub mod addons;
+pub mod create;
+pub mod game;
+pub mod remote;
+pub mod run;
+pub mod schedules;
+pub mod serve;
+pub mod share;
+pub mod tools;

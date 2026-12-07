@@ -1,0 +1,296 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// A server's saved settings: `raptr.toml` in the server's folder.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ServerConfig {
+    /// Folder name and stable id, derived from the name when the server is created.
+    #[serde(skip)]
+    pub id: String,
+    pub name: String,
+    /// The recipe this server was made from, by id.
+    pub recipe: String,
+    /// The game version, as the recipe's provider names it ("1.21.11", "26.3").
+    #[serde(default)]
+    pub version: String,
+    /// The recipe's variables, by key.
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+    /// The user read and accepted the recipe's EULA.
+    #[serde(default)]
+    pub eula_accepted: bool,
+    /// What the last successful install found. Missing until the install finishes.
+    #[serde(default)]
+    pub installed: Option<Installed>,
+    /// Start the server again when it crashes.
+    #[serde(default)]
+    pub auto_restart: bool,
+    /// Ask the router (UPnP) to forward the server's ports while it runs.
+    #[serde(default)]
+    pub upnp: bool,
+    /// How the server runs.
+    #[serde(default)]
+    pub backend: BackendKind,
+    /// Start it when Raptr opens.
+    #[serde(default)]
+    pub autostart: bool,
+    /// Old: a daily restart time ("04:00"). Read only to become a schedule on load.
+    #[serde(default, skip_serializing)]
+    pub restart_at: Option<String>,
+    /// The sidebar group it's filed under, if any.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Multi-step schedules.
+    #[serde(default)]
+    pub schedules: Vec<crate::schedules::Schedule>,
+    /// Made from a Modrinth modpack.
+    #[serde(default)]
+    pub modpack: Option<crate::minecraft::modpack::ModpackRef>,
+    /// A loader version to pin (Fabric loader, Forge/NeoForge build), e.g. from a modpack.
+    #[serde(default)]
+    pub loader_version: Option<String>,
+    #[serde(default)]
+    pub backups: BackupSettings,
+    /// Stop it after this many minutes with nobody on. Only for servers whose player
+    /// count Raptr can read (Minecraft Java, Steam games); `None` is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_when_empty_minutes: Option<u32>,
+}
+
+/// How a server runs: as a normal process, or in a Docker container.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum BackendKind {
+    #[default]
+    Native,
+    Docker,
+}
+
+impl BackendKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            BackendKind::Native => "On this computer",
+            BackendKind::Docker => "In Docker",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BackupSettings {
+    /// Old: automatic backups every N hours. Read only to become a schedule on load.
+    #[serde(default, skip_serializing)]
+    pub every_hours: Option<u32>,
+    /// Automatic backups to keep; older ones are deleted. Manual backups are never
+    /// deleted automatically.
+    #[serde(default = "default_keep")]
+    pub keep: u32,
+}
+
+fn default_keep() -> u32 {
+    10
+}
+
+impl Default for BackupSettings {
+    fn default() -> Self {
+        Self {
+            every_hours: None,
+            keep: default_keep(),
+        }
+    }
+}
+
+/// How hard a running server is working.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stats {
+    /// Share of the whole computer's CPU, 0 to 100.
+    pub cpu_percent: f32,
+    pub memory_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Installed {
+    /// "build 130", "loader 0.20.1".
+    #[serde(default)]
+    pub build: Option<String>,
+    #[serde(default)]
+    pub java_major: Option<u32>,
+    /// JVM flags the provider recommends (Paper's are Aikar's flags).
+    #[serde(default)]
+    pub jvm_flags: Vec<String>,
+    /// Forge/NeoForge: the folder (relative to the server) holding `unix_args.txt` and
+    /// `win_args.txt`, which the server starts from.
+    #[serde(default)]
+    pub args_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ServerState {
+    Installing,
+    InstallFailed,
+    Offline,
+    Starting,
+    Running,
+    Stopping,
+    Crashed,
+}
+
+impl ServerState {
+    /// The words in the status chip: `[ RUNNING ]`.
+    pub fn label(self) -> &'static str {
+        match self {
+            ServerState::Installing => "INSTALLING",
+            ServerState::InstallFailed => "INSTALL FAILED",
+            ServerState::Offline => "STOPPED",
+            ServerState::Starting => "STARTING",
+            ServerState::Running => "RUNNING",
+            ServerState::Stopping => "STOPPING",
+            ServerState::Crashed => "CRASHED",
+        }
+    }
+
+    pub fn tone(self) -> Tone {
+        match self {
+            ServerState::Running => Tone::Ok,
+            ServerState::Installing | ServerState::Starting | ServerState::Stopping => Tone::Warn,
+            ServerState::InstallFailed | ServerState::Crashed => Tone::Danger,
+            ServerState::Offline => Tone::Neutral,
+        }
+    }
+
+    pub fn can_start(self) -> bool {
+        matches!(self, ServerState::Offline | ServerState::Crashed)
+    }
+
+    pub fn can_stop(self) -> bool {
+        matches!(self, ServerState::Starting | ServerState::Running)
+    }
+
+    /// Kill is offered while a process exists, including while it's stopping.
+    pub fn can_kill(self) -> bool {
+        matches!(
+            self,
+            ServerState::Starting | ServerState::Running | ServerState::Stopping
+        )
+    }
+
+    pub fn accepts_commands(self) -> bool {
+        matches!(self, ServerState::Starting | ServerState::Running)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Ok,
+    Warn,
+    Danger,
+    Neutral,
+}
+
+/// What the UI shows for one server.
+#[derive(Debug, Clone)]
+pub struct ServerInfo {
+    pub config: ServerConfig,
+    pub state: ServerState,
+    /// Why the last install or start failed, in words a person can act on.
+    pub last_error: Option<String>,
+    /// A long job in progress ("Backing up…"); the server can't start meanwhile.
+    pub busy: Option<String>,
+    pub stats: Option<Stats>,
+    /// Who's on, for Minecraft Java servers that answer the status ping.
+    pub players: Option<Players>,
+    /// The server failed because it needs a newer Java: this major version.
+    pub java_hint: Option<u32>,
+    /// Why it last crashed or failed to install, in plain words, until the next start.
+    pub diagnosis: Option<std::sync::Arc<crate::server::diagnose::Diagnosis>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Players {
+    pub online: u32,
+    pub max: u32,
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineSource {
+    Stdout,
+    Stderr,
+    /// Raptr talking: "Downloading Java 21…", "Server stopped".
+    Raptr,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConsoleLine {
+    pub source: LineSource,
+    pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// A server was added, removed, or its settings changed. Re-read [`crate::Core::servers`].
+    ServersChanged,
+    /// A server was deleted. Forget anything kept for it (its console, panels), so a new
+    /// server that gets the same id starts clean. `ServersChanged` follows.
+    ServerDeleted {
+        id: String,
+    },
+    StateChanged {
+        id: String,
+        state: ServerState,
+        error: Option<String>,
+    },
+    Console {
+        id: String,
+        line: ConsoleLine,
+    },
+    /// Sent every couple of seconds while a server runs, and `None` once it stops.
+    Stats {
+        id: String,
+        stats: Option<Stats>,
+    },
+    BusyChanged {
+        id: String,
+        busy: Option<String>,
+    },
+    /// A backup was made, restored or deleted. Re-read [`crate::Core::backups`].
+    BackupsChanged {
+        id: String,
+    },
+    /// Sent every ~10 seconds for running Minecraft servers; `None` when it stops.
+    Players {
+        id: String,
+        players: Option<Players>,
+    },
+    /// The console showed the server needs a newer Java.
+    JavaHint {
+        id: String,
+        major: Option<u32>,
+    },
+    /// What the crash explainer made of a crash or failed install; `None` once the
+    /// server starts or installs again.
+    Diagnosis {
+        id: String,
+        diagnosis: Option<std::sync::Arc<crate::server::diagnose::Diagnosis>>,
+    },
+    /// Something was added to the server's activity log.
+    Activity {
+        id: String,
+    },
+}
+
+/// What a new server needs.
+#[derive(Debug, Clone)]
+pub struct NewServer {
+    pub name: String,
+    pub recipe: String,
+    pub version: String,
+    /// Values for the recipe's variables; missing ones get their defaults.
+    pub values: BTreeMap<String, String>,
+    pub eula_accepted: bool,
+    /// `None` picks the recipe's first (preferred) backend.
+    pub backend: Option<BackendKind>,
+    /// Make it from a Modrinth modpack (with its pinned loader version).
+    pub modpack: Option<crate::minecraft::modpack::ModpackRef>,
+    pub loader_version: Option<String>,
+}

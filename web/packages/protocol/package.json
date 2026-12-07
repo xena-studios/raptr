@@ -1,0 +1,16 @@
+{
+  "name": "@raptr/protocol",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Raptr's control protocol for TypeScript: generated types, the typed client and its transports.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

@@ -1,0 +1,33 @@
+/* Generated from tokens.json by build.mjs: don't edit by hand. */
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-bg: var(--raptr-bg);
+  --color-raised: var(--raptr-raised);
+  --color-sunken: var(--raptr-sunken);
+  --color-muted: var(--raptr-muted);
+  --color-rule: var(--raptr-rule);
+  --color-text: var(--raptr-text);
+  --color-text-muted: var(--raptr-text-muted);
+  --color-accent: var(--raptr-accent);
+  --color-accent-strong: var(--raptr-accent-strong);
+  --color-accent-wash: var(--raptr-accent-wash);
+  --color-on-accent: var(--raptr-on-accent);
+  --color-ok: var(--raptr-ok);
+  --color-warn: var(--raptr-warn);
+  --color-danger: var(--raptr-danger);
+  --color-terminal: var(--raptr-terminal);
+  --color-terminal-text: var(--raptr-terminal-text);
+  --color-terminal-dim: var(--raptr-terminal-dim);
+  --color-terminal-rule: var(--raptr-terminal-rule);
+
+  --font-sans: var(--raptr-font-sans);
+  --font-mono: var(--raptr-font-mono);
+
+  --radius-sm: var(--raptr-radius-sm);
+  --radius-md: var(--raptr-radius-md);
+  --radius-lg: var(--raptr-radius-lg);
+  --radius-pill: var(--raptr-radius-pill);
+}

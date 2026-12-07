@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help
+    url: https://github.com/xena-studios/raptr/discussions
+    about: Ask how to do something, or share what you've made.
+  - name: Security issues
+    url: https://github.com/xena-studios/raptr/blob/main/SECURITY.md
+    about: Please report vulnerabilities privately, not in an issue.
