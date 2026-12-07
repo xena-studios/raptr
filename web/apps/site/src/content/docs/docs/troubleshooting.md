@@ -63,9 +63,13 @@ network protection → Allow an app through firewall**, and allow Raptr and Java
   it with `--appimage-extract-and-run`.
 - **Steam games fail to install:** SteamCMD needs 32-bit libraries:
   `sudo apt install lib32gcc-s1`.
-- **No window, or a blank one:** Raptr needs a Vulkan driver. Mesa's is fine.
-- **Closing the window stops my servers:** Linux has no menu bar icon yet, so closing
-  Raptr is quitting it (it asks first). Minimise the window instead, or use
+- **No window, or a blank one:** Raptr draws its window with WebKitGTK 4.1
+  (`libwebkit2gtk-4.1-0` on Debian and Ubuntu). The `.deb` installs it; with the AppImage,
+  install it yourself. On some NVIDIA drivers, starting Raptr with
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` fixes a blank window.
+- **No icon in the panel:** Raptr's tray icon needs a desktop with tray support (KDE,
+  Cinnamon, XFCE; on GNOME, the AppIndicator extension). Without one, turn off **Keep
+  running when the window closes** in Settings → General, or use
   [`raptr serve`](/docs/headless/).
 
 ## Players can't connect

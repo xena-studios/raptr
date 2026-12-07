@@ -9,7 +9,7 @@ A server pauses when your computer goes to sleep, and friends get disconnected. 
 any server runs, Raptr keeps the computer from going to sleep by itself. The screen can
 still turn off. When the last server stops, your computer sleeps as usual again.
 
-It's on by default: **Settings → Keep the computer awake while servers run**. Closing a
+It's on by default: **Settings → General → Keep the computer awake while a server runs**. Closing a
 laptop's lid still puts most laptops to sleep.
 
 ## Stop when nobody is playing

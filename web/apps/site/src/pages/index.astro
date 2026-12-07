@@ -4,6 +4,8 @@ import GameGrid from "../components/GameGrid.astro";
 import OsDetect from "../components/OsDetect.astro";
 import Mark from "../components/Mark.astro";
 import Screenshot from "../components/Screenshot.astro";
+import serverDark from "../assets/screens/server-dark.png";
+import serverLight from "../assets/screens/server-light.png";
 import library from "../data/library.json";
 import { INSTALL_COMMAND, REPO_URL, latestRelease } from "../data/release";
 import Base from "../layouts/Base.astro";
@@ -107,7 +109,9 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
       </div>
       <Screenshot
         class="mt-14 md:mt-16"
-        label="Raptr's server page: a sidebar of servers (Survival SMP and Valheim running, Terraria stopped), the selected server's top bar with Stop and Restart, its address, players, version, CPU and memory, tabs for Console, Players, Network, Plugins, Files, Backups, Schedules, Activity and Settings, and a live Minecraft console with players joining."
+        dark={serverDark}
+        light={serverLight}
+        label="Raptr's server page: a sidebar of servers (Survival SMP running with 2 of 20 players, Vikings stopped, Uptime Kuma crashed), the server's name, state and address, Restart and Stop, tabs for Console, Files, Players, Worlds, Add-ons, Backups, Schedules, Network, Activity and Settings, a notice offering a new build, CPU, memory and players with small graphs, and the live Minecraft console."
       />
     </div>
   </section>

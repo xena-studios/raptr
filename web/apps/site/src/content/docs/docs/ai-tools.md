@@ -132,6 +132,6 @@ Raptr stops touching it.
 ## Open in your editor or terminal
 
 Right-click in the **Files** tab to open a file or the whole folder in your editor, or a
-terminal (or your AI assistant) in the server's folder. Pick which in **Settings → Your tools**.
+terminal (or your AI assistant) in the server's folder. Pick which in **Settings → Editors & terminals**.
 From a terminal: `raptr tools` lists what Raptr found, and `raptr open <server>` opens a
 server's folder. See [Command line](/docs/cli/).

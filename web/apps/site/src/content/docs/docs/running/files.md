@@ -20,7 +20,7 @@ config files when they start, so restart the server afterwards.
 Prefer your own editor? Right-click a file or folder and choose **Open in…** or
 **Open with…**: Raptr finds Zed, VS Code, Cursor, Windsurf, VSCodium, Sublime Text,
 IntelliJ IDEA, Nova, Notepad++, T3 Code, terminal editors and terminals on your computer.
-Pick your favourites in **Settings → Your tools**.
+Pick your favourites in **Settings → Editors & terminals**.
 
 ## Adding files
 

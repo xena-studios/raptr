@@ -9,7 +9,7 @@ to copy, **Share online**, the server's ports, and your router.
 ## On your network
 
 Friends on the same Wi-Fi or home network need nothing extra. They join with the address
-under **How friends join** → **On your network** (like `192.168.1.20:25565`). See
+under **On your network** (like `192.168.1.20:25565`). See
 [Join your server](/docs/getting-started/join/).
 
 ## Share online with playit.gg (easiest)
