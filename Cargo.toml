@@ -45,7 +45,7 @@ tar = "0.4"
 sysinfo = { version = "0.37", default-features = false, features = ["system", "disk"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 walkdir = "2"
-auto-launch = "=0.6.0"
+auto-launch = "=0.6.1"
 semver = "1"
 bollard = "=0.21.1"
 igd-next = { version = "=0.18.0", default-features = false, features = ["aio_tokio"] }
