@@ -10,27 +10,21 @@
     "beforeBuildCommand": "pnpm --dir ../web --filter @raptr/app build"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Raptr",
-        "width": 1180,
-        "height": 760,
-        "minWidth": 900,
-        "minHeight": 600,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true
-      }
-    ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "nsis", "deb", "appimage"],
+    "targets": [
+      "app",
+      "dmg",
+      "nsis",
+      "deb",
+      "appimage"
+    ],
     "publisher": "Xena Studios",
-    "copyright": "Copyright © Xena Studios",
+    "copyright": "Copyright \u00a9 Xena Studios",
     "category": "Utility",
     "shortDescription": "Run game servers on your own computer.",
     "longDescription": "Host Minecraft, Terraria, Valheim and other game servers on your own computer: downloads, Java, console, files, backups and add-ons in one app.",
@@ -43,8 +37,18 @@
       "../../assets/icons/app/raptr.icns",
       "../../assets/icons/app/raptr.ico"
     ],
-    "macOS": { "minimumSystemVersion": "12.0" },
-    "windows": { "nsis": { "installMode": "currentUser" } },
-    "linux": { "deb": { "section": "games" } }
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "games"
+      }
+    }
   }
 }

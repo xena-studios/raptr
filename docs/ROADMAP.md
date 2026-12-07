@@ -90,17 +90,18 @@ Before the protocol, because its types (server types, "run in", create) depend o
 - [x] Contract test: the real engine over the socket against the generated client.
 
 ### Phase 2: the desktop shell
-- [ ] `raptr-desktop` owns a `Core`, wins the control endpoint (or explains who owns it),
+- [x] `raptr-desktop` owns a `Core`, wins the control endpoint (or explains who owns it),
       and serves `rpc` and `subscribe` to the web view.
-- [ ] Window lifecycle: close destroys the web view; tray / menu-bar icon with servers and
-      quick actions; quit asks when servers run, then stops them so they save.
-- [ ] `--background` (what `raptr mcp` starts), single instance, window state, autostart,
-      notifications (crashes, failed installs, "ready" when not in front).
-- [ ] Logs (Tauri's log plugin, engine and web view in one daily file) and crash reports
-      in the data folder.
-- [ ] Linux from the start: tray, console flood and packaging checked on WebKitGTK; the
-      Windows memory budget measured and set.
-- [ ] Capabilities and CSP locked down.
+- [x] Window lifecycle: close destroys the web view; tray / menu-bar icon with servers;
+      quit asks when servers run, then stops them so they save.
+- [x] `--background` (what `raptr mcp` starts), single instance, window state, open at
+      login (the engine's setting), notifications (crashes, failed installs, "ready" when
+      not in front).
+- [x] Logs (one daily file in the data folder for the engine and the web view's errors)
+      and crash reports.
+- [x] Capabilities and CSP locked down.
+- [ ] On real Linux and Windows machines: tray, console flood and packaging on WebKitGTK;
+      the Windows memory budget measured and set (needs those machines; see phase 5).
 
 ### Design pass (before phase 3)
 - [ ] Clickable mockups of the key screens (sidebar, server page, console, new-server flow,

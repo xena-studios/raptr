@@ -60,11 +60,12 @@ the `raptr` command, and Windows and macOS file names ignore case.
 
 ### The desktop app
 
-*Being built: see the [roadmap](ROADMAP.md), phases 1–4.*
+The shell and the protocol are done; the screens are being built ([roadmap](ROADMAP.md),
+phases 3 and 4).
 
 | Where | What lives there |
 |---|---|
-| `crates/raptr-desktop` | `main.rs` (startup, the `Core`, plugins), the `rpc` command and the `subscribe` channel, the tray, window lifecycle (closing destroys the web view), `tauri.conf.json`, `capabilities/` (what the web view may call). No app logic. |
+| `crates/raptr-desktop` | `main.rs` (startup, owning the data folder, quitting, logs), `engine.rs` (the `rpc`, `subscribe` and `unsubscribe` commands over `control::Server::call` and `events`), `window.rs` (made on demand, destroyed on close), `tray.rs`, `notify.rs`, `tauri.conf.json` and `capabilities/` (what the web view may call). No app logic. |
 | `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). |
 | `web/packages/protocol` | `protocol.json` (every method's JSON Schema, written by the engine's tests) and the TypeScript generated from it (never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine for UI work and tests), later `websocket`. |
 | `web/packages/tokens` | The design tokens, shared with the site. |

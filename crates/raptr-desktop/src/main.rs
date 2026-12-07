@@ -1,15 +1,250 @@
 //! Raptr's desktop app: the Tauri shell around the engine.
 //!
-//! The React app (`web/apps/app`) is the UI and reaches the engine only through the
-//! protocol. What this crate grows into (roadmap phase 2, decision 0007): owning a
-//! `raptr_core::Core`, the `rpc` command and `subscribe` channel, the tray, and a window
-//! whose web view is destroyed on close.
+//! The engine runs in this process and owns the data folder (it serves the control socket
+//! for `raptr` and AI tools, too). The React app in the window reaches it only through
+//! the protocol: the `rpc` and `subscribe` commands in [`engine`]. The window is made on
+//! demand and destroyed on close; the tray keeps Raptr (and its servers) running.
 
 // No console window behind the app on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod engine;
+mod notify;
+mod tray;
+mod window;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use raptr_core::Core;
+use raptr_core::integrations::control::{Client, Hook, Server, StartError};
+use raptr_core::storage::paths::Paths;
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKind};
+
+use crate::engine::Engine;
+
+/// Set once quitting has been decided, so the exit isn't stopped again.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
 fn main() {
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("Raptr couldn't start its window");
+    let paths = match Paths::default_location() {
+        Ok(paths) => paths,
+        Err(e) => {
+            eprintln!("Raptr can't find its data folder: {e}");
+            std::process::exit(1);
+        }
+    };
+    let _log = logging(&paths);
+    raptr_core::crash::install_hook(&paths, "app");
+    let background = std::env::args().any(|a| a == "--background");
+
+    // Another Raptr owns this data folder: bring its window forward instead.
+    if let Ok(mut client) = Client::connect(&paths)
+        && client.hello["window"] == true
+    {
+        if !background {
+            let _ = client.call("show_window", serde_json::json!({}));
+        }
+        return;
+    }
+
+    let core = match Core::new(paths) {
+        Ok(core) => core,
+        Err(e) => {
+            eprintln!("Raptr couldn't start: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--background") {
+                window::show_main(app);
+            }
+        }))
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Engine::new(core))
+        .invoke_handler(tauri::generate_handler![
+            engine::rpc,
+            engine::subscribe,
+            engine::unsubscribe,
+            engine::log_error,
+        ])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            start_engine(&handle);
+            if let Err(e) = tray::install(&handle) {
+                tracing::warn!("no tray icon: {e}");
+            }
+            notify::watch(handle.clone());
+            if background {
+                #[cfg(target_os = "macos")]
+                let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            } else {
+                window::show_main(&handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            // Without the tray option, closing the window is quitting.
+            WindowEvent::CloseRequested { api, .. } if !keep_running(window.app_handle()) => {
+                api.prevent_close();
+                quit(window.app_handle());
+            }
+            WindowEvent::Destroyed if window.label() == window::MAIN => {
+                window::closed(window.app_handle());
+            }
+            _ => {}
+        })
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
+        Err(e) => {
+            tracing::error!("Raptr couldn't open: {e}");
+            std::process::exit(1);
+        }
+    };
+    app.run(|app, event| match event {
+        // The last window closed, or Cmd-Q: Raptr stays in the tray unless quitting was
+        // decided (which asks first when servers run).
+        RunEvent::ExitRequested { api, code, .. } if !QUITTING.load(Ordering::SeqCst) => {
+            api.prevent_exit();
+            if code.is_some() {
+                quit(app);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => window::show_main(app),
+        RunEvent::Exit => raptr_core::crash::clean_exit(),
+        _ => {}
+    });
+}
+
+/// Wins the data folder's control endpoint, which makes this process the owner of its
+/// servers. When `raptr serve` already owns it, explain and leave.
+fn start_engine(app: &AppHandle) {
+    let engine = app.state::<Engine>();
+    let show_app = app.clone();
+    let on_show: Hook = std::sync::Arc::new(move || {
+        let app = show_app.clone();
+        let _ = show_app.run_on_main_thread(move || window::show_main(&app));
+    });
+    match Server::start(&engine.core, Some(on_show)) {
+        Ok(server) => {
+            let _ = engine.server.set(server);
+            engine.core.start_autostart_servers();
+        }
+        Err(StartError::AlreadyRunning) => {
+            let app = app.clone();
+            app.dialog()
+                .message(
+                    "Raptr's engine is already running without a window (`raptr serve`), and \
+                     it owns your servers. Stop it, then open Raptr again.",
+                )
+                .title("Raptr is already running")
+                .kind(MessageDialogKind::Warning)
+                .show(move |_| {
+                    QUITTING.store(true, Ordering::SeqCst);
+                    app.exit(1);
+                });
+        }
+        Err(e) => {
+            tracing::error!("{e}");
+            let app = app.clone();
+            app.dialog()
+                .message(format!("Raptr couldn't start its engine: {e}"))
+                .kind(MessageDialogKind::Error)
+                .show(move |_| {
+                    QUITTING.store(true, Ordering::SeqCst);
+                    app.exit(1);
+                });
+        }
+    }
+}
+
+/// Closing the window leaves Raptr in the tray (Settings → "Running in the background").
+fn keep_running(app: &AppHandle) -> bool {
+    app.state::<Engine>()
+        .core
+        .settings()
+        .keep_running_in_menu_bar
+}
+
+/// Quits, asking first when servers run; they're stopped so they can save.
+pub fn quit(app: &AppHandle) {
+    let running = app.state::<Engine>().core.running_count();
+    if running == 0 {
+        finish(app);
+        return;
+    }
+    let app = app.clone();
+    let servers = if running == 1 {
+        "1 server is".to_string()
+    } else {
+        format!("{running} servers are")
+    };
+    app.dialog()
+        .message(format!(
+            "{servers} running. Quitting stops them first, so they can save."
+        ))
+        .title("Quit Raptr?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Stop and quit".into(),
+            "Cancel".into(),
+        ))
+        .show(move |stop| {
+            if stop {
+                finish(&app);
+            }
+        });
+}
+
+fn finish(app: &AppHandle) {
+    QUITTING.store(true, Ordering::SeqCst);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        app.state::<Engine>().core.shutdown(Duration::from_secs(30));
+        app.exit(0);
+    });
+}
+
+/// The app's log: a file a day in the data folder's `logs/` (seven kept), and stderr in
+/// development.
+fn logging(paths: &Paths) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let appender = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix("raptr")
+        .filename_suffix("log")
+        .max_log_files(7)
+        .build(paths.root().join("logs"))
+        .ok();
+    let (file, guard) = match appender {
+        Some(appender) => {
+            let (writer, guard) = tracing_appender::non_blocking(appender);
+            (
+                Some(
+                    tracing_subscriber::fmt::layer()
+                        .with_ansi(false)
+                        .with_writer(writer),
+                ),
+                Some(guard),
+            )
+        }
+        None => (None, None),
+    };
+    let stderr = cfg!(debug_assertions).then(tracing_subscriber::fmt::layer);
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(file)
+        .with(stderr)
+        .try_init();
+    guard
 }

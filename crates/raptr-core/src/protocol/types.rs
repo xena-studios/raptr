@@ -837,6 +837,31 @@ fn yes() -> bool {
     true
 }
 
+impl Default for Subscribe {
+    fn default() -> Self {
+        Subscribe {
+            servers: None,
+            console: true,
+            stats: true,
+        }
+    }
+}
+
+impl Subscribe {
+    /// Whether this subscriber wants `event`.
+    pub fn wants(&self, event: &Event) -> bool {
+        let kind = match event {
+            Event::Console { .. } => self.console,
+            Event::Stats { .. } | Event::Players { .. } => self.stats,
+            _ => true,
+        };
+        kind && match (&self.servers, event.server()) {
+            (Some(servers), Some(id)) => servers.iter().any(|s| s == id),
+            _ => true,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Subscribed {
     pub subscribed: bool,
