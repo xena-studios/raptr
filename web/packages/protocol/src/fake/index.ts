@@ -100,6 +100,25 @@ export class FakeEngine implements Transport {
     this.boot("smp");
   }
 
+  /** Prints `perSecond` console lines a second for `seconds` (performance tests). */
+  flood(id: string, perSecond: number, seconds: number): void {
+    const tick = 50;
+    const batch = Math.max(1, Math.round((perSecond * tick) / 1000));
+    const ticks = Math.round((seconds * 1000) / tick);
+    let n = 0;
+    for (let t = 0; t < ticks; t++) {
+      this.later(t * tick, () => {
+        for (let i = 0; i < batch; i++) {
+          n++;
+          this.say(
+            id,
+            `[Server thread/INFO]: line ${n} of the flood, with some text to make it a realistic length`,
+          );
+        }
+      });
+    }
+  }
+
   /** Stops every timer (tests and hot reload). */
   dispose(): void {
     for (const t of this.timers) clearTimeout(t);
