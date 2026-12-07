@@ -21,8 +21,8 @@ export interface Download {
 
 /** The desktop app, per OS and chip. */
 export const DOWNLOADS: Download[] = [
-  { os: "mac", label: "Apple Silicon", detail: "M1 and later · macOS 11+", file: "raptr-macos-arm64.dmg" },
-  { os: "mac", label: "Intel", detail: "macOS 11+", file: "raptr-macos-x64.dmg" },
+  { os: "mac", label: "Apple Silicon", detail: "M1 and later · macOS 12+", file: "raptr-macos-arm64.dmg" },
+  { os: "mac", label: "Intel", detail: "macOS 12+", file: "raptr-macos-x64.dmg" },
   { os: "windows", label: "Windows installer", detail: "Windows 10 and 11 · x64", file: "raptr-windows-x64-setup.exe" },
   { os: "linux", label: "Debian / Ubuntu (.deb)", detail: "x64", file: "raptr-linux-x64.deb" },
   { os: "linux", label: "AppImage", detail: "Any distro · x64", file: "raptr-linux-x64.AppImage" },

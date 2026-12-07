@@ -6,7 +6,7 @@ the background.
 
 ## At a glance
 
-| | macOS 11+ | Windows 10/11 | Linux (x64) |
+| | macOS 12+ | Windows 10 (1809+) / 11 | Linux x64 (Ubuntu 22.04+, Debian 12+, Fedora 38+) |
 |---|---|---|---|
 | Installer | `.dmg` (Apple Silicon and Intel) | `.exe` (NSIS, per-user, no admin) | `.deb`, `.AppImage` |
 | Minecraft Java (Paper, Fabric, Forge, …) | ✓ | ✓ | ✓ |

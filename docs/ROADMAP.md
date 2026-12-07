@@ -16,9 +16,16 @@ How it's built: [0007 Stack](decisions/0007-stack.md). How things are named:
 | **2** | Your servers on any machine, from desktop, web and phone; teams (Raptr Cloud) |
 | **3** | Share online with our own addresses (`name.raptr.games`) |
 
-Rules throughout: light, fast, robust, polished, **not over-engineered**; no telemetry by
-default; AGPL-3.0; [Conventional Commits](https://www.conventionalcommits.org), every
-commit signed off (DCO), no AI co-author lines.
+Rules throughout:
+- Light, fast, robust, polished, **not over-engineered**; no telemetry by default; AGPL-3.0.
+- One branch and pull request per phase (or smaller piece), squash-merged with a
+  [Conventional Commits](https://www.conventionalcommits.org) title; every commit signed
+  off (DCO), no AI co-author lines.
+- **Formats freeze at 1.0, not before.** Until then the egg format, the protocol and the
+  data folder change freely, with no migrations (0.x, no users). From 1.0 they're
+  promises: versioned, with migrations.
+- Supported systems: macOS 12+ (Apple Silicon and Intel), Windows 10 (1809+) and 11,
+  Linux x64 with WebKitGTK 4.1 (Ubuntu 22.04+, Debian 12+, Fedora 38+).
 
 ---
 
@@ -54,6 +61,7 @@ fuzz/  assets/  docs/  scripts/  .github/
 Before the protocol, because its types (server types, "run in", create) depend on it.
 1. [ ] The `egg.yaml` model (`RPTR_v2`), its JSON Schema, `install.sh` loading, and
        Pterodactyl/Pelican import and `PTDL_v2` export, with round-trip tests.
+       `eggs/NOTICE` credits the community eggs ours are based on (MIT and others).
 2. [ ] Convert the 352 eggs with the importer (JSON + `raptr.yaml` → `egg.yaml` +
        `install.sh`); every egg round-trips YAML → PTDL JSON → YAML unchanged.
 3. [ ] `native:`: the 16 recipes move into eggs, `recipes/` goes, presets become YAML.
@@ -62,7 +70,7 @@ Before the protocol, because its types (server types, "run in", create) depend o
 5. [ ] Container engines: Docker contexts, Podman (rootless `keep-id`, SELinux labels,
        Podman machine sockets and pipes), Rancher Desktop on Windows; Settings →
        Containers to pick one; per-OS install suggestions; Podman in CI.
-6. [ ] `raptr egg import|export|check|test`; protocol and MCP use `egg` and `run_in`
+6. [ ] `raptr egg import|export|check`; protocol and MCP use `egg` and `run_in`
        (`eggs_search`, `egg_import`, `egg_export` replace `list_recipes` and
        `library_search`); the fuzz target reads YAML and checks export → import.
 7. [ ] Docs: `eggs/README.md` (the format), "Write or import an egg" on raptr.dev, the
@@ -93,6 +101,11 @@ Before the protocol, because its types (server types, "run in", create) depend o
 - [ ] Linux from the start: tray, console flood and packaging checked on WebKitGTK; the
       Windows memory budget measured and set.
 - [ ] Capabilities and CSP locked down.
+
+### Design pass (before phase 3)
+- [ ] Clickable mockups of the key screens (sidebar, server page, console, new-server flow,
+      settings), light and dark, reviewed before any UI code, so phase 3 and 4 are
+      assembly rather than discovery.
 
 ### Phase 3: the frame and design system
 - [ ] Tailwind theme from `@raptr/tokens`; fonts (Hanken Grotesk, JetBrains Mono, Latin
@@ -144,6 +157,11 @@ Before the protocol, because its types (server types, "run in", create) depend o
    release, deploy the site.
 
 ---
+
+## 1.1
+Bulk egg import from a repository folder (Pelican's egg repositories and the like);
+`raptr egg test` (run an egg's `test:` section for real); moving a server between
+running natively and in a container.
 
 ## Release 2: remote servers and teams
 Per-device tokens, roles and per-server grants checked in the engine

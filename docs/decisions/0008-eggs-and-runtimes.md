@@ -53,7 +53,7 @@ Internally an egg compiles to one `ServerType` with the runtimes it supports.
 
 ### Import and export
 - **Import:** Pterodactyl `PTDL_v1` and `PTDL_v2` JSON, Pelican's eggs, `egg.yaml`, a
-  folder, or a URL (a file, or a repository folder for bulk import). Raptr's settings
+  folder, or a URL to one of those (bulk import from a repository folder comes in 1.1). Raptr's settings
   ride in an `x-raptr` key. What can't be translated is listed, never dropped silently.
   The old `RPTR_v1` JSON is not read: every egg using it is converted.
 - **Export:** `PTDL_v2` JSON that imports into Pterodactyl or Pelican unchanged, with

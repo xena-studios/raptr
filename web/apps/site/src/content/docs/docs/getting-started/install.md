@@ -10,7 +10,7 @@ Get the installer for your computer from the [download page](/download/).
 
 ## macOS
 
-Raptr runs on macOS 11 or later, on Apple Silicon (M1 and newer) and Intel Macs. Pick
+Raptr runs on macOS 12 (Monterey) or later, on Apple Silicon (M1 and newer) and Intel Macs. Pick
 the `.dmg` that matches your Mac: if you're not sure, open the Apple menu → **About This Mac** and
 look for "Chip: Apple M…" (Apple Silicon) or "Processor: Intel".
 
@@ -27,7 +27,7 @@ when; see [Apple Silicon](/docs/library/#apple-silicon).
 
 ## Windows
 
-Raptr runs on Windows 10 and 11. Run the `.exe` installer. It installs just for you, so
+Raptr runs on Windows 10 (version 1809 or later) and 11. Run the `.exe` installer. It installs just for you, so
 it doesn't ask for an administrator.
 
 If Windows SmartScreen says "Windows protected your PC", the build isn't signed yet.
@@ -38,7 +38,8 @@ network. Allow it on **private networks** so friends on your Wi-Fi can join.
 
 ## Linux
 
-Raptr runs on 64-bit (x64) Linux with X11 or Wayland and a Vulkan driver (Mesa is fine).
+Raptr runs on 64-bit (x64) Linux with X11 or Wayland and WebKitGTK 4.1: Ubuntu 22.04,
+Debian 12, Fedora 38 or anything newer.
 
 - **Debian, Ubuntu and friends:** install the `.deb`, for example
   `sudo apt install ./raptr-linux-x64.deb` (use the file name you downloaded). It pulls in
