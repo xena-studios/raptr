@@ -1,0 +1,7 @@
+name: Idea
+description: Suggest something Raptr should do
+labels: [idea]
+body:
+  - type: textarea
+    attributes: { label: What would you like to do, description: "The problem first, then any idea for a solution." }
+    validations: { required: true }

@@ -1,0 +1,11 @@
+/target
+/dist
+.DS_Store
+node_modules/
+web/**/dist/
+web/**/.astro/
+*.log
+.env
+.env.*
+!.env.example
+/.claude/worktrees
