@@ -1,7 +1,14 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "files": {
-    "includes": ["apps/app/**", "apps/cloud/**", "packages/protocol/**", "!**/dist", "!**/src/gen"]
+    "includes": [
+      "apps/app/**",
+      "apps/cloud/**",
+      "packages/protocol/**",
+      "!**/dist",
+      "!**/src/gen",
+      "!**/src/protocol.json"
+    ]
   },
   "formatter": {
     "indentStyle": "space",

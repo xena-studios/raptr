@@ -179,9 +179,12 @@
           "required": [
             "id",
             "name",
+            "game",
             "recipe",
             "version",
-            "state"
+            "state",
+            "port",
+            "players"
           ]
         },
         "type": "array"
@@ -208,14 +211,25 @@
         "required": [
           "id",
           "name",
+          "game",
           "recipe",
           "version",
           "state",
+          "port",
+          "players",
+          "recipe_name",
           "runtime",
+          "last_error",
+          "busy",
+          "address",
+          "memory_mb",
+          "cpu_percent",
           "folder",
           "auto_restart",
           "autostart",
-          "addon_kinds"
+          "addon_kinds",
+          "java_needed",
+          "diagnosis"
         ],
         "properties": {
           "id": {
@@ -581,6 +595,8 @@
             "required": [
               "title",
               "explanation",
+              "fix",
+              "fix_label",
               "details"
             ]
           }
@@ -787,8 +803,7 @@
                       "key",
                       "label",
                       "default",
-                      "options",
-                      "required"
+                      "help"
                     ]
                   }
                 },
@@ -803,8 +818,8 @@
                 "category",
                 "runs",
                 "has_versions",
-                "variables",
-                "imported"
+                "eula",
+                "variables"
               ]
             }
           },
@@ -1263,9 +1278,12 @@
         "required": [
           "id",
           "name",
+          "game",
           "recipe",
           "version",
-          "state"
+          "state",
+          "port",
+          "players"
         ],
         "properties": {
           "id": {
@@ -1377,9 +1395,12 @@
         "required": [
           "id",
           "name",
+          "game",
           "recipe",
           "version",
-          "state"
+          "state",
+          "port",
+          "players"
         ],
         "properties": {
           "id": {
@@ -1491,9 +1512,12 @@
         "required": [
           "id",
           "name",
+          "game",
           "recipe",
           "version",
-          "state"
+          "state",
+          "port",
+          "players"
         ],
         "properties": {
           "id": {
@@ -1605,9 +1629,12 @@
         "required": [
           "id",
           "name",
+          "game",
           "recipe",
           "version",
-          "state"
+          "state",
+          "port",
+          "players"
         ],
         "properties": {
           "id": {
@@ -1895,7 +1922,8 @@
             "name",
             "path",
             "is_dir",
-            "size"
+            "size",
+            "modified"
           ]
         },
         "type": "array"
@@ -2239,7 +2267,10 @@
           "required": [
             "file",
             "name",
-            "enabled"
+            "enabled",
+            "project_id",
+            "version",
+            "update"
           ]
         },
         "type": "array"
@@ -2403,6 +2434,9 @@
       "result": {
         "required": [
           "id",
+          "build",
+          "new_build",
+          "new_version",
           "next"
         ],
         "properties": {
@@ -2864,7 +2898,8 @@
                 "name",
                 "folders",
                 "active",
-                "size"
+                "size",
+                "last_played"
               ]
             }
           }
@@ -3126,7 +3161,8 @@
         "required": [
           "type",
           "id",
-          "state"
+          "state",
+          "error"
         ]
       },
       {
@@ -3199,7 +3235,9 @@
         },
         "required": [
           "type",
-          "id"
+          "id",
+          "cpu_percent",
+          "memory_mb"
         ]
       },
       {
@@ -3248,7 +3286,8 @@
         },
         "required": [
           "type",
-          "id"
+          "id",
+          "players"
         ]
       },
       {
@@ -3271,7 +3310,8 @@
         },
         "required": [
           "type",
-          "id"
+          "id",
+          "busy"
         ]
       },
       {
@@ -3312,7 +3352,8 @@
         },
         "required": [
           "type",
-          "id"
+          "id",
+          "major"
         ]
       },
       {
@@ -3518,13 +3559,16 @@
             "required": [
               "title",
               "explanation",
+              "fix",
+              "fix_label",
               "details"
             ]
           }
         },
         "required": [
           "type",
-          "id"
+          "id",
+          "diagnosis"
         ]
       },
       {

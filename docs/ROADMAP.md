@@ -81,13 +81,13 @@ Before the protocol, because its types (server types, "run in", create) depend o
       shared by the control socket, MCP and the app; protocol version in `hello`.
 - [x] `subscribe`: the core's events as a stream on the control socket (and in-process
       for the desktop window), with the existing back-pressure rules.
-- [ ] TypeScript types generated into `@raptr/protocol` from the protocol's JSON Schema
+- [x] TypeScript types generated into `@raptr/protocol` from the protocol's JSON Schema
       (`protocol.json`), checked so they can't drift.
 - [x] `raptr mcp` builds its tools from the same types (JSON Schema via schemars), so
       the app, the CLI and AI tools can't disagree.
-- [ ] `@raptr/protocol`: the typed client (`raptr.call("start", { id })`), the `tauri`
+- [x] `@raptr/protocol`: the typed client (`raptr.call("start", { id })`), the `tauri`
       transport and the `fake` engine.
-- [ ] Contract test: the real engine over the socket against the generated client.
+- [x] Contract test: the real engine over the socket against the generated client.
 
 ### Phase 2: the desktop shell
 - [ ] `raptr-desktop` owns a `Core`, wins the control endpoint (or explains who owns it),

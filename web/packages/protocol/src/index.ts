@@ -1,11 +1,12 @@
-// Raptr's control protocol for TypeScript.
+// Raptr's control protocol for TypeScript: the one way the React app talks to an engine.
 //
-// The React app reaches the engine only through this package. Every call is a JSON-RPC
-// method of the engine (the same ones `raptr` and `raptr mcp` use); events arrive on one
-// subscription. Which transport carries them (Tauri on the desktop, the fake engine in a
-// browser, WebSocket through Raptr Cloud later) is decided once, at startup.
-//
-// Phase 1 of the roadmap fills in `gen/` (types generated from Rust by ts-rs) and types
-// `call` by method name.
+// Every call is a JSON-RPC method of the engine (the same ones `raptr` and `raptr mcp`
+// use), typed from the engine's own schema (src/gen/protocol.ts, generated from
+// protocol.json). Which transport carries them is decided once, at startup: Tauri on the
+// desktop (`@raptr/protocol/tauri`), the fake engine in a browser
+// (`@raptr/protocol/fake`), WebSocket through Raptr Cloud later (`LineTransport`).
 
-export type { Transport, Unsubscribe } from "./transport";
+export { RaptrClient } from "./client";
+export * from "./gen/protocol";
+export { LineTransport } from "./jsonrpc";
+export { ErrorCode, RpcError, type Transport, toRpcError, type Unsubscribe } from "./transport";

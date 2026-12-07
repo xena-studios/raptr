@@ -74,6 +74,14 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      # The generated TypeScript client against the real engine.
+      - name: Protocol contract
+        if: runner.os != 'Windows'
+        working-directory: web
+        env:
+          RAPTR_BIN: ${{ github.workspace }}/target/debug/raptr
+        run: pnpm --filter @raptr/protocol test
+
   # Eggs in a container on rootless Podman (the Docker job above uses Docker Engine):
   # files stay the user's (keep-id) and the Docker-compatible API works end to end.
   podman:

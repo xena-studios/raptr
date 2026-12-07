@@ -5,12 +5,28 @@
   "type": "module",
   "description": "Raptr's control protocol for TypeScript: generated types, the typed client and its transports.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./tauri": "./src/tauri.ts",
+    "./fake": "./src/fake/index.ts"
   },
   "scripts": {
-    "check": "tsc --noEmit"
+    "gen": "node scripts/gen.mjs",
+    "check": "node scripts/gen.mjs --check && tsc --noEmit",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "typescript": "6.0.3"
+    "@tauri-apps/api": "2.13.0",
+    "@types/node": "26.6.11",
+    "json-schema-to-typescript": "16.0.0",
+    "typescript": "6.0.3",
+    "vitest": "3.2.7"
+  },
+  "peerDependencies": {
+    "@tauri-apps/api": "^2"
+  },
+  "peerDependenciesMeta": {
+    "@tauri-apps/api": {
+      "optional": true
+    }
   }
 }
