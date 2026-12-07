@@ -1,0 +1,76 @@
+import type { ServerState, ServerSummary } from "./types";
+
+export function bytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+export function megabytes(mb: number): string {
+  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${Math.round(mb)} MB`;
+}
+
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+
+/** "3 minutes ago", "yesterday". */
+export function ago(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return "never";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return iso;
+  const s = Math.round((t - now) / 1000);
+  const abs = Math.abs(s);
+  if (abs < 45) return "just now";
+  if (abs < 3600) return rtf.format(Math.round(s / 60), "minute");
+  if (abs < 86400) return rtf.format(Math.round(s / 3600), "hour");
+  if (abs < 86400 * 30) return rtf.format(Math.round(s / 86400), "day");
+  return new Date(t).toLocaleDateString();
+}
+
+export function dateTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? iso : new Date(t).toLocaleString();
+}
+
+export const stateLabel: Record<ServerState, string> = {
+  installing: "Installing",
+  install_failed: "Install failed",
+  starting: "Starting",
+  running: "Running",
+  stopping: "Stopping",
+  crashed: "Crashed",
+  stopped: "Stopped",
+};
+
+export type Tone = "ok" | "warn" | "danger" | "idle";
+
+export function stateTone(state: ServerState): Tone {
+  switch (state) {
+    case "running":
+      return "ok";
+    case "starting":
+    case "stopping":
+    case "installing":
+      return "warn";
+    case "crashed":
+    case "install_failed":
+      return "danger";
+    default:
+      return "idle";
+  }
+}
+
+export function isUp(state: ServerState): boolean {
+  return state === "running" || state === "starting";
+}
+
+/** A server's game and version, as one line. */
+export function gameLine(s: Pick<ServerSummary, "game" | "version">): string {
+  return [s.game, s.version].filter(Boolean).join(" ");
+}

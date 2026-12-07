@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
@@ -9,6 +10,7 @@ const debug = Boolean(process.env.TAURI_ENV_DEBUG);
 
 export default defineConfig({
   plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
+  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   // Keep Rust's errors on screen, and the port Tauri expects (tauri.conf.json devUrl).
   clearScreen: false,
   server: { port: 5173, strictPort: true },

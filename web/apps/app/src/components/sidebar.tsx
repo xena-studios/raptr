@@ -1,0 +1,97 @@
+// The sidebar: every server with its state, a way to make another, and the settings.
+// The top strip drags the window (the macOS title bar is drawn over it).
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Plus, Settings } from "lucide-react";
+import { Wordmark } from "@/components/logo";
+import { StateDot } from "@/components/state";
+import { cn } from "@/lib/cn";
+import { isUp } from "@/lib/format";
+import { q } from "@/lib/queries";
+import { inDesktop } from "@/lib/raptr";
+
+const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+export const modKey = isMac ? "⌘" : "Ctrl+";
+
+export function Sidebar() {
+  const servers = useQuery(q.servers());
+  const list = servers.data ?? [];
+  const up = list.filter((s) => isUp(s.state)).length;
+
+  return (
+    <nav aria-label="Servers" className="flex h-full w-60 shrink-0 flex-col border-r bg-sunken">
+      <div
+        data-tauri-drag-region
+        className={cn("flex h-12 shrink-0 items-center px-4", inDesktop && isMac && "pl-20")}
+      >
+        <Wordmark />
+      </div>
+
+      <div className="px-2 pb-2">
+        <Link
+          to="/new"
+          className="flex h-8 items-center gap-2 rounded-md border border-dashed px-2.5 font-mono text-[0.7rem] tracking-wider text-muted-foreground uppercase transition-colors hover:border-brand/60 hover:text-foreground"
+          activeProps={{ className: "border-brand/60 text-foreground bg-brand-wash" }}
+          title={`New server (${modKey}N)`}
+        >
+          <Plus className="size-3.5" />
+          New server
+        </Link>
+      </div>
+
+      <div className="flex items-center justify-between px-4 pt-2 pb-1">
+        <span className="font-mono text-[0.65rem] tracking-[0.2em] text-muted-foreground uppercase">
+          Servers
+        </span>
+        {list.length > 0 && (
+          <span className="font-mono text-[0.65rem] text-muted-foreground tabular-nums">
+            {up}/{list.length} on
+          </span>
+        )}
+      </div>
+
+      <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        {list.map((s, i) => (
+          <li key={s.id}>
+            <Link
+              to="/servers/$id"
+              params={{ id: s.id }}
+              className="group flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
+              activeProps={{ className: "bg-muted [&_.name]:text-foreground" }}
+              title={i < 9 ? `${s.name} (${modKey}${i + 1})` : s.name}
+            >
+              <StateDot state={s.state} />
+              <span className="min-w-0 flex-1">
+                <span className="name block truncate text-foreground/85">{s.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {s.game ?? s.recipe}
+                </span>
+              </span>
+              {s.players && s.state === "running" && (
+                <span className="font-mono text-[0.65rem] text-muted-foreground tabular-nums">
+                  {s.players.online}/{s.players.max}
+                </span>
+              )}
+            </Link>
+          </li>
+        ))}
+        {servers.isSuccess && list.length === 0 && (
+          <li className="px-2 py-3 text-xs text-muted-foreground">No servers yet.</li>
+        )}
+      </ul>
+
+      <div className="border-t p-2">
+        <Link
+          to="/settings/$section"
+          params={{ section: "general" }}
+          className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          activeProps={{ className: "bg-muted text-foreground" }}
+          title={`Settings (${modKey},)`}
+        >
+          <Settings className="size-4" />
+          Settings
+        </Link>
+      </div>
+    </nav>
+  );
+}
