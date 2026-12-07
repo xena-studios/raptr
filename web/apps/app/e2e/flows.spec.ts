@@ -58,6 +58,16 @@ test("save a schedule", async ({ page }) => {
   await expect(page.getByRole("listitem").filter({ hasText: "Hourly backup" })).toBeVisible();
 });
 
+test("change an existing schedule", async ({ page }) => {
+  await page.goto("/#/servers/smp/schedules");
+  await page.getByRole("button", { name: /^Nightly restart/ }).click();
+  await page.getByLabel("Name").fill("Nightly restart at five");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: "Nightly restart at five" }),
+  ).toBeVisible();
+});
+
 test("edit and save a file", async ({ page }) => {
   await page.goto("/#/servers/smp/files");
   await page.getByRole("button", { name: "server.properties", exact: true }).click();

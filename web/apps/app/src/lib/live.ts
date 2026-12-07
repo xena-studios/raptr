@@ -21,6 +21,13 @@ export const HISTORY = 300;
 const stats = new Map<string, Sample[]>();
 const statListeners = new Set<() => void>();
 const consoleListeners = new Map<string, Set<(line: ConsoleLine) => void>>();
+const lagListeners = new Set<() => void>();
+
+/** Called when events were dropped (console lines are the first to go). */
+export function onLagged(listener: () => void): () => void {
+  lagListeners.add(listener);
+  return () => lagListeners.delete(listener);
+}
 
 function patchServer(id: string, patch: Partial<ServerSummary & ServerDetails>) {
   queryClient.setQueryData<ServerSummary[]>(["servers"], (list) =>
@@ -40,7 +47,8 @@ export function onEvent(event: Event) {
       break;
     case "server_deleted":
       stats.delete(event.id);
-      queryClient.removeQueries({ queryKey: ["server", event.id] });
+      // Everything cached about it: ["server", id], ["files", id, path], …
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[1] === event.id });
       void queryClient.invalidateQueries({ queryKey: ["servers"] });
       break;
     case "state":
@@ -50,9 +58,11 @@ export function onEvent(event: Event) {
       });
       // Details (address, memory, the diagnosis) change with the state.
       void queryClient.invalidateQueries({ queryKey: ["server", event.id] });
+      // Whether it runs decides what the players and worlds tabs allow.
+      void queryClient.invalidateQueries({ queryKey: ["players", event.id] });
+      void queryClient.invalidateQueries({ queryKey: ["worlds", event.id] });
       if (event.state !== "running") {
         pushSample(event.id, { at: Date.now(), cpu: null, memory: null });
-        void queryClient.invalidateQueries({ queryKey: ["players", event.id] });
       }
       break;
     case "players":
@@ -72,7 +82,9 @@ export function onEvent(event: Event) {
       void queryClient.invalidateQueries({ queryKey: ["backups", event.id] });
       break;
     case "activity":
+      // Schedule runs are recorded here too.
       void queryClient.invalidateQueries({ queryKey: ["activity", event.id] });
+      void queryClient.invalidateQueries({ queryKey: ["schedules", event.id] });
       break;
     case "stats":
       patchServer(event.id, { cpu_percent: event.cpu_percent, memory_mb: event.memory_mb });
@@ -82,8 +94,10 @@ export function onEvent(event: Event) {
       for (const listener of consoleListeners.get(event.id) ?? []) listener(event.line);
       break;
     case "lagged":
-      // Events were dropped: fetch everything again rather than trust the cache.
+      // Events were dropped: fetch everything again rather than trust the cache, and
+      // let consoles fetch the lines they missed.
       void queryClient.invalidateQueries();
+      for (const l of lagListeners) l();
       break;
   }
 }

@@ -1,10 +1,27 @@
 import { ArrowUpCircle } from "lucide-react";
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
 import { useConfirm } from "@/components/confirm";
 import { toast } from "@/components/ui/toast";
 import { message } from "@/lib/errors";
 import { megabytes } from "@/lib/format";
 import { type AppUpdate, installUpdate, type Progress } from "@/lib/updates";
+
+// One install at a time, whichever button started it (the sidebar or Settings).
+let installing: { progress: Progress | null } | null = null;
+const listeners = new Set<() => void>();
+function set(next: typeof installing) {
+  installing = next;
+  for (const l of listeners) l();
+}
+function useInstalling() {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => installing,
+  );
+}
 
 function describe(p: Progress | null): string {
   if (!p) return "Starting…";
@@ -17,26 +34,25 @@ function describe(p: Progress | null): string {
 /** Offers the update; installing asks first, since it restarts Raptr and its servers. */
 export function useInstallUpdate() {
   const { confirm } = useConfirm();
-  const [progress, setProgress] = useState<Progress | null>(null);
-  const [busy, setBusy] = useState(false);
+  const now = useInstalling();
   async function install(update: AppUpdate) {
+    if (installing) return;
     const ok = await confirm({
       title: `Update to Raptr ${update.version}?`,
       description:
         "Raptr downloads it, stops your running servers so they can save, installs it and opens again. The servers start again by themselves.",
       confirm: "Update and restart",
     });
-    if (!ok) return;
-    setBusy(true);
+    if (!ok || installing) return;
+    set({ progress: null });
     try {
-      await installUpdate(setProgress);
+      await installUpdate(update.version, (progress) => set({ progress }));
     } catch (e) {
       toast.error("Couldn't update", message(e));
-      setBusy(false);
-      setProgress(null);
+      set(null);
     }
   }
-  return { install, busy, status: describe(progress) };
+  return { install, busy: now !== null, status: describe(now?.progress ?? null) };
 }
 
 /** The sidebar's notice when a newer Raptr is out. */

@@ -15,7 +15,7 @@ import {
   Stethoscope,
   Wrench,
 } from "lucide-react";
-import { type ComponentType, useState } from "react";
+import { type ComponentType, useRef, useState } from "react";
 import { useInstallUpdate } from "@/components/app-update";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field, Rows, Select, SwitchRow } from "@/components/form";
@@ -174,7 +174,16 @@ function General({ s }: { s: AppSettings }) {
               className="w-36"
               aria-label="Update channel"
               value={String(s.update_channel ?? "stable")}
-              onChange={(e) => set.mutate({ update_channel: e.target.value })}
+              onChange={(e) =>
+                set.mutate(
+                  { update_channel: e.target.value },
+                  // Another channel offers other versions: ask again.
+                  {
+                    onSuccess: () =>
+                      void queryClient.invalidateQueries({ queryKey: ["app-update"] }),
+                  },
+                )
+              }
             >
               <option value="stable">Stable</option>
               <option value="beta">Beta</option>
@@ -265,10 +274,21 @@ function Appearance({ s }: { s: AppSettings }) {
   const theme = String(s.theme ?? "system") as ThemeChoice;
   const style = String(s.theme_style ?? "standard") as ThemeStyle;
   const size = Number(s.text_size ?? 16);
-  // Show the change at once; the save follows.
+  const sizeTimer = useRef<number | undefined>(undefined);
+  const [draftSize, setDraftSize] = useState<number | null>(null);
+  const shownSize = draftSize ?? size;
+  // Show the change at once; the save follows (the slider's once it rests).
   const change = (c: { theme?: ThemeChoice; theme_style?: ThemeStyle; text_size?: number }) => {
-    applyTheme(c.theme ?? theme, c.theme_style ?? style, c.text_size ?? size);
-    set.mutate(c);
+    applyTheme(c.theme ?? theme, c.theme_style ?? style, c.text_size ?? shownSize);
+    if (c.text_size === undefined) {
+      set.mutate(c);
+      return;
+    }
+    setDraftSize(c.text_size);
+    window.clearTimeout(sizeTimer.current);
+    sizeTimer.current = window.setTimeout(() => {
+      set.mutate({ text_size: c.text_size }, { onSettled: () => setDraftSize(null) });
+    }, 300);
   };
   return (
     <>
@@ -304,13 +324,15 @@ function Appearance({ s }: { s: AppSettings }) {
             min={12}
             max={24}
             step={1}
-            value={size}
+            value={shownSize}
             onChange={(e) => change({ text_size: Number(e.target.value) })}
             className="flex-1 accent-[var(--raptr-accent)]"
             aria-label="Text size"
           />
           <span className="text-lg">A</span>
-          <span className="w-12 text-right font-mono text-xs text-muted-foreground">{size}pt</span>
+          <span className="w-12 text-right font-mono text-xs text-muted-foreground">
+            {shownSize}pt
+          </span>
         </div>
       </Section>
     </>

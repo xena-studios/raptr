@@ -6,8 +6,10 @@
 //! Installing downloads first, then stops the servers (they can save, and they start
 //! again on the next launch), then installs and restarts.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use raptr_core::ServerState;
 use raptr_core::storage::settings::UpdateChannel;
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -75,16 +77,58 @@ pub async fn app_update_check(app: AppHandle) -> Result<Option<AppUpdate>, Strin
     }))
 }
 
-/// Downloads the update, stops the servers, installs it and restarts Raptr.
+/// One install at a time (the sidebar and Settings both offer it).
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+/// How long servers get to stop and save before an update gives up.
+const STOP_WAIT: Duration = Duration::from_secs(120);
+
+/// Downloads the update the person confirmed (`version`), installs it and restarts
+/// Raptr. Servers are stopped so they can save, and start again after. On Windows the
+/// installer needs them stopped first; elsewhere the new version is installed first, so
+/// a failed install leaves everything running.
 #[tauri::command]
 pub async fn app_update_install(
     app: AppHandle,
     engine: State<'_, Engine>,
+    version: String,
     progress: Channel<Progress>,
 ) -> Result<(), String> {
-    let update = find(&app)
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("An update is already being installed.".into());
+    }
+    let result = install(&app, &engine, &version, &progress).await;
+    INSTALLING.store(false, Ordering::SeqCst);
+    result
+}
+
+async fn install(
+    app: &AppHandle,
+    engine: &Engine,
+    version: &str,
+    progress: &Channel<Progress>,
+) -> Result<(), String> {
+    let core = &engine.core;
+    if let Some(s) = core
+        .servers()
+        .into_iter()
+        .find(|s| s.busy.is_some() || s.state == ServerState::Installing)
+    {
+        let what = s.busy.unwrap_or_else(|| "installing".into());
+        return Err(format!(
+            "Wait for {} to finish ({what}), then update.",
+            s.config.name
+        ));
+    }
+    let update = find(app)
         .await?
         .ok_or_else(|| "Raptr is up to date.".to_string())?;
+    if update.version != version {
+        return Err(format!(
+            "Raptr {} is out now instead of {version}. Check again.",
+            update.version
+        ));
+    }
     let mut done = 0u64;
     let bytes = update
         .download(
@@ -97,26 +141,74 @@ pub async fn app_update_install(
         .await
         .map_err(|e| format!("The download failed: {e}"))?;
 
-    let _ = progress.send(Progress::Stopping);
-    let running: Vec<String> = engine
-        .core
+    let running: Vec<String> = core
         .servers()
         .into_iter()
         .filter(|s| s.state.can_stop())
         .map(|s| s.config.id)
         .collect();
-    let paths = engine.core.paths().clone();
-    raptr_core::integrations::updates::remember_running(&paths, &running)
-        .map_err(|e| e.to_string())?;
-    let core = engine.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.shutdown(Duration::from_secs(30)))
-        .await
-        .map_err(|e| e.to_string())?;
+    let paths = core.paths().clone();
 
-    let _ = progress.send(Progress::Installing);
-    update
-        .install(bytes)
-        .map_err(|e| format!("The install failed: {e}"))?;
+    if cfg!(windows) {
+        let _ = progress.send(Progress::Stopping);
+        stop_all(core, &running).await?;
+        raptr_core::integrations::updates::remember_running(&paths, &running)
+            .map_err(|e| e.to_string())?;
+        let _ = progress.send(Progress::Installing);
+        if let Err(e) = update.install(bytes) {
+            // Nothing changed: bring the servers back.
+            let _ = raptr_core::integrations::updates::take_resume(&paths);
+            for id in &running {
+                let _ = core.start(id);
+            }
+            return Err(format!("The install failed: {e}"));
+        }
+    } else {
+        let _ = progress.send(Progress::Installing);
+        update
+            .install(bytes)
+            .map_err(|e| format!("The install failed: {e}"))?;
+        // The new version is in place; now the servers stop so they can save.
+        let _ = progress.send(Progress::Stopping);
+        raptr_core::integrations::updates::remember_running(&paths, &running)
+            .map_err(|e| e.to_string())?;
+        let core = core.clone();
+        tauri::async_runtime::spawn_blocking(move || core.shutdown(STOP_WAIT))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     crate::mark_quitting();
     app.restart();
+}
+
+/// Asks every running server to stop and waits until they have. If one won't, the ones
+/// that stopped start again and the update doesn't go ahead.
+async fn stop_all(core: &raptr_core::Core, ids: &[String]) -> Result<(), String> {
+    for id in ids {
+        let _ = core.stop(id);
+    }
+    let deadline = std::time::Instant::now() + STOP_WAIT;
+    loop {
+        let still: Vec<String> = ids
+            .iter()
+            .filter_map(|id| core.server(id))
+            .filter(|s| s.state.can_kill())
+            .map(|s| s.config.name)
+            .collect();
+        if still.is_empty() {
+            return Ok(());
+        }
+        if std::time::Instant::now() > deadline {
+            for id in ids {
+                if core.server(id).is_some_and(|s| s.state.can_start()) {
+                    let _ = core.start(id);
+                }
+            }
+            return Err(format!(
+                "{} didn't stop in time, so Raptr didn't update. Stop it and try again.",
+                still.join(", ")
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }

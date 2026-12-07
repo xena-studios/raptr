@@ -13,6 +13,8 @@ use crate::storage::settings::{self, AppSettings};
 use super::methods::{parse, reply};
 use super::{RpcError, RpcResult};
 
+static SETTINGS_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub const METHODS: &[&str] = &[
     "settings_set",
     "tools_list",
@@ -32,6 +34,8 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
     match method {
         "settings_set" => {
             let q: p::SettingsSet = parse(params)?;
+            // Read, change and save as one step, so two quick changes can't undo each other.
+            let _one_at_a_time = SETTINGS_WRITE.lock().unwrap_or_else(|e| e.into_inner());
             let new = apply(core.settings(), q)?;
             core.set_settings(&new)?;
             reply(settings_view(core))

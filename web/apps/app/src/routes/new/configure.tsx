@@ -36,8 +36,13 @@ export function Configure({
   // Versions come from the egg as it runs natively; in a container the egg picks.
   const listsVersions = entry.has_versions && runtime !== "container";
   const versions = useQuery({ ...q.versions(entry.egg, unstable), enabled: listsVersions });
+  // A version picked from a list that's since changed (pre-releases off) doesn't count.
+  const listed = versions.data?.some((v) => v.id === version) ?? false;
   const chosenVersion =
-    version || versions.data?.find((v) => v.stable)?.id || versions.data?.[0]?.id || "";
+    (listed ? version : "") ||
+    versions.data?.find((v) => v.stable)?.id ||
+    versions.data?.[0]?.id ||
+    "";
 
   const create = useAction({
     run: () =>

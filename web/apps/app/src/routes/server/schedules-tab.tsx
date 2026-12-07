@@ -57,6 +57,16 @@ const STEP_LABEL: Record<Step["type"], string> = {
   update_server: "Update (safely)",
 };
 
+/** Only what schedule_save takes: the list's rows also carry status, next run and the like. */
+const specOf = (s: View): Spec => ({
+  id: s.id ?? null,
+  name: s.name,
+  enabled: s.enabled,
+  only_when_running: s.only_when_running,
+  when: s.when,
+  steps: s.steps,
+});
+
 const blank = (): Spec => ({
   name: "",
   enabled: true,
@@ -127,7 +137,7 @@ export default function SchedulesTab({ server }: { server: ServerDetails }) {
               <ScheduleRow
                 key={s.id}
                 s={s}
-                onEdit={() => setEditing(s)}
+                onEdit={() => setEditing(specOf(s))}
                 onToggle={(enabled) => s.id && toggle.mutate({ schedule: s.id, enabled })}
                 onRun={() => s.id && run.mutate(s.id)}
                 onDelete={async () => {
