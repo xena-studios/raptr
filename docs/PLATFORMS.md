@@ -34,9 +34,14 @@ the background.
 
 **Everywhere**
 - Java is downloaded per server (Eclipse Temurin), so nothing to install for Minecraft.
-- Docker is only needed for eggs and for games without a build for your OS: Docker
-  Desktop, OrbStack (macOS), Colima, Rancher Desktop, or Docker Engine / Podman (Linux).
-  Raptr finds the usual sockets itself, or uses `DOCKER_HOST`.
+- A container engine is only needed for servers that run in a container: Docker Desktop,
+  OrbStack (macOS), Colima, Rancher Desktop, Podman (rootless or rootful; Podman machine
+  on macOS and Windows) or Docker Engine (Linux). Raptr finds them by `DOCKER_HOST`, the
+  current Docker context and each engine's usual socket or pipe; `raptr containers` lists
+  what answers and `raptr containers use <engine>` picks one when several do.
+- Linux with SELinux enforcing (Fedora, RHEL): server folders are mounted with a shared
+  label (`:z`). Rootless Podman keeps your user id inside containers (`keep-id`), so
+  server files stay yours.
 
 **macOS**
 - Apple Silicon: Intel-only servers (and Java 8, which has no Apple Silicon build) need

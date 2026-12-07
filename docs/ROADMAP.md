@@ -67,7 +67,7 @@ Before the protocol, because its types (server types, "run in", create) depend o
 3. [x] `native:`: the 16 recipes move into eggs, `recipes/` goes, presets become YAML.
 4. [x] One catalog entry per egg; "Run in" (Automatic, on this computer, in a container)
        and the "Prefer containers" setting; servers store their egg and runtime.
-5. [ ] Container engines: Docker contexts, Podman (rootless `keep-id`, SELinux labels,
+5. [x] Container engines: Docker contexts, Podman (rootless `keep-id`, SELinux labels,
        Podman machine sockets and pipes), Rancher Desktop on Windows; Settings →
        Containers to pick one; per-OS install suggestions; Podman in CI.
 6. [ ] `raptr egg import|export|check`; protocol and MCP use `egg` and `run_in`

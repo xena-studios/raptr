@@ -122,7 +122,8 @@ A server runs on one backend (`model::BackendKind`, chosen when it's made; the d
 is the recipe's first). **Native** (`runtime/backend.rs`) runs a normal child process
 in its own process group (a job object on Windows), so stopping and killing reach
 everything it started. **Docker** (`runtime/docker/`) talks to any Docker-API engine
-(Docker Desktop, OrbStack, Colima, Podman) and runs hardened containers. The supervisor
+(Docker Desktop, Docker Engine, OrbStack, Colima, Rancher Desktop, Podman; found and
+picked in `docker/engine.rs`) and runs hardened containers. The supervisor
 sees the same calls for both.
 
 ## The control API, `raptr serve` and MCP

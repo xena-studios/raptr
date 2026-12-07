@@ -74,6 +74,27 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+  # Eggs in a container on rootless Podman (the Docker job above uses Docker Engine):
+  # files stay the user's (keep-id) and the Docker-compatible API works end to end.
+  podman:
+    name: Podman (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Podman
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends podman
+      - uses: Swatinem/rust-cache@v2
+      - name: Podman's API socket (rootless)
+        run: |
+          systemctl --user enable --now podman.socket
+          echo "DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock" >> "$GITHUB_ENV"
+      - name: The container test on Podman
+        env:
+          # Fail instead of skipping when no engine answers.
+          RAPTR_REQUIRE_CONTAINERS: "1"
+        run: cargo test -p raptr-core --locked --test docker -- --nocapture
+
   # Every commit in a pull request is signed off (CONTRIBUTING.md).
   dco:
     name: DCO sign-off

@@ -1,12 +1,14 @@
-//! The Docker backend: finding Docker, pulling images, and running servers and egg
-//! install scripts as containers. Works with anything that speaks the Docker API:
-//! Docker Desktop, Docker Engine, OrbStack, Colima, Podman.
+//! The container backend: finding an engine, pulling images, and running servers and
+//! egg install scripts as containers. Works with anything that speaks the Docker API:
+//! Docker Desktop, Docker Engine, OrbStack, Colima, Rancher Desktop, Podman (see
+//! [`engine`]).
 //!
 //! Containers are hardened the way Pterodactyl's Wings hardens them: `no-new-privileges`,
 //! Docker's default capabilities minus a few no game needs, a PID limit, a memory limit,
 //! and a tmpfs `/tmp`.
 
 mod container;
+pub mod engine;
 mod image;
 
 use std::path::{Path, PathBuf};
@@ -15,8 +17,6 @@ use std::time::Duration;
 use bollard::Docker;
 
 use crate::{Error, Result};
-
-use image::engine_emulates_intel;
 
 pub(crate) use container::{DockerChild, remove, run_install, running_labelled, spawn, stats};
 pub use image::ensure_image;
@@ -45,159 +45,133 @@ const PULL_ATTEMPTS: u32 = 3;
 #[derive(Debug, Clone)]
 pub struct DockerInfo {
     pub version: String,
-    /// "OrbStack", "Docker Desktop", … when it can tell.
+    /// "OrbStack", "Podman", … the engine in use.
     pub name: Option<String>,
 }
 
-/// Whether Docker can be used, for the UI to show before anything fails.
+/// Whether containers can run, for the UI to show before anything fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockerStatus {
-    /// Installed and answering.
+    /// An engine is installed and answering.
     Running,
-    /// Installed (its app, socket or `docker` command is there) but not answering.
+    /// One is installed (its app, socket or command is there) but not answering.
     NotRunning,
     NotInstalled,
 }
 
 impl DockerStatus {
-    /// What's wrong and how to fix it, in plain words; `None` when Docker is running.
+    /// What's wrong and how to fix it, in plain words; `None` when an engine answers.
     pub fn problem(self) -> Option<String> {
         let os = std::env::consts::OS;
         match self {
             DockerStatus::Running => None,
             DockerStatus::NotRunning => Some(if os == "linux" {
-                "Docker is installed but not running. Start it (`sudo systemctl start docker`), \
-                 make sure your user is in the `docker` group, and try again."
+                "Your container engine is installed but not answering. Start Docker \
+                 (`sudo systemctl start docker`, with your user in the `docker` group) or \
+                 Podman's socket (`systemctl --user enable --now podman.socket`), and try \
+                 again."
                     .into()
             } else {
                 format!(
-                    "Docker is installed but not running. Open {} and try again once it has \
-                     started.",
-                    docker_app()
+                    "Your container engine is installed but not running. Open {} and try \
+                     again once it has started.",
+                    engine_app()
                 )
             }),
             DockerStatus::NotInstalled => Some(match os {
-                "macos" => "This server runs in Docker, which isn't installed. Install Docker \
-                            Desktop (docker.com/products/docker-desktop) or OrbStack \
-                            (orbstack.dev), open it, and try again."
+                "macos" => "This server runs in a container, and no container engine is \
+                            installed. Install OrbStack (orbstack.dev) or Podman Desktop \
+                            (podman-desktop.io), open it, and try again."
                     .into(),
-                "windows" => "This server runs in Docker, which isn't installed. Install Docker \
-                              Desktop (docker.com/products/docker-desktop), open it, and try \
-                              again."
+                "windows" => "This server runs in a container, and no container engine is \
+                              installed. Install Docker Desktop \
+                              (docker.com/products/docker-desktop) or Podman Desktop \
+                              (podman-desktop.io), open it, and try again."
                     .into(),
-                _ => "This server runs in Docker, which isn't installed. Install Docker Engine \
-                      (docs.docker.com/engine/install), start it, and try again."
+                _ => "This server runs in a container, and no container engine is installed. \
+                      Install Podman or Docker Engine from your package manager (for example \
+                      `sudo apt install podman`), start it, and try again."
                     .into(),
             }),
         }
     }
 }
 
-/// The Docker app to tell people to open: OrbStack if they have it.
-fn docker_app() -> &'static str {
-    if cfg!(target_os = "macos") && Path::new("/Applications/OrbStack.app").exists() {
-        "OrbStack"
-    } else {
-        "Docker Desktop"
+/// The engine app to tell people to open: the one they have, OrbStack first.
+fn engine_app() -> &'static str {
+    let apps = [
+        ("/Applications/OrbStack.app", "OrbStack"),
+        ("/Applications/Docker.app", "Docker Desktop"),
+        ("/Applications/Podman Desktop.app", "Podman Desktop"),
+        ("/Applications/Rancher Desktop.app", "Rancher Desktop"),
+    ];
+    if cfg!(target_os = "macos") {
+        for (path, name) in apps {
+            if Path::new(path).exists() {
+                return name;
+            }
+        }
     }
+    "Docker Desktop"
 }
 
-/// Is Docker running, installed but stopped, or not installed? Cheap: a ping with a
-/// short timeout, then a look for its app, socket or `docker` command.
+/// Is an engine running, installed but stopped, or not installed? A quick probe of each
+/// place one might be, then a look for an app or command.
 pub async fn docker_status() -> DockerStatus {
-    if let Some(docker) = try_connect().await {
-        // Whether Intel-only servers can run here (the library shows it).
-        if let Ok(Ok(info)) = tokio::time::timeout(Duration::from_secs(5), docker.info()).await {
-            crate::catalog::library::set_intel_emulation(engine_emulates_intel(&info));
-        }
+    if engine::connect_any().await.is_some() {
         DockerStatus::Running
-    } else if docker_installed() {
+    } else if engine_installed() {
         DockerStatus::NotRunning
     } else {
         DockerStatus::NotInstalled
     }
 }
 
-fn docker_installed() -> bool {
-    #[cfg(unix)]
-    if candidate_sockets().iter().any(|p| p.exists()) {
+fn engine_installed() -> bool {
+    let env = engine::Env::system();
+    if engine::candidates(&env)
+        .iter()
+        .any(|c| matches!(&c.address, engine::Address::Socket(_)) && engine::present(&c.address))
+    {
         return true;
     }
-    let exe = if cfg!(windows) {
-        "docker.exe"
-    } else {
-        "docker"
-    };
-    if std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(exe).is_file()))
-    {
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let commands = ["docker", "podman", "colima", "nerdctl"];
+    if std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            commands
+                .iter()
+                .any(|c| dir.join(format!("{c}{suffix}")).is_file())
+        })
+    }) {
         return true;
     }
     let mut apps = vec![
         PathBuf::from("/Applications/Docker.app"),
         PathBuf::from("/Applications/OrbStack.app"),
+        PathBuf::from("/Applications/Podman Desktop.app"),
+        PathBuf::from("/Applications/Rancher Desktop.app"),
     ];
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = env.home.as_ref() {
         apps.push(home.join("Applications/Docker.app"));
         apps.push(home.join("Applications/OrbStack.app"));
     }
     if let Some(programs) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
         apps.push(programs.join("Docker/Docker/Docker Desktop.exe"));
+        apps.push(programs.join("RedHat/Podman/podman.exe"));
+        apps.push(programs.join("Rancher Desktop/Rancher Desktop.exe"));
     }
     apps.iter().any(|p| p.exists())
 }
 
-#[cfg(unix)]
-fn candidate_sockets() -> Vec<PathBuf> {
-    let mut list = Vec::new();
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        list.push(home.join(".orbstack/run/docker.sock"));
-        list.push(home.join(".docker/run/docker.sock"));
-        list.push(home.join(".colima/default/docker.sock"));
-        list.push(home.join(".rd/docker.sock")); // Rancher Desktop
-    }
-    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
-        list.push(runtime.join("docker.sock"));
-        list.push(runtime.join("podman/podman.sock"));
-    }
-    list.push(PathBuf::from("/var/run/docker.sock"));
-    list
-}
-
-async fn ping(docker: Docker) -> Option<Docker> {
-    match tokio::time::timeout(Duration::from_secs(5), docker.ping()).await {
-        Ok(Ok(_)) => Some(docker),
-        _ => None,
-    }
-}
-
-/// `DOCKER_HOST` first, then the usual sockets.
-async fn try_connect() -> Option<Docker> {
-    if std::env::var_os("DOCKER_HOST").is_some() || cfg!(windows) {
-        return ping(Docker::connect_with_local_defaults().ok()?).await;
-    }
-    // Windows uses the named pipe above; bollard has no Unix sockets there.
-    #[cfg(unix)]
-    for socket in candidate_sockets().into_iter().filter(|p| p.exists()) {
-        let Some(path) = socket.to_str() else {
-            continue;
-        };
-        if let Ok(docker) = Docker::connect_with_unix(path, 120, bollard::API_DEFAULT_VERSION)
-            && let Some(docker) = ping(docker).await
-        {
-            return Some(docker);
-        }
-    }
-    None
-}
-
-/// Connects to Docker. When it can't, the error says why and how to fix it
-/// ([`DockerStatus::problem`]).
+/// Connects to the container engine (the one picked in Settings → Containers when it
+/// answers, else the first that does). When none does, the error says why and how to
+/// fix it ([`DockerStatus::problem`]).
 pub async fn connect() -> Result<Docker> {
-    if let Some(docker) = try_connect().await {
+    if let Some((docker, _)) = engine::connect_any().await {
         return Ok(docker);
     }
-    let status = if docker_installed() {
+    let status = if engine_installed() {
         DockerStatus::NotRunning
     } else {
         DockerStatus::NotInstalled
@@ -206,15 +180,12 @@ pub async fn connect() -> Result<Docker> {
 }
 
 pub async fn info() -> Result<DockerInfo> {
-    let docker = connect().await?;
-    let version = docker
-        .version()
-        .await
-        .map_err(|e| Error::Other(format!("Docker didn't answer: {e}")))?;
-    let info = docker.info().await.ok();
+    connect().await?;
+    let engine = engine::current()
+        .ok_or_else(|| Error::Other("The container engine stopped answering.".into()))?;
     Ok(DockerInfo {
-        version: version.version.unwrap_or_default(),
-        name: info.and_then(|i| i.operating_system),
+        version: engine.version,
+        name: Some(engine.kind.name().to_string()),
     })
 }
 

@@ -28,17 +28,18 @@ tells you. Either stop the other server, or give this one another port in its
 **Settings** (for Minecraft, 25566 instead of 25565). Remember to tell your friends the
 new address.
 
-## Docker isn't running
+## No container engine is running
 
-Servers from the egg library run in Docker. If Raptr says it can't find Docker:
+Servers that run in a container need a container engine. If Raptr says it can't find one:
 
-- **macOS / Windows:** open Docker Desktop (or OrbStack, Colima or Rancher Desktop) and
-  wait for it to finish starting, then click **RETRY**.
-- **Linux:** `sudo systemctl start docker`, and make sure your user can use it
+- **macOS / Windows:** open OrbStack, Docker Desktop, Podman Desktop, Colima or Rancher
+  Desktop and wait for it to finish starting, then click **RETRY**.
+- **Linux, Docker:** `sudo systemctl start docker`, and make sure your user can use it
   (`sudo usermod -aG docker $USER`, then log out and in).
-- Using a different engine or socket? Set `DOCKER_HOST`.
+- **Linux, Podman:** turn on its API socket: `systemctl --user enable --now podman.socket`.
+- Using a different engine or socket? Set `DOCKER_HOST`, or switch Docker context.
 
-`raptr docker` tells you whether Raptr can reach it.
+`raptr containers` lists the engines Raptr can reach and which one it uses.
 
 ## Apple Silicon
 

@@ -35,14 +35,15 @@ Everything else runs in a container: 350+ entries across Minecraft (proxies, for
 Bedrock servers), Steam games, other games, voice chat (TeamSpeak, Mumble), apps and
 services (Uptime Kuma, ntfy and many more) and language runtimes (Node.js, Python, Go).
 
-Docker keeps each server in its own container, so you need a Docker engine running:
+Each server gets its own container, so you need a container engine running:
 
-- **macOS:** Docker Desktop, OrbStack, Colima or Rancher Desktop
-- **Windows:** Docker Desktop
-- **Linux:** Docker Engine, Docker Desktop or Podman
+- **macOS:** OrbStack, Docker Desktop, Podman Desktop, Colima or Rancher Desktop
+- **Windows:** Docker Desktop, Podman Desktop or Rancher Desktop
+- **Linux:** Podman, Docker Engine, Docker Desktop, Colima or Rancher Desktop
 
-Raptr finds the usual ones itself (or uses `DOCKER_HOST`). If none is running, it offers
-**GET DOCKER DESKTOP** (and **GET ORBSTACK** on a Mac).
+Raptr finds them itself (or uses `DOCKER_HOST` and your Docker context). If you have more
+than one, pick which in **Settings → Containers** (or `raptr containers use podman`). If
+none is installed, Raptr suggests one for your system.
 
 Containers are locked down: they don't run as root and only see their own server's
 folder.
