@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: SFTPGo
+author: support@raptr.dev
+description: SFTPGo is an SFTP and WebDAV server with a web admin and a web client for its users. The egg runs it on SQLite, with the web interface on the server's port and an admin account made on the first start.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ ! -f sftpgo.db ] && [ -z "${SFTPGO_DEFAULT_ADMIN_PASSWORD:-}" ]; then echo "Set Admin password in the server's settings, then start the server again."; exit 1; fi; mkdir -p data; export SFTPGO_DATA_PROVIDER__CREATE_DEFAULT_ADMIN=true SFTPGO_DATA_PROVIDER__USERS_BASE_DIR=/home/container/data SFTPGO_HTTPD__BINDINGS__0__PORT={{SERVER_PORT}} SFTPGO_SFTPD__BINDINGS__0__PORT={{SFTP_PORT}} SFTPGO_WEBDAVD__BINDINGS__0__PORT={{WEBDAV_PORT}}; exec ./sftpgo serve --config-dir /home/container --log-file-path "" --log-level info
+config:
+  startup:
+    done:
+    - '"sender":"httpd","message":"server listener registered'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The SFTPGo version to install, such as 2.7.6, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/
+- name: SFTP port
+  description: The port SFTP listens on. Add it to the server's ports too.
+  env_variable: SFTP_PORT
+  default_value: '2022'
+  rules: required|integer|between:1024,65535
+- name: WebDAV port
+  description: The port WebDAV listens on, or 0 to turn WebDAV off. Add it to the server's ports too.
+  env_variable: WEBDAV_PORT
+  default_value: '0'
+  rules: required|integer|between:0,65535
+- name: Admin username
+  description: The name of the admin account made on the first start.
+  env_variable: SFTPGO_DEFAULT_ADMIN_USERNAME
+  default_value: admin
+  rules: required|string|max:50|regex:/^[A-Za-z0-9._@-]+$/
+- name: Admin password
+  description: The admin account's password, needed for the first start. Change it later in the web admin.
+  env_variable: SFTPGO_DEFAULT_ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/sftpgo
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from SFTPGo's documentation, https://github.com/drakkan/sftpgo (AGPL-3.0); no upstream egg
+  - 'Icon: the SFTPGo logo, shipped in SFTPGo''s releases (static/img/logo.png)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    variables:
+      SFTPGO_DEFAULT_ADMIN_PASSWORD: raptr-test-password

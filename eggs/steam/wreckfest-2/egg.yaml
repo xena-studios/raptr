@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Wreckfest 2
+author: support@raptr.dev
+description: The demolition derby racing sequel with full-contact destruction. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: echo 1203190 > steam_appid.txt; mkdir -p save; rm -f server.log; touch server.log; tail -n +1 -F server.log 2>/dev/null & (trap - INT TERM; exec wine ./Wreckfest2.exe --server --save-dir="$(winepath -w /home/container/save)") & pid=$!; trap '(sleep 30; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r
+config:
+  files:
+    save/server_config.scnf:
+      parser: json
+      find:
+        net server config[0].name: '{{server.build.env.SERVER_NAME}}'
+        net server config[0].password: '{{server.build.env.SERVER_PASSWORD}}'
+        net server config[0].game port: '{{server.build.default.port}}'
+        net server config[0].log file name: ../server.log
+  startup:
+    done: Server Started
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Wreckfest 2 server
+  rules: required|string|max:63
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:31
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '3519390'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:3519390
+- name: Windows build
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine logging
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/wreckfest-2
+  license: MIT
+  credits:
+  - Based on the Wreckfest 2 egg in https://github.com/pelican-eggs/games-steamcmd (MIT).
+  - Based on the Wreckfest 2 egg in https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Wreckfest 2''s logo, from its Steam store page (Bugbear Entertainment)'
+  certified: true
+  test:
+    tier: manual
+    reason: On CI's runners the second start fails to register with the game's online service ("Failed to start online server! 5012-80190001"), so it never becomes ready; the first start passes. Test it on a real host.
+    memory_mib: 6144
+    done_timeout: 40m

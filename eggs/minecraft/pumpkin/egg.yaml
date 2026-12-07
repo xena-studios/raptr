@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Pumpkin'
+author: support@raptr.dev
+description: Pumpkin, a fast Minecraft Java server written in Rust, for the newest Minecraft version. Still in heavy development, so many game features are missing. Checked against the release's checksums.
+features:
+- pid_limit
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: ./pumpkin
+config:
+  files:
+    pumpkin.toml:
+      parser: ini
+      find:
+        '[networking.java].address': '"0.0.0.0:{{server.build.default.port}}"'
+        '[telemetry].enabled': '{{server.build.env.TELEMETRY}}'
+  startup:
+    done: Server is now running.
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Pumpkin release, such as 0.2.2+26.3-26.60, or latest for the newest. Reinstall the server after changing it.
+  env_variable: PUMPKIN_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9][0-9A-Za-z.+-]*)$/
+- name: Telemetry
+  description: Send Pumpkin's developers anonymous heartbeats about the server, every five minutes.
+  env_variable: TELEMETRY
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/pumpkin
+  license: MIT
+  credits:
+  - Raptr's own egg.
+  - Raptr's own egg, written from scratch
+  - 'Icon: Pumpkin''s logo, from https://github.com/Pumpkin-MC'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    command: list
+    expect: There are 0 of a max of \d+ players

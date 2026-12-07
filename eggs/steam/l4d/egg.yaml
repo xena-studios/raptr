@@ -1,0 +1,89 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Left 4 Dead
+author: support@raptr.dev
+description: Valve's co-op zombie shooter for four survivors. Installs the dedicated server with SteamCMD and keeps it updated, for co-op and versus lobbies.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: v=; [ "{{VALIDATE}}" = 1 ] && v=validate; if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $v +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; if [ -x srcds_run_64 ]; then run=./srcds_run_64; else run=./srcds_run; fi; exec $run -game left4dead -console -norestart -strictportbind -ip 0.0.0.0 -port {{SERVER_PORT}} +map {{SRCDS_MAP}}
+config:
+  files:
+    left4dead/cfg/server.cfg:
+      parser: file
+      find:
+        'hostname ': hostname "{{server.build.env.SERVER_NAME}}"
+        'sv_password ': sv_password "{{server.build.env.SERVER_PASSWORD}}"
+        'rcon_password ': rcon_password "{{server.build.env.RCON_PASSWORD}}"
+  startup:
+    done: Connection to Steam servers successful
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A Left 4 Dead server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Map
+  description: The map the server starts on, such as l4d_hospital01_apartment.
+  env_variable: SRCDS_MAP
+  default_value: l4d_hospital01_apartment
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_.-]+$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: RCON password
+  description: The password for remote admin tools, or empty to turn RCON off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '222840'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:222840
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/l4d
+  license: MIT
+  credits:
+  - Based on the Left 4 Dead egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Left 4 Dead egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Left 4 Dead''s icon, from Steam (Valve)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 2048
+    done_timeout: 30m
+    command: status
+    expect: hostname

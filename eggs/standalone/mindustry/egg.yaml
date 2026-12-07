@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Mindustry
+author: support@raptr.dev
+description: The tower-defense factory game, hosting a multiplayer map. Installs any Mindustry release, checked against GitHub's checksum.
+docker_images:
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+startup: java -Xms128M -XX:MaxRAMPercentage=85.0 -jar server-release.jar "config port {{SERVER_PORT}},config name {{SERVER_NAME}},config desc {{SERVER_DESC}},host {{MAPNAME}} {{GAMEMODE}}"
+config:
+  startup:
+    done: Opened a server on port
+  stop: exit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Mindustry release, such as v146, or latest for the newest. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?[0-9][0-9.]*)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Mindustry server
+  rules: required|string|max:40|regex:/^[^,]+$/
+- name: Description
+  description: The description players see in the server list, or off for none.
+  env_variable: SERVER_DESC
+  default_value: off
+  rules: required|string|max:100|regex:/^[^,]+$/
+- name: Map
+  description: 'The map to host, with _ for spaces: Ancient_Caldera, Fortress, Glacier, Islands, Labyrinth, Maze, Tendrils, Veins, or one of your own in config/maps.'
+  env_variable: MAPNAME
+  default_value: Tendrils
+  rules: required|string|max:60|regex:/^[^, ]+$/
+- name: Game mode
+  description: survival, attack, pvp or sandbox.
+  env_variable: GAMEMODE
+  default_value: survival
+  rules: required|string|in:survival,attack,pvp,sandbox
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/mindustry
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Mindustry egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Mindustry''s icon, from https://github.com/Anuken/Mindustry (GPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    command: status
+    expect: Playing on map

@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: DDNet
+author: support@raptr.dev
+description: DDraceNetwork, the cooperative racing mod of Teeworlds. Installs the release you choose from ddnet.org; your own settings go in myServerconfig.cfg.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./DDNet-Server
+config:
+  files:
+    myServerconfig.cfg:
+      parser: file
+      find:
+        sv_port: sv_port {{server.build.default.port}}
+        sv_name: sv_name "{{server.build.env.SERVER_NAME}}"
+        password: password "{{server.build.env.SERVER_PASSWORD}}"
+        sv_rcon_password: sv_rcon_password "{{server.build.env.RCON_PASSWORD}}"
+        sv_map: sv_map "{{server.build.env.SERVER_MAP}}"
+        sv_register: sv_register {{server.build.env.SERVER_REGISTER}}
+  startup:
+    done: 'server: version '
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The DDNet release to install, such as 20.2.1, latest, or nightly.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|nightly|[0-9][0-9.]*)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: My DDNet server
+  rules: required|string|max:64|not_regex:/"/
+- name: Password
+  description: The password players join with. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64|not_regex:/"/
+- name: Admin password
+  description: The remote console password for admins. Empty makes a random one, shown in the console at start.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:64|not_regex:/"/
+- name: Map
+  description: The map the server starts with, from data/maps.
+  env_variable: SERVER_MAP
+  default_value: Tutorial
+  rules: required|string|max:64|not_regex:/"/
+- name: Public
+  description: 1 lists the server in the in-game server browser, 0 keeps it unlisted.
+  env_variable: SERVER_REGISTER
+  default_value: '0'
+  rules: required|string|in:0,1,ipv4,ipv6
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/ddnet
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' DDRaceNetwork egg (MIT).
+  - Based on the DDRaceNetwork egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: DDNet''s logo, from https://github.com/ddnet'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m

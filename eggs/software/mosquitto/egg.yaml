@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Mosquitto
+author: support@raptr.dev
+description: 'Eclipse Mosquitto is a lightweight MQTT broker for IoT devices and home automation. Clients must sign in: the user from the server''s settings, plus any in the password file.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'export LD_LIBRARY_PATH=/home/container/mosquitto/lib PATH="/home/container/mosquitto/bin:$PATH"; if [ -n "{{MQTT_USERNAME}}" ] && [ -n "${MQTT_PASSWORD:-}" ]; then mosquitto_passwd -b passwords "{{MQTT_USERNAME}}" "$MQTT_PASSWORD" || exit 1; fi; grep -q : passwords 2>/dev/null || echo "No users yet: set Username and Password in the server''s settings, or add users with mosquitto_passwd."; exec mosquitto -c mosquitto.conf'
+config:
+  files:
+    mosquitto.conf:
+      parser: file
+      find:
+        'listener ': listener {{server.build.default.port}}
+  startup:
+    done:
+    - regex:mosquitto version .* running
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Username
+  description: A user clients can sign in as, added to the password file (or updated) at every start.
+  env_variable: MQTT_USERNAME
+  rules: nullable|string|max:64|regex:/^[^:\s"]+$/
+- name: Password
+  description: That user's password.
+  env_variable: MQTT_PASSWORD
+  rules: nullable|string|min:8|max:128
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/mosquitto
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Mosquitto's documentation, https://mosquitto.org (EPL-2.0 or EDL-1.0); the broker is Debian 13's package
+  - 'Icon: the Mosquitto logo, from https://github.com/eclipse-mosquitto/mosquitto (EPL-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 128
+    done_timeout: 2m
+    variables:
+      MQTT_USERNAME: raptr
+      MQTT_PASSWORD: raptr-test-pw
+    config:
+      mosquitto.conf: listener {{port}}

@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: RedM
+author: support@raptr.dev
+description: Cfx.re's multiplayer framework for Red Dead Redemption 2. Installs the server build you choose with Cfx.re's default resources; it needs a free licence key from Cfx.re.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'if [ -z "${CFX_LICENSE}" ]; then echo "RedM needs a licence key: get one free at portal.cfx.re, put it in Licence key on the Startup page, then start the server again."; exit 1; fi; d=/home/container/alpine; exec $d/opt/cfx-server/ld-musl-x86_64.so.1 --library-path "$d/usr/lib/v8/:$d/lib/:$d/usr/lib/" -- $d/opt/cfx-server/FXServer +set citizen_dir $d/opt/cfx-server/citizen/ +set gamename rdr3 +set sv_licenseKey "{{CFX_LICENSE}}" +set steam_webApiKey "{{STEAM_WEBAPIKEY}}" +exec server.cfg'
+config:
+  files:
+    server.cfg:
+      parser: file
+      find:
+        endpoint_add_tcp: endpoint_add_tcp "0.0.0.0:{{server.build.default.port}}"
+        endpoint_add_udp: endpoint_add_udp "0.0.0.0:{{server.build.default.port}}"
+        sv_hostname: sv_hostname "{{server.build.env.SERVER_HOSTNAME}}"
+        sv_maxclients: sv_maxclients {{server.build.env.MAX_PLAYERS}}
+  startup:
+    done: succeeded. Welcome!
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Licence key
+  description: Your server licence key, free from portal.cfx.re. The server won't start without it.
+  env_variable: CFX_LICENSE
+  rules: nullable|string|max:100
+- name: Version
+  description: 'The server build: recommended, latest, or a build number such as 38435.'
+  env_variable: CFX_VERSION
+  default_value: recommended
+  rules: required|string|max:60|regex:/^(recommended|latest|[0-9]+(-[0-9a-f]{40})?)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_HOSTNAME
+  default_value: A RedM server
+  rules: required|string|max:100|not_regex:/"/
+- name: Max players
+  description: 'How many players can join at once: 32 without a Cfx.re subscription.'
+  env_variable: MAX_PLAYERS
+  default_value: '32'
+  rules: required|integer|min:1|max:2048
+- name: Steam Web API key
+  description: A Steam Web API key for Steam sign-in, or none.
+  env_variable: STEAM_WEBAPIKEY
+  default_value: none
+  rules: required|string|max:100
+- name: Download link
+  description: A link to an fx.tar.xz build to install instead of Version. Leave empty normally.
+  env_variable: DOWNLOAD_URL
+  rules: nullable|url|max:300
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/redm
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' RedM egg (MIT).
+  - Based on the RedM egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Cfx.re''s logo, from https://github.com/citizenfx'
+  certified: true
+  test:
+    tier: manual
+    reason: FXServer won't start without a Cfx.re licence key, which is tied to an account.
+    memory_mib: 2048
+    done_timeout: 5m

@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: VoiceTwine
+author: support@raptr.dev
+description: VoiceTwine is a Discord bot that creates temporary voice channels for members as they join, and removes them when they empty. The egg runs it with SQLite or a MariaDB database.
+docker_images:
+  Node.js 22: ghcr.io/pelican-eggs/yolks:nodejs_22@sha256:4f39280ee390e31df51b035c857c69c48cc598f999eea7ffc76ff476be8e2d14
+  Node.js 24: ghcr.io/pelican-eggs/yolks:nodejs_24@sha256:9bea7a00f841600bb163e8df89747a5a69469c566c15d3597c10f24b6be280a9
+startup: h="$(cat package.json pnpm-lock.yaml | sha256sum | cut -c1-64)-$(node -v)"; if [ "$h" != "$(cat node_modules/.raptr-installed 2>/dev/null)" ]; then echo "Installing dependencies"; COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm install --frozen-lockfile --reporter=append-only --config.confirmModulesPurge=false || exit 1; echo "$h" > node_modules/.raptr-installed; fi; node node_modules/sequelize-cli/lib/sequelize db:migrate || exit 1; exec node dist/app.js
+config:
+  startup:
+    done:
+    - App started successfully!
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The VoiceTwine version to install, such as 1.4.1, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20
+- name: Discord bot token
+  description: The bot's token, from the Discord developer portal (Bot page).
+  env_variable: DISCORD_TOKEN
+  rules: nullable|string|max:100
+- name: Discord client ID
+  description: The application's ID, from the Discord developer portal (General Information page).
+  env_variable: DISCORD_CLIENT_ID
+  rules: nullable|numeric
+- name: Database type
+  description: sqlite keeps the database in a file in the server's folder; mariadb uses the MariaDB or MySQL database set below.
+  env_variable: DIALECT
+  default_value: sqlite
+  rules: required|string|in:sqlite,mariadb
+- name: Database host
+  description: The MariaDB server's address, when the database type is mariadb.
+  env_variable: MARIADB_HOST
+  rules: nullable|string|max:100
+- name: Database port
+  description: The MariaDB server's port.
+  env_variable: MARIADB_PORT
+  default_value: '3306'
+  rules: required|integer|between:1,65535
+- name: Database user
+  description: The MariaDB user.
+  env_variable: MARIADB_USER
+  rules: nullable|string|max:100
+- name: Database password
+  description: The MariaDB user's password.
+  env_variable: MARIADB_PASS
+  rules: nullable|string|max:100
+- name: Database name
+  description: The MariaDB database VoiceTwine uses.
+  env_variable: MARIADB_DB
+  rules: nullable|string|max:100
+- name: Log level
+  description: 'How much VoiceTwine logs: debug, info, warn or error.'
+  env_variable: LOG_LEVEL
+  default_value: info
+  rules: required|string|in:debug,info,warn,error
+- name: Node environment
+  description: development logs readable lines; production logs JSON, for log collectors.
+  env_variable: NODE_ENV
+  default_value: development
+  rules: required|string|in:production,development
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/voicetwine
+  license: MIT
+  credits:
+  - Based on pelican-eggs/chatbots (MIT).
+  - Based on the VoiceTwine egg in https://github.com/pelican-eggs/chatbots (MIT)
+  - 'Icon: a plain VT lettermark drawn for Raptr, since VoiceTwine has no logo'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 5m

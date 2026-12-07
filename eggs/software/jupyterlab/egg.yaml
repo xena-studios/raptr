@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: JupyterLab
+author: support@raptr.dev
+description: JupyterLab runs Python notebooks in the browser, with a file browser, terminals and a text editor. Notebooks live in the notebooks folder; sign in with the password, or the link the console shows.
+docker_images:
+  Python 3.13: ghcr.io/xena-studios/raptr-yolks:python_3.13
+  Python 3.14: ghcr.io/xena-studios/raptr-yolks:python_3.14
+  Python 3.12: ghcr.io/xena-studios/raptr-yolks:python_3.12
+  Python 3.11: ghcr.io/xena-studios/raptr-yolks:python_3.11
+startup: h=$( (python3 --version; cat .raptr-jupyterlab.txt; echo "${PY_PACKAGES}") | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat .venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing JupyterLab"; rm -rf .venv && python3 -m venv .venv && .venv/bin/pip install --no-cache-dir --disable-pip-version-check -q -r .raptr-jupyterlab.txt ${PY_PACKAGES} && echo "$h" > .venv/.raptr-installed || exit 1; fi; if [ -n "${JUPYTER_PASSWORD:-}" ]; then set -- --IdentityProvider.token= --PasswordIdentityProvider.hashed_password="$(.venv/bin/python -c 'import os; from jupyter_server.auth import passwd; print(passwd(os.environ["JUPYTER_PASSWORD"]))')" || exit 1; fi; [ "${UPDATE_CHECK}" = 1 ] || set -- "$@" --LabApp.news_url=None --LabApp.check_for_updates_class=jupyterlab.NeverCheckForUpdate; mkdir -p notebooks; exec .venv/bin/jupyter lab --no-browser --ip=0.0.0.0 --port={{SERVER_PORT}} --ServerApp.port_retries=0 --ServerApp.root_dir=/home/container/notebooks "$@"
+config:
+  startup:
+    done:
+    - 'is running at:'
+  stop: ^SIGTERM
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The JupyterLab version to install, such as 4.6.6, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|\d+\.\d+\.\d+((a|b|rc)\d+)?)$/
+- name: Password
+  description: The password to sign in with. Leave it empty to use a random token instead, shown in the console's link at every start.
+  env_variable: JUPYTER_PASSWORD
+  rules: nullable|string|min:8|max:100
+- name: Extra packages
+  description: More Python packages for your notebooks, separated by spaces, such as numpy pandas matplotlib. They're installed at the next start.
+  env_variable: PY_PACKAGES
+  rules: nullable|string|max:500|regex:/^[A-Za-z0-9_.\-\[\]=<>!~, ]*$/
+- name: Update check
+  description: Set it to 1 to let JupyterLab check for new versions and show Jupyter news.
+  env_variable: UPDATE_CHECK
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/jupyterlab
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from JupyterLab's own documentation (https://jupyter.org, BSD-3-Clause)
+  - 'Icon: the Jupyter logo, from https://github.com/jupyter (BSD-3-Clause)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 8m
+    variables:
+      JUPYTER_PASSWORD: raptr-test-password

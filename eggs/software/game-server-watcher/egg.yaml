@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Game Server Watcher
+author: support@raptr.dev
+description: Game Server Watcher keeps live status messages for your game servers in Discord, Telegram and Slack. Builds its latest code on first start and serves its setup page on the server's port.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: if [ -z "$SECRET" ]; then echo "Set the admin password in the server's startup settings, then start it again."; exit 1; fi; h=$(cat .git/HEAD package-lock.json 2>/dev/null | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat dist/.raptr-built 2>/dev/null)" ]; then echo "Installing packages and building Game Server Watcher. This takes a few minutes."; npm ci --include=dev --no-fund --no-audit && npm run build && echo "$h" > dist/.raptr-built || exit 1; fi; export HOST=0.0.0.0 PORT={{SERVER_PORT}} DATA_PATH=./data/ NODE_ENV=production; exec node dist/server.js
+config:
+  startup:
+    done:
+    - starting loop...
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Admin password
+  description: The password for the setup page, at least 8 characters.
+  env_variable: SECRET
+  rules: nullable|string|min:8|max:255
+- name: Refresh minutes
+  description: How often, in minutes, the servers are checked and the messages updated.
+  env_variable: REFRESH_TIME_MINUTES
+  default_value: '2'
+  rules: required|integer|between:1,1440
+- name: Discord bot token
+  description: A Discord bot's token, to post status messages in Discord.
+  env_variable: DISCORD_BOT_TOKEN
+  rules: nullable|string|max:200
+- name: Telegram bot token
+  description: A Telegram bot's token, to post status messages in Telegram.
+  env_variable: TELEGRAM_BOT_TOKEN
+  rules: nullable|string|max:200
+- name: Slack bot token
+  description: A Slack bot token (xoxb-), to post status messages in Slack.
+  env_variable: SLACK_BOT_TOKEN
+  rules: nullable|string|max:200
+- name: Slack app token
+  description: The Slack app-level token (xapp-) that goes with the Slack bot.
+  env_variable: SLACK_APP_TOKEN
+  rules: nullable|string|max:200
+- name: Steam web API key
+  description: A Steam web API key, for details of Steam games that need one.
+  env_variable: STEAM_WEB_API_KEY
+  rules: nullable|string|max:200
+- name: Debug logging
+  description: Write detailed logs to the console.
+  env_variable: DBG
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/game-server-watcher
+  license: MIT
+  credits:
+  - Based on the Game Server Watcher egg in https://github.com/pterodactyl/application-eggs (MIT).
+  - Based on the Game Server Watcher egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: Game Server Watcher''s favicon, from https://github.com/a-sync/game-server-watcher (AGPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 10m
+    variables:
+      SECRET: raptr-test

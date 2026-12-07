@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: VIAaaS'
+author: support@raptr.dev
+description: 'VIAaaS, ViaVersion as a service: a proxy players on any Minecraft version join to reach any server, with a web page for signing in. Any release, checked against GitHub''s checksum.'
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'read -r need 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This server needs Java %s or newer, and it runs Java %s. Choose Java %s in Startup, then start the server again.\n", need, have, need; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions -XX:+ParallelRefProcEnabled -XX:MaxInlineLevel=15 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} -sslPort={{WEBSERVER_PORT}}'
+config:
+  files:
+    config/viaaas.yml:
+      parser: yaml
+      find:
+        bind-addresses[0]: 0.0.0.0:{{server.build.default.port}}
+  startup:
+    done: '[VIAaaS] Application started in'
+  stop: end
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The VIAaaS release, such as 0.5.2, or latest for the newest one. Reinstall after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:32
+- name: Web port
+  description: The port of the sign-in web page, one of the server's ports.
+  env_variable: WEBSERVER_PORT
+  default_value: '25543'
+  rules: required|integer|between:1024,65535
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: VIAaaS-all.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/viaaas
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the VIAaaS egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: ViaVersion''s logo, the avatar of https://github.com/ViaVersion'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 4m
+    command: list
+    expect: List of player connections

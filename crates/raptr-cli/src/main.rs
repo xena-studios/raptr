@@ -45,7 +45,8 @@ Usage:
                 | delete <schedule> | enable <schedule> | disable <schedule>]
                                   Multi-step schedules
   raptr docker                    Check whether Docker is running
-  raptr import-egg <file.json>    Import a Pterodactyl egg as a recipe (runs in Docker)
+  raptr egg [import <file|folder> | export <id|folder> [--plain] [--out <file>] | check <path>]
+                                  Import, export (as Pterodactyl JSON) or check an egg
   raptr library [words]           Search the server library (every game and app Raptr can make)
   raptr library create <entry> <name> [--set KEY=VALUE]... [--accept-eula]
                                   Make a server from the library (e.g. minecraft/quilt)
@@ -229,20 +230,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("library") => library(&core, &args[1..]),
-        Some("import-egg") => {
-            let path = args.get(1).context("which egg file?")?;
-            let recipe = core.import_egg(std::path::Path::new(path))?;
-            println!("Imported {} as {}.", recipe.name, recipe.id);
-            if let Some(egg) = &recipe.egg
-                && !egg.skipped.is_empty()
-            {
-                println!(
-                    "These config file rules weren't imported: {}",
-                    egg.skipped.join(", ")
-                );
-            }
-            Ok(())
-        }
+        Some("egg") => commands::egg::egg(&core, &args[1..]),
         Some("network") => {
             match raptr_core::integrations::network::lan_ip() {
                 Some(ip) => println!("LAN address:    {ip}"),

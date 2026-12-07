@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Wine
+author: support@raptr.dev
+description: Runs a Windows-only server with Wine, from files you upload or a download link. Choose the program to start and any Winetricks it needs.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+  Wine Staging: ghcr.io/pelican-eggs/yolks:wine_staging@sha256:c25a24f1fabeb462e1856a5d8902cedc49b2a718676a5329e7a2fd91bc8b4ae8
+  Wine Devel: ghcr.io/pelican-eggs/yolks:wine_devel@sha256:d849f069c767ec5ee311b0f265f0e2d940334c9b4ce3d57743cc48f5ae2d657f
+startup: cd "./{{INSTALL_DIR}}" && exec wine "{{SERVER_EXECUTABLE}}" {{SERVER_ARGS}}
+config:
+  startup:
+    done: []
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Program
+  description: The Windows program that starts the server, such as Server.exe, relative to the install folder.
+  env_variable: SERVER_EXECUTABLE
+  default_value: Server.exe
+  rules: required|string|max:200|regex:/^[^"$`;&|]+$/
+- name: Arguments
+  description: Arguments passed to the program.
+  env_variable: SERVER_ARGS
+  rules: nullable|string|max:500|regex:/^[^`;&|]*$/
+- name: Download link
+  description: A link to the server's files (a zip or tar archive, or one file), downloaded when the server is installed. Empty to upload them yourself.
+  env_variable: DOWNLOAD_URL
+  rules: nullable|url|max:500
+- name: Install folder
+  description: A folder inside the server's folder to unpack into and start from, such as server/bin. Empty uses the server's folder.
+  env_variable: INSTALL_DIR
+  rules: nullable|string|max:200|regex:/^[A-Za-z0-9 ._\/-]*$/
+- name: Winetricks
+  description: Winetricks packages to install at start, separated by spaces, such as vcrun2019 dotnet48.
+  env_variable: WINETRICKS_RUN
+  rules: nullable|string|max:300|regex:/^[A-Za-z0-9_. -]*$/
+- name: Wine debug
+  description: Wine's debug channels. -all keeps the console quiet.
+  env_variable: WINEDEBUG
+  default_value: -all
+  rules: nullable|string|max:100
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/generic/wine
+  license: MIT
+  credits:
+  - Based on pelican-eggs/generic (MIT).
+  - Based on the Wine Generic egg in https://github.com/pelican-eggs/generic (MIT)
+  - 'Icon: Wine''s logo, from https://commons.wikimedia.org/wiki/File:Wine_logo.svg (LGPL)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    variables:
+      SERVER_EXECUTABLE: cmd
+    done_timeout: 5m

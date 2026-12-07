@@ -9,6 +9,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const library = resolve(process.argv[2] ?? join(site, "../../../eggs"));
@@ -61,10 +62,10 @@ for (const category of readdirSync(library).sort()) {
   if (!(category in CATEGORIES)) continue;
   for (const name of readdirSync(dir).sort()) {
     const folder = join(dir, name);
-    const egg = readdirSync(folder).find((f) => f.startsWith("egg-") && f.endsWith(".json"));
-    if (!egg) continue;
-    const json = JSON.parse(readFileSync(join(folder, egg), "utf8"));
-    entries.push({ id: `${category}/${name}`, name: json.name.trim(), category });
+    const file = join(folder, "egg.yaml");
+    if (!existsSync(file)) continue;
+    const egg = parse(readFileSync(file, "utf8"));
+    entries.push({ id: `${category}/${name}`, name: egg.name.trim(), category });
   }
 }
 

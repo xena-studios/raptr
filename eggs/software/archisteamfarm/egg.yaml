@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: ArchiSteamFarm
+author: support@raptr.dev
+description: ArchiSteamFarm idles Steam trading cards on any number of accounts at once. Its web interface is on the server's port, where you add bots and enter Steam Guard codes.
+docker_images:
+  .NET 10: ghcr.io/xena-studios/raptr-yolks:dotnet_10
+startup: exec dotnet ArchiSteamFarm.dll --no-restart {{ASF_ARGS}}
+config:
+  files:
+    config/IPC.config:
+      parser: json
+      find:
+        Kestrel.Endpoints.HTTP.Url: http://*:{{server.build.default.port}}
+    config/ASF.json:
+      parser: json
+      find:
+        IPCPassword: '{{server.build.env.IPC_PASSWORD}}'
+  startup:
+    done:
+    - IPC server ready
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The ArchiSteamFarm version to install, such as 6.3.11.7, or latest. Reinstall to change it.
+  env_variable: ASF_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|\d+(\.\d+){1,3})$/
+- name: Web interface password
+  description: The password for the web interface. It can't be opened from outside the server without one.
+  env_variable: IPC_PASSWORD
+  rules: nullable|string|max:100
+- name: Arguments
+  description: More command-line arguments for ArchiSteamFarm.
+  env_variable: ASF_ARGS
+  rules: nullable|string|max:200
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/archisteamfarm
+  license: MIT
+  credits:
+  - Based on the ArchiSteamFarm egg in pelican-eggs/software (MIT).
+  - Based on the ArchiSteamFarm egg in https://github.com/pelican-eggs/software (MIT)
+  - 'Icon: the ArchiSteamFarm logo, from https://github.com/JustArchiNET/ArchiSteamFarm (Apache-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    variables:
+      IPC_PASSWORD: raptr-test
+    config:
+      config/IPC.config: http://*:{{port}}

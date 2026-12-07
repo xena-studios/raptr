@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: BZFlag
+author: support@raptr.dev
+description: The classic 3D tank battle game. Runs bzfs with capture the flag, free-for-all or rabbit chase, on a random world or a map of your own, with BZFlag's plugins ready to load.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export LD_LIBRARY_PATH=./lib; s=; case "{{GAME_STYLE}}" in ctf) s=-c ;; offa) s=-offa ;; rabbit) s=-rabbit ;; esac; exec ./bzfs -d -p {{SERVER_PORT}} -conf bzfs.conf -mp {{MAX_PLAYERS}} $s ${WORLD:+-world "$WORLD"} ${ADMIN_PASSWORD:+-passwd "$ADMIN_PASSWORD"} ${PUBLIC_KEY:+-publictitle "$SERVER_NAME" -publickey "$PUBLIC_KEY" -publicaddr "${PUBLIC_ADDRESS:-$SERVER_IP}:$SERVER_PORT"}
+config:
+  startup:
+    done: 'listening on '
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Game style
+  description: ffa (teams, no flags to capture), offa (every tank for itself), ctf (capture the flag) or rabbit (everyone hunts the rabbit).
+  env_variable: GAME_STYLE
+  default_value: ctf
+  rules: required|string|in:ffa,offa,ctf,rabbit
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '20'
+  rules: required|integer|min:2|max:200
+- name: Map
+  description: A map file in the server's folder, such as examples/hix.bzw. Empty, bzfs makes a random world.
+  env_variable: WORLD
+  rules: nullable|string|max:100|regex:/^[A-Za-z0-9_.\/-]+$/
+- name: Admin password
+  description: The password for /password in the game, which gives a player the admin commands. Empty, nobody can log in as admin.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:60|regex:/^[^"\\]*$/
+- name: Public list key
+  description: A server key from my.bzflag.org, which lists the server in the in-game server list. Empty, the server isn't listed.
+  env_variable: PUBLIC_KEY
+  rules: nullable|string|max:200|regex:/^[A-Za-z0-9._-]*$/
+- name: Server name
+  description: The description players see in the public server list.
+  env_variable: SERVER_NAME
+  default_value: A BZFlag server
+  rules: required|string|max:100|regex:/^[^"\\]*$/
+- name: Public address
+  description: The address players reach the server at, such as bz.example.com, for the public list. Empty, the server's IP address.
+  env_variable: PUBLIC_ADDRESS
+  rules: nullable|string|max:100|regex:/^[A-Za-z0-9.:-]*$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/bzflag
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from BZFlag's docs (https://www.bzflag.org, LGPL-2.1), with Debian's bzflag-server package
+  - 'Icon: BZFlag''s avatar, from https://github.com/BZFlag-Dev'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 3m

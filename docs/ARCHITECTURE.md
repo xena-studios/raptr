@@ -9,7 +9,7 @@ see the [README](../README.md); for per-OS details, [PLATFORMS.md](PLATFORMS.md)
 |---|---|
 | Panel | The Raptr app: `raptr-desktop` and the React app in `web/apps/app` |
 | Wings | The engine, `raptr-core` (headless: `raptr serve`) |
-| Eggs | `eggs/` (`egg-<name>.json` in `RPTR_v1`, plus `raptr.yaml`) |
+| Eggs | `eggs/<category>/<name>/` (`egg.yaml` in `RPTR_v2`: PTDL_v2 as YAML with a `raptr:` block, plus `install.sh`) |
 | Yolks, installers | `yolks/`: `raptr-yolks:<lang>_<version>`, `raptr-installers:debian`, `raptr-steamcmd:debian` |
 
 Unlike Pterodactyl, the panel and the engine usually run on the same computer, in one
@@ -101,14 +101,16 @@ exit.
   backup schedule. A recipe's `provider`
   (`catalog/providers/`) lists versions and resolves downloads (PaperMC, Mojang,
   Fabric, Forge, SteamCMD, …).
-- **Eggs** (`catalog/eggs.rs`) are egg JSON (Raptr's `RPTR_v1`, Pterodactyl's `PTDL_v1`
-  and `PTDL_v2`, Pelican's), imported as recipes. They always run in Docker, with the
-  egg's own images and install script, the way Pterodactyl's Wings runs them.
-- **The library** (`catalog/library.rs`) is Raptr's eggs in `eggs/` (each with its
-  `raptr.yaml`), packed into the binary by `crates/raptr-core/build.rs`. Where a built-in
-  recipe covers the same game it is shown instead of the egg, because it runs without
-  Docker. The images they run in are built from `yolks/` (`raptr-yolks`,
-  `raptr-installers`, `raptr-steamcmd`).
+- **Eggs** (`catalog/egg/`): Raptr's egg format (`mod.rs`, `RPTR_v2`: Pterodactyl's
+  `PTDL_v2` as YAML, with the install script in `install.sh` and Raptr's features in a
+  `raptr:` block), Pterodactyl and Pelican import and `PTDL_v2` export (`ptdl.rs`), and
+  `compile.rs`, which turns an egg into a recipe. Eggs always run in Docker, with the egg's
+  own images and install script, the way Pterodactyl's Wings runs them. Imported eggs live
+  in `<data>/eggs/<id>/`.
+- **The library** (`catalog/library.rs`) is the eggs in `eggs/`, packed into the binary
+  by `crates/raptr-core/build.rs`. Where a built-in recipe covers the same game it is
+  shown instead of the egg, because it runs without Docker. The images they run in are
+  built from `yolks/` (`raptr-yolks`, `raptr-installers`, `raptr-steamcmd`).
 
 ## Native and Docker backends
 

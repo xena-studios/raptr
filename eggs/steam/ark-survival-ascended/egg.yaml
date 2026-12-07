@@ -1,0 +1,128 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'ARK: Survival Ascended'
+author: support@raptr.dev
+description: The dinosaur survival game rebuilt in Unreal Engine 5. Installs the Windows dedicated server with SteamCMD, runs it under Proton and keeps it updated, with CurseForge mods by ID.
+docker_images:
+  Proton: ghcr.io/pelican-eggs/steamcmd:proton@sha256:099a9eba9b0e623c124680fd011948d09b2f5b24f49b0776b5821ff35e5b2530
+startup: mkdir -p ShooterGame/Saved/Logs; rm -f ShooterGame/Saved/Logs/ShooterGame.log; proton run ./ShooterGame/Binaries/Win64/ArkAscendedServer.exe "{{SERVER_MAP}}?listen?SessionName={{SESSION_NAME}}?Port={{SERVER_PORT}}?RCONEnabled=True?RCONPort={{RCON_PORT}}?MaxPlayers={{MAX_PLAYERS}}?ServerAdminPassword={{ARK_ADMIN_PASSWORD}}${SERVER_PASSWORD:+?ServerPassword=$SERVER_PASSWORD}$([ "{{SERVER_PVE}}" = 1 ] && echo ?ServerPVE=True){{ARGS_PARAMS}}" -WinLiveMaxPlayers={{MAX_PLAYERS}} -oldconsole -servergamelog ${MOD_IDS:+-mods=$MOD_IDS} $([ "{{BATTLE_EYE}}" = 1 ] || echo -NoBattlEye) {{ARGS_FLAGS}} & pid=$!; tail -n +1 -F ShooterGame/Saved/Logs/ShooterGame.log --pid=$pid 2>/dev/null & rc() { rcon -a 127.0.0.1:{{RCON_PORT}} -p "$ARK_ADMIN_PASSWORD" "$1"; }; while kill -0 $pid 2>/dev/null; do read -r -t 2 line; r=$?; if [ $r -gt 128 ]; then continue; elif [ $r -ne 0 ]; then wait $pid; break; fi; case "$line" in "") ;; stop) echo "Saving the world and stopping the server."; rc SaveWorld; rc DoExit; wait $pid; break ;; *) rc "$line" || echo "The server isn't taking commands yet; it does once it has started." ;; esac; done
+config:
+  startup:
+    done: Server has completed startup and is now advertising for join
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SESSION_NAME
+  default_value: An ARK server
+  rules: required|string|max:63|regex:/^[^"?\\\r\n]*$/
+- name: Map
+  description: The map to run, such as TheIsland_WP, ScorchedEarth_WP, TheCenter_WP, Aberration_WP, Extinction_WP, Ragnarok_WP or Valguero_WP.
+  env_variable: SERVER_MAP
+  default_value: TheIsland_WP
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_]+$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '70'
+  rules: required|integer|between:1,200
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|alpha_dash|max:64
+- name: Admin password
+  description: The password for admin commands in game and for the console, which talks to the server over RCON.
+  env_variable: ARK_ADMIN_PASSWORD
+  rules: required|alpha_dash|max:64
+- name: PvE
+  description: Players can't hurt each other or their bases. Off is PvP.
+  env_variable: SERVER_PVE
+  default_value: '1'
+  rules: required|boolean
+- name: BattlEye
+  description: Turn on BattlEye, the anti-cheat.
+  env_variable: BATTLE_EYE
+  default_value: '1'
+  rules: required|boolean
+- name: Mods
+  description: CurseForge project IDs of the mods to load, separated by commas; the server downloads them at start.
+  env_variable: MOD_IDS
+  rules: nullable|string|max:512|regex:/^[0-9,]*$/
+- name: Extra options
+  description: More map options, each as ?Option=value, such as ?AllowFlyerCarryPvE=True.
+  env_variable: ARGS_PARAMS
+  rules: nullable|string|max:512|regex:/^(\?[A-Za-z0-9_]+=[^\s"?]*)*$/
+- name: Extra flags
+  description: More launch flags, such as -ForceAllowCaveFlyers or -crossplay.
+  env_variable: ARGS_FLAGS
+  rules: nullable|string|max:512|regex:/^[A-Za-z0-9 =,._-]*$/
+- name: RCON port
+  description: The port the console talks to the server on (over RCON); give it an allocation.
+  env_variable: RCON_PORT
+  default_value: '27020'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Proton.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2430930'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2430930
+raptr:
+  arch:
+  - amd64
+  backup:
+    pre:
+    - SaveWorld
+    wait_for: World Save Complete
+    timeout: 10m
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/ark-survival-ascended
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - 'Based on the ARK: Survival Ascended egg in https://github.com/pterodactyl/game-eggs (MIT)'
+  - 'Icon: ARK: Survival Ascended''s logo, from its Steam store page (Studio Wildcard)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 12288
+    variables:
+      ARK_ADMIN_PASSWORD: conformance
+      BATTLE_EYE: '0'
+    done_timeout: 60m
+    command: ListPlayers
+    expect: No Players Connected

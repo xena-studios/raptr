@@ -1,0 +1,108 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Contagion
+author: support@raptr.dev
+description: The co-op zombie survival shooter with unpredictable objectives and paths. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: rm -f "contagion/console.log"; tail -n +1 -F "contagion/console.log" 2>/dev/null & (trap - INT TERM; exec wine ./contagionds.exe -console -game contagion -port {{SERVER_PORT}} -tickrate 128 -condebug -conclearlog +sv_lan 0 +hostname "{{SERVER_NAME}}" +maxplayers {{SRV_MAXPLAYERS}} +servercfgfile "{{SRV_CONFIG}}" +map {{SRV_MAP}}) & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r
+config:
+  startup:
+    done: Connection to Steam servers successful
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Contagion server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Map
+  description: The map the server starts on.
+  env_variable: SRV_MAP
+  default_value: ce_barlowe
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_-]+$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: SRV_MAXPLAYERS
+  default_value: '8'
+  rules: required|integer|between:1,32
+- name: Config file
+  description: The config in contagion/cfg the server runs at start.
+  env_variable: SRV_CONFIG
+  default_value: server.cfg
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_.-]+\.cfg$/
+- name: Wine architecture
+  description: Contagion's server is 32-bit, so its Wine prefix is too.
+  env_variable: WINEARCH
+  default_value: win32
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:win32
+- name: Wine components
+  description: 'What Wine installs before the first start: the Visual C++ runtimes the server needs.'
+  env_variable: WINETRICKS_RUN
+  default_value: vcrun2013 vcrun2015 corefonts
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:128
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '293030'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:293030
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/contagion
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Contagion egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Contagion''s logo, from its Steam store page (Monochrome)'
+  certified: true
+  test:
+    tier: manual
+    reason: The server is about 17 GB, more than a standard runner can hold beside the images.
+    memory_mib: 4096
+    done_timeout: 90m

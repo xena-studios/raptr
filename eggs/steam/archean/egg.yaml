@@ -1,0 +1,127 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Archean
+author: support@raptr.dev
+description: The sandbox for building vehicles, bases and rockets on a full-size Earth and Moon, in creative or adventure mode. Installs the dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; cd Archean-game && exec ./Archean_server
+config:
+  files:
+    Archean-data/server/server.ini:
+      parser: ini
+      find:
+        server.server_public_name: '{{server.build.env.SERVER_NAME}}'
+        server.password: '{{server.build.env.PASSWORD}}'
+        server.max_simultaneous_players: '{{server.build.env.MAX_PLAYERS}}'
+        server.game_mode: '{{server.build.env.GAME_MODE}}'
+        server.server_online: '{{server.build.env.ONLINE_MODE}}'
+        server.accept_remote_connections: yes
+        networking.listen_port: '{{server.build.default.port}}'
+        game.world: '{{server.build.env.WORLD_NAME}}'
+        game.spawn: '{{server.build.env.SPAWN_PLANET}}'
+        performance.auto_save_interval_seconds: '{{server.build.env.AUTOSAVE_INTERVAL}}'
+        performance.updates_per_second: '{{server.build.env.UPDATES_PER_SECOND}}'
+        performance.physics_steps_per_update: '{{server.build.env.PHYSICS_UPDATES_PER_UPDATE}}'
+  startup:
+    done: Server started
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: An Archean server
+  rules: required|string|max:64
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: PASSWORD
+  rules: nullable|string|max:64
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,100
+- name: Game mode
+  description: 0 for creative, 1 for adventure.
+  env_variable: GAME_MODE
+  default_value: '0'
+  rules: required|string|in:0,1
+- name: Listed
+  description: yes lists the server in the in-game server list; no, players join by address.
+  env_variable: ONLINE_MODE
+  default_value: no
+  rules: required|string|in:yes,no
+- name: World
+  description: The world to load, or create when there's none by that name.
+  env_variable: WORLD_NAME
+  default_value: world
+  rules: required|string|max:64|regex:/^[A-Za-z0-9 _-]+$/
+- name: Spawn planet
+  description: 'Where new players start: earth or moon.'
+  env_variable: SPAWN_PLANET
+  default_value: earth
+  rules: required|string|in:earth,moon
+- name: Save interval
+  description: How often the world is saved, in seconds.
+  env_variable: AUTOSAVE_INTERVAL
+  default_value: '30'
+  rules: required|integer|between:10,3600
+- name: Updates per second
+  description: How many times a second the world updates. Change it only if you know you need to.
+  env_variable: UPDATES_PER_SECOND
+  default_value: '25'
+  rules: required|integer|between:1,100
+- name: Physics steps per update
+  description: How many physics steps each update runs. Change it only if you know you need to.
+  env_variable: PHYSICS_UPDATES_PER_UPDATE
+  default_value: '8'
+  rules: required|integer|between:1,32
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '3557220'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:3557220
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/archean
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Archean egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Archean''s logo, from its Steam store page (Xenon Wireless)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 6144
+    done_timeout: 30m
+    command: info
+    expect: 'Ticks per second: [0-9]+'

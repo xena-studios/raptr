@@ -1,0 +1,90 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: OpenTTD
+author: support@raptr.dev
+description: The open source transport simulation game based on Transport Tycoon Deluxe. Installs the chosen OpenTTD release with the OpenGFX graphics, both checked against their published checksums, and continues the last game when the server starts again.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ "{{CONTINUE_GAME}}" = 1 ] && [ -f save/autosave/exit.sav ]; then set -- -g save/autosave/exit.sav; fi; LD_LIBRARY_PATH=lib exec ./openttd -D -c openttd.cfg "$@"
+config:
+  files:
+    openttd.cfg:
+      parser: ini
+      find:
+        network.server_port: '{{server.build.default.port}}'
+        network.server_name: '{{server.build.env.SERVER_NAME}}'
+        network.server_game_type: '{{server.build.env.SERVER_VISIBILITY}}'
+        network.max_clients: '{{server.build.env.MAX_CLIENTS}}'
+    secrets.cfg:
+      parser: ini
+      find:
+        network.server_password: '{{server.build.env.SERVER_PASSWORD}}'
+        network.rcon_password: '{{server.build.env.RCON_PASSWORD}}'
+  startup:
+    done: 'Network revision name:'
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The OpenTTD release to install, such as 15.3, latest for the newest stable release, or testing for the newest beta.
+  env_variable: OPENTTD_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|testing|[0-9][0-9A-Za-z.-]*)$/
+- name: OpenGFX version
+  description: The OpenGFX graphics release to install, such as 8.0, or latest.
+  env_variable: OPENGFX_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|[0-9][0-9.]*)$/
+- name: Server name
+  description: The name shown in the server list.
+  env_variable: SERVER_NAME
+  default_value: My OpenTTD server
+  rules: required|string|max:64
+- name: Visibility
+  description: public lists the server, invite-only lets players join with its invite code, and local accepts only direct connections.
+  env_variable: SERVER_VISIBILITY
+  default_value: public
+  rules: required|string|in:public,invite-only,local
+- name: Max players
+  description: The most players that can be connected at once.
+  env_variable: MAX_CLIENTS
+  default_value: '25'
+  rules: required|integer|between:2,255
+- name: Password
+  description: The password players need to join. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64
+- name: Rcon password
+  description: The password for the remote console. Empty turns it off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:64
+- name: Continue last game
+  description: Load the game saved when the server last stopped, instead of starting a new map.
+  env_variable: CONTINUE_GAME
+  default_value: '1'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/openttd
+  license: MIT
+  credits:
+  - Based on the OpenTTD eggs in https://github.com/pelican-eggs/games-standalone and https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the OpenTTD eggs in https://github.com/pelican-eggs/games-standalone and https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: OpenTTD''s logo, from https://github.com/OpenTTD'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    variables:
+      SERVER_VISIBILITY: local
+    done_timeout: 5m
+    command: echo raptr-ready
+    expect: ^raptr-ready$

@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Mumble
+author: support@raptr.dev
+description: Mumble is an open source, low-latency voice chat for gaming. Runs the official Mumble server, with the user limit, password and SuperUser password set from the server's settings.
+docker_images:
+  Mumble: ghcr.io/pelican-eggs/yolks:voice_mumble@sha256:3e35919b65eb26cb92fc6daa4b6a4629e413ceeeb6a7793900a905add20320c1
+startup: if [ -n "$SUPERUSER_PASSWORD" ]; then mumble-server -ini murmur.ini -supw "$SUPERUSER_PASSWORD" 2>&1 | grep -i superuser; fi; exec mumble-server -fg -ini murmur.ini
+config:
+  files:
+    murmur.ini:
+      parser: ini
+      find:
+        port: '{{server.allocations.default.port}}'
+        host: ''
+        database: murmur.sqlite
+        logfile: ''
+        users: '{{server.environment.MAX_USERS}}'
+        serverpassword: '"{{server.environment.SERVER_PASSWORD}}"'
+        welcometext: '"{{server.environment.WELCOME_TEXT}}"'
+  startup:
+    done:
+    - Server listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Max users
+  description: The most people who can be connected at once.
+  env_variable: MAX_USERS
+  default_value: '100'
+  rules: required|integer|between:1,10000
+- name: Server password
+  description: A password everyone needs to join, without double quotes. Leave it empty for an open server.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|not_regex:/"/|max:128
+- name: SuperUser password
+  description: Sets the SuperUser account's password at every start. Leave it empty to keep the one printed on the first start.
+  env_variable: SUPERUSER_PASSWORD
+  rules: nullable|string|max:128
+- name: Welcome message
+  description: The message people see when they join, without double quotes. It can use simple HTML.
+  env_variable: WELCOME_TEXT
+  default_value: Welcome to this Mumble server.
+  rules: required|string|not_regex:/"/|max:500
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/voice/mumble
+  license: MIT
+  credits:
+  - Based on the Mumble egg in https://github.com/pelican-eggs/voice (MIT).
+  - Based on the Mumble egg in https://github.com/pelican-eggs/voice (MIT)
+  - 'Icon: the Mumble logo, from https://github.com/mumble-voip (BSD-3-Clause)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      SUPERUSER_PASSWORD: raptr-test
+    config:
+      murmur.ini: port={{port}}

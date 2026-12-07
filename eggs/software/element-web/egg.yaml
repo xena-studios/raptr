@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Element Web
+author: support@raptr.dev
+description: Element Web is the Matrix chat client in the browser. The egg serves it with Caddy and points it at your homeserver, with no integration manager or bug reports sent anywhere else.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'if [ -n "{{HOMESERVER_URL}}" ]; then n="{{HOMESERVER_NAME}}"; [ -n "$n" ] || n=$(echo "{{HOMESERVER_URL}}" | sed -E ''s#^https?://##; s#[:/].*##''); jq --arg u "{{HOMESERVER_URL}}" --arg n "$n" ''.default_server_config["m.homeserver"] = {base_url: $u, server_name: $n}'' config.json > config.json.new && mv -f config.json.new config.json || { rm -f config.json.new; echo "config.json isn''t valid JSON, so the homeserver wasn''t set in it."; }; fi; exec ./caddy run --config Caddyfile --adapter caddyfile'
+config:
+  startup:
+    done:
+    - serving initial configuration
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Element Web version to install, such as 1.12.35, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Homeserver address
+  description: The address of the Matrix homeserver Element signs in to, starting with https.
+  env_variable: HOMESERVER_URL
+  default_value: https://matrix.org
+  rules: nullable|string|max:200|regex:/^https?:\/\/[^\s\/]+(\/[^\s]*)?$/
+- name: Homeserver name
+  description: The server name in your users' Matrix IDs, such as example.com. Empty uses the homeserver address's host.
+  env_variable: HOMESERVER_NAME
+  rules: nullable|string|max:200|regex:/^[A-Za-z0-9.:-]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/element-web
+  license: MIT
+  credits:
+  - Written for Raptr from Element Web's documentation; no upstream egg.
+  - Written for Raptr from Element Web's documentation, https://github.com/element-hq/element-web (AGPL-3.0); no upstream egg
+  - 'Icon: Element''s app icon, from the Element Web release (vector-icons/512.png)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m

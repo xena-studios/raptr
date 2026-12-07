@@ -1,0 +1,126 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Night of the Dead
+author: support@raptr.dev
+description: 'The zombie survival game: build defences against nightly waves and escape the island. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.'
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: rm -f LF/Saved/Logs/LF.log; tail -n +1 -F LF/Saved/Logs/LF.log 2>/dev/null & (trap - INT TERM; exec wine ./LF/Binaries/Win64/LFServer-Win64-Shipping.exe "?listen" -Port={{SERVER_PORT}} -QueryPort={{QUERY_PORT}} -log) & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r
+config:
+  files:
+    LF/Saved/Config/ServerSettings.ini:
+      parser: ini
+      find:
+        ServerSettings.ServerName: '{{server.build.env.SERVER_NAME}}'
+        ServerSettings.Password: '{{server.build.env.SERVER_PASSWORD}}'
+        ServerSettings.MaxPlayers: '{{server.build.env.MAX_PLAYERS}}'
+        SystemSettings.IngameAdminPassword: '{{server.build.env.SERVER_ADMIN_PASSWORD}}'
+        SystemSettings.DefaultMessageOfTheDay: '{{server.build.env.SERVER_MOTD}}'
+        SystemSettings.SaveName: '{{server.build.env.SERVER_SAVEGAME}}'
+        GameSettings.Difficulty: '{{server.build.env.DIFFICULTY}}'
+        GameSettings/General.MODSelect: '{{server.build.env.PVP}}'
+  startup:
+    done: Start Session Complete
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A Night of the Dead server
+  rules: required|string|max:32
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32
+- name: Admin password
+  description: The password players enter in game to become admins. Empty turns it off.
+  env_variable: SERVER_ADMIN_PASSWORD
+  rules: nullable|string|max:32
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,64
+- name: Save
+  description: The save to load, or create when there's none by that name.
+  env_variable: SERVER_SAVEGAME
+  default_value: savedgame1
+  rules: required|string|max:32|regex:/^[A-Za-z0-9_-]+$/
+- name: Difficulty
+  description: The difficulty preset; Custom uses the detailed settings in ServerSettings.ini.
+  env_variable: DIFFICULTY
+  default_value: Normal
+  rules: required|string|in:Peaceful,Easy,Normal,Hard,Survival,Challenge,Legend,Custom
+- name: PvE
+  description: On, players can't hurt each other; off, it's PvP.
+  env_variable: PVP
+  default_value: '1'
+  rules: required|boolean
+- name: Message of the day
+  description: The message players see when they join.
+  env_variable: SERVER_MOTD
+  default_value: Welcome to the server.
+  rules: nullable|string|max:200
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27016'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '1420710'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1420710
+- name: Windows build
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine logging
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/night-of-the-dead
+  license: MIT
+  credits:
+  - Based on the Night Of The Dead egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Night Of The Dead egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Night of the Dead''s logo, from its Steam store page (Jackto)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 8192
+    done_timeout: 60m

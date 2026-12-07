@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Home Assistant
+author: support@raptr.dev
+description: Home Assistant Core, the home automation platform, in a Python environment. It can't find devices on your network or use USB and Bluetooth devices, which need host networking, and voice and the companion app aren't available; add devices that are reachable by address. The owner account is created at the first start.
+docker_images:
+  Python 3.14: ghcr.io/xena-studios/raptr-yolks:python_3.14
+startup: 'export TMPDIR=/home/container/.raptr-tmp; mkdir -p "$TMPDIR"; h=$( (python3 --version; cat .raptr-homeassistant.txt) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat .venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing Home Assistant; this takes a few minutes."; rm -rf .venv && python3 -m venv .venv && .venv/bin/pip install --no-cache-dir --disable-pip-version-check -q -r .raptr-homeassistant.txt && echo "$h" > .venv/.raptr-installed || exit 1; fi; if ! grep -qs ''"is_owner": true'' config/.storage/auth; then .venv/bin/python .raptr-owner.py config "{{ADMIN_USERNAME}}" || exit 1; grep -qs ''"is_owner": true'' config/.storage/auth || { echo "Home Assistant''s owner account couldn''t be created, so it isn''t started: anyone could claim it. Reinstall to try again."; exit 1; }; fi; export SETUP_PORT={{SERVER_PORT}}; if [ -f config/.storage/http ]; then .venv/bin/python -c ''import json, sys; p = "config/.storage/http"; d = json.load(open(p)); [c.update(server_port=int(sys.argv[1])) for c in (d["data"]["stable"], d["data"]["pending"]) if c]; open(p + ".new", "w").write(json.dumps(d, indent=2)); __import__("os").replace(p + ".new", p)'' {{SERVER_PORT}} || exit 1; fi; exec .venv/bin/hass --config config --log-no-color --skip-pip-packages pymicro-vad,pyspeex-noise'
+config:
+  startup:
+    done:
+    - Home Assistant initialized in
+  stop: ^SIGTERM
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Home Assistant Core release to install from PyPI, such as 2026.11.1, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|\d{4}\.\d{1,2}\.\d+(b\d+)?)$/
+- name: Owner username
+  description: The owner account's username, created at the first start.
+  env_variable: ADMIN_USERNAME
+  default_value: admin
+  rules: required|string|max:64|regex:/^[a-z0-9._@-]+$/
+- name: Owner password
+  description: The owner's password. Leave it empty for a random one, shown in the console at the first start.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/home-assistant
+  license: MIT
+  credits:
+  - Written for Raptr from the project's own documentation; no upstream egg.
+  - Written for Raptr from Home Assistant's documentation, https://www.home-assistant.io (Apache-2.0); no upstream egg
+  - 'Icon: the Home Assistant logo, from https://github.com/home-assistant'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 15m
+    variables:
+      ADMIN_PASSWORD: raptr-test-password

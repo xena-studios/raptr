@@ -22,14 +22,15 @@ Raptr runs eggs, so its parts follow the names people who know Pterodactyl alrea
 |---|---|---|
 | Panel | the Raptr app (`raptr-desktop` + `web/apps/app`) | Where people make and manage servers |
 | Wings | the engine (`raptr-core`, headless as `raptr serve`) | Runs servers on a machine: processes, containers, files, backups |
-| Eggs (`egg-<name>.json`, `PTDL_v2`) | `eggs/<category>/<name>/egg-<name>.json` (`RPTR_v1`) | What a server is and how to install and start it |
-| — | `raptr.yaml` next to each egg | Raptr's settings for it: CPU types, players, add-ons, backup hooks, tests, credits |
+| Eggs (`egg-<name>.json`, `PTDL_v2`) | `eggs/<category>/<name>/egg.yaml` (`RPTR_v2`) and `install.sh` | What a server is and how to install and start it |
+| — | the `raptr:` block in `egg.yaml` | Raptr's features: CPU types, players, add-ons, backup hooks, tests, credits |
 | `pterodactyl/yolks:<lang>_<version>` | `ghcr.io/xena-studios/raptr-yolks:<lang>_<version>` | Images servers run in |
 | `pterodactyl/installers:<distro>` | `ghcr.io/xena-studios/raptr-installers:debian` | Image install scripts run in |
 | `…/steamcmd:<variant>` | `ghcr.io/xena-studios/raptr-steamcmd:debian` | Image SteamCMD games run in |
 
-`RPTR_v1` is `PTDL_v2` with Raptr's settings at the top level; Raptr reads `PTDL_v1`,
-`PTDL_v2` and Pelican eggs too. Built-in kinds of server that run without Docker
+`RPTR_v2` is `PTDL_v2` written as YAML, with the install script in its own file and a
+`raptr:` block; Raptr imports `PTDL_v1`, `PTDL_v2` and Pelican eggs and exports `PTDL_v2`
+([0008](0008-eggs-and-runtimes.md)). Built-in kinds of server that run without Docker
 (Paper, Fabric, Terraria, …) are TOML **recipes** in `recipes/`. In the app, people see
 "server", "game" and "add-on", never "egg", "yolk" or "recipe".
 

@@ -1,0 +1,148 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Eco
+author: support@raptr.dev
+description: The ecosystem game where players build a civilisation together without destroying the world it depends on. Installs the dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  .NET: ghcr.io/pelican-eggs/steamcmd:dotnet@sha256:66c02bb50c07a156ccfecf795c4d5d39538b5b3571e96d01e298db697cd9e1f6
+startup: 'if [ -n "$SLG_TOKEN" ]; then exec ./EcoServer -userToken="$SLG_TOKEN"; else echo "No server token is set, so the server starts offline: it isn''t listed and players'' accounts aren''t checked. Set Server token (from play.eco, Account, Server Authentication) to fix it."; exec ./EcoServer -offline; fi'
+config:
+  files:
+    Configs/Network.eco:
+      parser: json
+      find:
+        GameServerPort: '{{server.build.default.port}}'
+        WebServerPort: '{{server.build.env.WEB_PORT}}'
+        SteamServerPort: '{{server.build.env.QUERY_PORT}}'
+        RconServerPort: '{{server.build.env.RCON_PORT}}'
+        RconPassword: '{{server.build.env.RCON_PW}}'
+        PublicServer: '{{server.build.env.PUB_SRV}}'
+        Password: '{{server.build.env.SRV_PW}}'
+        UPnPEnabled: 'false'
+        Description: '{{server.build.env.SRV_NAME}}'
+        DetailedDescription: '{{server.build.env.DEDES}}'
+        Playtime: '{{server.build.env.PLAYTIME}}'
+        DefaultSlots: '{{server.build.env.MAX_CON}}'
+        DiscordAddress: '{{server.build.env.DISCORD_SRV}}'
+        ServerCategory: '{{server.build.env.SRV_CAT}}'
+    Configs/Localization.eco:
+      parser: json
+      find:
+        Language: '{{server.build.env.LANGUAGE}}'
+  startup:
+    done: regex:Server Initialization +\.\.\. Finished
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SRV_NAME
+  default_value: An Eco server
+  rules: required|string|max:64|regex:/^[^"\\\r\n]*$/
+- name: Description
+  description: The longer description in the server list.
+  env_variable: DEDES
+  rules: nullable|string|max:200|regex:/^[^"\\\r\n]*$/
+- name: Server token
+  description: 'The server token from play.eco (Account, Server Authentication, Generate token). Without one the server runs offline: unlisted, and players'' accounts aren''t checked.'
+  env_variable: SLG_TOKEN
+  rules: nullable|string|max:256
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SRV_PW
+  rules: nullable|string|max:32|regex:/^[^"\\]*$/
+- name: Public
+  description: true lists the server in the in-game server browser.
+  env_variable: PUB_SRV
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Max players
+  description: How many players can be on the server at once, or -1 for no limit.
+  env_variable: MAX_CON
+  default_value: '-1'
+  rules: required|integer|between:-1,500
+- name: Category
+  description: The category the server browser shows the server under.
+  env_variable: SRV_CAT
+  default_value: None
+  rules: required|string|in:None,Beginner,Established,BeginnerHard,Strange
+- name: Playtime
+  description: When people usually play, shown in the server browser.
+  env_variable: PLAYTIME
+  rules: nullable|string|max:64|regex:/^[^"\\]*$/
+- name: Discord
+  description: A Discord invite shown in the server browser.
+  env_variable: DISCORD_SRV
+  rules: nullable|string|max:128|regex:/^[^"\\\s]*$/
+- name: Language
+  description: The server's language, such as English, French or German.
+  env_variable: LANGUAGE
+  default_value: English
+  rules: required|string|max:32|regex:/^[A-Za-z]+$/
+- name: Web port
+  description: The TCP port of the server's web map and the client's world data. Give the server this port.
+  env_variable: WEB_PORT
+  default_value: '3001'
+  rules: required|integer|between:1024,65535
+- name: Steam port
+  description: The port Steam asks about the server on. Give the server this port.
+  env_variable: QUERY_PORT
+  default_value: '3003'
+  rules: required|integer|between:1024,65535
+- name: RCON port
+  description: The port of the remote console. It needs no extra port unless you use RCON from outside.
+  env_variable: RCON_PORT
+  default_value: '3002'
+  rules: required|integer|between:1024,65535
+- name: RCON password
+  description: The remote console's password, or empty to turn it off.
+  env_variable: RCON_PW
+  rules: nullable|string|max:64|regex:/^[^"\\]*$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '739590'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:739590
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/eco
+  license: MIT
+  credits:
+  - Based on the Eco eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-steamcmd (MIT).
+  - Based on the Eco eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Eco''s logo, from its Steam store page (Strange Loop Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    variables:
+      PUB_SRV: 'false'
+    done_timeout: 30m

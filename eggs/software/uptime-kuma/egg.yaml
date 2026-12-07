@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Uptime Kuma
+author: support@raptr.dev
+description: Uptime Kuma is a self-hosted monitoring tool for websites, servers and services, with alerts and status pages. Open the server's address to set it up.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: h=$( (node --version; cat package-lock.json) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat node_modules/.raptr-installed 2>/dev/null)" ]; then echo "Installing Uptime Kuma's dependencies"; npm ci --omit=dev --no-audit --no-fund --loglevel=error && npm cache clean --force --loglevel=error && echo "$h" > node_modules/.raptr-installed || exit 1; fi; exec node server/server.js --port={{SERVER_PORT}} --data-dir=./data/
+config:
+  startup:
+    done:
+    - Listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Uptime Kuma version to install, such as 2.0.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|\d+\.\d+\.\d+(-[a-z0-9.]+)?)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/uptime-kuma
+  license: MIT
+  credits:
+  - Based on the Uptime Kuma egg in pterodactyl/application-eggs (MIT).
+  - Based on the Uptime Kuma egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the Uptime Kuma logo, from https://github.com/louislam/uptime-kuma (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 8m

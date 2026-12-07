@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Ergo
+author: support@raptr.dev
+description: Ergo is a modern IRC server with accounts, history and bouncer features built in. The egg runs plain IRC on the server's port, with the other settings in ircd.yaml.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export ERGO__NETWORK__NAME="${NETWORK_NAME}" ERGO__SERVER__NAME="${SERVER_HOSTNAME}"; if [ -n "${OPER_PASSWORD:-}" ]; then export ERGO__OPERS__ADMIN__PASSWORD="$(printf '%s\n' "$OPER_PASSWORD" | ./ergo genpasswd --quiet)"; fi; exec ./ergo run --conf ircd.yaml
+config:
+  files:
+    ircd.yaml:
+      parser: file
+      find:
+        '        ":': '        ":{{server.build.default.port}}": {}'
+  startup:
+    done:
+    - Server running
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Ergo version to install, such as 2.19.1, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Network name
+  description: The network's name, shown to people when they connect.
+  env_variable: NETWORK_NAME
+  default_value: Ergo
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]+$/
+- name: Server hostname
+  description: The server's name on the network, a hostname such as irc.example.com.
+  env_variable: SERVER_HOSTNAME
+  default_value: irc.example.com
+  rules: required|string|max:63|regex:/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/
+- name: Operator password
+  description: The password for the admin operator, used with /OPER admin <password>. No spaces; leave it empty to have no usable operator.
+  env_variable: OPER_PASSWORD
+  rules: nullable|string|min:8|max:100|regex:/^\S+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/voice/ergo
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Ergo's own documentation (https://github.com/ergochat/ergo, MIT)
+  - 'Icon: the Ergo logo, from https://github.com/ergochat'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    config:
+      ircd.yaml: '":{{port}}": {}'

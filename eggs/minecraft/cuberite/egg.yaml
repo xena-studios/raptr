@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Cuberite'
+author: support@raptr.dev
+description: Cuberite, a fast and light Minecraft Java server written in C++ with Lua plugins, for Minecraft 1.8 to 1.12.2. Installs Cuberite's newest build, checked against its checksum.
+features:
+- pid_limit
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: ./Cuberite
+config:
+  files:
+    settings.ini:
+      parser: ini
+      find:
+        Server.Ports: '{{server.build.default.port}}'
+        Server.Description: '{{server.build.env.SERV_DESC}}'
+  startup:
+    done: Startup complete, took
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Description
+  description: The message players see in their server list.
+  env_variable: SERV_DESC
+  default_value: A Cuberite server
+  rules: required|string|max:200
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/cuberite
+  license: MIT
+  credits:
+  - Based on the Cuberite egg in pterodactyl/game-eggs (MIT).
+  - Based on the Cuberite egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Cuberite''s logo, from https://github.com/cuberite'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 5m
+    command: list
+    expect: Players \(0\)

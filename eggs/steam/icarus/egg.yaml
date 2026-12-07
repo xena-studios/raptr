@@ -1,0 +1,123 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Icarus
+author: support@raptr.dev
+description: The session-based survival game on a hostile alien planet, for up to 8 players. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: rm -f "Icarus/Saved/Logs/Icarus.log"; tail -n +1 -F "Icarus/Saved/Logs/Icarus.log" 2>/dev/null & (trap - INT TERM; exec wine ./Icarus/Binaries/Win64/IcarusServer-Win64-Shipping.exe -Log -SteamServerName="{{SERVER_NAME}}" -PORT={{SERVER_PORT}} -QueryPort={{QUERY_PORT}}) & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r
+config:
+  files:
+    Icarus/Saved/Config/WindowsServer/ServerSettings.ini:
+      parser: ini
+      find:
+        '[/Script/Icarus.DedicatedServerSettings].SessionName': '{{server.build.env.SERVER_NAME}}'
+        '[/Script/Icarus.DedicatedServerSettings].JoinPassword': '{{server.build.env.JOIN_PASSWORD}}'
+        '[/Script/Icarus.DedicatedServerSettings].AdminPassword': '{{server.build.env.ADMIN_PASSWORD}}'
+        '[/Script/Icarus.DedicatedServerSettings].MaxPlayers': '{{server.build.env.MAX_PLAYERS}}'
+  startup:
+    done:
+    - Game Engine Initialized
+    - '(Engine Initialization) Total time:'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: An Icarus server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: JOIN_PASSWORD
+  rules: nullable|string|max:64
+- name: Admin password
+  description: The password /AdminLogin takes in game; without one, anyone could become admin.
+  env_variable: ADMIN_PASSWORD
+  rules: required|string|max:64
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '8'
+  rules: required|integer|between:1,8
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Wine architecture
+  description: Icarus's server is 64-bit, so its Wine prefix is too.
+  env_variable: WINEARCH
+  default_value: win64
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:win64
+- name: Wine components
+  description: 'What Wine installs before the first start: the Visual C++ runtime the server needs.'
+  env_variable: WINETRICKS_RUN
+  default_value: vcrun2022 corefonts
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:128
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, such as experimental, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2089300'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2089300
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/icarus
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Icarus eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Icarus''s logo, from its Steam store page (RocketWerkz)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 8192
+    variables:
+      ADMIN_PASSWORD: conformance
+    done_timeout: 60m

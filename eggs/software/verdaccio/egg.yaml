@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Verdaccio
+author: support@raptr.dev
+description: 'Verdaccio is a private npm registry: publish your own packages, and cache the public ones. The egg sets it up so everything needs an account, with sign-ups closed.'
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 26: ghcr.io/xena-studios/raptr-yolks:nodejs_26
+startup: h=$( (node --version; cat app/package.json) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat app/node_modules/.raptr-installed 2>/dev/null)" ]; then echo "Installing Verdaccio"; (cd app && npm install --omit=dev --no-audit --no-fund --no-update-notifier --no-progress --loglevel=error) && npm cache clean --force --no-update-notifier --loglevel=error && echo "$h" > app/node_modules/.raptr-installed || exit 1; fi; if [ -n "${ADMIN_PASSWORD:-}" ] && ! grep -q "^${ADMIN_USER}:" htpasswd 2>/dev/null; then (cd app && node -e 'const b=require("bcryptjs"),u=process.env.ADMIN_USER;require("fs").appendFileSync("../htpasswd",u+":"+b.hashSync(process.env.ADMIN_PASSWORD,10)+":autocreated "+new Date()+"\n",{mode:0o600});console.log("Created the account "+u+".")') || exit 1; fi; exec node app/node_modules/verdaccio/bin/verdaccio --config ./config.yaml --listen 0.0.0.0:{{SERVER_PORT}}
+config:
+  files:
+    config.yaml:
+      parser: yaml
+      find:
+        auth.htpasswd.max_users: '{{server.build.env.MAX_USERS}}'
+  startup:
+    done:
+    - server started
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Verdaccio version to install, such as 7.1.1, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[a-z0-9.-]+)?)$/
+- name: Admin username
+  description: The account created at the start, when Admin password is set.
+  env_variable: ADMIN_USER
+  default_value: admin
+  rules: required|string|max:32|regex:/^[a-z0-9][a-z0-9._-]*$/
+- name: Admin password
+  description: The admin account's password. It's set when the account is created; change it later with npm profile set password.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100
+- name: Max users
+  description: How many accounts people may create with npm adduser. -1 closes sign-ups.
+  env_variable: MAX_USERS
+  default_value: '-1'
+  rules: required|integer|between:-1,100000
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/verdaccio
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Verdaccio's own documentation (https://verdaccio.org, MIT)
+  - 'Icon: the Verdaccio logo, from https://github.com/verdaccio (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 8m
+    variables:
+      ADMIN_PASSWORD: raptr-test-password
+    config:
+      config.yaml: 'max_users: -1'

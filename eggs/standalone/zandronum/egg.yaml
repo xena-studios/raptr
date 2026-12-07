@@ -1,0 +1,107 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Zandronum
+author: support@raptr.dev
+description: 'The multiplayer Doom port: cooperative, deathmatch, capture the flag and more. Installs any Zandronum release with Freedoom''s free game data, and plays your own Doom WADs.'
+docker_images:
+  Ubuntu: ghcr.io/pelican-eggs/yolks:ubuntu@sha256:32fae83f86e38ed2f3922ef3cb5b626b5784598bd9e6d0e02fb57f935a5eb352
+startup: a=(); for f in dmflags dmflags2 zadmflags compatflags compatflags2 zacompatflags; do v=${f^^}; [ -z "${!v}" ] || a+=(+set "$f" "${!v}"); done; for w in {{PWADS}}; do a+=(-file "PWAD/$w"); done; [ -z "{{SKILL}}" ] || a+=(-skill "{{SKILL}}"); exec ./zandronum-server -config zandronum.ini -host {{MAX_PLAYERS}} -port {{SERVER_PORT}} -iwad "IWAD/{{IWAD}}" "${a[@]}" +sv_hostname "{{SERVER_NAME}}" +sv_password "{{SERVER_PASSWORD}}" +sv_forcepassword "$([ -n "{{SERVER_PASSWORD}}" ] && echo 1 || echo 0)" +sv_rconpassword "{{RCON_PASSWORD}}" +{{GAME_MODE}} 1 +exec server.cfg +map "{{MAP}}"
+config:
+  startup:
+    done: UDP Initialized.
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: 'The Zandronum release, such as 3.2.1, or latest for the newest: the same one your players have. Reinstall the server after changing it.'
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|[0-9][0-9.]*)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Zandronum server
+  rules: required|string|max:80|regex:/^[^"]*$/
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|min:1|max:64
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:40|regex:/^[^"]*$/
+- name: Remote console password
+  description: The password for the remote console. Empty turns it off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:40|regex:/^[^"]*$/
+- name: Game mode
+  description: cooperative, survival, invasion, deathmatch, teamplay, duel, terminator, lastmanstanding, teamlms, possession, teampossession, ctf, oneflagctf, skulltag or domination.
+  env_variable: GAME_MODE
+  default_value: cooperative
+  rules: required|string|in:cooperative,survival,invasion,deathmatch,teamplay,duel,terminator,lastmanstanding,teamlms,possession,teampossession,ctf,oneflagctf,skulltag,domination
+- name: IWAD
+  description: 'The game data in IWAD/: freedoom1.wad (Doom maps), freedoom2.wad (Doom II maps), freedm.wad (deathmatch), or a Doom WAD you upload.'
+  env_variable: IWAD
+  default_value: freedoom1.wad
+  rules: required|string|max:100|regex:/^[A-Za-z0-9_.-]+$/
+- name: PWADs
+  description: Add-on WADs or PK3s from PWAD/ to load, separated by spaces.
+  env_variable: PWADS
+  rules: nullable|string|max:500|regex:/^[A-Za-z0-9_. -]*$/
+- name: Map
+  description: The map to start on, such as e1m1 for Doom maps or map01 for Doom II maps.
+  env_variable: MAP
+  default_value: e1m1
+  rules: required|string|max:40|regex:/^[A-Za-z0-9_]+$/
+- name: Skill
+  description: The difficulty, from 1 (easiest) to 5 (hardest). Empty uses the default, 3.
+  env_variable: SKILL
+  rules: nullable|integer|between:1,5
+- name: Gameplay flags
+  description: The dmflags value, a number. Empty leaves the default.
+  env_variable: DMFLAGS
+  rules: nullable|integer|min:0
+- name: More gameplay flags
+  description: The dmflags2 value, a number. Empty leaves the default.
+  env_variable: DMFLAGS2
+  rules: nullable|integer|min:0
+- name: Zandronum gameplay flags
+  description: The zadmflags value, a number. Empty leaves the default.
+  env_variable: ZADMFLAGS
+  rules: nullable|integer|min:0
+- name: Compatibility flags
+  description: The compatflags value, a number. Empty leaves the default.
+  env_variable: COMPATFLAGS
+  rules: nullable|integer|min:0
+- name: More compatibility flags
+  description: The compatflags2 value, a number. Empty leaves the default.
+  env_variable: COMPATFLAGS2
+  rules: nullable|integer|min:0
+- name: Zandronum compatibility flags
+  description: The zacompatflags value, a number. Empty leaves the default.
+  env_variable: ZACOMPATFLAGS
+  rules: nullable|integer|min:0
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/zandronum
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Zandronum egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Zandronum''s icon, from https://zandronum.com'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    command: sv_hostname
+    expect: '"sv_hostname" is'

@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: open.mp
+author: support@raptr.dev
+description: 'open.mp, the multiplayer mod for Grand Theft Auto: San Andreas. It runs SA-MP gamemodes and filterscripts, and SA-MP clients can join. Put your gamemodes in gamemodes and set them in config.json.'
+docker_images:
+  Steam Runtime 3: ghcr.io/pelican-eggs/steamcmd:sniper@sha256:99d436be50b2c57e94e922597adca0f327a8fcc29204520be929c26efb1f4810
+startup: ./omp-server
+config:
+  files:
+    config.json:
+      parser: json
+      find:
+        network.port: '{{server.build.default.port}}'
+        artwork.port: '{{server.build.default.port}}'
+        name: '{{server.build.env.SERVER_NAME}}'
+        max_players: '{{server.build.env.MAX_PLAYERS}}'
+        rcon.password: '{{server.build.env.RCON_PASSWORD}}'
+  startup:
+    done: Legacy Network started on port
+  stop: exit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The open.mp release to install, such as v1.6.7.3218, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?[0-9][0-9.]*)$/
+- name: Server name
+  description: The name shown in the server browser.
+  env_variable: SERVER_NAME
+  default_value: An open.mp server
+  rules: required|string|max:64
+- name: Max players
+  description: The most players connected at once.
+  env_variable: MAX_PLAYERS
+  default_value: '50'
+  rules: required|integer|between:1,1000
+- name: RCON password
+  description: The password for remote administration. RCON stays off until you turn it on in config.json.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:64
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/open-mp
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the OpenMP egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: open.mp''s logo, from https://github.com/openmultiplayer'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    command: cmdlist
+    expect: 'Console commands:'

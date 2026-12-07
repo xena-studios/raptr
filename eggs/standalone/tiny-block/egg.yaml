@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Tiny Block
+author: support@raptr.dev
+description: A community world for Tiny Block, the 2D block sandbox game. Installs the chosen release of the headless server, checked against GitHub's checksum; it lists itself in the game's Online Worlds and needs no open port.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: ./tinyblock-server.x86_64 --headless --tinyblock-server --world "{{WORLD_ID}}" --world-name "{{WORLD_NAME}}" --world-mode "{{WORLD_MODE}}" --max-players {{MAX_PLAYERS}}
+config:
+  startup:
+    done: 'Tiny Block headless server is online:'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The release to install, such as v0.2.32, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:32|regex:/^(latest|v?[0-9][0-9A-Za-z.-]*)$/
+- name: World ID
+  description: The world's save name. Keep it the same to keep the world across restarts.
+  env_variable: WORLD_ID
+  default_value: world_community_1
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_-]+$/
+- name: World name
+  description: The name shown in the game's Online Worlds list.
+  env_variable: WORLD_NAME
+  default_value: Tiny Block Community
+  rules: required|string|max:64|not_regex:/["\\$`]/
+- name: World mode
+  description: 'How a new world is made: skyblock, floating_islands, procedural, one_block or challenge_run.'
+  env_variable: WORLD_MODE
+  default_value: skyblock
+  rules: required|string|in:skyblock,floating_islands,procedural,one_block,challenge_run
+- name: Max players
+  description: The most players that can be connected at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,256
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/tiny-block
+  license: MIT
+  credits:
+  - Based on the Tiny Block egg in https://github.com/pelican-eggs/games-standalone (MIT).
+  - Based on the Tiny Block egg in https://github.com/pelican-eggs/games-standalone (MIT)
+  - 'Icon: Tiny Block''s icon, from https://github.com/hardtab/tinyblock-server'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    variables:
+      WORLD_ID: world_raptr_conformance
+      WORLD_NAME: Raptr conformance test
+    done_timeout: 3m

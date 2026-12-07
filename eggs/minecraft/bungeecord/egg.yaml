@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: BungeeCord'
+author: support@raptr.dev
+description: BungeeCord, the original Minecraft proxy that links servers into one network. Any build from its official build server.
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'mkdir -p plugins/bStats; b=plugins/bStats/config.yml; touch $b; if ! grep -q "^serverUuid:" $b; then read -r u < /proc/sys/kernel/random/uuid; echo "serverUuid: \"$u\"" >> $b; fi; grep -q "^logFailedRequests:" $b || echo "logFailedRequests: false" >> $b; if grep -q "^enabled:" $b; then sed -i "s/^enabled:.*/enabled: {{BSTATS}}/" $b; else echo "enabled: {{BSTATS}}" >> $b; fi; read -r need 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This server needs Java %s or newer, and it runs Java %s. Choose Java %s in Startup, then start the server again.\n", need, have, need; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions -XX:+ParallelRefProcEnabled -XX:MaxInlineLevel=15 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}}'
+config:
+  files:
+    config.yml:
+      parser: yaml
+      find:
+        listeners[0].host: 0.0.0.0:{{server.build.default.port}}
+        listeners[0].query_port: '{{server.build.default.port}}'
+        servers.*.address:
+          regex:^(127\.0\.0\.1|localhost)(:\d{1,5})?$: '{{config.docker.interface}}$2'
+  startup:
+    done: 'Listening on '
+  stop: end
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The BungeeCord build number, such as 1900, or latest for its newest stable build. Reinstall after changing it.
+  env_variable: BUNGEE_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|lastStableBuild|lastSuccessfulBuild|[0-9]{1,6})$/
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: bungeecord.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+- name: Download link
+  description: A link to download the server jar from instead of BungeeCord's build server, which only staff can set.
+  env_variable: DL_PATH
+  user_viewable: false
+  user_editable: false
+  rules: nullable|string|max:500
+- name: Usage statistics
+  description: Send anonymous statistics about the proxy and its plugins to bStats.org, where plugin authors see them (true or false).
+  env_variable: BSTATS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  addons:
+    plugins:
+      loaders:
+      - bungeecord
+      - waterfall
+      dir: plugins
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/bungeecord
+  license: MIT
+  credits:
+  - Based on pelican-eggs/minecraft (MIT).
+  - Based on the BungeeCord egg in https://github.com/pelican-eggs/minecraft (MIT)
+  - 'Icon: SpigotMC''s logo (BungeeCord''s maker), the avatar of https://github.com/SpigotMC'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    command: glist
+    expect: 'Total players online: 0'

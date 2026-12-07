@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Unvanquished
+author: support@raptr.dev
+description: Unvanquished, the free team-based shooter of humans against aliens who build bases. Installs a release with its maps, and runs home/config/server.cfg at every start.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./daemonded -homepath /home/container/home -set net_port {{SERVER_PORT}} -set sv_hostname "{{SERVER_NAME}}" -set sv_maxclients {{MAX_PLAYERS}} -set g_password "{{SERVER_PASSWORD}}" -set rcon.server.password "{{RCON_PASSWORD}}" +exec server.cfg +map {{MAP}}
+config:
+  startup:
+    done:
+    - '-----------------------------------'
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Unvanquished release, such as 0.56.2, or latest for the newest one. Players need the same release. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?[0-9]+\.[0-9]+(\.[0-9]+)?)$/
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: An Unvanquished server
+  rules: required|string|max:64|regex:/^[^"]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '24'
+  rules: required|integer|between:1,64
+- name: Map
+  description: The map the server starts on, such as plat23, chasm or yocto; the map rotation takes over after it.
+  env_variable: MAP
+  default_value: plat23
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_-]+$/
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"]*$/
+- name: RCON password
+  description: The password for remote admin commands over rcon. Empty turns rcon off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"]*$/
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/unvanquished
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Unvanquished's own documentation
+  - 'Icon: Unvanquished''s logo, from https://github.com/Unvanquished'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 1024
+    done_timeout: 5m
+    command: status
+    expect: map:\s+plat23

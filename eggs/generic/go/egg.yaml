@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Go
+author: support@raptr.dev
+description: Builds and runs a Go app, such as a Discord bot, from your files or a Git repository. It's rebuilt at every start, which takes seconds once the build cache is warm.
+docker_images:
+  Go 1.27: ghcr.io/xena-studios/raptr-yolks:go_1.27
+  Go 1.26: ghcr.io/xena-studios/raptr-yolks:go_1.26
+startup: 'if [ -d .git ] && [ "{{AUTO_UPDATE}}" = "1" ]; then git pull --ff-only || echo "git pull failed: starting what is here"; fi; export GOFLAGS=-modcacherw; if [ -f go.mod ]; then go build -o "{{EXECUTABLE}}" {{GO_PACKAGE}} || exit 1; fi; exec "./{{EXECUTABLE}}" {{GO_ARGS}}'
+config:
+  startup:
+    done: []
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Package
+  description: The package to build, such as . or ./cmd/bot.
+  env_variable: GO_PACKAGE
+  default_value: .
+  rules: required|string|max:200
+- name: Executable
+  description: The file the build writes and the server runs. Without a go.mod, the server runs this file as it is.
+  env_variable: EXECUTABLE
+  default_value: app
+  rules: required|string|max:100|regex:/^[A-Za-z0-9._-]+$/
+- name: Git repository
+  description: An https link to the app's repository, cloned when the server is installed. Leave it empty to upload the files yourself.
+  env_variable: GIT_ADDRESS
+  rules: nullable|string|max:300
+- name: Git branch
+  description: The branch to clone. Empty uses the repository's default branch.
+  env_variable: GIT_BRANCH
+  rules: nullable|string|max:100
+- name: Git username
+  description: Your username on the Git host, for a private repository.
+  env_variable: GIT_USERNAME
+  rules: nullable|string|max:100
+- name: Git access token
+  description: An access token that can read the private repository.
+  env_variable: GIT_TOKEN
+  rules: nullable|string|max:300
+- name: Pull updates at start
+  description: Pull the repository's latest changes every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Arguments
+  description: Arguments passed to your app.
+  env_variable: GO_ARGS
+  rules: nullable|string|max:300
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/generic/go
+  license: MIT
+  credits:
+  - Based on pelican-eggs/generic (MIT).
+  - Based on the Go egg in https://github.com/pterodactyl/generic-eggs (golang/egg-golang-generic.json, MIT)
+  - 'Icon: the Go gopher, the https://github.com/golang avatar (The Go Authors, CC BY 4.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    files:
+      go.mod: |
+        module example.com/echo
+
+        go 1.26
+
+        require golang.org/x/text v0.21.0
+      go.sum: |
+        golang.org/x/text v0.21.0 h1:zyQAAkrwaneQ066sspRyJaG9VNi/YJ1NfzcGB3hZ/qo=
+        golang.org/x/text v0.21.0/go.mod h1:4IBbMaMmOPCJ8SecivzSH54+73PCFmPWxNTLm+vZkEQ=
+      main.go: "// Stands in for a bot: says it's ready, then echoes the console.\npackage main\n\nimport (\n\t\"bufio\"\n\t\"fmt\"\n\t\"os\"\n\t\"strings\"\n\n\t\"golang.org/x/text/cases\"\n\t\"golang.org/x/text/language\"\n)\n\nfunc main() {\n\tfmt.Println(cases.Lower(language.English).String(\"READY\"))\n\ts := bufio.NewScanner(os.Stdin)\n\tfor s.Scan() {\n\t\tif l := strings.TrimSpace(s.Text()); l != \"\" {\n\t\t\tfmt.Println(\"got: \" + l)\n\t\t}\n\t}\n}\n"
+    done_timeout: 5m
+    ready: ^ready$
+    command: hello
+    expect: '^got: hello$'

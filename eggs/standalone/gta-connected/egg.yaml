@@ -1,0 +1,80 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: GTA Connected
+author: support@raptr.dev
+description: A scriptable multiplayer mod for GTA III, Vice City, San Andreas, Liberty City Stories and GTA IV. Installs the server version you choose and starts the free roam resource.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./Server
+config:
+  files:
+    server.xml:
+      parser: xml
+      find:
+        server.servername: '{{server.build.env.SERVERNAME}}'
+        server.game: '{{server.build.env.GAMETYPE}}'
+        server.serverbrowser: '{{server.build.env.SERVERBROWSER}}'
+        server.maxplayers: '{{server.build.env.MAX_PLAYERS}}'
+        server.password: '{{server.build.env.SERVER_PASSWORD}}'
+        server.port: '{{server.build.default.port}}'
+        server.httpport: '{{server.build.default.port}}'
+  startup:
+    done: Resources loaded,
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The server version to install, such as 1.7.3, or latest.
+  env_variable: DL_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|[0-9][0-9.]*)$/
+- name: Game
+  description: 'The game players connect from: gta:iii, gta:vc, gta:sa, gta:ug (Liberty City Stories), gta:iv or gta:eflc.'
+  env_variable: GAMETYPE
+  default_value: gta:iv
+  rules: required|string|in:gta:iii,gta:vc,gta:sa,gta:ug,gta:iv,gta:eflc
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVERNAME
+  default_value: A GTA Connected server
+  rules: required|string|max:60
+- name: Public
+  description: true lists the server in the server browser, false keeps it unlisted.
+  env_variable: SERVERBROWSER
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '32'
+  rules: required|integer|min:1|max:128
+- name: Password
+  description: The password players join with. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/gta-connected
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' Grand Theft Auto Connected egg (MIT).
+  - Based on the Grand Theft Auto Connected egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: GTA Connected''s logo, from https://gtaconnected.com'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    variables:
+      SERVERBROWSER: 'false'
+    done_timeout: 3m
+    command: restart freeroam
+    expect: Restarted resource freeroam

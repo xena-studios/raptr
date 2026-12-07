@@ -1,0 +1,90 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Soldat 2
+author: support@raptr.dev
+description: The 2D deathmatch shooter with ragdoll physics. Installs the dedicated server, which patches itself to the newest game version when it starts.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./soldat2 Port={{SERVER_PORT}}
+config:
+  files:
+    autoconfig.ini:
+      parser: ini
+      find:
+        GameServerConfig.Name: '{{server.build.env.SERVER_NAME}}'
+        GameServerConfig.Port: '{{server.build.default.port}}'
+        GameServerConfig.WebSocketsPort: '{{server.build.env.WEBSOCKETS_PORT}}'
+        GameServerConfig.WebSocketsRconPort: '{{server.build.env.RCON_PORT}}'
+        GameServerConfig.RconPassword: '{{server.build.env.RCON_PASSWORD}}'
+        GameServerConfig.MaxPlayers: '{{server.build.env.MAX_PLAYERS}}'
+        GameServerConfig.GreetMessage: '{{server.build.env.GREET_MESSAGE}}'
+        GameServerConfig.AdminPlayfabId: '{{server.build.env.ADMIN_PLAYFAB_ID}}'
+        GameServerConfig.ServerPassword: '{{server.build.env.SERVER_PASSWORD}}'
+  startup:
+    done: ALL RULES SCRIPTS INITIALIZED
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Branch
+  description: release, or test for the developers' test builds. Reinstall after changing it.
+  env_variable: BRANCH
+  default_value: release
+  rules: required|string|in:release,test
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Soldat 2 server
+  rules: required|string|max:50
+- name: Max players
+  description: How many players can join at once, up to 12.
+  env_variable: MAX_PLAYERS
+  default_value: '12'
+  rules: required|integer|min:1|max:12
+- name: Password
+  description: The password players join with. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:100
+- name: Greeting
+  description: The message players see when they join.
+  env_variable: GREET_MESSAGE
+  default_value: Welcome! Be friendly and have fun!
+  rules: nullable|string|max:200
+- name: Admin PlayFab ID
+  description: 'Your PlayFab ID, which makes you an admin: the console shows it when you join.'
+  env_variable: ADMIN_PLAYFAB_ID
+  rules: nullable|string|max:100
+- name: WebSockets port
+  description: A port for players joining from a browser, one of the server's ports. 0 turns it off.
+  env_variable: WEBSOCKETS_PORT
+  default_value: '0'
+  rules: required|integer|min:0|max:65535
+- name: Remote console port
+  description: A port for the WebSocket remote console, one of the server's ports. 0 turns it off.
+  env_variable: RCON_PORT
+  default_value: '0'
+  rules: required|integer|min:0|max:65535
+- name: Remote console password
+  description: The password the remote console asks for first.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:100
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/soldat-2
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' Soldat 2 egg (MIT).
+  - Based on the Soldat 2 egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Soldat 2''s logo, from its Steam store page (Transhuman Design)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 10m

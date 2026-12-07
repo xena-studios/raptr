@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Alertmanager
+author: support@raptr.dev
+description: Groups, silences and routes the alerts Prometheus sends to email, chat and webhooks. The web interface and API are behind a password.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'pw="{{WEB_PASSWORD}}"; if [ -z "$pw" ]; then [ -s web-password.txt ] || (umask 077; head -c 18 /dev/urandom | base64 | tr -d "\n/+=" > web-password.txt); pw=$(cat web-password.txt); echo "Web password is empty, so Alertmanager uses the password in web-password.txt (username {{WEB_USER}})."; fi; h=$(PW="$pw" perl -e ''my @a = ("a".."z", "A".."Z", 0..9, ".", "/"); print crypt($ENV{PW}, "\$2b\$10\$" . join("", map { $a[rand @a] } 1..22));''); printf "# Raptr writes this file at every start, from Web username and Web password.\nbasic_auth_users:\n  \"%s\": \"%s\"\n" "{{WEB_USER}}" "$h" > web-auth.yml; exec ./alertmanager --config.file=alertmanager.yml --storage.path=data --web.listen-address=0.0.0.0:{{SERVER_PORT}} --web.config.file=web-auth.yml --cluster.listen-address= ${EXTERNAL_URL:+--web.external-url="$EXTERNAL_URL"} --data.retention={{RETENTION}}'
+config:
+  startup:
+    done:
+    - Listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Alertmanager version to install, such as 0.35.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Web username
+  description: The username for the web interface and API.
+  env_variable: WEB_USER
+  default_value: admin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]+$/
+- name: Web password
+  description: The password for the web interface and API. Leave it empty to use a random one, saved in web-password.txt.
+  env_variable: WEB_PASSWORD
+  rules: nullable|string|min:8|max:100|regex:/^\S+$/
+- name: Address
+  description: The public address of Alertmanager, starting with http or https, used in links in notifications. Empty uses the server's own.
+  env_variable: EXTERNAL_URL
+  rules: nullable|string|max:200|regex:/^https?:\/\/[^\s\"]+$/
+- name: Data retention
+  description: How long silences and the notification log are kept, such as 120h.
+  env_variable: RETENTION
+  default_value: 120h
+  rules: required|string|max:10|regex:/^(\d+(ms|s|m|h|d|w|y))+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/alertmanager
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Alertmanager's own documentation (https://github.com/prometheus/alertmanager, Apache-2.0)
+  - 'Icon: the Prometheus logo, from https://commons.wikimedia.org/wiki/File:Prometheus_software_logo.svg (Apache-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      WEB_PASSWORD: raptr-test-pw

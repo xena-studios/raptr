@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Always Auth'
+author: support@raptr.dev
+description: 'AlwaysAuth''s standalone session server: your Minecraft servers'' AlwaysAuth plugins sign players in through it, so they still get in while Mojang''s sign-in is down, with online mode left on. Any release, checked against GitHub''s checksum.'
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'read -r need 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This server needs Java %s or newer, and it runs Java %s. Choose Java %s in Startup, then start the server again.\n", need, have, need; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions -XX:+ParallelRefProcEnabled -XX:MaxInlineLevel=15 -Dterminal.jline=false -Dterminal.ansi=true -jar {{JARFILE}}'
+config:
+  files:
+    data/config.properties:
+      parser: properties
+      find:
+        ip-address: 0.0.0.0
+        port: '{{server.build.default.port}}'
+  startup:
+    done: regex:Done \(\d+ms\)!
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The AlwaysAuth release, such as 0.5.1, or latest for the newest one. Reinstall after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:32
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: JARFILE
+  default_value: AlwaysAuth.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/always-auth
+  license: MIT
+  credits:
+  - Based on pelican-eggs/minecraft (MIT).
+  - Based on the Always Auth egg in https://github.com/pelican-eggs/minecraft (MIT)
+  - 'Icon: AlwaysAuth''s icon, from its Modrinth page (https://modrinth.com/plugin/alwaysauth)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 3m
+    command: status
+    expect: 'Proxy Port: \d+'

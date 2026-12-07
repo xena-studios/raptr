@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: code-server
+author: support@raptr.dev
+description: Coder's code-server, the open-source editor of VS Code run in the browser. Open the server's address, sign in with the password, and work on the files in the projects folder.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: exec .local/lib/code-server/bin/code-server --bind-addr 0.0.0.0:{{SERVER_PORT}} --auth password --disable-telemetry --disable-update-check projects
+config:
+  startup:
+    done:
+    - HTTP server listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Password
+  description: The password to sign in with. Leave it empty to use a random one, saved in .config/code-server/config.yaml.
+  env_variable: PASSWORD
+  rules: nullable|string|min:8|max:100
+- name: Version
+  description: The code-server version to install, such as 4.100.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/code-server
+  license: MIT
+  credits:
+  - Based on the code-server egg in pterodactyl/application-eggs (MIT).
+  - Based on the code-server egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the code-server logo, from https://github.com/coder/code-server (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    variables:
+      PASSWORD: raptr-test-password

@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'ClassiCube: MCGalaxy'
+author: support@raptr.dev
+description: MCGalaxy, the server software most ClassiCube servers run. Installs the current release from ClassiCube's download server, checked against its published checksum; levels, ranks, plugins and settings are kept.
+docker_images:
+  Mono: ghcr.io/pelican-eggs/yolks:mono_latest@sha256:f8668c475d4685253826cb7b81798f470d4b72476959a9a5da32c42bc05787e1
+startup: mono MCGalaxyCLI.exe
+config:
+  files:
+    properties/server.properties:
+      parser: properties
+      find:
+        server-name: '{{server.build.env.SERVER_NAME}}'
+        motd: '{{server.build.env.MOTD}}'
+        max-players: '{{server.build.env.MAX_PLAYERS}}'
+        public: '{{server.build.env.PUBLIC}}'
+        port: '{{server.build.default.port}}'
+  startup:
+    done: Finished setting up server
+  stop: /shutdown 1
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name shown in ClassiCube's server list.
+  env_variable: SERVER_NAME
+  default_value: '[MCGalaxy] Default'
+  rules: required|string|max:64
+- name: Message of the day
+  description: The message players see when they join.
+  env_variable: MOTD
+  default_value: Welcome!
+  rules: required|string|max:64
+- name: Max players
+  description: The most players that can be connected at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,255
+- name: Show in server list
+  description: true lists the server on classicube.net, false keeps it unlisted.
+  env_variable: PUBLIC
+  default_value: 'true'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/mcgalaxy
+  license: MIT
+  credits:
+  - Based on the ClassiCube (MCGalaxy) egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the ClassiCube (MCGalaxy) egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: ClassiCube''s logo, from https://github.com/ClassiCube'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    variables:
+      PUBLIC: 'false'
+    done_timeout: 3m
+    command: /players
+    expect: There are 0 players online

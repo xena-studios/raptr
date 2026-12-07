@@ -1,0 +1,83 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: tModLoader
+author: support@raptr.dev
+description: Terraria with mods. Installs the tModLoader release you choose and creates the world on first start; put mods in the mods folder.
+docker_images:
+  .NET 8: ghcr.io/xena-studios/raptr-yolks:dotnet_8
+  .NET 10: ghcr.io/xena-studios/raptr-yolks:dotnet_10
+startup: read -r need 2>/dev/null < .raptr-dotnet || need=8; if ! dotnet --list-runtimes | grep -q "^Microsoft.NETCore.App $need\."; then echo "This tModLoader version needs .NET $need, which this image doesn't have. Choose .NET $need in Startup, then start the server again."; exit 1; fi; if [ -n "${SERVER_PASSWORD}" ]; then set -- -password "${SERVER_PASSWORD}"; fi; exec dotnet tModLoader.dll -server -ip 0.0.0.0 -port {{SERVER_PORT}} -maxplayers {{MAX_PLAYERS}} -motd "{{MOTD}}" -lang {{LANGUAGE}} -world ~/saves/Worlds/{{WORLD_NAME}}.wld -worldname "{{WORLD_NAME}}" -autocreate {{WORLD_SIZE}} -config serverconfig.txt -savedirectory ~/ -tmlsavedirectory ~/saves -modpath ~/mods "$@"
+config:
+  files:
+    serverconfig.txt:
+      parser: file
+      find:
+        difficulty: difficulty={{server.build.env.DIFFICULTY}}
+  startup:
+    done: Type 'help' for a list of commands
+  stop: exit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The tModLoader release to install, such as v2026.09.3.1, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?[0-9][0-9.]*)$/
+- name: World name
+  description: 'The world''s file name in saves/Worlds, created when there''s none: letters, digits, - and _.'
+  env_variable: WORLD_NAME
+  default_value: world
+  rules: required|string|max:20|regex:/^[A-Za-z0-9_-]+$/
+- name: World size
+  description: 'The size of a new world: 1 (small), 2 (medium) or 3 (large).'
+  env_variable: WORLD_SIZE
+  default_value: '1'
+  rules: required|string|in:1,2,3
+- name: Difficulty
+  description: 'The difficulty of a new world: 0 (classic), 1 (expert), 2 (master) or 3 (journey).'
+  env_variable: DIFFICULTY
+  default_value: '0'
+  rules: required|string|in:0,1,2,3
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '8'
+  rules: required|integer|min:1|max:255
+- name: Password
+  description: The password players join with. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:20
+- name: Message of the day
+  description: The message players see when they join.
+  env_variable: MOTD
+  default_value: Please don't cut the purple trees!
+  rules: required|string|max:80
+- name: Language
+  description: 'The server''s language: 1 English, 2 German, 3 Italian, 4 French, 5 Spanish, 6 Russian, 7 Chinese, 8 Portuguese, 9 Polish.'
+  env_variable: LANGUAGE
+  default_value: '1'
+  rules: required|string|in:1,2,3,4,5,6,7,8,9
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/tmodloader
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' tModLoader egg (MIT).
+  - Based on the tModLoader egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: tModLoader''s logo, from https://github.com/tModLoader'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 3072
+    done_timeout: 20m
+    command: playing
+    expect: No players connected

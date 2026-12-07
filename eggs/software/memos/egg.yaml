@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Memos
+author: support@raptr.dev
+description: Memos is a lightweight, self-hosted place for quick notes in Markdown. The first account made becomes the admin, and sign-ups stay closed unless you open them.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ "{{OPEN_SIGNUPS}}" = 1 ]; then closed=false; else closed=true; fi; sed "s/@CLOSED@/$closed/" .memos-config.template > .memos-config/raptr.json || exit 1; exec ./memos --addr 0.0.0.0 --port {{SERVER_PORT}} --data data --config-dir .memos-config ${MEMOS_INSTANCE_URL:+--instance-url "$MEMOS_INSTANCE_URL"}
+config:
+  startup:
+    done:
+    - started successfully
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Memos version to install, such as 26.11.1, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Open sign-ups
+  description: Let anyone who can reach the server make an account. Off, only the admin adds users.
+  env_variable: OPEN_SIGNUPS
+  default_value: '0'
+  rules: required|boolean
+- name: Address
+  description: The full public address of Memos, starting with http or https, used in links it makes. Leave it empty to use the server's address.
+  env_variable: MEMOS_INSTANCE_URL
+  rules: nullable|string|max:200|regex:/^https?:\/\/[^\s"]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/memos
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Memos' documentation, https://github.com/usememos/memos (MIT)
+  - 'Icon: the Memos logo, from https://github.com/usememos (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m

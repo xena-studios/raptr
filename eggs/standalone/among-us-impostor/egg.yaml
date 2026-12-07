@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Among Us: Impostor'
+author: support@raptr.dev
+description: Impostor, a private server for Among Us. Players connect through a custom region set to this server's address and port.
+docker_images:
+  .NET 8: ghcr.io/xena-studios/raptr-yolks:dotnet_8
+startup: 'ip="{{PUBLIC_IP}}"; if [ -z "$ip" ]; then ip=$(curl -fsS4 --max-time 5 https://api.ipify.org || true); echo "Public address: ${ip:-not found, using 127.0.0.1}"; fi; export IMPOSTOR_Server__PublicIp="${ip:-127.0.0.1}" DOTNET_CLI_TELEMETRY_OPTOUT=1; exec ./Impostor.Server'
+config:
+  files:
+    config.json:
+      parser: json
+      find:
+        Server.PublicPort: '{{server.build.default.port}}'
+        Server.ListenPort: '{{server.build.default.port}}'
+        Server.ListenIp: 0.0.0.0
+        HttpServer.ListenPort: '{{server.build.default.port}}'
+        HttpServer.ListenIp: 0.0.0.0
+  startup:
+    done: Matchmaker is listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Impostor release to install, such as v1.10.9, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?[0-9][0-9A-Za-z.-]*)$/
+- name: Public address
+  description: The address players connect to, an IPv4 address or a hostname. Empty finds the server's public IPv4 address at every start.
+  env_variable: PUBLIC_IP
+  rules: nullable|string|max:253|regex:/^[A-Za-z0-9.-]*$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/among-us-impostor
+  license: MIT
+  credits:
+  - Based on pelican-eggs/games-standalone (MIT).
+  - Based on the Among Us - Impostor Server egg in https://github.com/pelican-eggs/games-standalone (MIT)
+  - 'Icon: the Impostor project''s logo, from https://github.com/Impostor'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    variables:
+      PUBLIC_IP: 127.0.0.1
+    done_timeout: 3m

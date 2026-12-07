@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Forge'
+author: support@raptr.dev
+description: Forge, the mod loader most Minecraft Java modpacks are made for. Any Minecraft version Forge has, from 1.7.10 to the newest, checked against Forge's checksums.
+features:
+- eula
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'read -r need most 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" -v most="$most" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This Minecraft version needs Java %s or newer, and the server runs Java %s. Choose Java %s in Startup, then start the server again.\n", need, have, need; exit 1 } if (most != "" && have + 0 > most + 0) { printf "This Minecraft version runs on Java %s at most, and the server runs Java %s. Choose Java %s in Startup, then start the server again.\n", most, have, most; exit 1 } exit }'' && if [ -f unix_args.txt ]; then exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseCompactObjectHeaders -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 -Dterminal.jline=false -Dterminal.ansi=true @user_jvm_args.txt @unix_args.txt nogui; else exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseCompactObjectHeaders -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} nogui; fi'
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        server-ip: ''
+        server-port: '{{server.build.default.port}}'
+        query.port: '{{server.build.default.port}}'
+  startup:
+    done: ')! For help, type '
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-yolks:java_25
+    entrypoint: bash
+variables:
+- name: Minecraft version
+  description: The Minecraft version, such as 1.21.1, or latest for the newest one Forge supports. Reinstall the server after changing it.
+  env_variable: MC_VERSION
+  default_value: latest
+  rules: required|string|max:32
+- name: Build type
+  description: 'Which Forge build to install when Forge version is empty: recommended, or latest.'
+  env_variable: BUILD_TYPE
+  default_value: recommended
+  rules: required|string|in:recommended,latest
+- name: Forge version
+  description: A Forge version to install, such as 47.3.0, instead of the build type. Leave it empty to use the build type.
+  env_variable: FORGE_VERSION
+  rules: nullable|string|regex:/^[0-9][0-9.]*(-[0-9][0-9.]*)*$/|max:40
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: server.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  addons:
+    mods:
+      loaders:
+      - forge
+      dir: mods
+      version: MC_VERSION
+    datapacks:
+      loaders:
+      - datapack
+      dir: world/datapacks
+      version: MC_VERSION
+  backup:
+    pre:
+    - save-off
+    - save-all flush
+    post:
+    - save-on
+    wait_for: regex:Saved the (game|world)
+    timeout: 5m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/forge
+  license: MIT
+  credits:
+  - Based on pterodactyl/panel and pterodactyl/game-eggs (MIT).
+  - Based on the Forge eggs in https://github.com/pterodactyl/panel and https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Minecraft Forge''s logo, from https://github.com/MinecraftForge'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    eula: true
+    done_timeout: 10m
+    command: list
+    expect: There are 0 of a max of \d+ players

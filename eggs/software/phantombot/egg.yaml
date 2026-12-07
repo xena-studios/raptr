@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: PhantomBot
+author: support@raptr.dev
+description: PhantomBot is an open source Twitch chat bot with moderation, games, alerts and a Discord bot. Downloads the official release; set it up from its web page on the server's port.
+docker_images:
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+startup: java @java.opt -Dinteractive @java.opt.custom -jar PhantomBot.jar
+config:
+  files:
+    config/botlogin.txt:
+      parser: properties
+      find:
+        baseport: '{{server.build.default.port}}'
+  startup:
+    done:
+    - 'Joined '
+    - Bot Setup and OAuth
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The PhantomBot version to install, such as 3.24.2.1, or latest.
+  env_variable: RELEASE_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+(\.\d+){2,3})$/|max:20
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/phantombot
+  license: MIT
+  credits:
+  - Based on the PhantomBot egg in https://github.com/pterodactyl/application-eggs (MIT).
+  - Based on the PhantomBot egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the PhantomBot logo, from https://github.com/PhantomBot (GPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    config:
+      config/botlogin.txt: baseport={{port}}

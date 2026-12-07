@@ -1,0 +1,84 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: SuperTuxKart
+author: support@raptr.dev
+description: SuperTuxKart, the free kart racing game. Runs a LAN server, or an internet server listed in the game when you give it an STK online account.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ -n "{{STK_USERNAME}}" ] && [ -n "{{STK_PASSWORD}}" ]; then set -- --wan-server="{{SERVER_NAME}}" --login="{{STK_USERNAME}}" --password="{{STK_PASSWORD}}"; else set -- --lan-server="{{SERVER_NAME}}"; fi; exec ./run_game.sh --server-config="{{CONFIG_NAME}}" --network-console "$@" --port={{SERVER_PORT}} --max-players={{MAX_PLAYERS}} --mode={{MODE}} --difficulty={{DIFFICULTY}} --motd="{{MOTD}}" ${SERVER_PASSWORD:+--server-password="$SERVER_PASSWORD"}
+config:
+  startup:
+    done: Listening has been started
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The SuperTuxKart release to install, such as 1.5, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|[0-9][0-9A-Za-z.-]*)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A SuperTuxKart server
+  rules: required|string|max:50|regex:/^[^"\\$`]*$/
+- name: Game mode
+  description: 0 normal race, 1 time trial, 2 battle, 3 soccer, 4 follow the leader, 5 capture the flag.
+  env_variable: MODE
+  default_value: '0'
+  rules: required|string|in:0,1,2,3,4,5
+- name: Difficulty
+  description: 0 beginner, 1 intermediate, 2 expert, 3 SuperTux.
+  env_variable: DIFFICULTY
+  default_value: '0'
+  rules: required|string|in:0,1,2,3
+- name: Max players
+  description: The most players at once. More than 8 can slow the server down.
+  env_variable: MAX_PLAYERS
+  default_value: '8'
+  rules: required|integer|between:1,24
+- name: Message of the day
+  description: Shown to players in the lobby.
+  env_variable: MOTD
+  rules: nullable|string|max:200|regex:/^[^"\\$`]*$/
+- name: Server password
+  description: A password players need to join. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"\\$`]*$/
+- name: STK username
+  description: Your SuperTuxKart online account. With its password set, the server is listed on the internet; empty runs a LAN server.
+  env_variable: STK_USERNAME
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9_.-]*$/
+- name: STK password
+  description: The password of that SuperTuxKart online account.
+  env_variable: STK_PASSWORD
+  rules: nullable|string|max:128|regex:/^[^"\\$`]*$/
+- name: Config file
+  description: The server's settings file, created on the first start.
+  env_variable: CONFIG_NAME
+  default_value: server_config.xml
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]+\.xml$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/supertuxkart
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the SuperTuxKart egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: SuperTuxKart''s game icon (data/supertuxkart_1024.png), from https://github.com/supertuxkart/stk-code'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 5m
+    command: help
+    expect: quit, Shut down the server

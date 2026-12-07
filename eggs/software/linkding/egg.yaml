@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: linkding
+author: support@raptr.dev
+description: linkding is a minimal, fast bookmark manager with tags, search and browser extensions. The egg runs it with SQLite and makes the admin account from its settings; there are no sign-ups.
+docker_images:
+  Python 3.13: ghcr.io/xena-studios/raptr-yolks:python_3.13
+startup: 'cd app; want="$(sha256sum raptr-requirements.txt | cut -d'' '' -f1) $(python3 --version)"; if [ "$want" != "$(cat ../venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing linkding''s packages"; rm -rf ../venv; python3 -m venv ../venv && ../venv/bin/pip install -q --no-cache-dir --disable-pip-version-check -r raptr-requirements.txt && echo "$want" > ../venv/.raptr-installed || { echo "Linkding''s packages couldn''t be installed. Restart to try again."; exit 1; }; fi; export PATH=/home/container/venv/bin:$PATH DJANGO_SETTINGS_MODULE=bookmarks.settings.prod; [ -n "$LD_SUPERUSER_PASSWORD" ] || unset LD_SUPERUSER_PASSWORD; if [ ! -f data/db.sqlite3 ] && [ -z "${LD_SUPERUSER_PASSWORD:-}" ]; then echo "Set Admin password first: without it, nobody could sign in."; exit 1; fi; python manage.py generate_secret_key && python manage.py migrate && python manage.py enable_wal && python manage.py create_initial_superuser && python manage.py migrate_tasks || exit 1; exec uwsgi --http 0.0.0.0:{{SERVER_PORT}} --ini raptr-uwsgi.ini'
+config:
+  startup:
+    done:
+    - regex:spawned uWSGI worker 2
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The linkding version to install, such as 1.47.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Admin username
+  description: The admin account made on the first start.
+  env_variable: LD_SUPERUSER_NAME
+  default_value: admin
+  rules: required|string|max:150|regex:/^[\w.@+-]+$/
+- name: Admin password
+  description: The admin account's password, used when the account is made. Change it in linkding's settings afterwards.
+  env_variable: LD_SUPERUSER_PASSWORD
+  rules: nullable|string|max:200
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/linkding
+  license: MIT
+  credits:
+  - Written for Raptr from linkding's documentation; no upstream egg.
+  - Written for Raptr from linkding's documentation, https://github.com/sissbruecker/linkding (MIT); no upstream egg
+  - 'Icon: the linkding logo, from linkding''s static files (logo-512.png)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 8m
+    variables:
+      LD_SUPERUSER_PASSWORD: raptr-test-admin

@@ -1,0 +1,111 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: SCUM
+author: support@raptr.dev
+description: The hardcore open-world survival game of prisoners on an island, with detailed body and inventory systems. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: rm -f SCUM/Saved/Logs/SCUM.log; tail -n +1 -F SCUM/Saved/Logs/SCUM.log 2>/dev/null & (trap - INT TERM; exec wine ./SCUM/Binaries/Win64/SCUMServer.exe -log -port={{SERVER_PORT}} -QueryPort={{QUERY_PORT}} -MaxPlayers={{MAX_PLAYERS}}) & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r
+config:
+  files:
+    SCUM/Saved/Config/WindowsServer/ServerSettings.ini:
+      parser: ini
+      find:
+        General.[scum.ServerName]: '{{server.build.env.SERVER_NAME}}'
+        General.[scum.ServerDescription]: '{{server.build.env.SERVER_DESCRIPTION}}'
+        General.[scum.ServerPassword]: '{{server.build.env.SERVER_PASSWORD}}'
+        General.[scum.ServerPlaystyle]: '{{server.build.env.SERVER_PLAYSTYLE}}'
+  startup:
+    done: 'LogWorld: Bringing up level for play took'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A SCUM server
+  rules: required|string|max:50
+- name: Description
+  description: The description shown in the server browser.
+  env_variable: SERVER_DESCRIPTION
+  rules: nullable|string|max:200
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:30
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '64'
+  rules: required|integer|between:1,128
+- name: Play style
+  description: The play style shown in the server browser.
+  env_variable: SERVER_PLAYSTYLE
+  default_value: PVP
+  rules: required|string|in:PVE,PVP
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '3792580'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:3792580
+- name: Windows build
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine logging
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/scum
+  license: MIT
+  credits:
+  - Based on the SCUM egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the SCUM egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: SCUM''s logo, from its Steam store page (Gamepires)'
+  certified: true
+  test:
+    tier: manual
+    reason: The dedicated server is about 16 GB, more than a standard GitHub runner has free
+    memory_mib: 12288
+    done_timeout: 60m

@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: CorpBot
+author: support@raptr.dev
+description: CorpBot is a Python Discord bot with moderation, music, games and plenty of fun commands. Installs its latest code and its Python packages on first start.
+docker_images:
+  Python 3.13: ghcr.io/xena-studios/raptr-yolks:python_3.13
+  Python 3.12: ghcr.io/xena-studios/raptr-yolks:python_3.12
+startup: if [ -z "$TOKEN" ]; then echo "Set the bot token in the server's startup settings, then start it again."; exit 1; fi; h=$(cat .git/HEAD 2>/dev/null)$(python3 --version); if [ ! -x venv/bin/python ] || [ "$h" != "$(cat venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing CorpBot's Python packages. This takes a few minutes."; python3 Install.py --no-interaction --clear-venv && echo "$h" > venv/.raptr-installed || exit 1; fi; exec venv/bin/python -u Main.py
+config:
+  files:
+    settings_dict.json:
+      parser: json
+      find:
+        token: '{{server.environment.TOKEN}}'
+        prefix: '{{server.environment.PREFIX}}'
+  startup:
+    done:
+    - Logged in as
+  stop: shutdown
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Bot token
+  description: Your Discord bot's token, from the Discord Developer Portal.
+  env_variable: TOKEN
+  rules: nullable|string|max:100
+- name: Prefix
+  description: The prefix for the bot's commands, such as $ or !.
+  env_variable: PREFIX
+  default_value: $
+  rules: required|string|max:10
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/corpbot
+  license: MIT
+  credits:
+  - Based on the CorpBot egg in https://github.com/pterodactyl/application-eggs (MIT).
+  - Based on the CorpBot egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the avatar of CorpNewt, CorpBot''s author, from https://github.com/corpnewt'
+  certified: true
+  test:
+    tier: manual
+    reason: 'CorpBot needs a real Discord bot token: without one it stops right after Discord refuses the login. Tested by hand: it installs, sets up its Python packages, and reaches Discord''s login on arm64.'
+    memory_mib: 1024
+    done_timeout: 10m

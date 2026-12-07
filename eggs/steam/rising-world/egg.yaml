@@ -1,0 +1,114 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Rising World
+author: support@raptr.dev
+description: 'The voxel open-world sandbox: build, farm, hunt and explore a procedural world, alone or together. Installs the dedicated server (the new Unity version) with SteamCMD and keeps it updated.'
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; export TERM="${TERM:-xterm}"; exec ./RisingWorldServer.x64 -batchmode -nographics
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        Server_Port: '{{server.build.default.port}}'
+        Server_Name: '{{server.build.env.SRV_NAME}}'
+        Server_Password: '{{server.build.env.SRV_PW}}'
+        Settings_MaxPlayers: '{{server.build.env.MAX_PLAYERS}}'
+        World_Name: '{{server.build.env.WORLD_NAME}}'
+        World_GameMode: '{{server.build.env.GAME_MODE}}'
+        RCON_Enabled: '{{server.build.env.RCON}}'
+        RCON_Password: '{{server.build.env.RCON_PASS}}'
+        RCON_Port: '{{server.build.env.RCON_PORT}}'
+  startup:
+    done: Dedicated server is ready!
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SRV_NAME
+  default_value: A Rising World server
+  rules: required|string|max:64
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: SRV_PW
+  rules: nullable|string|max:64
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,256
+- name: World
+  description: The world to load, or create when there's none by that name.
+  env_variable: WORLD_NAME
+  default_value: New World
+  rules: required|string|max:40|regex:/^[A-Za-z0-9 _-]+$/
+- name: Game mode
+  description: Survival or Creative, for a new world.
+  env_variable: GAME_MODE
+  default_value: Survival
+  rules: required|string|in:Survival,Creative
+- name: RCON
+  description: true turns on the built-in RCON tool (TCP, on RCON port).
+  env_variable: RCON
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: RCON password
+  description: 'The password the RCON tool logs in with: at least 6 characters.'
+  env_variable: RCON_PASS
+  rules: nullable|string|min:6|max:64
+- name: RCON port
+  description: The port the RCON tool listens on; give it an allocation if RCON is on.
+  env_variable: RCON_PORT
+  default_value: '4253'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, such as unity_staging, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '339010'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:339010
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: '-1'
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/rising-world
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Rising World Unity egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Rising World''s logo, from its Steam store page (JIW-Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    done_timeout: 30m

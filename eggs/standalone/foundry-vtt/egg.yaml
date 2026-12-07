@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Foundry VTT
+author: support@raptr.dev
+description: The self-hosted virtual tabletop for roleplaying games. Installs Foundry from the timed download link on your foundryvtt.com account (a licence is needed); worlds, systems and modules in data are kept, and a failed update keeps the installed version.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: if [ -f app/main.js ]; then m=app/main.js; else m=app/resources/app/main.js; fi; exec node "$m" --dataPath=/home/container/data --port={{SERVER_PORT}} --noupnp --noupdate
+config:
+  startup:
+    done: Server started and listening on port
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Timed URL
+  description: The Node.js download link from Purchased Licenses on your foundryvtt.com account. It expires after a few minutes, so set it just before installing.
+  env_variable: TIMED_URL
+  rules: nullable|string|max:1000
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/foundry-vtt
+  license: MIT
+  credits:
+  - Based on the Foundry VTT egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Foundry VTT egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Foundry VTT''s logo, from https://github.com/foundryvtt'
+  certified: true
+  test:
+    tier: manual
+    reason: 'Foundry is a licensed download: the install needs a timed link from a foundryvtt.com account that owns a licence.'
+    memory_mib: 1024
+    done_timeout: 3m

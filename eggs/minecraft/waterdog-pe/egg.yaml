@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Waterdog PE'
+author: support@raptr.dev
+description: 'WaterdogPE, a proxy for Minecraft: Bedrock Edition that links several Bedrock servers into one network players move between. Installs any release, checked against GitHub''s checksums.'
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+startup: 'mkdir -p plugins/bStats; b=plugins/bStats/config.txt; touch $b; if ! grep -q "^server-uuid=" $b; then read -r u < /proc/sys/kernel/random/uuid; echo "server-uuid=$u" >> $b; fi; if grep -q "^enabled=" $b; then sed -i "s/^enabled=.*/enabled={{BSTATS}}/" $b; else echo "enabled={{BSTATS}}" >> $b; fi; touch config.yml; for kv in enable_statistics={{BSTATS}} enable_error_reporting={{ERROR_REPORTS}}; do k=${kv%%=*}; v=${kv#*=}; if grep -q "^$k:" config.yml; then sed -i "s/^$k:.*/$k: $v/" config.yml; else echo "$k: $v" >> config.yml; fi; done; read -r need 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This server needs Java %s or newer, but Java %s is chosen. Choose Java %s or newer in Startup, then start the server again.\n", need, have, need; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseG1GC -Dterminal.ansi=true -jar {{SERVER_JARFILE}}'
+config:
+  files:
+    config.yml:
+      parser: yaml
+      find:
+        listener.host: 0.0.0.0:{{server.build.default.port}}
+  startup:
+    done:
+    - Started query on
+    - NetherNet signaling listening
+  stop: end
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The WaterdogPE release, such as 2.0.3, or latest for the newest build. Reinstall the server after changing it.
+  env_variable: WATERDOG_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?[0-9]+(\.[0-9]+)*)$/
+- name: Jar file
+  description: The name of the proxy's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: server.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+- name: Usage statistics
+  description: Send anonymous statistics about the proxy and its plugins to bStats.org, where plugin authors see them (true or false).
+  env_variable: BSTATS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Error reports
+  description: Send WaterdogPE's developers anonymous reports of errors the proxy hits, through Bugsnag (true or false).
+  env_variable: ERROR_REPORTS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/waterdog-pe
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' Waterdog PE eggs (MIT).
+  - Based on the Waterdog PE eggs in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: WaterdogPE''s logo, from https://github.com/WaterdogPE'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    command: wdlist
+    expect: 'Total online players: 0'

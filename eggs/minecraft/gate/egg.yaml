@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Gate'
+author: support@raptr.dev
+description: Gate, a fast and lightweight Minecraft Java proxy written in Go that links your servers into one network, with a Lite mode that routes players by hostname. Installs any release, checked against GitHub's checksums.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./gate
+config:
+  files:
+    config.yml:
+      parser: yaml
+      find:
+        config.bind: 0.0.0.0:{{server.build.default.port}}
+  startup:
+    done: listening for connections
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Gate release, such as 0.81.1, or latest for the newest one. Reinstall the server after changing it.
+  env_variable: GATE_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?[0-9]+(\.[0-9]+){1,2})$/
+- name: Settings template
+  description: 'The settings file Gate starts with the first time: full (every option, explained), simple (a short example), or lite (routes players to servers by hostname). An existing config.yml is never replaced.'
+  env_variable: CONFIG_TYPE
+  default_value: full
+  rules: required|string|in:full,simple,lite
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/gate
+  license: MIT
+  credits:
+  - Written from scratch for Raptr.
+  - Written for Raptr from Gate's documentation, https://gate.minekube.com
+  - 'Icon: Minekube''s logo, from https://github.com/minekube'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m

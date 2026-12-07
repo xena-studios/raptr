@@ -1,7 +1,7 @@
-//! Packs the server library (`eggs/<category>/<name>/{egg-*.json, raptr.yaml,
+//! Packs the server library (`eggs/<category>/<name>/{egg.yaml, install.sh,
 //! icon.png}`) into one zstd-compressed blob that `library.rs` embeds. Each file is
 //! stored as `u32 path length, path, u32 data length, data` (little endian), with
-//! paths `<category>/<name>/egg.json`, `…/raptr.yaml` and `…/icon.png`.
+//! paths like `<category>/<name>/egg.yaml`.
 
 use std::path::Path;
 
@@ -31,14 +31,10 @@ fn main() {
         );
         for file in sorted(&dir) {
             let name = file.file_name().unwrap().to_string_lossy().into_owned();
-            let stored = if name.starts_with("egg-") && name.ends_with(".json") {
-                "egg.json"
-            } else if name == "raptr.yaml" || name == "icon.png" {
-                &name
-            } else {
+            if !["egg.yaml", "install.sh", "icon.png"].contains(&name.as_str()) {
                 continue;
-            };
-            add(&format!("{id}/{stored}"), &std::fs::read(&file).unwrap());
+            }
+            add(&format!("{id}/{name}"), &std::fs::read(&file).unwrap());
         }
     }
     let compressed = zstd::encode_all(&packed[..], 19).unwrap();

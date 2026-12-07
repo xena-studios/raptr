@@ -1,0 +1,128 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: SourceCoop
+author: support@raptr.dev
+description: Black Mesa's single-player campaign played together, with the SourceCoop mod. Installs the dedicated server with SteamCMD, Metamod:Source, SourceMod and SourceCoop.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./srcds_run -game bms -console -norestart -strictportbind -ip 0.0.0.0 -port {{SERVER_PORT}} +maxplayers {{MAX_PLAYERS}} +mp_teamplay 1 +map {{STARTING_MAP}} ${STEAM_GSLT:++sv_setsteamaccount $STEAM_GSLT}
+config:
+  files:
+    bms/cfg/server.cfg:
+      parser: file
+      find:
+        'hostname ': hostname "{{server.build.env.SERVER_NAME}}"
+        'sv_password ': sv_password "{{server.build.env.SERVER_PASSWORD}}"
+        'rcon_password ': rcon_password "{{server.build.env.RCON_PASSWORD}}"
+        'mp_friendlyfire ': mp_friendlyfire {{server.build.env.FRIENDLY_FIRE}}
+        'mod_forcetouchdata ': mod_forcetouchdata {{server.build.env.MOD_FORCETOUCHDATA}}
+  startup:
+    done: regex:Connection to Steam servers successful|gameserver Steam ID
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A SourceCoop server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Starting map
+  description: 'The campaign map the server starts on: bm_c0a0a is the beginning, and each chapter has its own, such as bm_c1a0a.'
+  env_variable: STARTING_MAP
+  default_value: bm_c0a0a
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_.-]+$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: RCON password
+  description: The password for remote admin tools, or empty to turn RCON off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '10'
+  rules: required|integer|between:1,32
+- name: Friendly fire
+  description: Let players hurt each other.
+  env_variable: FRIENDLY_FIRE
+  default_value: '0'
+  rules: required|boolean
+- name: Preload map data
+  description: Load each map's models up front, which runs smoother; turn it off if a map (such as bm_c4a4a) crashes or hangs.
+  env_variable: MOD_FORCETOUCHDATA
+  default_value: '1'
+  rules: required|boolean
+- name: Game server token
+  description: A Steam game server login token for app 362890, so the server keeps its identity; empty runs without one.
+  env_variable: STEAM_GSLT
+  rules: nullable|string|alpha_num|size:32
+- name: SourceCoop version
+  description: The SourceCoop release to install, such as v1.6, or latest. Reinstall after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:32|regex:/^[A-Za-z0-9._-]+$/
+- name: SourceMod build
+  description: The SourceMod build to install, such as 7260, or latest for the newest stable one. Reinstall after changing it.
+  env_variable: SM_BUILD
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9]{4,5})$/
+- name: Metamod:Source build
+  description: The Metamod:Source build to install, such as 1230, or latest for the newest stable one. Reinstall after changing it.
+  env_variable: MMS_BUILD
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9]{4,5})$/
+- name: Auto update
+  description: 'Update Black Mesa from Steam every time the server starts. Off by default: a game update can break SourceCoop until it catches up.'
+  env_variable: AUTO_UPDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '346680'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:346680
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/sourcecoop
+  license: MIT
+  credits:
+  - Based on the SourceCoop egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the SourceCoop egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Black Mesa''s icon, from Steam (Crowbar Collective)'
+  certified: true
+  test:
+    tier: manual
+    reason: Black Mesa's server is about 30 GB, more than standard CI runners have room for
+    memory_mib: 2048
+    done_timeout: 60m
+    command: sm plugins list
+    expect: SourceCoop

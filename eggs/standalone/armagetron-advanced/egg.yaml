@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Armagetron Advanced
+author: support@raptr.dev
+description: 'The 3D light-cycle racing game: trap the other players behind your wall. Runs the dedicated server, with its console for commands and your own settings in settings/autoexec.cfg.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export LD_LIBRARY_PATH=./lib; exec games/armagetronad-dedicated --datadir "$PWD/data" --configdir "$PWD/config" --userconfigdir "$PWD/settings" --vardir "$PWD/var"
+config:
+  files:
+    settings/server_info.cfg:
+      parser: file
+      find:
+        'SERVER_PORT ': SERVER_PORT {{server.build.default.port}}
+        'SERVER_NAME ': SERVER_NAME {{server.build.env.SERVER_NAME}}
+        'MAX_CLIENTS ': MAX_CLIENTS {{server.build.env.MAX_PLAYERS}}
+        'TALK_TO_MASTER ': TALK_TO_MASTER {{server.build.env.PUBLIC}}
+  startup:
+    done: Nobody there. Taking a nap
+  stop: QUIT
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: An Armagetron Advanced server
+  rules: required|string|max:60
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|min:1|max:32
+- name: Public
+  description: List the server in the in-game server browser.
+  env_variable: PUBLIC
+  default_value: '1'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/armagetron-advanced
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Armagetron Advanced's docs (https://www.armagetronad.org, GPL-2.0), with Debian's armagetronad-dedicated package
+  - 'Icon: Armagetron Advanced''s icon, from https://gitlab.com/armagetronad/armagetronad (GPL-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    variables:
+      PUBLIC: '0'
+    done_timeout: 3m
+    command: PLAYERS
+    expect: Listed 0 players

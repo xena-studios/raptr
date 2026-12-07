@@ -1,0 +1,141 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: No One Survived
+author: support@raptr.dev
+description: The co-op open-world zombie survival and building game. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: mkdir -p WRSH/Saved/Logs; rm -f WRSH/Saved/Logs/WRSH.log; tail -n +1 -F WRSH/Saved/Logs/WRSH.log 2>/dev/null & (trap - INT TERM; exec wine ./WRSH/Binaries/Win64/WRSHServer.exe -server -Port={{SERVER_PORT}} -QueryPort={{QUERY_PORT}}) & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r
+config:
+  files:
+    WRSH/Saved/Config/WindowsServer/Engine.ini:
+      parser: ini
+      find:
+        URL.Port: '{{server.build.default.port}}'
+        OnlineSubsystemSteam.bUseSteamNetworking: 'False'
+        OnlineSubsystemSteam.GameServerQueryPort: '{{server.build.env.QUERY_PORT}}'
+    WRSH/Saved/Config/WindowsServer/Game.ini:
+      parser: ini
+      find:
+        ServerSetting.SaveName: '{{server.build.env.SERVER_SAVE_NAME}}'
+        ServerSetting.ServerName: '{{server.build.env.SERVER_NAME}}'
+        ServerSetting.NeedPassword: '{{server.build.env.SERVER_NEED_PASSWORD}}'
+        ServerSetting.Password: '{{server.build.env.SERVER_PASSWORD}}'
+        ServerSetting.MaxPlayers: '{{server.build.env.SERVER_PLAYERS}}'
+        ServerSetting.NumOfZombieSpawn: '{{server.build.env.SERVER_NUM_ZOMBIES}}'
+        ServerSetting.Region: '{{server.build.env.SERVER_REGION}}'
+        ServerSetting.AdminPassword: '{{server.build.env.SERVER_ADMIN_PASSWORD}}'
+  startup:
+    done: Gameserver logged on to Steam
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A No One Survived server
+  rules: required|string|max:32|regex:/^[^"\\\r\n]*$/
+- name: Save name
+  description: The save the server loads, or creates when there's none by that name.
+  env_variable: SERVER_SAVE_NAME
+  default_value: MySave
+  rules: required|string|max:32|regex:/^[A-Za-z0-9_-]+$/
+- name: Password on
+  description: True makes players join with the server password.
+  env_variable: SERVER_NEED_PASSWORD
+  default_value: 'False'
+  rules: required|string|in:False,True
+- name: Server password
+  description: The password players join with when Password on is True.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\\s]*$/
+- name: Admin password
+  description: The password that gives a player admin commands in game.
+  env_variable: SERVER_ADMIN_PASSWORD
+  rules: required|string|max:32|regex:/^[^"\\\s]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: SERVER_PLAYERS
+  default_value: '8'
+  rules: required|integer|between:1,100
+- name: Zombies
+  description: How many zombies a corpse tide wave brings, from 25 to 100.
+  env_variable: SERVER_NUM_ZOMBIES
+  default_value: '50'
+  rules: required|integer|between:25,100
+- name: Region
+  description: 'The region the server is listed in: All, AF, AS, EU, NA, OC or SA.'
+  env_variable: SERVER_REGION
+  default_value: All
+  rules: required|string|in:All,AF,AS,EU,NA,OC,SA
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Wine packages
+  description: The Windows runtimes the image installs into Wine on the first start.
+  env_variable: WINETRICKS_RUN
+  default_value: vcrun2022
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:vcrun2022
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2329680'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2329680
+raptr:
+  arch:
+  - amd64
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/no-one-survived
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the No One Survived egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: No One Survived''s logo, from its Steam store page (WAN Interactive)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 12288
+    variables:
+      SERVER_ADMIN_PASSWORD: conformance
+    done_timeout: 60m

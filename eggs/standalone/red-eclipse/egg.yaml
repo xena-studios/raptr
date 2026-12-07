@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Red Eclipse
+author: support@raptr.dev
+description: Red Eclipse, the free arena shooter with parkour, impulse boosts and many game modes. It also uses the port after the server's port, so add that one too. Other settings are in home/servinit.cfg.
+docker_images:
+  Box64: ghcr.io/xena-studios/raptr-yolks:box64
+startup: b=; command -v box64 >/dev/null && b=box64; export LD_LIBRARY_PATH=$PWD/bin/amd64 BOX64_LD_LIBRARY_PATH=$PWD/bin/amd64 BOX64_LOG=0; exec $b ./bin/amd64/redeclipse_server_linux -h/home/container/home -sp{{SERVER_PORT}}
+config:
+  files:
+    home/servinit.cfg:
+      parser: file
+      find:
+        'sv_serverdesc ': sv_serverdesc "{{server.build.env.SERVER_NAME}}"
+        'sv_serverclients ': sv_serverclients {{server.build.env.MAX_PLAYERS}}
+        'serverpass ': serverpass "{{server.build.env.SERVER_PASSWORD}}"
+        'adminpass ': adminpass "{{server.build.env.ADMIN_PASSWORD}}"
+  startup:
+    done:
+    - Dedicated server started, waiting for clients
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Red Eclipse release, such as 2.0.0, or latest for the newest one. Players need the same release. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?[0-9]+\.[0-9]+(\.[0-9]+)?)$/
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A Red Eclipse server
+  rules: required|string|max:60|regex:/^[^"]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,64
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:60|regex:/^[^"]*$/
+- name: Admin password
+  description: The password for /setmaster, which gives a player admin rights. Empty turns it off.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:60|regex:/^[^"]*$/
+raptr:
+  credits:
+  - Written for Raptr.

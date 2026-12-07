@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Gitea
+author: support@raptr.dev
+description: Gitea is a lightweight, self-hosted Git service with issues, pull requests, packages and CI. The egg runs it with SQLite, and you finish the setup in the browser on the first visit.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: ./gitea web --config custom/conf/app.ini --port {{SERVER_PORT}}
+config:
+  files:
+    custom/conf/app.ini:
+      parser: ini
+      find:
+        server.HTTP_ADDR: 0.0.0.0
+        server.HTTP_PORT: '{{server.build.default.port}}'
+        server.START_SSH_SERVER: 'true'
+        server.DISABLE_SSH: '{{server.build.env.DISABLE_SSH}}'
+        server.SSH_PORT: '{{server.build.env.SSH_PORT}}'
+        server.SSH_LISTEN_PORT: '{{server.build.env.SSH_PORT}}'
+  startup:
+    done:
+    - 'Starting new Web server: tcp:'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Gitea version to install, such as 1.27.3, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20
+- name: Disable SSH
+  description: Set it to false to clone and push over SSH as well as HTTP. SSH needs its own port, added to the server first.
+  env_variable: DISABLE_SSH
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: SSH port
+  description: The port Gitea's own SSH server listens on and shows in clone links, when SSH is on.
+  env_variable: SSH_PORT
+  default_value: '2020'
+  rules: required|integer|between:1024,65535
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/gitea
+  license: MIT
+  credits:
+  - Based on pterodactyl/application-eggs (MIT).
+  - Based on the Gitea egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the Gitea logo, from https://github.com/go-gitea'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    config:
+      custom/conf/app.ini: HTTP_PORT = {{port}}

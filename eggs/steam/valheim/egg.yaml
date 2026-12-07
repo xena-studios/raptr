@@ -1,0 +1,122 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Valheim
+author: support@raptr.dev
+description: The Viking survival game for up to 10 players. Installs the dedicated server with SteamCMD and keeps it updated, with BepInEx or Valheim Plus for mods if you want them.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: 'if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn''t update the game, so the server starts as it is."; fi; if [ "{{MOD_LOADER}}" != vanilla ]; then if [ -f BepInEx/core/BepInEx.Preloader.dll ]; then export DOORSTOP_ENABLED=1 DOORSTOP_TARGET_ASSEMBLY=./BepInEx/core/BepInEx.Preloader.dll LD_PRELOAD=libdoorstop_x64.so LD_LIBRARY_PATH="./doorstop_libs:$LD_LIBRARY_PATH"; else echo "BepInEx isn''t installed, so the server starts without mods. Reinstall the server to install it."; fi; fi; export LD_LIBRARY_PATH="./linux64:$LD_LIBRARY_PATH" SteamAppId=892970; exec ./valheim_server.x86_64 -nographics -batchmode -name "{{SERVER_NAME}}" -port {{SERVER_PORT}} -world "{{WORLD}}" -password "{{PASSWORD}}" -public {{PUBLIC_SERVER}} -saveinterval {{BACKUP_INTERVAL}} -backups {{BACKUP_COUNT}} -backupshort {{BACKUP_SHORTTIME}} -backuplong {{BACKUP_LONGTIME}} $([ "{{ENABLE_CROSSPLAY}}" = 1 ] && echo -crossplay) > >(trap '''' INT; exec sed -u -E ''/^\(Filename: .* Line: [0-9]+\)$/d; /^[[:space:]]*$/d'') 2>&1'
+config:
+  startup:
+    done: regex:Opened (Steam|PlayFab) server
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Valheim server
+  rules: required|string|max:60
+- name: Password
+  description: 'The password players join with: at least 5 characters, and not part of the server name.'
+  env_variable: PASSWORD
+  rules: required|string|min:5|max:20
+- name: World
+  description: The world to load, or create when there's none by that name.
+  env_variable: WORLD
+  default_value: Dedicated
+  rules: required|string|max:40
+- name: Public
+  description: List the server in the in-game server browser. Off, players join by address.
+  env_variable: PUBLIC_SERVER
+  default_value: '1'
+  rules: required|boolean
+- name: Crossplay
+  description: Let Xbox and Microsoft Store players join, through Microsoft's servers.
+  env_variable: ENABLE_CROSSPLAY
+  default_value: '1'
+  rules: required|boolean
+- name: Mod loader
+  description: vanilla, bepinex (put mods in BepInEx/plugins), or valheimplus (BepInEx with Valheim Plus). Reinstall after changing it.
+  env_variable: MOD_LOADER
+  default_value: vanilla
+  rules: required|string|in:vanilla,bepinex,valheimplus
+- name: Valheim Plus version
+  description: The Valheim Plus release to install, such as 10.4.0.0, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:32|regex:/^[A-Za-z0-9._-]+$/
+- name: Save interval
+  description: How often the world is saved, in seconds.
+  env_variable: BACKUP_INTERVAL
+  default_value: '1800'
+  rules: required|integer|min:60
+- name: Backups
+  description: How many of the game's own world backups to keep.
+  env_variable: BACKUP_COUNT
+  default_value: '4'
+  rules: required|integer|min:0|max:100
+- name: First backup after
+  description: Seconds between the game's first world backups.
+  env_variable: BACKUP_SHORTTIME
+  default_value: '7200'
+  rules: required|integer|min:60
+- name: Later backups every
+  description: Seconds between the game's later world backups.
+  env_variable: BACKUP_LONGTIME
+  default_value: '43200'
+  rules: required|integer|min:60
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, such as staging, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '896660'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:896660
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: '+1'
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/valheim
+  license: MIT
+  credits:
+  - Based on pelican-eggs/games-steamcmd (MIT).
+  - Based on the Valheim, Valheim BepInEx and Valheim Plus eggs in https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Valheim''s logo, from its Steam store page (Iron Gate)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    variables:
+      PUBLIC_SERVER: '1'
+      ENABLE_CROSSPLAY: '0'
+      SERVER_NAME: raptr-conformance
+      PASSWORD: conformance
+    done_timeout: 20m

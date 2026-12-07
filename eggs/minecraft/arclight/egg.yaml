@@ -1,0 +1,114 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Arclight'
+author: support@raptr.dev
+description: Arclight, a Minecraft Java server that runs Bukkit and Spigot plugins alongside Forge, NeoForge or Fabric mods. Any Minecraft version and loader Arclight has, checked against its checksums.
+features:
+- eula
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'mkdir -p plugins/bStats; b=plugins/bStats/config.yml; touch $b; if ! grep -q "^serverUuid:" $b; then read -r u < /proc/sys/kernel/random/uuid; echo "serverUuid: \"$u\"" >> $b; fi; grep -q "^logFailedRequests:" $b || echo "logFailedRequests: false" >> $b; if grep -q "^enabled:" $b; then sed -i "s/^enabled:.*/enabled: {{BSTATS}}/" $b; else echo "enabled: {{BSTATS}}" >> $b; fi; read -r need most 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" -v most="$most" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This Minecraft version needs Java %s or newer, and the server runs Java %s. Choose Java %s in Startup, then start the server again.\n", need, have, need; exit 1 } if (most != "" && have + 0 > most + 0) { printf "This Minecraft version runs on Java %s at most, and the server runs Java %s. Choose Java %s in Startup, then start the server again.\n", most, have, most; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseCompactObjectHeaders -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} nogui'
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        server-ip: ''
+        server-port: '{{server.build.default.port}}'
+        query.port: '{{server.build.default.port}}'
+  startup:
+    done: ')! For help, type '
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Minecraft version
+  description: The Minecraft version, such as 1.21.1, or latest for the newest one Arclight supports. Reinstall the server after changing it.
+  env_variable: MINECRAFT_VERSION
+  default_value: latest
+  rules: required|string|max:32
+- name: Loader
+  description: 'Which mods it runs: forge, neoforge, or fabric, if Arclight has that loader for the version.'
+  env_variable: ARCLIGHT_LOADER
+  default_value: forge
+  rules: required|string|in:forge,neoforge,fabric
+- name: Release channel
+  description: stable, beta, or auto for the newest stable build or a beta when there's none.
+  env_variable: ARCLIGHT_CHANNEL
+  default_value: auto
+  rules: required|string|in:auto,stable,beta
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: server.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+- name: Download link
+  description: A link to download the server jar from instead of Arclight, which only staff can set.
+  env_variable: DOWNLOAD_URL
+  user_viewable: false
+  user_editable: false
+  rules: nullable|string|max:500
+- name: Usage statistics
+  description: Send anonymous statistics about the server and its plugins to bStats.org, where plugin authors see them (true or false).
+  env_variable: BSTATS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  addons:
+    plugins:
+      loaders:
+      - paper
+      - spigot
+      - bukkit
+      dir: plugins
+      version: MINECRAFT_VERSION
+    mods:
+      loaders:
+      - forge
+      - neoforge
+      - fabric
+      dir: mods
+      version: MINECRAFT_VERSION
+    datapacks:
+      loaders:
+      - datapack
+      dir: world/datapacks
+      version: MINECRAFT_VERSION
+  backup:
+    pre:
+    - save-off
+    - save-all flush
+    post:
+    - save-on
+    wait_for: regex:Saved the (game|world)
+    timeout: 5m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/arclight
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Arclight egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Arclight''s logo, from https://github.com/IzzelAliz/Arclight'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 3072
+    eula: true
+    done_timeout: 10m
+    command: list
+    expect: There are 0 of a max of \d+ players

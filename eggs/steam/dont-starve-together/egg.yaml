@@ -1,0 +1,124 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Don't Starve Together
+author: support@raptr.dev
+description: The co-op wilderness survival game. Installs the dedicated server with SteamCMD and keeps it updated, with the surface and the caves as two shards.
+docker_images:
+  SteamCMD: ghcr.io/pelican-eggs/steamcmd:debian@sha256:c59cff8cd1202c8f283b8b36344166a9fc16e3f781aa1be7d10187cd9d7566d8
+startup: c=DoNotStarveTogether/config/server; printf %s "$SERVER_TOKEN" > "$c/cluster_token.txt"; cd bin64; args=(-persistent_storage_root /home/container/DoNotStarveTogether -conf_dir config -cluster server -players {{MAX_PLAYERS}}); exec 3>&1; if [ "{{CAVES}}" = 1 ]; then coproc caves { ./dontstarve_dedicated_server_nullrenderer_x64 "${args[@]}" -shard Caves -port {{CAVES_PORT}} 2>&1 | sed -u "s/^/[Caves] /" >&3; }; fi; ./dontstarve_dedicated_server_nullrenderer_x64 "${args[@]}" -shard Master -port {{SERVER_PORT}}; if [ -n "${caves_PID:-}" ]; then echo "c_shutdown()" >&"${caves[1]}"; wait "$caves_PID"; fi
+config:
+  files:
+    DoNotStarveTogether/config/server/cluster.ini:
+      parser: ini
+      find:
+        GAMEPLAY.game_mode: '{{server.build.env.GAME_MODE}}'
+        GAMEPLAY.max_players: '{{server.build.env.MAX_PLAYERS}}'
+        NETWORK.cluster_name: '{{server.build.env.CLUSTER_NAME}}'
+        NETWORK.cluster_description: '{{server.build.env.CLUSTER_DESC}}'
+        NETWORK.cluster_password: '{{server.build.env.CLUSTER_PASSWORD}}'
+        SHARD.shard_enabled: 'true'
+        SHARD.bind_ip: 127.0.0.1
+        SHARD.master_ip: 127.0.0.1
+    DoNotStarveTogether/config/server/Master/server.ini:
+      parser: ini
+      find:
+        NETWORK.server_port: '{{server.build.default.port}}'
+        SHARD.is_master: 'true'
+    DoNotStarveTogether/config/server/Caves/server.ini:
+      parser: ini
+      find:
+        NETWORK.server_port: '{{server.build.env.CAVES_PORT}}'
+        SHARD.is_master: 'false'
+        SHARD.name: Caves
+  startup:
+    done: Sim paused
+  stop: c_shutdown()
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Cluster token
+  description: The server token from your Klei account (Games, Don't Starve Together, Game Servers), which the server needs to start.
+  env_variable: SERVER_TOKEN
+  rules: required|string|max:128|regex:/^\S+$/
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: CLUSTER_NAME
+  default_value: A Don't Starve Together server
+  rules: required|string|max:64|regex:/^[^"\\\r\n]*$/
+- name: Description
+  description: The description players see in the server's details.
+  env_variable: CLUSTER_DESC
+  default_value: A Don't Starve Together server
+  rules: nullable|string|max:200|regex:/^[^\r\n]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: CLUSTER_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^\r\n]*$/
+- name: Game mode
+  description: survival, endless (no permanent death) or wilderness (random spawns, no resurrection).
+  env_variable: GAME_MODE
+  default_value: survival
+  rules: required|string|in:survival,endless,wilderness
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '6'
+  rules: required|integer|between:1,64
+- name: Caves
+  description: Run the caves as a second shard, which players reach through sinkholes.
+  env_variable: CAVES
+  default_value: '1'
+  rules: required|boolean
+- name: Caves port
+  description: The port players reach the caves on; give it an allocation.
+  env_variable: CAVES_PORT
+  default_value: '11000'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '343050'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:343050
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/dont-starve-together
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Don't Starve Together egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Don''t Starve Together''s logo, from its Steam store page (Klei Entertainment)'
+  certified: true
+  test:
+    tier: manual
+    reason: needs a cluster token (SERVER_TOKEN) from a Klei account
+    memory_mib: 3072
+    variables:
+      SERVER_TOKEN: your-klei-cluster-token
+    done_timeout: 20m

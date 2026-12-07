@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Hugo site
+author: support@raptr.dev
+description: Hugo is a fast static site generator. The egg builds your Hugo site from a Git repository or the site folder at every start, then serves it with Caddy.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'if [ "{{AUTO_UPDATE}}" = 1 ] && [ -d site/.git ]; then git -C site pull --ff-only && git -C site submodule update --init --recursive --depth 1 || echo "git pull failed: building the site as it is."; fi; ./hugo build --source site --destination ../public --cleanDestinationDir --minify ${BASE_URL:+--baseURL "$BASE_URL"} || { echo "Hugo couldn''t build the site: see the errors above."; exit 1; }; exec ./caddy run --config Caddyfile --adapter caddyfile'
+config:
+  startup:
+    done:
+    - serving initial configuration
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Hugo version to install, such as 0.170.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Git repository
+  description: An https link to the site's repository, cloned into the site folder when the server is installed. Leave it empty to upload the site yourself.
+  env_variable: GIT_ADDRESS
+  rules: nullable|string|max:300
+- name: Git branch
+  description: The branch to clone. Empty uses the repository's default branch.
+  env_variable: GIT_BRANCH
+  rules: nullable|string|max:100
+- name: Git username
+  description: Your username on the Git host, for a private repository.
+  env_variable: GIT_USERNAME
+  rules: nullable|string|max:100
+- name: Git access token
+  description: An access token that can read the private repository.
+  env_variable: GIT_TOKEN
+  rules: nullable|string|max:300
+- name: Pull updates at start
+  description: Pull the repository's latest changes every time the server starts, before building.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Base URL
+  description: The site's full address with http or https in front, used for its links. Empty uses the one in the site's settings.
+  env_variable: BASE_URL
+  rules: nullable|string|max:200
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/hugo
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Hugo's documentation, https://gohugo.io (Apache-2.0), and Raptr's Caddy egg; no upstream egg
+  - 'Icon: the Hugo logo, from https://github.com/gohugoio'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m

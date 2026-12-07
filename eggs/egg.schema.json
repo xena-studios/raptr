@@ -1,0 +1,365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Egg",
+  "description": "A Raptr egg (`egg.yaml`).",
+  "type": "object",
+  "properties": {
+    "meta": {
+      "$ref": "#/$defs/Meta"
+    },
+    "name": {
+      "type": "string"
+    },
+    "author": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "features": {
+      "description": "Pterodactyl's features: `eula`, `java_version`, `pid_limit`, `steam_disk_space`, …",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "docker_images": {
+      "description": "The images a server can run in, by label; the first is the default.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "file_denylist": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "startup": {
+      "description": "The start command; `{{VARIABLE}}` placeholders are filled in.",
+      "type": "string"
+    },
+    "config": {
+      "$ref": "#/$defs/Config"
+    },
+    "scripts": {
+      "$ref": "#/$defs/Scripts"
+    },
+    "variables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Variable"
+      }
+    },
+    "raptr": {
+      "description": "Raptr's features for this egg.",
+      "$ref": "#/$defs/Settings"
+    }
+  },
+  "required": [
+    "meta",
+    "name",
+    "startup"
+  ],
+  "$defs": {
+    "Meta": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "`RPTR_v2`.",
+          "type": "string"
+        },
+        "update_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "Config": {
+      "description": "Pterodactyl's `config`, as YAML instead of JSON strings.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "description": "Config files to edit before a start: `path: {parser, find: {key: value}}`."
+        },
+        "startup": {
+          "description": "`done`: the console line (or lines) that mean the server is up."
+        },
+        "logs": true,
+        "stop": {
+          "description": "The console command that stops the server (`^C` for a signal); `stop` unless\nsaid otherwise.",
+          "type": "string"
+        }
+      }
+    },
+    "Scripts": {
+      "type": "object",
+      "properties": {
+        "installation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Installation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Installation": {
+      "type": "object",
+      "properties": {
+        "script": {
+          "description": "The script's file next to the egg (`install.sh`).",
+          "type": "string"
+        },
+        "container": {
+          "description": "The image the script runs in.",
+          "type": "string"
+        },
+        "entrypoint": {
+          "description": "The shell that runs it (`bash`, `ash`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "script",
+        "container",
+        "entrypoint"
+      ]
+    },
+    "Variable": {
+      "description": "One setting a server of this kind takes, passed to it as an environment variable.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "env_variable": {
+          "type": "string"
+        },
+        "default_value": {
+          "type": "string"
+        },
+        "user_viewable": {
+          "type": "boolean"
+        },
+        "user_editable": {
+          "type": "boolean"
+        },
+        "rules": {
+          "description": "Laravel validation rules: `required|integer|between:1,255`.",
+          "type": "string"
+        },
+        "field_type": {
+          "description": "How the panel shows it; `text` unless said otherwise.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "env_variable"
+      ]
+    },
+    "Settings": {
+      "description": "Raptr's features for an egg (`raptr:` in `egg.yaml`, `x-raptr` in exported JSON).",
+      "type": "object",
+      "properties": {
+        "arch": {
+          "description": "CPU types the server runs on: `amd64`, `arm64`. Empty means any.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "players": {
+          "description": "How to count players.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayerQuery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "addons": {
+          "description": "`plugins`, `mods`, `datapacks` from Modrinth, and where they go.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AddonSettings"
+          }
+        },
+        "backup": {
+          "description": "Console commands around a backup of a running server.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BackupHooks"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "install": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InstallSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workshop": {
+          "description": "Steam Workshop items to fetch at install."
+        },
+        "source": {
+          "description": "Where the egg is maintained.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "license": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "certified": {
+          "description": "Tested for real (see `test`).",
+          "type": "boolean"
+        },
+        "test": {
+          "description": "How to test it: memory, variables, files, the command to send and what to expect."
+        }
+      }
+    },
+    "PlayerQuery": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "`minecraft` (the server-list ping) or `source` (Steam's A2S query).",
+          "type": "string"
+        },
+        "port": {
+          "description": "The variable holding the port that answers; the game's port otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "AddonSettings": {
+      "type": "object",
+      "properties": {
+        "loaders": {
+          "description": "Modrinth loaders that fit: `paper`, `fabric`, `datapack`, …",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dir": {
+          "description": "The folder they go in, relative to the server's folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The variable holding the game version add-ons must fit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "BackupHooks": {
+      "type": "object",
+      "properties": {
+        "pre": {
+          "description": "Sent before the backup (`save-off`, `save-all flush`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "post": {
+          "description": "Sent after it, even if it failed (`save-on`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "wait_for": {
+          "description": "The console line that means `pre` is done; `regex:` for a pattern.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout": {
+          "description": "How long to wait for it: `90s`, `5m`."
+        }
+      }
+    },
+    "InstallSettings": {
+      "type": "object",
+      "properties": {
+        "timeout": {
+          "description": "How long the install script may run: `90s`, `30m`, `2h`, or seconds."
+        }
+      }
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "description": "`owner/repository` on GitHub.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The egg's folder or file in it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "path"
+      ]
+    }
+  }
+}

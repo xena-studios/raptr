@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::Recipe;
-use crate::catalog::eggs::{LibraryHints, RaptrSettings};
+use crate::catalog::egg::{self, Egg, LibraryHints};
 
 static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/library.bin.zst"));
 
@@ -264,16 +264,24 @@ fn file(id: &str, name: &str) -> Option<&'static [u8]> {
         .map(|i| files[i].1.as_slice())
 }
 
-/// The egg's JSON.
-pub fn egg_json(id: &str) -> Option<&'static str> {
-    file(id, "egg.json").and_then(|b| std::str::from_utf8(b).ok())
+/// A library egg, read from its `egg.yaml`.
+pub fn egg(id: &str) -> Result<Egg, String> {
+    let text = file(id, egg::EGG_FILE)
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .ok_or_else(|| format!("{id} isn't in the server library"))?;
+    Egg::from_yaml(text).map_err(|e| format!("{id}: {e}"))
+}
+
+/// A library egg's install script.
+pub fn install_script(id: &str, egg: &Egg) -> Option<&'static str> {
+    file(id, egg.install_file()?).and_then(|b| std::str::from_utf8(b).ok())
 }
 
 /// Every library id (`minecraft/paper`), in order.
 fn ids() -> impl Iterator<Item = &'static str> {
     files()
         .iter()
-        .filter_map(|(path, _)| path.strip_suffix("/egg.json"))
+        .filter_map(|(path, _)| path.strip_suffix("/egg.yaml"))
 }
 
 /// The first sentence of `text`.
@@ -283,22 +291,6 @@ fn first_sentence(text: &str) -> String {
         Some(i) => line[..=i].to_string(),
         None => line.to_string(),
     }
-}
-
-/// `arch: [amd64, arm64]` from a raptr.yaml, without parsing all of it.
-fn yaml_arch(yaml: &str) -> Vec<String> {
-    yaml.lines()
-        .find_map(|l| l.strip_prefix("arch:"))
-        .map(|list| {
-            list.trim()
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .split(',')
-                .map(|a| a.trim().trim_matches('"').to_string())
-                .filter(|a| !a.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Everything in the library, built-ins first. Built once, on first use.
@@ -312,27 +304,6 @@ pub fn entry(id: &str) -> Option<&'static Entry> {
 }
 
 fn build_entries() -> Vec<Entry> {
-    #[derive(serde::Deserialize)]
-    struct Head {
-        name: String,
-        #[serde(default)]
-        description: Option<String>,
-        #[serde(default)]
-        scripts: Option<Scripts>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Scripts {
-        #[serde(default)]
-        installation: Option<Install>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Install {
-        #[serde(default)]
-        container: Option<String>,
-        #[serde(default)]
-        script: Option<String>,
-    }
-
     let mut out = Vec::new();
     let mut replaced: Vec<&str> = Vec::new();
     for (order, recipe) in crate::catalog::recipe::built_in().into_iter().enumerate() {
@@ -344,7 +315,7 @@ fn build_entries() -> Vec<Entry> {
             .iter()
             .find(|(r, _)| *r == recipe.id)
             .map(|(_, egg)| *egg)
-            .filter(|egg| egg_json(egg).is_some());
+            .filter(|egg| file(egg, egg::EGG_FILE).is_some());
         replaced.extend(egg);
         let category = if recipe.game.starts_with("Minecraft") {
             Category::Minecraft
@@ -367,7 +338,7 @@ fn build_entries() -> Vec<Entry> {
         if replaced.contains(&id) {
             continue;
         }
-        let Some(head) = egg_json(id).and_then(|j| serde_json::from_str::<Head>(j).ok()) else {
+        let Ok(head) = egg(id) else {
             continue;
         };
         let category = Category::of_folder(folder(id));
@@ -376,16 +347,9 @@ fn build_entries() -> Vec<Entry> {
             .strip_prefix("Minecraft: ")
             .unwrap_or(&head.name)
             .to_string();
-        let arch = file(id, "raptr.yaml")
-            .and_then(|y| std::str::from_utf8(y).ok())
-            .map(yaml_arch)
-            .unwrap_or_default();
-        let install = head.scripts.and_then(|s| s.installation);
-        let steamcmd = install.is_some_and(|i| {
-            uses_steamcmd(
-                i.container.as_deref().unwrap_or_default(),
-                i.script.as_deref().unwrap_or_default(),
-            )
+        let arch = head.raptr.arch.clone();
+        let steamcmd = head.scripts.installation.as_ref().is_some_and(|i| {
+            uses_steamcmd(&i.container, install_script(id, &head).unwrap_or_default())
         });
         out.push(entry_from(
             id.to_string(),
@@ -461,15 +425,12 @@ fn default_port(id: &str) -> u16 {
 
 /// The recipe an egg in the library makes (always the egg's, never the built-in's).
 pub fn recipe(id: &str) -> Result<Recipe, String> {
-    let json = egg_json(id).ok_or_else(|| format!("{id} isn't in the server library"))?;
-    let settings = file(id, "raptr.yaml")
-        .map(|y| RaptrSettings::from_yaml(&String::from_utf8_lossy(y)))
-        .transpose()?;
-    crate::catalog::eggs::convert_with(
-        json,
+    let egg = egg(id)?;
+    egg::compile(
+        &egg,
+        install_script(id, &egg),
         Some(LibraryHints {
             id,
-            settings,
             default_port: default_port(id),
         }),
     )
@@ -570,7 +531,7 @@ mod tests {
         );
         // A stub saved for a server turns back into the same recipe.
         let again =
-            crate::catalog::eggs::convert(&crate::catalog::eggs::library_stub("minecraft/quilt"))
+            crate::catalog::egg::convert(&crate::catalog::egg::library_stub("minecraft/quilt"))
                 .unwrap();
         assert_eq!(again.id, quilt.id);
     }

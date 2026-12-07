@@ -1,0 +1,138 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Astro Colony
+author: support@raptr.dev
+description: The space colony automation game for up to 10 players. Installs the Linux dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./AstroColony/Binaries/Linux/AstroColonyServer AstroColony -log -Port={{SERVER_PORT}} -QueryPort={{SERVER_QUERY_PORT}} -SteamServerName="{{SERVER_NAME}}"
+config:
+  files:
+    AstroColony/Saved/Config/LinuxServer/ServerSettings.ini:
+      parser: ini
+      find:
+        '[/Script/ACFeature.EHServerSubsystem].ServerPassword': '{{server.build.env.SERVER_PASSWORD}}'
+        '[/Script/ACFeature.EHServerSubsystem].MaxPlayers': '{{server.build.env.SERVER_MAXPLAYERS}}'
+        '[/Script/ACFeature.EHServerSubsystem].MapName': '{{server.build.env.SERVER_MAPNAME}}'
+        '[/Script/ACFeature.EHServerSubsystem].Seed': '{{server.build.env.SERVER_MAPSEED}}'
+        '[/Script/ACFeature.EHServerSubsystem].ShouldLoadLatestSavegame': '{{server.build.env.SERVER_LOADLATESTSAVEGAME}}'
+        '[/Script/ACFeature.EHServerSubsystem].SharedTechnologies': '{{server.build.env.SERVER_SHAREDTECHNOLOGIES}}'
+        '[/Script/ACFeature.EHServerSubsystem].OxygenConsumption': '{{server.build.env.SERVER_OXYGENCONSUMPTION}}'
+        '[/Script/ACFeature.EHServerSubsystem].FreeConstruction': '{{server.build.env.SERVER_FREECONSTRUCTION}}'
+        '[/Script/ACFeature.EHServerSubsystem].AutosaveInterval': '{{server.build.env.SERVER_AUTOSAVEINTERVAL}}'
+        '[/Script/ACFeature.EHServerSubsystem].AutosavesCount': '{{server.build.env.SERVER_AUTOSAVESCOUNT}}'
+        '[/Script/ACFeature.EHServerSubsystem].AdminList': '{{server.build.env.SERVER_ADMINS}}'
+  startup:
+    done: Engine is initialized
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: An Astro Colony server
+  rules: required|string|max:30|regex:/^[^\"\\$`]*$/
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:20
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: SERVER_MAXPLAYERS
+  default_value: '5'
+  rules: required|integer|between:1,10
+- name: Map name
+  description: The map's name, shown in the server list; a new name starts a new map.
+  env_variable: SERVER_MAPNAME
+  default_value: Colony
+  rules: required|string|max:30
+- name: Map seed
+  description: The seed a new map is generated from.
+  env_variable: SERVER_MAPSEED
+  default_value: '7300'
+  rules: required|integer|digits_between:1,10
+- name: Load latest save
+  description: Continue from the newest save when the server starts.
+  env_variable: SERVER_LOADLATESTSAVEGAME
+  default_value: '1'
+  rules: required|boolean
+- name: Shared technologies
+  description: Share researched technologies between all players.
+  env_variable: SERVER_SHAREDTECHNOLOGIES
+  default_value: '1'
+  rules: required|boolean
+- name: Oxygen consumption
+  description: Astronauts use oxygen.
+  env_variable: SERVER_OXYGENCONSUMPTION
+  default_value: '1'
+  rules: required|boolean
+- name: Free construction
+  description: Build without spending resources.
+  env_variable: SERVER_FREECONSTRUCTION
+  default_value: '0'
+  rules: required|boolean
+- name: Autosave interval
+  description: Minutes between autosaves.
+  env_variable: SERVER_AUTOSAVEINTERVAL
+  default_value: '5.0'
+  rules: required|numeric|min:1
+- name: Autosaves kept
+  description: How many autosaves to keep.
+  env_variable: SERVER_AUTOSAVESCOUNT
+  default_value: '10'
+  rules: required|integer|between:1,100
+- name: Admins
+  description: Steam IDs (SteamID64) of the server's admins, separated by commas.
+  env_variable: SERVER_ADMINS
+  rules: nullable|string|max:1000|regex:/^[0-9,]*$/
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: SERVER_QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2934900'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2934900
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/astro-colony
+  license: MIT
+  credits:
+  - Based on the Astro Colony egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Astro Colony egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Astro Colony''s logo, from its Steam store page (Teamtwo)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    done_timeout: 20m

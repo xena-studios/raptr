@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: PocketBase
+author: support@raptr.dev
+description: PocketBase is an open source backend in one file, with a database, authentication, file storage and an admin dashboard. Open the link it prints on the first start to create your superuser, or set one below.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ -n "${SUPERUSER_EMAIL:-}" ] && [ -n "${SUPERUSER_PASSWORD:-}" ]; then ./pocketbase superuser upsert "$SUPERUSER_EMAIL" "$SUPERUSER_PASSWORD" --dir pb_data || exit 1; fi; exec ./pocketbase serve --http 0.0.0.0:{{SERVER_PORT}} --dir pb_data
+config:
+  startup:
+    done:
+    - Server started at
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The PocketBase version to install, such as 0.40.6, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/
+- name: Superuser email
+  description: With a password, creates this superuser at every start, or resets its password to the one below.
+  env_variable: SUPERUSER_EMAIL
+  rules: nullable|string|max:200|regex:/^[^\s@]+@[^\s@]+$/
+- name: Superuser password
+  description: The superuser's password, at least 8 characters. Leave both empty to set the superuser up in the browser.
+  env_variable: SUPERUSER_PASSWORD
+  rules: nullable|string|min:8|max:128
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/pocketbase
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from PocketBase's documentation, https://pocketbase.io/docs (MIT); no upstream egg
+  - 'Icon: the PocketBase logo, from https://github.com/pocketbase/pocketbase (ui/public/images/logo.svg)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      SUPERUSER_EMAIL: test@example.com
+      SUPERUSER_PASSWORD: raptr-test

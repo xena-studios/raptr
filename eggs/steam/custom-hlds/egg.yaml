@@ -1,0 +1,99 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Custom HLDS game
+author: support@raptr.dev
+description: Any game or mod on Valve's Half-Life engine, such as Counter-Strike 1.6, Day of Defeat or Team Fortress Classic. Installs the Half-Life dedicated server with SteamCMD and keeps it updated, with ReHLDS if you want it.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_set_config 90 mod {{HLDS_GAME}} +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; [ "{{REHLDS}}" = 1 ] && [ -d .raptr-rehlds ] && cp -rf .raptr-rehlds/. .; exec ./hlds_run -console -game {{HLDS_GAME}} -port {{SERVER_PORT}} -sport {{VAC_PORT}} -strictportbind -norestart +ip 0.0.0.0 +maxplayers {{MAX_PLAYERS}} +map {{SRCDS_MAP}} +hostname "{{SERVER_NAME}}"
+config:
+  startup:
+    done: Connection to Steam servers successful
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Game
+  description: The game's folder name, such as cstrike, czero, dod, tfc, gearbox, ricochet or valve. Reinstall after changing it.
+  env_variable: HLDS_GAME
+  default_value: cstrike
+  rules: required|string|max:32|regex:/^[A-Za-z0-9_-]+$/
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A Half-Life engine server
+  rules: required|string|max:63|regex:/^[^"\\]*$/
+- name: Map
+  description: The map the server starts on; it must be one of the game's, such as de_dust2 for cstrike or crossfire for valve.
+  env_variable: SRCDS_MAP
+  default_value: de_dust2
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_.-]+$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:2,32
+- name: VAC port
+  description: The port Valve's anti-cheat uses.
+  env_variable: VAC_PORT
+  default_value: '26900'
+  rules: required|integer|between:1025,65535
+- name: ReHLDS
+  description: Run ReHLDS, a faster engine that's compatible with Valve's, instead of Valve's own. Reinstall after changing it.
+  env_variable: REHLDS
+  default_value: '0'
+  rules: required|boolean
+- name: ReHLDS version
+  description: The ReHLDS release to install, such as 3.14.0.857, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:32|regex:/^[A-Za-z0-9._-]+$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '90'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:90
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/custom-hlds
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Custom HLDS Engine Game and Custom ReHLDS Engine Game eggs in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Half-Life''s logo, from its Steam store page (Valve)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 1024
+    done_timeout: 30m
+    command: status
+    expect: hostname

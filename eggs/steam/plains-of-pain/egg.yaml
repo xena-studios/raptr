@@ -1,0 +1,118 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Plains of Pain
+author: support@raptr.dev
+description: 'Open-world survival in a procedural wasteland, alone or with friends: scavenge, build and defend a base. Installs the dedicated server with SteamCMD and keeps it updated.'
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./PlainsOfPain.x86_64 -nographics -batchmode -ignorecompilererrors -config configs/server.json -port {{SERVER_PORT}} -queryPort {{QUERY_PORT}}
+config:
+  files:
+    configs/server.json:
+      parser: json
+      find:
+        serverName: '{{server.build.env.SERVER_NAME}}'
+        password: '{{server.build.env.SERVER_PASSWORD}}'
+        maxPlayers: '{{server.build.env.MAX_PLAYERS}}'
+        worldId: '{{server.build.env.WORLD_ID}}'
+        worldSize: '{{server.build.env.WORLD_SIZE}}'
+        mapId: '{{server.build.env.MAP_ID}}'
+        seed: '{{server.build.env.SEED}}'
+        difficulty: '{{server.build.env.DIFFICULTY}}'
+        port: '{{server.build.default.port}}'
+        queryPort: '{{server.build.env.QUERY_PORT}}'
+  startup:
+    done: 'Set Game State: RUNNING'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Plains of Pain server
+  rules: required|string|max:64|regex:/^[^"\\\r\n]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '10'
+  rules: required|integer|between:1,200
+- name: World ID
+  description: The world's save slot. A new number starts a new world.
+  env_variable: WORLD_ID
+  default_value: '1'
+  rules: required|integer|between:1,999
+- name: World size
+  description: 'The world''s size for a new world: 11, 21, 31, 41 or 51.'
+  env_variable: WORLD_SIZE
+  default_value: '21'
+  rules: required|integer|in:11,21,31,41,51
+- name: Map ID
+  description: The map template for a new world.
+  env_variable: MAP_ID
+  default_value: '768'
+  rules: required|integer|min:0
+- name: Seed
+  description: The seed a new world is generated from.
+  env_variable: SEED
+  default_value: '23456'
+  rules: required|integer|min:0
+- name: Difficulty
+  description: 1 (easiest) to 4 (hardest).
+  env_variable: DIFFICULTY
+  default_value: '1'
+  rules: required|integer|between:1,4
+- name: Query port
+  description: The port Steam's server list asks about the server on. Give the server this port.
+  env_variable: QUERY_PORT
+  default_value: '27016'
+  rules: required|integer|between:1024,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2227360'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2227360
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/plains-of-pain
+  license: MIT
+  credits:
+  - Based on the Plains of Pain egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Plains of Pain egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Plains of Pain''s logo, from its Steam store page (Coldwild Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    done_timeout: 30m

@@ -1,0 +1,90 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: KSP Dark Multiplayer
+author: support@raptr.dev
+description: Dark Multiplayer, the multiplayer mod for Kerbal Space Program. Installs the DMP server release you choose; players need the matching DMP client mod.
+docker_images:
+  Mono: ghcr.io/pelican-eggs/yolks:mono_latest@sha256:f8668c475d4685253826cb7b81798f470d4b72476959a9a5da32c42bc05787e1
+startup: exec mono DMPServer.exe
+config:
+  files:
+    Config/Settings.txt:
+      parser: properties
+      find:
+        port: '{{server.build.default.port}}'
+        serverName: '{{server.build.env.SERVERNAME}}'
+        maxPlayers: '{{server.build.env.MAX_PLAYERS}}'
+        gameMode: '{{server.build.env.GAMEMODE}}'
+        gameDifficulty: '{{server.build.env.DIFFICULTY}}'
+        warpMode: '{{server.build.env.WARPMODE}}'
+        modpackMode: '{{server.build.env.MODPACKMODE}}'
+        whitelisted: '{{server.build.env.WHITELIST}}'
+  startup:
+    done: '] : Ready!'
+  stop: /exit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The DMP server release to install, such as 0.3.8.5, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?[0-9][0-9.]*)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVERNAME
+  default_value: A Dark Multiplayer server
+  rules: required|string|max:48
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '20'
+  rules: required|integer|min:1|max:200
+- name: Game mode
+  description: SANDBOX, SCIENCE or CAREER.
+  env_variable: GAMEMODE
+  default_value: SANDBOX
+  rules: required|string|in:SANDBOX,SCIENCE,CAREER
+- name: Difficulty
+  description: EASY, NORMAL, MODERATE, HARD or CUSTOM.
+  env_variable: DIFFICULTY
+  default_value: NORMAL
+  rules: required|string|in:EASY,NORMAL,MODERATE,HARD,CUSTOM
+- name: Warp mode
+  description: 'How players share time warp: SUBSPACE (each their own), SUBSPACE_SIMPLE, MCW_FORCE, MCW_VOTE, MCW_LOWEST, or NONE.'
+  env_variable: WARPMODE
+  default_value: SUBSPACE
+  rules: required|string|in:MCW_FORCE,MCW_VOTE,MCW_LOWEST,SUBSPACE_SIMPLE,SUBSPACE,NONE
+- name: Mod pack mode
+  description: 'Whether players can sync mods from the server: NONE, CKAN (Config/DarkMultiPlayer.ckan) or GAMEDATA (Config/GameData).'
+  env_variable: MODPACKMODE
+  default_value: NONE
+  rules: required|string|in:NONE,CKAN,GAMEDATA
+- name: Whitelist
+  description: True lets only whitelisted players join.
+  env_variable: WHITELIST
+  default_value: 'False'
+  rules: required|string|in:True,False
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/ksp-dmp
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' KSP DMP egg (MIT).
+  - Based on the KSP DMP egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Kerbal Space Program''s logo, from its Steam store page (Private Division)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    command: /countclients
+    expect: 'Online players: 0'

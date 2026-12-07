@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: ZNC
+author: support@raptr.dev
+description: 'ZNC is an IRC bouncer: it stays connected to your IRC networks and replays what you missed when you come back. The egg runs IRC and the web admin on the server''s port.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: sed -i "/^<Listener listener0>/,/^<\/Listener>/s/^\tPort = .*/\tPort = {{SERVER_PORT}}/" data/configs/znc.conf || exit 1; export LD_LIBRARY_PATH=/home/container/pkgs/usr/lib/$(uname -m)-linux-gnu; exec ./pkgs/usr/bin/znc --foreground --datadir /home/container/data
+config:
+  startup:
+    done:
+    - Running in foreground
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Admin username
+  description: The user created in the first znc.conf, who can sign in to the web admin.
+  env_variable: ADMIN_USER
+  default_value: admin
+  rules: required|string|max:32|regex:/^[A-Za-z][A-Za-z0-9_-]*$/
+- name: Admin password
+  description: The user's password, used when the first znc.conf is written. Change it later in the web admin.
+  env_variable: ADMIN_PASSWORD
+  rules: required|string|min:8|max:100
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/znc
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from ZNC's own documentation (https://znc.in, Apache-2.0) and Debian's znc package
+  - 'Icon: the ZNC logo, from https://github.com/znc'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 3m
+    variables:
+      ADMIN_PASSWORD: raptr-test-password

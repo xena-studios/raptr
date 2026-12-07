@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Vintage Story
+author: support@raptr.dev
+description: The uncompromising wilderness survival sandbox. Installs the stable, unstable or pre-release server version you choose from vintagestory.at.
+docker_images:
+  .NET 10: ghcr.io/xena-studios/raptr-yolks:dotnet_10
+  .NET 8: ghcr.io/xena-studios/raptr-yolks:dotnet_8
+startup: read -r need 2>/dev/null < .raptr-dotnet || need=8; if ! dotnet --list-runtimes | grep -q "^Microsoft.NETCore.App $need\."; then echo "This Vintage Story version needs .NET $need, which this image doesn't have. Choose .NET $need in Startup, then start the server again."; exit 1; fi; exec dotnet VintagestoryServer.dll --dataPath ./data --port {{SERVER_PORT}} --maxclients {{MAX_CLIENTS}} {{OPTIONS}}
+config:
+  startup:
+    done: 'Dedicated Server now running on Port '
+  stop: /stop
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Branch
+  description: stable, unstable, or pre for a pre-release (which needs a Version).
+  env_variable: FILES_BRANCH
+  default_value: stable
+  rules: required|string|in:stable,unstable,pre
+- name: Version
+  description: The game version to install, such as 1.22.7, or latest.
+  env_variable: RELEASE_VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^[A-Za-z0-9._-]+$/
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_CLIENTS
+  default_value: '16'
+  rules: required|integer|min:1|max:256
+- name: Options
+  description: More command-line options for the server.
+  env_variable: OPTIONS
+  rules: nullable|string|max:200
+- name: SQLite temporary folder
+  description: Where the world database keeps temporary files, such as during /db vacuum, so they don't fill the small temporary folder.
+  env_variable: SQLITE_TMPDIR
+  default_value: /home/container/data/Backups
+  user_editable: false
+  rules: required|string|max:100
+raptr:
+  arch:
+  - amd64
+  backup:
+    pre:
+    - /autosavenow
+    wait_for: Offthread save of savegame done
+    timeout: 5m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/vintage-story
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' Vintage Story egg (MIT).
+  - Based on the Vintage Story egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Anego Studios'' logo, from https://github.com/anegostudios'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 4096
+    done_timeout: 15m
+    command: /list clients
+    expect: List of online Players

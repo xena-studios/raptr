@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Simutrans
+author: support@raptr.dev
+description: Simutrans, the free transport tycoon game, as a multiplayer server. Builds the headless server with the pak64 graphics set; the game is saved when the server stops and picked up again at the next start.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: "pw=\"{{ADMIN_PASSWORD}}\"; [ -n \"$pw\" ] || pw=$(od -An -N12 -tx1 /dev/urandom | tr -d \" \n\"); a=(); [ \"{{PUBLIC}}\" = 1 ] && a=(-announce -server_name \"{{SERVER_NAME}}\"); (trap \"\" INT TERM; exec ./simutrans -server {{SERVER_PORT}} -objects {{PAKSET}}/ -singleuser -nosound -nomidi -lang en -server_admin_pw \"$pw\" \"${a[@]}\") & pid=$!; n() { ./nettool -q -s 127.0.0.1:{{SERVER_PORT}} -p \"$pw\" \"$@\"; }; trap \"(n force-sync; sleep 5; n shutdown; sleep 60; kill -KILL \\$pid) >/dev/null 2>&1 &\" INT TERM; until n clients >/dev/null 2>&1 || ! kill -0 $pid 2>/dev/null; do sleep 2; done; kill -0 $pid 2>/dev/null && echo \"Simutrans is ready for players on port {{SERVER_PORT}}.\"; wait $pid; wait $pid"
+config:
+  startup:
+    done:
+    - Simutrans is ready for players
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Simutrans release, such as 125.0.1, or latest for the newest one. Players need the same release. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9]+\.[0-9]+(\.[0-9]+)?)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Simutrans server
+  rules: required|string|max:64|regex:/^[^"]*$/
+- name: Public
+  description: 1 lists the server on Simutrans' server list so players find it; 0 keeps it unlisted.
+  env_variable: PUBLIC
+  default_value: '1'
+  rules: required|integer|in:0,1
+- name: Pakset
+  description: 'The folder of the graphics set the game uses: pak (pak64, installed) or one you upload. Players need the same pakset.'
+  env_variable: PAKSET
+  default_value: pak
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]+$/
+- name: Admin password
+  description: The password for nettool, Simutrans' admin tool (kick, ban, say). Empty uses a new random one at each start.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"]*$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  install:
+    timeout: 1h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/simutrans
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr; the server is built from https://github.com/simutrans/simutrans (Artistic License 1.0), pak64 from Simutrans' SourceForge downloads
+  - 'Icon: Simutrans'' logo, from https://github.com/simutrans'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 1024
+    done_timeout: 5m

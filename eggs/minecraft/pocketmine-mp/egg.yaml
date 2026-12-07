@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: PocketMine-MP'
+author: support@raptr.dev
+description: 'PocketMine-MP, a Minecraft: Bedrock Edition server written in PHP that runs its own plugins. Installs any release with the PHP build made for it, both checked against GitHub''s checksums.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./bin/php7/bin/php ./PocketMine-MP.phar --no-wizard --enable-ansi --console.title-tick=0 --auto-report.enabled=${CRASH_REPORTS/false/0}
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        server-port: '{{server.build.default.port}}'
+        server-portv6: '{{server.build.default.port}}'
+        motd: '{{server.build.env.MOTD}}'
+        max-players: '{{server.build.env.MAX_PLAYERS}}'
+  startup:
+    done: Done (
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The PocketMine-MP release, such as 5.44.3, or latest for the newest one. Reinstall the server after changing it.
+  env_variable: PMMP_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9]+(\.[0-9]+){2})$/
+- name: Server name
+  description: The name players see in their server list.
+  env_variable: MOTD
+  default_value: PocketMine-MP Server
+  rules: required|string|max:50
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '20'
+  rules: required|integer|between:1,1000
+- name: Crash reports
+  description: Send a report to PocketMine-MP's developers when the server crashes (true or false).
+  env_variable: CRASH_REPORTS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  backup:
+    pre:
+    - save-off
+    - save-all
+    post:
+    - save-on
+    wait_for: Save complete
+    timeout: 5m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/pocketmine-mp
+  license: MIT
+  credits:
+  - Written from scratch for Raptr.
+  - Written for Raptr from PocketMine-MP's documentation, https://doc.pmmp.io
+  - 'Icon: PocketMine-MP''s logo, from https://github.com/pmmp'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 5m
+    command: list
+    expect: There are 0/\d+ players online

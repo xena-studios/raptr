@@ -1,0 +1,146 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Foundry
+author: support@raptr.dev
+description: 'The voxel factory-building game: mine, automate production lines and research in an infinite world. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.'
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: exec wine ./FoundryDedicatedServer.exe -log
+config:
+  files:
+    App.cfg:
+      parser: properties
+      find:
+        server_name: '{{server.build.env.SERVER_NAME}}'
+        server_password: '{{server.build.env.SRV_PW}}'
+        server_world_name: '{{server.build.env.WORLD_NAME}}'
+        server_max_players: '{{server.build.env.MAX_PLAYERS}}'
+        server_port: '{{server.build.default.port}}'
+        server_query_port: '{{server.build.env.QUERY_PORT}}'
+        server_is_public: '{{server.build.env.PUBLIC_SERVER}}'
+        pause_server_when_empty: '{{server.build.env.PAUSE_SERVER}}'
+        autosave_interval: '{{server.build.env.AUTOSAVE_INTERVAL}}'
+        map_seed: '{{server.build.env.MAP_SEED}}'
+  startup:
+    done: Dedicated server is now running!
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Foundry server
+  rules: required|string|max:40
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: SRV_PW
+  rules: nullable|string|max:20
+- name: World
+  description: The world to load, or create when there's none by that name.
+  env_variable: WORLD_NAME
+  default_value: MyFoundry
+  rules: required|string|max:20|regex:/^[A-Za-z0-9 _-]+$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '32'
+  rules: required|integer|between:1,32
+- name: Public
+  description: true lists the server in the Steam server list.
+  env_variable: PUBLIC_SERVER
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Pause when empty
+  description: true pauses the world while nobody is on.
+  env_variable: PAUSE_SERVER
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Save interval
+  description: How often the world is saved, in seconds.
+  env_variable: AUTOSAVE_INTERVAL
+  default_value: '300'
+  rules: required|integer|min:60
+- name: Map seed
+  description: The seed a new world is generated from.
+  env_variable: MAP_SEED
+  default_value: '42938743982'
+  rules: required|integer|min:0
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Virtual display
+  description: The server needs a display, so the image starts a virtual one.
+  env_variable: XVFB
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine components
+  description: What Wine installs before the first start.
+  env_variable: WINETRICKS_RUN
+  default_value: mono
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:128
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2915550'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2915550
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/foundry
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Foundry eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Foundry''s logo, from its Steam store page (Channel 3 Entertainment)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 6144
+    variables:
+      PUBLIC_SERVER: 'true'
+    done_timeout: 40m

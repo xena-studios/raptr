@@ -1,0 +1,100 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Luanti
+author: support@raptr.dev
+description: The open source voxel game engine, formerly Minetest. Builds the chosen Luanti release's server and downloads the chosen game from ContentDB, for x86-64 and ARM nodes; worlds, mods, games and minetest.conf are kept.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec bin/luantiserver --port {{SERVER_PORT}} --config minetest.conf --world "worlds/{{WORLD_NAME}}" --gameid "{{GAME_ID}}"
+config:
+  files:
+    minetest.conf:
+      parser: properties
+      find:
+        server_name: '{{server.build.env.SERVER_NAME}}'
+        server_description: '{{server.build.env.SERVER_DESC}}'
+        server_announce: '{{server.build.env.SERVER_ANNOUNCE}}'
+        max_users: '{{server.build.env.SERVER_MAX_USERS}}'
+        name: '{{server.build.env.SERVER_ADMIN_NAME}}'
+        default_password: '{{server.build.env.SERVER_PASSWORD}}'
+        motd: '{{server.build.env.SERVER_MOTD}}'
+  startup:
+    done: listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Luanti release to build, such as 5.18.0, or latest. Players need this version or newer.
+  env_variable: LUANTI_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|[0-9][0-9A-Za-z.-]*)$/
+- name: Game
+  description: 'A game from content.luanti.org to download at install, as author/name. Empty downloads none: upload one to games instead.'
+  env_variable: CONTENTDB_GAME
+  default_value: Luanti/minetest_game
+  rules: nullable|string|max:100|regex:/^[A-Za-z0-9_-]+\/[A-Za-z0-9_]+$/
+- name: Game ID
+  description: 'The game a new world uses: its folder name in games.'
+  env_variable: GAME_ID
+  default_value: minetest_game
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_]+$/
+- name: World name
+  description: The world's folder in worlds. A new world is made when there's none by this name.
+  env_variable: WORLD_NAME
+  default_value: world
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_-]+$/
+- name: Server name
+  description: The name shown in the server list.
+  env_variable: SERVER_NAME
+  default_value: Luanti server
+  rules: required|string|max:64
+- name: Description
+  description: The description shown in the server list.
+  env_variable: SERVER_DESC
+  default_value: A Luanti server
+  rules: nullable|string|max:200
+- name: Show in server list
+  description: true lists the server on the public server list.
+  env_variable: SERVER_ANNOUNCE
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Max players
+  description: The most players that can be connected at once.
+  env_variable: SERVER_MAX_USERS
+  default_value: '15'
+  rules: required|integer|between:1,65535
+- name: Admin name
+  description: The player who gets every privilege when they join with this name.
+  env_variable: SERVER_ADMIN_NAME
+  default_value: admin
+  rules: required|string|max:20|regex:/^[A-Za-z0-9_-]+$/
+- name: Password
+  description: The password new players need to join. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64
+- name: Message of the day
+  description: The message players see when they join.
+  env_variable: SERVER_MOTD
+  rules: nullable|string|max:200
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/luanti
+  license: MIT
+  credits:
+  - Based on the Minetest egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Minetest egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Luanti''s logo, from https://github.com/luanti-org/luanti (misc/luanti.svg)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m

@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Factorio
+author: support@raptr.dev
+description: Factorio's headless server, from factorio.com. It creates a map on first start and can update the server's mods from the mod portal when reinstalled.
+docker_images:
+  Box64: ghcr.io/xena-studios/raptr-yolks:box64
+startup: b=bin/x64/factorio; [ -x bin/arm64/factorio ] && b=bin/arm64/factorio; r=; [ "$b" = bin/x64/factorio ] && command -v box64 >/dev/null && r=box64; if [ ! -f "saves/{{SAVE_NAME}}.zip" ]; then $r $b --create "saves/{{SAVE_NAME}}.zip" --map-gen-settings data/map-gen-settings.json --map-settings data/map-settings.json || exit 1; fi; exec $r $b --port {{SERVER_PORT}} --server-settings data/server-settings.json --start-server "saves/{{SAVE_NAME}}.zip"
+config:
+  files:
+    data/server-settings.json:
+      parser: json
+      find:
+        name: '{{server.build.env.SERVER_NAME}}'
+        description: '{{server.build.env.SERVER_DESC}}'
+        max_players: '{{server.build.env.MAX_SLOTS}}'
+        username: '{{server.build.env.SERVER_USERNAME}}'
+        token: '{{server.build.env.SERVER_TOKEN}}'
+        autosave_interval: '{{server.build.env.SAVE_INTERVAL}}'
+        autosave_slots: '{{server.build.env.SAVE_SLOTS}}'
+        afk_autokick_interval: '{{server.build.env.AFK_KICK}}'
+  startup:
+    done:
+    - Hosting game at
+  stop: /quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Factorio version, such as 2.0.72, latest for the newest stable one, or experimental. Reinstall the server after changing it.
+  env_variable: FACTORIO_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|stable|experimental|[0-9]+\.[0-9]+\.[0-9]+)$/
+- name: Save name
+  description: The save in the saves folder to run, without .zip. A new map is created when it doesn't exist.
+  env_variable: SAVE_NAME
+  default_value: gamesave
+  rules: required|string|regex:/^[A-Za-z0-9_-]{1,100}$/
+- name: Server name
+  description: The name shown in the server list.
+  env_variable: SERVER_NAME
+  default_value: Factorio Server
+  rules: required|string|max:100
+- name: Description
+  description: The description shown in the server list.
+  env_variable: SERVER_DESC
+  default_value: A Factorio server.
+  rules: nullable|string|max:200
+- name: Max players
+  description: The most players that can be online at once, or 0 for no limit.
+  env_variable: MAX_SLOTS
+  default_value: '20'
+  rules: required|integer|between:0,65535
+- name: Factorio username
+  description: Your factorio.com username, for a public server and for mod updates.
+  env_variable: SERVER_USERNAME
+  rules: nullable|string|max:60
+- name: Factorio token
+  description: Your factorio.com token (on your profile page), for a public server and for mod updates.
+  env_variable: SERVER_TOKEN
+  rules: nullable|string|max:100
+- name: Update mods on reinstall
+  description: Update every mod in mods/mod-list.json to its newest release when the server is reinstalled. Needs your username and token.
+  env_variable: UPDATE_MODS
+  default_value: '0'
+  rules: required|boolean
+- name: Autosave interval
+  description: Minutes between autosaves.
+  env_variable: SAVE_INTERVAL
+  default_value: '10'
+  rules: required|integer|between:1,999
+- name: Autosave slots
+  description: How many autosaves to keep.
+  env_variable: SAVE_SLOTS
+  default_value: '5'
+  rules: required|integer|between:1,999
+- name: AFK kick
+  description: Minutes before an idle player is kicked, or 0 to never kick.
+  env_variable: AFK_KICK
+  default_value: '0'
+  rules: required|integer|between:0,999
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/factorio
+  license: MIT
+  credits:
+  - Based on the Factorio eggs in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Factorio and Factorio ARM64 eggs in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Factorio''s own icon, from the game''s files (Wube Software)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 10m
+    command: /players
+    expect: Players \(0\)

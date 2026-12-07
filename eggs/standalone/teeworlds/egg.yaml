@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Teeworlds
+author: support@raptr.dev
+description: 'The fast 2D multiplayer shooter: deathmatch, team deathmatch, capture the flag and more. Installs any Teeworlds release, and runs on ARM through Box64.'
+docker_images:
+  Box64: ghcr.io/xena-studios/raptr-yolks:box64
+startup: if command -v box64 >/dev/null; then BOX64_LOG=0 exec box64 ./teeworlds_srv; else exec ./teeworlds_srv; fi
+config:
+  files:
+    autoexec.cfg:
+      parser: file
+      find:
+        'sv_port ': sv_port {{server.build.default.port}}
+        'sv_name ': sv_name "{{server.build.env.SERVER_NAME}}"
+        'sv_motd ': sv_motd "{{server.build.env.SERVER_MOTD}}"
+        'sv_max_clients ': sv_max_clients {{server.build.env.MAX_PLAYERS}}
+        'password ': password "{{server.build.env.SERVER_PASSWORD}}"
+        'sv_rcon_password ': sv_rcon_password "{{server.build.env.RCON_PASSWORD}}"
+        'sv_map ': sv_map "{{server.build.env.MAP}}"
+        'sv_gametype ': sv_gametype "{{server.build.env.GAMETYPE}}"
+        'sv_register ': sv_register {{server.build.env.PUBLIC}}
+  startup:
+    done: server name is '
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Teeworlds release, such as 0.7.5, or latest for the newest. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|[0-9][0-9.]*)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Teeworlds server
+  rules: required|string|max:60|regex:/^[^"]*$/
+- name: Message of the day
+  description: The message players see when they join.
+  env_variable: SERVER_MOTD
+  rules: nullable|string|max:200|regex:/^[^"]*$/
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '12'
+  rules: required|integer|min:1|max:64
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"]*$/
+- name: Remote console password
+  description: The password for the in-game remote console. Empty, the server makes one up at each start and shows it in the console.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"]*$/
+- name: Map
+  description: The map to start on, such as dm1, dm2, ctf1 or ctf2, or one of your own in maps/.
+  env_variable: MAP
+  default_value: dm1
+  rules: required|string|max:60|regex:/^[A-Za-z0-9_.-]+$/
+- name: Game type
+  description: dm (deathmatch), tdm (team deathmatch), ctf (capture the flag), lms (last man standing) or lts (last team standing).
+  env_variable: GAMETYPE
+  default_value: dm
+  rules: required|string|in:dm,tdm,ctf,lms,lts
+- name: Public
+  description: List the server in the in-game server browser.
+  env_variable: PUBLIC
+  default_value: '1'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/teeworlds
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Teeworlds egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Teeworlds'' avatar, from https://github.com/teeworlds'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    variables:
+      PUBLIC: '0'
+    done_timeout: 2m

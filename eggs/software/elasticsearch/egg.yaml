@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Elasticsearch
+author: support@raptr.dev
+description: Elasticsearch is a search and analytics engine, run here as a single node with security on. Its REST API is on the server's port over HTTPS; the elastic user's password is the one you set, or one made and printed when it first starts.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if ! ./bin/elasticsearch-keystore list 2>/dev/null | grep -qx bootstrap.password; then p="$ELASTIC_PASSWORD"; if [ -z "$p" ]; then p=$(head -c 18 /dev/urandom | base64 | tr -d "/+="); echo "$p" > elastic-password.txt; echo "The elastic user's password is $p (saved in elastic-password.txt)."; fi; [ -f config/elasticsearch.keystore ] || ./bin/elasticsearch-keystore create >/dev/null; printf "%s" "$p" | ./bin/elasticsearch-keystore add -x bootstrap.password; fi; h=$(( {{SERVER_MEMORY}} / 5 + {{SERVER_MEMORY}} / 5 )); export ES_JAVA_OPTS="-Xms${h}m -Xmx${h}m"; exec ./bin/elasticsearch -E http.port={{SERVER_PORT}} -E network.host=0.0.0.0 -E discovery.type=single-node
+config:
+  startup:
+    done:
+    - regex:\]\s+started(\s|$)
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Elasticsearch version to install, such as 8.19.0, or latest. Indices can't be moved back to an older version.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Elastic password
+  description: The password for the elastic user, used when it first starts. Leave it empty to have one made, printed in the console and saved in elastic-password.txt.
+  env_variable: ELASTIC_PASSWORD
+  rules: nullable|string|min:6|max:100
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/elasticsearch
+  license: MIT
+  credits:
+  - Based on the Elasticsearch egg in pterodactyl/application-eggs (MIT).
+  - Based on the Elasticsearch egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the Elasticsearch logo, from https://github.com/elastic (Elastic)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 5m
+    variables:
+      ELASTIC_PASSWORD: raptr-test

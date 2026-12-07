@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Cloudflare Tunnel
+author: support@raptr.dev
+description: Runs cloudflared, which connects a Cloudflare Tunnel so services on this node can be reached through Cloudflare without opening ports. Create the tunnel in Cloudflare's dashboard and paste its token.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'if [ -z "${TUNNEL_TOKEN:-}" ]; then echo "Set Tunnel token in the server''s settings first: create a tunnel in Cloudflare''s dashboard and copy its token."; exit 1; fi; exec ./cloudflared tunnel --no-autoupdate --metrics 0.0.0.0:{{SERVER_PORT}} --protocol {{TUNNEL_TRANSPORT_PROTOCOL}} --loglevel {{TUNNEL_LOGLEVEL}} run'
+config:
+  startup:
+    done:
+    - Registered tunnel connection
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The cloudflared version to install, such as 2026.11.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|\d{4}\.\d{1,2}\.\d+)$/
+- name: Tunnel token
+  description: The tunnel's token from Cloudflare's dashboard (the long value after --token). The server won't start without one.
+  env_variable: TUNNEL_TOKEN
+  rules: nullable|string|max:1000|regex:/^[A-Za-z0-9+\/=_-]*$/
+- name: Protocol
+  description: 'How cloudflared connects to Cloudflare: auto, quic, or http2 (for networks that block UDP).'
+  env_variable: TUNNEL_TRANSPORT_PROTOCOL
+  default_value: auto
+  rules: required|string|in:auto,quic,http2
+- name: Log level
+  description: 'How much cloudflared logs: debug, info, warn, error or fatal.'
+  env_variable: TUNNEL_LOGLEVEL
+  default_value: info
+  rules: required|string|in:debug,info,warn,error,fatal
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/cloudflare-tunnel
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from cloudflared's documentation, https://github.com/cloudflare/cloudflared (Apache-2.0)
+  - 'Icon: the Cloudflare logo, from https://github.com/cloudflare (Cloudflare, Inc.)'
+  certified: true
+  test:
+    tier: manual
+    reason: cloudflared only connects with a tunnel token from a Cloudflare account, which CI doesn't have.
+    memory_mib: 128
+    done_timeout: 2m

@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: LunaMultiplayer
+author: support@raptr.dev
+description: The multiplayer server for Kerbal Space Program's LunaMultiplayer mod. Installs the chosen release, checked against GitHub's checksum; the universe and the settings in LMPServer/Config are kept.
+docker_images:
+  .NET 6: ghcr.io/pelican-eggs/yolks:dotnet_6@sha256:0d90918c48b170e07f0397dacde8c5449eeb6b479e20520c9d161f2bf29bb936
+startup: cd LMPServer && exec dotnet Server.dll
+config:
+  files:
+    LMPServer/Config/ConnectionSettings.xml:
+      parser: file
+      find:
+        '  <Port>': '  <Port>{{server.build.default.port}}</Port>'
+    LMPServer/Config/GeneralSettings.xml:
+      parser: file
+      find:
+        '  <ServerName>': '  <ServerName>{{server.build.env.SERVER_NAME}}</ServerName>'
+        '  <Password>': '  <Password>{{server.build.env.PASSWORD}}</Password>'
+        '  <AdminPassword>': '  <AdminPassword>{{server.build.env.ADMIN_PASSWORD}}</AdminPassword>'
+        '  <MaxPlayers>': '  <MaxPlayers>{{server.build.env.MAX_PLAYERS}}</MaxPlayers>'
+        '  <GameDifficulty>': '  <GameDifficulty>{{server.build.env.GAME_DIFFICULTY}}</GameDifficulty>'
+        '  <GameMode>': '  <GameMode>{{server.build.env.GAME_MODE}}</GameMode>'
+  startup:
+    done: All systems up and running
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The LunaMultiplayer release to install, such as 0.29.2, or latest. Players need the same version of the mod.
+  env_variable: LMP_VERSION
+  default_value: latest
+  rules: nullable|string|max:20|regex:/^(latest|[0-9][0-9.]*)$/
+- name: Server name
+  description: The name shown in the server list.
+  env_variable: SERVER_NAME
+  default_value: Luna Server
+  rules: required|string|max:30|not_regex:/[<>&]/
+- name: Password
+  description: The password players need to join. Empty lets anyone join.
+  env_variable: PASSWORD
+  rules: nullable|string|max:30|not_regex:/[<>&]/
+- name: Admin password
+  description: The password for running admin commands from the game. Empty turns them off.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:30|not_regex:/[<>&]/
+- name: Max players
+  description: The most players that can be connected at once.
+  env_variable: MAX_PLAYERS
+  default_value: '20'
+  rules: required|integer|between:1,200
+- name: Difficulty
+  description: 'The game''s difficulty: Easy, Normal, Moderate, Hard or Custom.'
+  env_variable: GAME_DIFFICULTY
+  default_value: Normal
+  rules: required|string|in:Easy,Normal,Moderate,Hard,Custom
+- name: Game mode
+  description: 'The game mode: Sandbox, Career or Science. Change it only before the universe is made.'
+  env_variable: GAME_MODE
+  default_value: Sandbox
+  rules: required|string|in:Sandbox,Career,Science
+raptr:
+  arch:
+  - amd64
+  - arm64
+  backup:
+    pre:
+    - /backup now
+    post:
+    - /countclients
+    wait_for: Manual backup completed
+    timeout: 2m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/lunamultiplayer
+  license: MIT
+  credits:
+  - Based on the KSP LMP egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the KSP LMP egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: LunaMultiplayer''s logo, from https://github.com/LunaMultiplayer'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    command: /listclients
+    expect: No Clients connected

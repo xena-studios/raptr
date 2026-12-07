@@ -1,0 +1,85 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Modrinth'
+author: support@raptr.dev
+description: Any Modrinth modpack, by its name or ID. Installs the pack's server-side files, each checked against Modrinth's checksum, with the Minecraft version and mod loader (Forge, NeoForge, Fabric or Quilt) it needs, and keeps the files you change across updates.
+features:
+- eula
+- java_version
+- pid_limit
+docker_images:
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'read -r need max 2>/dev/null < .raptr-java || need=8; read -r launch 2>/dev/null < .raptr-launch || { echo "The modpack isn''t installed. Reinstall the server."; exit 1; }; java -version 2>&1 | awk -F''"'' -v need="$need" -v max="$max" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; low = have + 0 < need + 0; high = max != "" && have + 0 > max + 0; if (low || high) { want = (max == "") ? need " or newer" : (max == need) ? need : need " to " max; printf "This modpack needs Java %s, and the server runs Java %s. Choose Java %s in Startup, then start the server again.\n", want, have, low ? need : max; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseCompactObjectHeaders -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 -Dterminal.jline=false -Dterminal.ansi=true $launch nogui'
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        server-ip: ''
+        server-port: '{{server.build.default.port}}'
+        query.port: '{{server.build.default.port}}'
+  startup:
+    done: ')! For help, type '
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Project ID
+  description: The pack's name in its Modrinth link or its project ID, such as adrenaserver.
+  env_variable: PROJECT_ID
+  rules: required|string|regex:/^[A-Za-z0-9._+-]{1,64}$/
+- name: Version
+  description: The pack version to install, by its version number or ID, or latest for the newest release. Reinstall after changing it.
+  env_variable: VERSION_ID
+  default_value: latest
+  rules: required|string|max:64
+- name: Minecraft version
+  description: Only install pack versions for this Minecraft version, such as 1.21.1, or latest for any.
+  env_variable: MINECRAFT_VERSION
+  default_value: latest
+  rules: required|string|max:32
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  addons:
+    datapacks:
+      loaders:
+      - datapack
+      dir: world/datapacks
+  backup:
+    pre:
+    - save-off
+    - save-all flush
+    post:
+    - save-on
+    wait_for: regex:Saved the (game|world)
+    timeout: 5m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/modrinth
+  license: MIT
+  credits:
+  - Based on pelican-eggs/minecraft (MIT).
+  - Based on the Modrinth egg in https://github.com/pelican-eggs/minecraft (MIT)
+  - 'Icon: Modrinth''s logo, the avatar of https://github.com/modrinth'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    eula: true
+    variables:
+      PROJECT_ID: adrenaserver
+      MINECRAFT_VERSION: 1.21.1
+    done_timeout: 5m
+    command: list
+    expect: There are 0 of a max of \d+ players

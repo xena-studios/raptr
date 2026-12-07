@@ -1,0 +1,96 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Voyagers of Nera
+author: support@raptr.dev
+description: Co-op survival crafting for up to 10 players on a vast ocean of ruins. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: rm -f BoatGame/Saved/Logs/BoatGame.log; tail -n +1 -F BoatGame/Saved/Logs/BoatGame.log 2>/dev/null & (trap - INT TERM; exec wine BoatGame/Binaries/Win64/BoatGameServer-Win64-Shipping.exe -Port={{SERVER_PORT}} -log -LoggingInShippingEnabled=true) & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r
+config:
+  files:
+    BoatGame/Saved/PersistedData/CustomConfig/CustomHostServerUserSettings.ini:
+      parser: ini
+      find:
+        '[/Script/BoatGame.BGCustomHostServerSettings].HostServerDisplayName': '{{server.build.env.SERVER_NAME}}'
+        '[/Script/BoatGame.BGCustomHostServerSettings].HostServerPassword': '{{server.build.env.SERVER_PASSWORD}}'
+        '[/Script/BoatGame.BGCustomHostServerSettings].MaxPlayers': '{{server.build.env.MAX_PLAYERS}}'
+        '[/Script/BoatGame.BGCustomHostServerSettings].AutosaveTimerSeconds': '{{server.build.env.AUTOSAVE_TIMER_SECONDS}}'
+  startup:
+    done: Successfully created session
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: 'The name players see in the server list: letters, digits, spaces, dashes and underscores.'
+  env_variable: SERVER_NAME
+  default_value: A Voyagers of Nera server
+  rules: required|string|max:50|regex:/^[A-Za-z0-9 _-]+$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|alpha_dash|max:32
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '10'
+  rules: required|integer|between:1,10
+- name: Autosave interval
+  description: How often the world is saved, in seconds.
+  env_variable: AUTOSAVE_TIMER_SECONDS
+  default_value: '300'
+  rules: required|integer|between:10,900
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '3937860'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:3937860
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/voyagers-of-nera
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Voyagers of Nera egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Voyagers of Nera''s icon, from Steam (Fluff Lab)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 6144
+    done_timeout: 40m

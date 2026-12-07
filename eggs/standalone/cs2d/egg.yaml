@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: CS2D
+author: support@raptr.dev
+description: CS2D, the free top-down tactical shooter. Installs the latest game and dedicated server from Unreal Software; more settings are in sys/server.cfg.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./cs2d_dedicated
+config:
+  files:
+    sys/server.cfg:
+      parser: file
+      find:
+        'sv_hostport ': sv_hostport {{server.build.default.port}}
+        'sv_name ': sv_name {{server.build.env.SERVER_NAME}}
+        'sv_password ': sv_password {{server.build.env.SERVER_PASSWORD}}
+        'sv_rcon ': sv_rcon {{server.build.env.RCON_PASSWORD}}
+        'sv_maxplayers ': sv_maxplayers {{server.build.env.SERVER_PLAYERS}}
+  startup:
+    done:
+    - '----- Server started -----'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name shown in the server list.
+  env_variable: SERVER_NAME
+  default_value: CS2D Server
+  rules: required|string|max:64
+- name: Password
+  description: The password players need to join. Leave it empty for a public server.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32
+- name: RCON password
+  description: The password for remote administration. Leave it empty to turn RCON off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:32
+- name: Max players
+  description: The most players that can be on the server.
+  env_variable: SERVER_PLAYERS
+  default_value: '12'
+  rules: required|integer|between:1,32
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/cs2d
+  license: MIT
+  credits:
+  - Based on the CS2D egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the CS2D egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: CS2D''s icon, from its Steam logo (Unreal Software)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 5m

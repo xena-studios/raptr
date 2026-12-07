@@ -1,0 +1,85 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: TerraTech Worlds
+author: support@raptr.dev
+description: The open-world survival builder of designing vehicles and bases from blocks. Installs the Windows dedicated server with SteamCMD, runs it under Proton and keeps it updated.
+docker_images:
+  Proton: ghcr.io/pelican-eggs/steamcmd:proton@sha256:099a9eba9b0e623c124680fd011948d09b2f5b24f49b0776b5821ff35e5b2530
+startup: rm -f TT2/Saved/Logs/TT2.log; tail -n +1 -F TT2/Saved/Logs/TT2.log 2>/dev/null & (trap - INT TERM; PROTON_USE_XALIA=0 exec proton run ./TT2/Binaries/Win64/TT2Server-Win64-Shipping.exe -log) & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; sleep 1; exit $r
+config:
+  files:
+    dedicated_server_config.json:
+      parser: json
+      find:
+        Port: '{{server.build.default.port}}'
+        Password: '{{server.build.env.SERVER_PASSWORD}}'
+        SlotCount: '{{server.build.env.MAX_PLAYERS}}'
+  startup:
+    done: IpNetDriver listening on port
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|alpha_dash|max:128
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '6'
+  rules: required|integer|between:1,8
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Proton.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2533070'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2533070
+raptr:
+  arch:
+  - amd64
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/terratech-worlds
+  license: MIT
+  credits:
+  - Based on the TerraTech Worlds egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the TerraTech Worlds egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: TerraTech Worlds'' icon, from Steam (Payload Studios)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 6144
+    done_timeout: 45m

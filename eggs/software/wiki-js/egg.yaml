@@ -1,0 +1,89 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Wiki.js
+author: support@raptr.dev
+description: Wiki.js is a wiki with a visual and Markdown editor, search, and fine-grained permissions. The egg runs it on a PostgreSQL database, such as one of Raptr's managed databases.
+docker_images:
+  Node.js 26: ghcr.io/xena-studios/raptr-yolks:nodejs_26
+startup: h=$( (node --version; cat wiki/backend/package-lock.json) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat wiki/backend/node_modules/.raptr-installed 2>/dev/null)" ]; then echo "Installing Wiki.js's dependencies"; (cd wiki/backend && npm ci --omit=dev --no-audit --no-fund --no-update-notifier --no-progress --loglevel=error) && npm cache clean --force --no-update-notifier --loglevel=error && echo "$h" > wiki/backend/node_modules/.raptr-installed || exit 1; fi; if [ "${UPDATE_CHECK}" = 1 ]; then export WIKI_OFFLINE=false; else export WIKI_OFFLINE=true; fi; export NODE_ENV=production CONFIG_FILE=/home/container/config.yml; cd wiki || exit 1; exec node --no-experimental-webstorage backend
+config:
+  startup:
+    done:
+    - 'HTTP Server: [ RUNNING ]'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Wiki.js version to install, such as 3.4.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?3\.\d+\.\d+)$/
+- name: Database host
+  description: The PostgreSQL server's address, such as the host of a managed database.
+  env_variable: DB_HOST
+  rules: required|string|max:253
+- name: Database port
+  description: The PostgreSQL server's port.
+  env_variable: DB_PORT
+  default_value: '5432'
+  rules: required|integer|between:1,65535
+- name: Database name
+  description: The database Wiki.js keeps the wiki in.
+  env_variable: DB_NAME
+  default_value: wiki
+  rules: required|string|max:63|regex:/^[A-Za-z0-9_-]+$/
+- name: Database user
+  description: The user Wiki.js signs in to the database as.
+  env_variable: DB_USER
+  default_value: wiki
+  rules: required|string|max:63|regex:/^[A-Za-z0-9_-]+$/
+- name: Database password
+  description: The database user's password.
+  env_variable: DB_PASS
+  rules: required|string|max:200
+- name: Database TLS
+  description: Set it to true to connect to the database over TLS.
+  env_variable: DB_SSL
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Admin email
+  description: The administrator account created when the wiki is first set up.
+  env_variable: ADMIN_EMAIL
+  default_value: admin@example.com
+  rules: required|string|max:100|regex:/^[^@\s]+@[^@\s]+$/
+- name: Admin password
+  description: The administrator's password, used when the wiki is first set up. Change it later in Wiki.js.
+  env_variable: ADMIN_PASS
+  rules: required|string|min:8|max:100
+- name: Update check
+  description: Set it to 1 to let Wiki.js check GitHub for new versions and download translations.
+  env_variable: UPDATE_CHECK
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/wiki-js
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Wiki.js's own documentation (https://js.wiki, AGPL-3.0)
+  - 'Icon: the Wiki.js logo shipped with Wiki.js (assets/_assets/logo-wikijs.svg, AGPL-3.0)'
+  certified: true
+  test:
+    tier: manual
+    reason: Wiki.js 3 needs a PostgreSQL database, which the conformance runner doesn't provide. Tested by hand against PostgreSQL 17.
+    memory_mib: 1024
+    done_timeout: 8m
+    variables:
+      DB_HOST: localhost
+      DB_PASS: raptr-test-password
+      ADMIN_PASS: raptr-test-password

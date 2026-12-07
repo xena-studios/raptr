@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Open WebUI
+author: support@raptr.dev
+description: Open WebUI is a chat interface for Ollama and OpenAI-compatible APIs, with documents, web search and accounts, keeping its data in SQLite. Installs it with PyTorch for the CPU at first start; the first account made becomes the admin, and sign-ups are closed after it.
+docker_images:
+  Python 3.12: ghcr.io/xena-studios/raptr-yolks:python_3.12
+  Python 3.11: ghcr.io/xena-studios/raptr-yolks:python_3.11
+startup: 'export TMPDIR=/home/container/.raptr-build UV_LINK_MODE=copy UV_NO_CACHE=1; ver=$(cat .open-webui-version 2>/dev/null) || { echo "Open WebUI isn''t installed: reinstall the server."; exit 1; }; py="$(python3 --version) $(uname -m)"; if [ "$ver $py" != "$(cat .venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing Open WebUI $ver. The first time takes several minutes."; rm -rf $TMPDIR; mkdir -p $TMPDIR; { { [ "$py" = "$(cat .venv/.raptr-python 2>/dev/null)" ] || { python3 -m venv --clear .venv && echo "$py" > .venv/.raptr-python; }; } && .venv/bin/pip install -q --no-cache-dir --disable-pip-version-check uv && .venv/bin/uv pip install -q --python .venv/bin/python "torch<=2.9.1" --index-url https://download.pytorch.org/whl/cpu && .venv/bin/uv pip install -q --python .venv/bin/python "open-webui==$ver" && echo "$ver $py" > .venv/.raptr-installed; } || { rm -rf $TMPDIR; echo "Open WebUI $ver couldn''t be installed."; exit 1; }; rm -rf $TMPDIR; fi; unset TMPDIR; b() { [ "$1" = 1 ] && echo True || echo False; }; export ENABLE_SIGNUP=$(b {{ENABLE_SIGNUP}}) ENABLE_VERSION_UPDATE_CHECK=$(b {{UPDATE_CHECK}}) ANONYMIZED_TELEMETRY=$(b {{TELEMETRY}}) DATA_DIR=/home/container/data HF_HOME=/home/container/data/cache/huggingface SENTENCE_TRANSFORMERS_HOME=/home/container/data/cache/embedding WHISPER_MODEL_DIR=/home/container/data/cache/whisper TIKTOKEN_CACHE_DIR=/home/container/data/cache/tiktoken; [ "{{TELEMETRY}}" = 1 ] || export SCARF_NO_ANALYTICS=true DO_NOT_TRACK=true; for v in OLLAMA_BASE_URL OPENAI_API_BASE_URL OPENAI_API_KEY WEBUI_URL; do [ -n "${!v}" ] || unset $v; done; (trap "" INT TERM; for i in $(seq 600); do sleep 2; curl -fs -o /dev/null http://127.0.0.1:{{SERVER_PORT}}/health && exec echo "Open WebUI is ready on port {{SERVER_PORT}}."; done) & exec .venv/bin/open-webui serve --host 0.0.0.0 --port {{SERVER_PORT}}'
+config:
+  startup:
+    done:
+    - regex:^Open WebUI is ready on port
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Open WebUI version to install, such as 0.13.3, or latest. Reinstall the server to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+\.\d+\.\d+([.\-]?[0-9A-Za-z.]+)?)$/|max:30
+- name: Ollama address
+  description: 'The address of your Ollama server: http, its IP and port 11434 unless you changed it. Used when the database is first made; after that, change it in Admin settings.'
+  env_variable: OLLAMA_BASE_URL
+  rules: nullable|string|regex:/^https?:\/\/\S+$/|max:300
+- name: OpenAI-compatible address
+  description: The address of an OpenAI-compatible API, ending in /v1 for most. Used when the database is first made; after that, change it in Admin settings.
+  env_variable: OPENAI_API_BASE_URL
+  rules: nullable|string|regex:/^https?:\/\/\S+$/|max:300
+- name: OpenAI-compatible API key
+  description: The key for that API. Used when the database is first made; after that, change it in Admin settings.
+  env_variable: OPENAI_API_KEY
+  rules: nullable|string|max:300
+- name: Public address
+  description: The full address people open Open WebUI at, for links and sign-in providers.
+  env_variable: WEBUI_URL
+  rules: nullable|string|regex:/^https?:\/\/\S+$/|max:300
+- name: Open sign-ups
+  description: Let anyone create an account after the first one, which becomes the admin. New accounts still wait for an admin's approval. Used when the database is first made; after that, change it in Admin settings.
+  env_variable: ENABLE_SIGNUP
+  default_value: '0'
+  rules: required|boolean
+- name: Update check
+  description: Ask Open WebUI's servers whether a new version is out.
+  env_variable: UPDATE_CHECK
+  default_value: '0'
+  rules: required|boolean
+- name: Telemetry
+  description: Send anonymous usage data to Open WebUI's and its libraries' developers.
+  env_variable: TELEMETRY
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/open-webui
+  license: MIT
+  credits:
+  - Written for Raptr from Open WebUI's documentation and Dockerfile (https://github.com/open-webui/open-webui, Open WebUI License)
+  - 'Icon: the Open WebUI logo, from https://github.com/open-webui (Open WebUI)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 3072
+    done_timeout: 20m

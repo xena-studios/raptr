@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Radicale
+author: support@raptr.dev
+description: A small CalDAV and CardDAV server for calendars, contacts and to-do lists, kept as plain files. Accounts are in a password file, starting with an admin account made at the first start.
+docker_images:
+  Python 3.14: ghcr.io/xena-studios/raptr-yolks:python_3.14
+  Python 3.13: ghcr.io/xena-studios/raptr-yolks:python_3.13
+startup: v=$(cat .radicale-version); h=$( (python3 --version; echo "$v") | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat .venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing Radicale $v"; rm -rf .venv; python3 -m venv .venv && .venv/bin/pip install -q --no-cache-dir --disable-pip-version-check "radicale[bcrypt]==$v" && echo "$h" > .venv/.raptr-installed || exit 1; fi; if [ ! -f .raptr-admin ]; then pw="{{ADMIN_PASSWORD}}"; if [ -z "$pw" ]; then (umask 077; head -c 18 /dev/urandom | base64 | tr -d "\n/+=" > admin-password.txt); pw=$(cat admin-password.txt); echo "Admin password is empty, so the account {{ADMIN_USER}} has the password in admin-password.txt."; fi; RU="{{ADMIN_USER}}" RP="$pw" .venv/bin/python -c 'import bcrypt, os, sys; u, p = os.environ["RU"], os.environ["RP"]; lines = open("users").read().splitlines(); sys.exit(0) if any(l.split(":", 1)[0] == u for l in lines) else open("users", "a").write(u + ":" + bcrypt.hashpw(p.encode(), bcrypt.gensalt()).decode() + "\n")' && touch .raptr-admin || exit 1; fi; exec .venv/bin/python -m radicale --config config
+config:
+  files:
+    config:
+      parser: ini
+      find:
+        server.hosts: 0.0.0.0:{{server.build.default.port}}
+  startup:
+    done:
+    - Radicale server ready
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Radicale version to install, such as 3.9.1, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Admin username
+  description: The first account's username, made at the first start. Add more accounts to the users file.
+  env_variable: ADMIN_USER
+  default_value: admin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._@-]+$/
+- name: Admin password
+  description: The first account's password, used only at the first start. Leave it empty to use a random one, saved in admin-password.txt.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100|regex:/^\S+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/radicale
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Radicale's own documentation (https://github.com/Kozea/Radicale, GPL-3.0)
+  - 'Icon: the Radicale logo, from https://github.com/Kozea/Radicale (GPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 5m
+    variables:
+      ADMIN_PASSWORD: raptr-test-pw
+    config:
+      config: hosts = 0.0.0.0:{{port}}

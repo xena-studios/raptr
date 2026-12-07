@@ -1,0 +1,105 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Cubic Odyssey
+author: support@raptr.dev
+description: The voxel space adventure of exploring planets, building ships and fighting the Red Darkness. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: mkdir -p save_server/0/0; wine ./server/CubicOdysseyServer.exe -Port={{SERVER_PORT}} -MaxPort={{SERVER_PORT}} -MaxNumPlayers={{MAX_PLAYERS}} -Gamemode={{GAMEMODE}} ${SERVER_PASSWORD:+-Password="$SERVER_PASSWORD"}
+config:
+  files:
+    config/server_config.txt:
+      parser: file
+      find:
+        "\t\tserverName ": "\t\tserverName \"{{server.build.env.SERVER_NAME}}\""
+        "\t\tprivateServer ": "\t\tprivateServer {{server.build.env.PRIVATE_SERVER}}"
+        "\t\tgalaxySeed ": "\t\tgalaxySeed {{server.build.env.GALAXY_SEED}}"
+  startup:
+    done: Interactive prompt is now active
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A Cubic Odyssey server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '20'
+  rules: required|integer|between:1,48
+- name: Game mode
+  description: adventure or creative.
+  env_variable: GAMEMODE
+  default_value: adventure
+  rules: required|string|in:adventure,creative
+- name: Private
+  description: TRUE hides the server from the server browser; FALSE lists it.
+  env_variable: PRIVATE_SERVER
+  default_value: 'FALSE'
+  rules: required|string|in:TRUE,FALSE
+- name: Galaxy seed
+  description: The seed the galaxy is generated from.
+  env_variable: GALAXY_SEED
+  default_value: '21945875634'
+  rules: required|integer|between:0,99999999999
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '3858450'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:3858450
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/cubic-odyssey
+  license: MIT
+  credits:
+  - Based on the Cubic Odyssey egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Cubic Odyssey egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Cubic Odyssey''s logo, from its Steam store page (Hello There Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    done_timeout: 40m

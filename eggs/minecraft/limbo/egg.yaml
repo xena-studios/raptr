@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Limbo'
+author: support@raptr.dev
+description: Limbo, a tiny standalone Minecraft server that holds players in one small world, such as while your main server restarts. Any build from its official build server.
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'mkdir -p plugins/bStats; b=plugins/bStats/config.yml; touch $b; if ! grep -q "^serverUuid:" $b; then read -r u < /proc/sys/kernel/random/uuid; echo "serverUuid: \"$u\"" >> $b; fi; grep -q "^logFailedRequests:" $b || echo "logFailedRequests: false" >> $b; if grep -q "^enabled:" $b; then sed -i "s/^enabled:.*/enabled: {{BSTATS}}/" $b; else echo "enabled: {{BSTATS}}" >> $b; fi; read -r need 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This server needs Java %s or newer, and it runs Java %s. Choose Java %s in Startup, then start the server again.\n", need, have, need; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions -XX:+ParallelRefProcEnabled -XX:MaxInlineLevel=15 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} --nogui'
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        server-ip: 0.0.0.0
+        server-port: '{{server.build.default.port}}'
+        max-players: '{{server.build.env.MAX_PLAYERS}}'
+  startup:
+    done: 'Limbo server listening on '
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Build
+  description: The Limbo build number, or latest for its newest build. Each build is for one Minecraft version. Reinstall after changing it.
+  env_variable: BUILD_NUMBER
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9]{1,6})$/
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: Limbo.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+- name: Max players
+  description: How many players can be in Limbo at once.
+  env_variable: MAX_PLAYERS
+  default_value: '100'
+  rules: required|integer|between:1,100000
+- name: Usage statistics
+  description: Send anonymous statistics about the server and its plugins to bStats.org, where plugin authors see them (true or false).
+  env_variable: BSTATS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/limbo
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Limbo egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: a plain L lettermark drawn for Raptr, since Limbo has no logo'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    command: version
+    expect: This server is running Limbo version

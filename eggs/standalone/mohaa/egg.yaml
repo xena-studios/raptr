@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Medal of Honor: Allied Assault'
+author: support@raptr.dev
+description: The classic World War II shooter, run on OpenMoHAA, the open-source engine. Installs the engine for the node's CPU and the game's data; add your settings to main/server.cfg.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./omohaaded +set dedicated 1 +set net_ip 0.0.0.0 +set net_port {{SERVER_PORT}} +set sv_hostname "{{SERVER_NAME}}" +set sv_maxclients {{SERVER_MAXCLIENTS}} +set rconPassword "{{RCON_PASSWORD}}" +set g_password "{{SERVER_PASSWORD}}" +exec server.cfg +map {{SERVER_MAP}}
+config:
+  startup:
+    done: '------ Server Initialization Complete ------'
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: OpenMoHAA version
+  description: The OpenMoHAA engine release to install, such as v0.82.1, or latest.
+  env_variable: OPENMOHAA_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?[0-9][0-9.]*)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Medal of Honor server
+  rules: required|string|max:64|not_regex:/"/
+- name: Max players
+  description: How many players can join at once.
+  env_variable: SERVER_MAXCLIENTS
+  default_value: '14'
+  rules: required|integer|min:1|max:64
+- name: Map
+  description: The map the server starts on, such as dm/mohdm7 or obj/obj_team2.
+  env_variable: SERVER_MAP
+  default_value: dm/mohdm7
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_\/-]+$/
+- name: Password
+  description: The password players join with. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64|not_regex:/"/
+- name: Remote console password
+  description: The password for rcon commands. Empty turns the remote console off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:64|not_regex:/"/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/mohaa
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' mohaa egg (MIT).
+  - Based on the mohaa egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: OpenMoHAA''s logo, from https://github.com/openmoh'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 1024
+    done_timeout: 5m
+    command: status
+    expect: 'map: dm/mohdm7'

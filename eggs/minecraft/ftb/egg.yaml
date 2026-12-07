@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: FTB'
+author: support@raptr.dev
+description: Any Feed The Beast modpack, by its ID and version. Installs the pack's server files, each checked against FTB's checksum, with the Minecraft version and mod loader it needs, and keeps the files you change across updates.
+features:
+- eula
+- java_version
+- pid_limit
+docker_images:
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'read -r need max 2>/dev/null < .raptr-java || need=8; read -r launch 2>/dev/null < .raptr-launch || { echo "The modpack isn''t installed. Reinstall the server."; exit 1; }; java -version 2>&1 | awk -F''"'' -v need="$need" -v max="$max" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; low = have + 0 < need + 0; high = max != "" && have + 0 > max + 0; if (low || high) { want = (max == "") ? need " or newer" : (max == need) ? need : need " to " max; printf "This modpack needs Java %s, and the server runs Java %s. Choose Java %s in Startup, then start the server again.\n", want, have, low ? need : max; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseCompactObjectHeaders -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 -Dterminal.jline=false -Dterminal.ansi=true $launch nogui'
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        server-ip: ''
+        server-port: '{{server.build.default.port}}'
+        query.port: '{{server.build.default.port}}'
+  startup:
+    done: ')! For help, type '
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Modpack ID
+  description: The pack's ID, the number in its link on FTB's site, such as 126 for FTB Presents Direwolf20 1.21.
+  env_variable: FTB_MODPACK_ID
+  rules: nullable|integer|min:1
+- name: Version
+  description: The pack version to install, such as 1.23.0, or latest for the newest release. Reinstall after changing it.
+  env_variable: FTB_VERSION_STRING
+  default_value: latest
+  rules: nullable|string|max:64
+- name: Version ID
+  description: The version's ID on FTB's site, which picks the version instead of Version when it's set.
+  env_variable: FTB_MODPACK_VERSION_ID
+  rules: nullable|integer|min:1
+- name: Search
+  description: A pack name to look up when Modpack ID is empty; the first match is installed.
+  env_variable: FTB_SEARCH_TERM
+  rules: nullable|string|max:64
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  addons:
+    datapacks:
+      loaders:
+      - datapack
+      dir: world/datapacks
+  backup:
+    pre:
+    - save-off
+    - save-all flush
+    post:
+    - save-on
+    wait_for: regex:Saved the (game|world)
+    timeout: 5m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/ftb
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the FTB egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Feed The Beast''s logo, the avatar of https://github.com/FTBTeam'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    eula: true
+    variables:
+      FTB_MODPACK_ID: '110'
+    done_timeout: 15m
+    command: list
+    expect: There are 0 of a max of \d+ players

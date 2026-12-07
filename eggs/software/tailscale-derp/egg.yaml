@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Tailscale DERP
+author: support@raptr.dev
+description: Runs derper, Tailscale's relay server, for your tailnet's own DERP map. Use a domain on port 443 for a Let's Encrypt certificate, or an IP address on any port for a self-signed one; STUN needs a second, UDP allocation. Clients can't be verified without tailscaled, so anyone who finds it can relay their encrypted traffic through it.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ "{{CERT_MODE}}" = letsencrypt ] && [ "{{SERVER_PORT}}" != 443 ]; then echo "Let's Encrypt certificates need the server on port 443, and this one is on {{SERVER_PORT}}. Give the server port 443, or set Certificate to manual."; exit 1; fi; exec ./derper -c derper.json -a :{{SERVER_PORT}} -http-port -1 -stun-port {{STUN_PORT}} -hostname "{{DERP_HOSTNAME}}" -certmode {{CERT_MODE}} -certdir certs
+config:
+  startup:
+    done:
+    - 'derper: serving on'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Tailscale release derper is built from, such as 1.104.7, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Hostname
+  description: The domain name that points at this server, or its public IP address.
+  env_variable: DERP_HOSTNAME
+  rules: required|string|max:253|regex:/^[A-Za-z0-9.:-]+$/
+- name: Certificate
+  description: letsencrypt gets a certificate for the domain (the server must be on port 443); manual uses certs/<hostname>.crt and .key, made for you when the hostname is an IP address.
+  env_variable: CERT_MODE
+  default_value: letsencrypt
+  rules: required|string|in:letsencrypt,manual
+- name: STUN port
+  description: 'The UDP port STUN answers on, which helps devices connect directly: one of the server''s allocations.'
+  env_variable: STUN_PORT
+  default_value: '3478'
+  rules: required|integer|between:1,65535
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/tailscale-derp
+  license: MIT
+  credits:
+  - Written for Raptr from the project's own documentation; no upstream egg.
+  - Written for Raptr from Tailscale's custom DERP server documentation, https://tailscale.com/kb/1118/custom-derp-servers (derper is BSD-3-Clause); no upstream egg
+  - 'Icon: the Tailscale logo, from https://github.com/tailscale'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      DERP_HOSTNAME: 127.0.0.1
+      CERT_MODE: manual

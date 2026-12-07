@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Freeciv
+author: support@raptr.dev
+description: Freeciv, the free turn-based empire-building strategy game. Installs the Freeciv server from Debian's own packages, saves every turn to saves/, and runs server.serv at every start.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export LD_LIBRARY_PATH=/home/container/lib FREECIV_DATA_PATH=/home/container/data:/home/container/.freeciv; exec ./bin/freeciv-server --port {{SERVER_PORT}} --saves saves --read server.serv --ruleset {{RULESET}} $([ "{{PUBLIC}}" = 1 ] && echo --meta)
+config:
+  files:
+    server.serv:
+      parser: file
+      find:
+        'set maxplayers ': set maxplayers {{server.build.env.MAX_PLAYERS}}
+  startup:
+    done:
+    - Now accepting new client connections
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Ruleset
+  description: 'The rules the game is played with: civ2civ3, classic, civ1, civ2, multiplayer, sandbox or alien, or a modpack''s.'
+  env_variable: RULESET
+  default_value: civ2civ3
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_-]+$/
+- name: Max players
+  description: How many players, people and AIs together, the game can have.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,500
+- name: Public
+  description: 1 lists the server on Freeciv's metaserver so players find it; 0 keeps it unlisted.
+  env_variable: PUBLIC
+  default_value: '0'
+  rules: required|integer|in:0,1
+raptr:
+  arch:
+  - amd64
+  - arm64
+  backup:
+    pre:
+    - save
+    wait_for: Game saved as
+    timeout: 2m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/freeciv
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr; the server is Debian's freeciv-server package (GPL-2.0+)
+  - 'Icon: Freeciv''s logo, from https://github.com/freeciv'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    command: show maxplayers
+    expect: maxplayers\s+\S*\s*16 \(1, 500\)

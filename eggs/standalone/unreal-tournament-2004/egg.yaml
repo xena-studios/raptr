@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Unreal Tournament 2004
+author: support@raptr.dev
+description: The 2004 arena shooter, Editor's Choice edition, with OldUnreal's community patch. It also uses the port after the server's port and the one 10 above it for server browsers, so add those too. Other settings are in System/UT2004.ini.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: s=System; [ "$(uname -m)" = aarch64 ] && s=SystemARM64; cd $s && exec ./ucc-bin server "{{MAP}}?game={{GAME_TYPE}}?MaxPlayers={{MAX_PLAYERS}}" port={{SERVER_PORT}} ini=../System/UT2004.ini userini=../System/User.ini -nohomedir
+config:
+  files:
+    System/UT2004.ini:
+      parser: ini
+      find:
+        '[URL].Port': '{{server.build.default.port}}'
+        '[Engine.GameReplicationInfo].ServerName': '{{server.build.env.SERVER_NAME}}'
+        '[Engine.AccessControl].GamePassword': '{{server.build.env.SERVER_PASSWORD}}'
+        '[Engine.AccessControl].AdminPassword': '{{server.build.env.ADMIN_PASSWORD}}'
+        '[IpDrv.MasterServerUplink].DoUplink': '{{server.build.env.PUBLIC}}'
+  startup:
+    done:
+    - GameInfo::InitGame
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: OldUnreal's patch, such as 3374-rc3, or latest for the newest one. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?3[0-9]{3}[a-z]?(-rc[0-9]+)?)$/
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: An Unreal Tournament 2004 server
+  rules: required|string|max:64
+- name: Map
+  description: The map the server starts on, such as DM-Rankin, CTF-FaceClassic or ONS-Torlan; it must suit the game type.
+  env_variable: MAP
+  default_value: DM-Rankin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_\-\[\]]+$/
+- name: Game type
+  description: 'The game type: XGame.xDeathMatch, XGame.xTeamGame, XGame.xCTFGame, XGame.xBombingRun, XGame.xDoubleDom, Onslaught.ONSOnslaughtGame or UT2k4Assault.ASGameInfo, or a mod''s.'
+  env_variable: GAME_TYPE
+  default_value: XGame.xDeathMatch
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,64
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64
+- name: Admin password
+  description: The password for adminlogin, which gives a player admin commands. Empty turns it off.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:64
+- name: Public
+  description: True lists the server on the master servers so players find it; False keeps it unlisted.
+  env_variable: PUBLIC
+  default_value: 'True'
+  rules: required|string|in:True,False
+raptr:
+  arch:
+  - amd64
+  - arm64
+  install:
+    timeout: 2h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/unreal-tournament-2004
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr, following OldUnreal's Linux installer in https://github.com/OldUnreal/FullGameInstallers (the same downloads and steps)
+  - 'Icon: Unreal Tournament 2004''s Steam store art (Epic Games, app 13230)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 1024
+    done_timeout: 5m

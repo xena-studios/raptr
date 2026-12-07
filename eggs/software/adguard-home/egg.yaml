@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: AdGuard Home
+author: support@raptr.dev
+description: AdGuard Home is a DNS server that blocks ads and trackers for every device that uses it, managed from a web page on the server's address. Most devices only use DNS on port 53, so give the server a second allocation on port 53 if the node allows it, and set DNS port to it.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'if grep -q ''^users: \[\]'' AdGuardHome.yaml; then pw="${ADMIN_PASSWORD}"; if [ -z "$pw" ]; then pw=$(tr -dc A-Za-z0-9 </dev/urandom | head -c 20); echo "AdGuard Home''s admin is {{ADMIN_USERNAME}}, with the password $pw. Log in and change it."; fi; PW="$pw" U="{{ADMIN_USERNAME}}" perl -i -pe ''BEGIN { @c = ("a".."z", "A".."Z", 0..9, ".", "/"); $h = crypt($ENV{PW}, q($2b$10$) . join("", map { $c[rand 64] } 1..22)); $h =~ /^\$2b\$/ or die "bcrypt failed\n" } s/^users: \[\]$/users:\n  - name: $ENV{U}\n    password: $h/'' AdGuardHome.yaml || exit 1; fi; exec ./adguardhome --no-check-update -c AdGuardHome.yaml -w /home/container'
+config:
+  files:
+    AdGuardHome.yaml:
+      parser: yaml
+      find:
+        http.address: 0.0.0.0:{{server.build.default.port}}
+        dns.port: '{{server.build.env.DNS_PORT}}'
+  startup:
+    done:
+    - regex:\[info\] starting plain server
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The AdGuard Home release to install, such as 0.107.80, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: DNS port
+  description: 'The port AdGuard Home answers DNS on: one of the server''s allocations, 53 for most devices to use it.'
+  env_variable: DNS_PORT
+  default_value: '53'
+  rules: required|integer|between:1,65535
+- name: Admin username
+  description: The web page's first user, created when the server first starts.
+  env_variable: ADMIN_USERNAME
+  default_value: admin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._@-]+$/
+- name: Admin password
+  description: The first user's password. Leave it empty for a random one, shown in the console at the first start.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:72
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/adguard-home
+  license: MIT
+  credits:
+  - Written for Raptr from the project's own documentation; no upstream egg.
+  - Written for Raptr from AdGuard Home's documentation, https://github.com/AdguardTeam/AdGuardHome (GPL-3.0); no upstream egg
+  - 'Icon: the AdGuard logo, from https://github.com/AdguardTeam'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 2m
+    variables:
+      ADMIN_PASSWORD: raptr-test-password

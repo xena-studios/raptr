@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Modmail
+author: support@raptr.dev
+description: Modmail is a Discord bot that turns members' direct messages into threads your staff answer together. It needs a Discord bot token and a MongoDB database, such as a free MongoDB Atlas one.
+docker_images:
+  Python 3.11: ghcr.io/pelican-eggs/yolks:python_3.11@sha256:4dcb3f7451d69eff90ab4e17adb132aa46e801788751bb03d82922781b26412c
+startup: 'export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 DISABLE_AUTOUPDATES=true DISABLE_UPDATES=true; h=$( (python3 --version; cat requirements.txt) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat .venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing Modmail''s dependencies"; rm -rf .venv; { python3 -m venv .venv && .venv/bin/pip install -q --no-cache-dir -r requirements.txt && echo "$h" > .venv/.raptr-installed; } || exit 1; fi; for v in TOKEN CONNECTION_URI GUILD_ID OWNERS LOG_URL; do [ -n "${!v}" ] || unset $v; done; need=; for v in TOKEN CONNECTION_URI GUILD_ID OWNERS; do [ -n "${!v:-}" ] || grep -qE "^$v=.+" .env 2>/dev/null || need=1; done; if [ -n "$need" ]; then if .venv/bin/python -c "import discord, motor, cairosvg, lottie" 2>/dev/null; then echo "Modmail is installed, but needs a Discord bot token, a MongoDB connection string, a server ID and owner IDs: set them in Startup, then restart the server."; exec sleep infinity; else echo "Modmail''s dependencies are broken. Restart the server to install them again."; rm -f .venv/.raptr-installed; exit 1; fi; fi; exec .venv/bin/python bot.py'
+config:
+  startup:
+    done:
+    - 'regex:Logged in as: '
+    - regex:^Modmail is installed, but needs
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Discord bot token
+  description: The bot's token, from the Discord Developer Portal, with the server members and message content intents on.
+  env_variable: TOKEN
+  rules: nullable|string|max:200
+- name: MongoDB connection string
+  description: Where Modmail keeps its settings and threads, such as mongodb+srv://user:password@cluster.mongodb.net.
+  env_variable: CONNECTION_URI
+  rules: nullable|string|max:500|regex:/^mongodb(\+srv)?:\/\//
+- name: Server ID
+  description: The ID of the Discord server members message the bot from.
+  env_variable: GUILD_ID
+  rules: nullable|string|regex:/^\d{17,20}$/
+- name: Owner IDs
+  description: The Discord user IDs of the bot's owners, separated by commas.
+  env_variable: OWNERS
+  rules: nullable|string|max:300|regex:/^\d{17,20}(\s*,\s*\d{17,20})*$/
+- name: Log viewer address
+  description: The address of your Modmail log viewer, if you run one, for links to closed threads.
+  env_variable: LOG_URL
+  rules: nullable|string|max:200|regex:/^https?:\/\//
+- name: Send usage data
+  description: Send anonymous usage data (server and member counts) to Modmail's developers once an hour.
+  env_variable: DATA_COLLECTION
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Version
+  description: The Modmail version to install, such as 4.2.1, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/modmail
+  license: MIT
+  credits:
+  - Written for Raptr from Modmail's own install guide.
+  - Written for Raptr from Modmail's own install guide and Dockerfile in https://github.com/modmail-dev/Modmail (AGPL-3.0)
+  - 'Icon: Modmail''s logo, from https://github.com/modmail-dev (AGPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 10m

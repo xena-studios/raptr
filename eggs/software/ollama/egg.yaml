@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Ollama
+author: support@raptr.dev
+description: Ollama runs open large language models such as Llama, Gemma and Qwen on the CPU, behind an HTTP API. Downloads the chosen models at start; its API has no login, so share the address only with apps you trust.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'o=./ollama/bin/ollama; [ -x $o ] || { echo "Ollama isn''t installed: reinstall the server."; exit 1; }; export HOME=/home/container OLLAMA_HOST=0.0.0.0:{{SERVER_PORT}} OLLAMA_MODELS=/home/container/models; if [ "{{OLLAMA_CLOUD}}" = 1 ]; then unset OLLAMA_NO_CLOUD; else export OLLAMA_NO_CLOUD=1; fi; for v in OLLAMA_KEEP_ALIVE OLLAMA_CONTEXT_LENGTH OLLAMA_ORIGINS; do [ -n "${!v}" ] || unset $v; done; (trap - INT TERM; exec $o serve) & pid=$!; trap : INT TERM; until curl -fs -o /dev/null http://127.0.0.1:{{SERVER_PORT}}/api/version; do kill -0 $pid 2>/dev/null || { wait $pid; exit; }; sleep 1; done; for m in {{MODELS}}; do $o show "$m" >/dev/null 2>&1 && continue; echo "Downloading the model $m."; $o pull "$m" </dev/null || echo "The model $m couldn''t be downloaded."; done; echo "Ollama is ready on port {{SERVER_PORT}}. Type an ollama command here: list, ps, pull <model>, rm <model>, run <model> <prompt>."; while kill -0 $pid 2>/dev/null; do if read -r -t 1 -a a; then [ ${#a[@]} = 0 ] || $o "${a[@]}" </dev/null; elif [ $? -le 128 ]; then break; fi; done; wait $pid'
+config:
+  startup:
+    done:
+    - regex:^Ollama is ready on port
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Ollama version to install, such as 0.40.16, or latest. Reinstall the server to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+\.\d+\.\d+(-rc\d+)?)$/|max:30
+- name: Models
+  description: Models from ollama.com/library to download when the server starts, separated by spaces, such as llama3.2:1b qwen3:4b. Models you already have aren't downloaded again.
+  env_variable: MODELS
+  default_value: llama3.2:1b
+  rules: nullable|string|regex:/^[A-Za-z0-9._:\/-]+( +[A-Za-z0-9._:\/-]+)*$/|max:500
+- name: Keep loaded
+  description: How long a model stays in memory after its last request, such as 5m or 1h; -1 keeps it loaded.
+  env_variable: OLLAMA_KEEP_ALIVE
+  default_value: 5m
+  rules: nullable|string|regex:/^(-1|\d+(ms|s|m|h)?)$/|max:20
+- name: Parallel requests
+  description: How many requests each model answers at once. More needs more memory.
+  env_variable: OLLAMA_NUM_PARALLEL
+  default_value: '1'
+  rules: required|integer|min:1|max:64
+- name: Context length
+  description: The context window in tokens, unless a request sets its own. Empty lets Ollama choose from the memory it has.
+  env_variable: OLLAMA_CONTEXT_LENGTH
+  rules: nullable|integer|min:256|max:1048576
+- name: Allowed origins
+  description: Extra web origins allowed to call the API from a browser, separated by commas, such as your chat app's address.
+  env_variable: OLLAMA_ORIGINS
+  rules: nullable|string|max:500
+- name: Cloud features
+  description: Allow Ollama's cloud models and web search, which send prompts to ollama.com.
+  env_variable: OLLAMA_CLOUD
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/ollama
+  license: MIT
+  credits:
+  - Written for Raptr from Ollama's documentation (https://github.com/ollama/ollama, MIT)
+  - 'Icon: the Ollama logo, from https://github.com/ollama (Ollama, Inc.)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 8m
+    variables:
+      MODELS: smollm2:135m
+    command: list
+    expect: ^smollm2:135m

@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: CrewLink
+author: support@raptr.dev
+description: The voice relay server for CrewLink and BetterCrewLink, the proximity voice chat for Among Us. Players set its address as the voice server in their client.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: 'a="{{ADDRESS}}"; if [ -z "$a" ]; then a=$(curl -fsS4 --max-time 5 https://api.ipify.org || true); echo "Public address: ${a:-not found}"; fi; export PORT={{SERVER_PORT}} ADDRESS="$a" HOSTNAME="$a" NAME="{{NAME}}"; exec node dist/index.js'
+config:
+  startup:
+    done: 'Server started:'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+    entrypoint: bash
+variables:
+- name: Server
+  description: bettercrewlink for BetterCrewLink clients, or crewlink for the original CrewLink.
+  env_variable: SERVER_SOFTWARE
+  default_value: bettercrewlink
+  rules: required|string|in:bettercrewlink,crewlink
+- name: Server name
+  description: The name the server reports to clients.
+  env_variable: NAME
+  default_value: CrewLink
+  rules: required|string|max:75|regex:/^[^"\\$`]*$/
+- name: Address
+  description: The domain or IP address players connect to. Empty finds the server's public IPv4 address at every start.
+  env_variable: ADDRESS
+  rules: nullable|string|max:253|regex:/^[A-Za-z0-9.:-]*$/
+- name: Git branch
+  description: The branch to install. Empty uses the repository's default branch.
+  env_variable: BRANCH
+  rules: nullable|string|max:50|regex:/^[A-Za-z0-9._\/-]*$/
+- name: HTTPS
+  description: 'Serve over https: put privkey.pem and fullchain.pem in the server''s folder. Empty serves plain http (set it to true for https).'
+  env_variable: HTTPS
+  rules: nullable|string|in:true
+- name: Certificate folder
+  description: Another folder to read the https certificates from.
+  env_variable: SSLPATH
+  rules: nullable|string|max:250
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/crewlink
+  license: MIT
+  credits:
+  - Based on pelican-eggs/games-standalone (MIT).
+  - Based on the Crewlink server egg in https://github.com/pelican-eggs/games-standalone (MIT)
+  - 'Icon: BetterCrewLink''s logo (logo.png), from https://github.com/OhMyGuus/BetterCrewlink-server'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    variables:
+      ADDRESS: 127.0.0.1
+    done_timeout: 3m

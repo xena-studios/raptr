@@ -1,0 +1,117 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Gryt
+author: support@raptr.dev
+description: 'Gryt is a self-hosted voice and text chat server. It needs two more ports: a TCP port for the voice server and a UDP port for audio, set in Startup.'
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+startup: export SERVER_VERSION="$(jq -r .version server/package.json)"; if [ -z "$JWT_SECRET" ]; then [ -s .jwt_secret ] || head -c 48 /dev/urandom | base64 > .jwt_secret; JWT_SECRET="$(cat .jwt_secret)"; export JWT_SECRET; fi; ./gryt_sfu & if [ "{{IMAGE_WORKER_ENABLED}}" = true ]; then node --env-file=config.env image-worker/dist/index.js & fi; exec node --env-file=config.env server/dist/index.js
+config:
+  files:
+    config.env:
+      parser: properties
+      find:
+        PORT: '{{server.build.default.port}}'
+        HOST: 0.0.0.0
+        DATA_DIR: ./data
+        SFU_WS_HOST: ws://127.0.0.1:{{server.build.env.SFU_PORT}}
+  startup:
+    done:
+    - Signaling server started at
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name people see for this server.
+  env_variable: SERVER_NAME
+  default_value: My Gryt Server
+  rules: required|string|max:64
+- name: Description
+  description: A short description of the server.
+  env_variable: SERVER_DESCRIPTION
+  default_value: A Gryt voice chat server
+  rules: nullable|string|max:255
+- name: Voice port
+  description: The TCP port of the voice server. Add it to the server's ports as well.
+  env_variable: SFU_PORT
+  default_value: '5005'
+  rules: required|integer|between:1024,65535
+- name: Audio port
+  description: The one UDP port all audio flows over. Add it to the server's ports as well.
+  env_variable: ICE_UDP_MUX_PORT
+  default_value: '3478'
+  rules: required|integer|between:1024,65535
+- name: Voice address
+  description: 'Where clients reach the voice server: this server''s public IP or domain and the voice port, such as 203.0.113.10:5005.'
+  env_variable: SFU_PUBLIC_HOST
+  rules: nullable|string|max:255
+- name: Public IP
+  description: The public IP addresses clients send audio to, separated by commas. Leave it empty to find it with STUN.
+  env_variable: ICE_ADVERTISE_IP
+  rules: nullable|string|max:255
+- name: Server address
+  description: 'The web address clients use to reach this server: http or https, then its public IP or domain and port.'
+  env_variable: EXTERNAL_HOST
+  rules: nullable|string|max:255
+- name: Identities
+  description: 'Who may join, separated by commas: account (a Gryt account) and local (no account).'
+  env_variable: GRYT_IDENTITY_TIERS
+  default_value: account
+  rules: required|string|max:64|regex:/^(account|local)(,(account|local))*$/
+- name: Allowed web origins
+  description: The web addresses of the apps allowed to connect, separated by commas. Keep the defaults for Gryt's desktop and web apps.
+  env_variable: CORS_ORIGIN
+  default_value: http://127.0.0.1:15738,https://app.gryt.chat
+  rules: required|string|max:512
+- name: STUN servers
+  description: STUN servers used to find the public address, separated by commas.
+  env_variable: STUN_SERVERS
+  default_value: stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
+  rules: required|string|max:255
+- name: Max voice peers
+  description: How many people may be connected to voice at once.
+  env_variable: MAX_PEERS
+  default_value: '200'
+  rules: required|integer|between:1,10000
+- name: Image worker
+  description: Run the image worker, which makes thumbnails and recompresses uploads.
+  env_variable: IMAGE_WORKER_ENABLED
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Turn off STUN
+  description: Stop the voice server from finding its public address with STUN.
+  env_variable: DISABLE_STUN
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Session secret
+  description: The secret sessions are signed with. Leave it empty to have one made and kept in .jwt_secret.
+  env_variable: JWT_SECRET
+  rules: nullable|string|min:32|max:128
+- name: Version
+  description: The Gryt version to install, such as 1.12.0, or latest. Reinstall to change it.
+  env_variable: GRYT_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/voice/gryt
+  license: MIT
+  credits:
+  - Based on the Gryt egg in pelican-eggs/voice (MIT).
+  - Based on the Gryt egg in https://github.com/pelican-eggs/voice (MIT)
+  - 'Icon: Gryt''s logo, from https://github.com/Gryt-chat (AGPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    config:
+      config.env: PORT={{port}}

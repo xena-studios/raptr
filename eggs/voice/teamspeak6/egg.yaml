@@ -1,0 +1,119 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: TeamSpeak 6
+author: support@raptr.dev
+description: TeamSpeak 6 is the newest TeamSpeak voice server, for low-latency voice chat with channels and permissions. The egg runs it on the server's port with its own SQLite database.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: ./tsserver --default-voice-port={{SERVER_PORT}}
+config:
+  startup:
+    done:
+    - regex:Transport *\|.*listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The TeamSpeak 6 server version to install, such as v6.0.0-beta13.1, or latest.
+  env_variable: TS_VERSION
+  default_value: latest
+  rules: required|string|max:40
+- name: License
+  description: Set to accept, this accepts TeamSpeak's server license (LICENSE in the server's folder). Empty, the server asks on the console.
+  env_variable: TSSERVER_LICENSE_ACCEPTED
+  default_value: accept
+  rules: nullable|string|in:accept
+- name: Query admin password
+  description: Sets the password of the serveradmin query account. Empty keeps the one the server made on its first start.
+  env_variable: TSSERVER_QUERY_ADMIN_PASSWORD
+  rules: nullable|string|max:64
+- name: File transfer port
+  description: The port file transfers (uploads, avatars, icons) listens on. Add it to the server's ports first.
+  env_variable: TSSERVER_FILE_TRANSFER_PORT
+  default_value: '30033'
+  rules: required|integer|between:1024,65535
+- name: SSH query
+  description: Set it to 1 to turn on the SSH query interface.
+  env_variable: TSSERVER_QUERY_SSH_ENABLED
+  default_value: '0'
+  rules: required|integer|in:0,1
+- name: SSH query port
+  description: The port the SSH query interface listens on. Add it to the server's ports first.
+  env_variable: TSSERVER_QUERY_SSH_PORT
+  default_value: '10022'
+  rules: required|integer|between:1024,65535
+- name: HTTP query
+  description: Set it to 1 to turn on the HTTP query interface.
+  env_variable: TSSERVER_QUERY_HTTP_ENABLED
+  default_value: '0'
+  rules: required|integer|in:0,1
+- name: HTTP query port
+  description: The port the HTTP query interface listens on. Add it to the server's ports first.
+  env_variable: TSSERVER_QUERY_HTTP_PORT
+  default_value: '10080'
+  rules: required|integer|between:1024,65535
+- name: HTTPS query
+  description: Set it to 1 to turn on the HTTPS query interface, with the certificate and key below.
+  env_variable: TSSERVER_QUERY_HTTPS_ENABLED
+  default_value: '0'
+  rules: required|integer|in:0,1
+- name: HTTPS query port
+  description: The port the HTTPS query interface listens on. Add it to the server's ports first.
+  env_variable: TSSERVER_QUERY_HTTPS_PORT
+  default_value: '10443'
+  rules: required|integer|between:1024,65535
+- name: HTTPS certificate
+  description: The certificate file for the HTTPS query interface, uploaded to the server's folder, such as cert.pem.
+  env_variable: TSSERVER_QUERY_HTTPS_CERT
+  rules: nullable|string|max:255
+- name: HTTPS private key
+  description: The private key file for the certificate, uploaded to the server's folder, such as key.pem.
+  env_variable: TSSERVER_QUERY_HTTPS_PRIVATE_KEY
+  rules: nullable|string|max:255
+- name: S3 file transfer
+  description: Set it to 1 to turn on storing file transfers in S3 storage instead of the server's folder.
+  env_variable: TSSERVER_S3FT_ENABLED
+  default_value: '0'
+  rules: required|integer|in:0,1
+- name: S3 access key
+  description: The access key for the S3 storage.
+  env_variable: TSSERVER_S3FT_ACCESS_KEY
+  rules: nullable|string|max:255
+- name: S3 secret key
+  description: The secret key for the S3 storage.
+  env_variable: TSSERVER_S3FT_SECRET_KEY
+  rules: nullable|string|max:255
+- name: S3 bucket
+  description: The S3 bucket file transfers are stored in.
+  env_variable: TSSERVER_S3FT_BUCKET
+  rules: nullable|string|max:255
+- name: S3 domain
+  description: The S3 storage's endpoint, such as s3.example.com.
+  env_variable: TSSERVER_S3FT_DOMAIN
+  rules: nullable|string|max:255
+- name: S3 region
+  description: The S3 storage's region, such as eu-central-1.
+  env_variable: TSSERVER_S3FT_REGION
+  rules: nullable|string|max:255
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/voice/teamspeak6
+  license: MIT
+  credits:
+  - Based on the TeamSpeak 6 eggs in pterodactyl/application-eggs (MIT).
+  - Based on the TeamSpeak 6 eggs in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the TeamSpeak logo, from https://github.com/teamspeak'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 2m

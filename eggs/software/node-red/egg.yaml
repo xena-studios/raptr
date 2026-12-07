@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Node-RED
+author: support@raptr.dev
+description: 'Node-RED is a low-code tool for wiring together devices, APIs and online services in flows, edited in the browser. The editor always needs a login: your admin password, or a random one shown in the console.'
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 26: ghcr.io/xena-studios/raptr-yolks:nodejs_26
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: h=$( (node --version; cat package.json) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat node_modules/.raptr-installed 2>/dev/null)" ]; then echo "Installing Node-RED"; npm install --omit=dev --no-audit --no-fund --loglevel=error && npm cache clean --force --loglevel=error && echo "$h" > node_modules/.raptr-installed || exit 1; fi; exec node node_modules/node-red/red.js --userDir data --settings data/settings.js --port {{SERVER_PORT}}
+config:
+  startup:
+    done:
+    - Server now running at
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Node-RED version to install, such as 5.0.9, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/
+- name: Admin username
+  description: The username to log in to the editor with.
+  env_variable: ADMIN_USERNAME
+  default_value: admin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._@-]+$/
+- name: Admin password
+  description: The editor's password. Leave it empty for a random one, kept in data/admin-password.txt and shown in the console.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:128
+- name: Update check
+  description: Let the editor ask nodered.org whether a new version is out.
+  env_variable: UPDATE_CHECK
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/node-red
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Node-RED's documentation, https://nodered.org/docs (Apache-2.0); no upstream egg
+  - 'Icon: the Node-RED logo, from https://github.com/node-red'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 8m

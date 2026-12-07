@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Gotify
+author: support@raptr.dev
+description: Gotify is a simple server for sending and receiving push notifications over a REST API and WebSocket. The first user's password is the one you set, or a random one shown in the console on the first start.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ ! -f data/gotify.db ] && [ -z "${ADMIN_PASSWORD:-}" ]; then ADMIN_PASSWORD=$(tr -dc A-Za-z0-9 </dev/urandom | head -c 20); echo "Gotify's first user is {{ADMIN_USERNAME}}, with the password $ADMIN_PASSWORD. Log in and change it."; fi; GOTIFY_SERVER_PORT={{SERVER_PORT}} GOTIFY_DEFAULTUSER_NAME="{{ADMIN_USERNAME}}" GOTIFY_DEFAULTUSER_PASS="$ADMIN_PASSWORD" GOTIFY_REGISTRATION=false exec ./gotify
+config:
+  startup:
+    done:
+    - regex:Listen.*address=
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Gotify version to install, such as 3.1.1, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Admin username
+  description: The name of the first user, created when the database is.
+  env_variable: ADMIN_USERNAME
+  default_value: admin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._@-]+$/
+- name: Admin password
+  description: The first user's password, used only when the database is created. Leave it empty for a random one shown in the console.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:128
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/gotify
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Gotify's documentation, https://gotify.net (MIT); no upstream egg
+  - 'Icon: the Gotify logo, from https://github.com/gotify'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m

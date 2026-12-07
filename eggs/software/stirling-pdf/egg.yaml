@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Stirling-PDF
+author: support@raptr.dev
+description: 'Stirling-PDF is a web app with dozens of PDF tools: merge, split, rotate, sign, watermark and more. Tools that need LibreOffice, OCR or Ghostscript aren''t available. Sign-in is required, with the admin account from the server''s settings.'
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+startup: if [ "{{SECURITY_ENABLELOGIN}}" = true ] && [ -z "${SECURITY_INITIALLOGIN_PASSWORD:-}" ] && ! ls configs/stirling-pdf-DB*.mv.db >/dev/null 2>&1; then echo "Set Admin password in the server's settings first (or turn off Sign-in)."; exit 1; fi; export SERVER_ADDRESS=0.0.0.0 SYSTEM_ENABLEANALYTICS={{SYSTEM_ENABLEANALYTICS}} SYSTEM_ENABLEPOSTHOG={{SYSTEM_ENABLEANALYTICS}} SYSTEM_ENABLESCARF={{SYSTEM_ENABLEANALYTICS}} SYSTEM_SHOWUPDATE={{SYSTEM_SHOWUPDATE}} DISABLE_ADDITIONAL_FEATURES=false; exec java -XX:MaxRAMPercentage=80.0 -Dserver.port={{SERVER_PORT}} -Djava.io.tmpdir=/home/container/.tmp -jar Stirling-PDF.jar
+config:
+  startup:
+    done:
+    - regex:Started SPDFApplication|Stirling-PDF Started
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Stirling-PDF version to install, such as 3.3.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Sign-in
+  description: Require signing in. Off, anyone who can reach the server can use the tools.
+  env_variable: SECURITY_ENABLELOGIN
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Admin username
+  description: The admin account's username, created at the first start.
+  env_variable: SECURITY_INITIALLOGIN_USERNAME
+  default_value: admin
+  rules: required|string|alpha_dash|max:64
+- name: Admin password
+  description: The admin account's password, used only at the first start; change it in Stirling-PDF afterwards.
+  env_variable: SECURITY_INITIALLOGIN_PASSWORD
+  rules: nullable|string|min:8|max:128
+- name: Usage reporting
+  description: Send anonymous usage data to Stirling-PDF's developers.
+  env_variable: SYSTEM_ENABLEANALYTICS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Check for updates
+  description: Ask GitHub for new releases and show admins a notice when there is one.
+  env_variable: SYSTEM_SHOWUPDATE
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/stirling-pdf
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Stirling-PDF's documentation, https://github.com/Stirling-Tools/Stirling-PDF (MIT)
+  - 'Icon: Stirling-PDF''s logo, from https://github.com/Stirling-Tools (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1536
+    done_timeout: 5m
+    variables:
+      SECURITY_INITIALLOGIN_PASSWORD: raptr-test-pw
