@@ -6,7 +6,7 @@ body:
     attributes: { label: What happened, description: "What you did, what you expected, what happened instead." }
     validations: { required: true }
   - type: input
-    attributes: { label: Raptr version and OS, placeholder: "0.1.0 on macOS 26 (Apple Silicon)" }
+    attributes: { label: Raptr version and OS, placeholder: "1.0.0 on macOS 26 (Apple Silicon)" }
     validations: { required: true }
   - type: input
     attributes: { label: Server type, placeholder: "Paper 1.21 / Valheim / an imported egg / …" }

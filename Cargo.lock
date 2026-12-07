@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3235,7 +3235,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-channel",
  "auto-launch",
@@ -3276,7 +3276,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-desktop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "raptr-core",
  "serde",
@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-relay"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "raw-window-handle"

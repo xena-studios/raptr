@@ -430,7 +430,7 @@ export class FakeEngine implements Transport {
   private readonly handlers: { [M in MethodName]: Handler<M> } = {
     hello: () => ({
       app: "raptr",
-      version: "0.1.0",
+      version: "1.0.0",
       protocol: 1,
       window: true,
       pid: 0,
