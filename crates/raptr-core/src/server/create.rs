@@ -61,31 +61,48 @@ impl Core {
         })
     }
 
+    /// Saves an imported egg as `<data>/eggs/<id>/` and makes its server types
+    /// available: in a container as `<id>`, on this computer as `<id>-native`. Returns
+    /// the first of them and what changed on the way in.
     fn save_imported(&self, imported: eggs::ptdl::Imported) -> Result<(Recipe, Vec<String>)> {
-        let recipe = eggs::compile(&imported.egg, imported.install.as_deref(), None)
-            .map_err(Error::InvalidState)?;
-        if crate::catalog::recipe::is_built_in(&recipe.id) {
-            return Err(Error::InvalidState(format!(
-                "A built-in server type is already called {}.",
-                recipe.id
-            )));
+        let id = eggs::compile::imported_id(&imported.egg);
+        let mut notes = imported.notes;
+        let mut made = Vec::new();
+        if !imported.egg.docker_images.is_empty() {
+            let mut recipe = eggs::compile(&imported.egg, imported.install.as_deref(), None)
+                .map_err(Error::InvalidState)?;
+            recipe.id = id.clone();
+            if let Some(parts) = &recipe.egg
+                && !parts.skipped.is_empty()
+            {
+                notes.push(format!(
+                    "These config file rules weren't imported: {}",
+                    parts.skipped.join(", ")
+                ));
+            }
+            made.push(recipe);
+        }
+        let native_id = crate::catalog::recipe::imported_native_id(&id);
+        if let Some(native) = eggs::native::compile(&imported.egg, &native_id) {
+            made.push(native.map_err(Error::InvalidState)?);
+        }
+        if made.is_empty() {
+            return Err(Error::InvalidState(
+                "The egg has no image to run in and no native: block.".into(),
+            ));
         }
         eggs::write_folder(
-            &self.inner.paths.eggs().join(&recipe.id),
+            &self.inner.paths.eggs().join(&id),
             &imported.egg,
             imported.install.as_deref(),
             eggs::SCHEMA_URL,
         )?;
-        let mut notes = imported.notes;
-        if let Some(parts) = &recipe.egg
-            && !parts.skipped.is_empty()
-        {
-            notes.push(format!(
-                "These config file rules weren't imported: {}",
-                parts.skipped.join(", ")
-            ));
+        let mut first = None;
+        for recipe in made {
+            let registered = self.inner.register_recipe(recipe);
+            first.get_or_insert(registered);
         }
-        Ok((self.inner.register_recipe(recipe), notes))
+        Ok((first.expect("one was made"), notes))
     }
 
     // ---- The server library (see `catalog::library`) ----
@@ -103,24 +120,106 @@ impl Core {
         entry: &crate::catalog::library::Entry,
         wanted: Option<BackendKind>,
     ) -> Result<BackendKind> {
-        let native = entry.native.is_some();
+        self.pick_backend(&entry.name, entry.native.is_some(), entry.container, wanted)
+    }
+
+    /// "Run in": `wanted` when the egg runs that way, else on this computer when it can
+    /// (unless "Prefer containers"), else in a container.
+    fn pick_backend(
+        &self,
+        name: &str,
+        native: bool,
+        container: bool,
+        wanted: Option<BackendKind>,
+    ) -> Result<BackendKind> {
         match wanted {
             Some(BackendKind::Native) if native => Ok(BackendKind::Native),
             Some(BackendKind::Native) => Err(Error::InvalidState(format!(
-                "{} only runs in a container here.",
-                entry.name
+                "{name} only runs in a container here."
             ))),
-            Some(BackendKind::Docker) if entry.container => Ok(BackendKind::Docker),
+            Some(BackendKind::Docker) if container => Ok(BackendKind::Docker),
             Some(BackendKind::Docker) => Err(Error::InvalidState(format!(
-                "{} only runs on this computer.",
-                entry.name
+                "{name} only runs on this computer."
             ))),
-            None if native && !(entry.container && self.settings().prefer_containers) => {
+            None if native && !(container && self.settings().prefer_containers) => {
                 Ok(BackendKind::Native)
             }
-            None if entry.container => Ok(BackendKind::Docker),
+            None if container => Ok(BackendKind::Docker),
             None => Ok(BackendKind::Native),
         }
+    }
+
+    /// Eggs imported into the data folder (`<data>/eggs/<id>/`), by id.
+    pub fn imported_eggs(&self) -> Vec<(String, eggs::Egg)> {
+        let mut out: Vec<(String, eggs::Egg)> = std::fs::read_dir(self.inner.paths.eggs())
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter_map(|e| {
+                        let (egg, _) = eggs::read_folder(&e.path()).ok()?;
+                        Some((e.file_name().to_string_lossy().into_owned(), egg))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// An imported egg's server types on this computer and in a container, as recipe
+    /// ids, when it runs that way here.
+    fn imported_runtimes(&self, id: &str) -> (Option<String>, Option<String>) {
+        let native = crate::catalog::recipe::imported_native_id(id);
+        (
+            self.recipe(&native)
+                .filter(Recipe::supports_this_os)
+                .map(|r| r.id),
+            self.recipe(id).filter(|r| r.egg.is_some()).map(|r| r.id),
+        )
+    }
+
+    /// The server type an egg (a library id like `minecraft/paper`, or an imported
+    /// egg's id) makes when it runs on `backend` (or as "Run in" picks), to fill in the
+    /// "New server" form.
+    pub fn egg_recipe(&self, egg: &str, backend: Option<BackendKind>) -> Result<Recipe> {
+        if crate::catalog::library::entry(egg).is_some() {
+            return self.library_recipe(egg, backend);
+        }
+        let (native, container) = self.imported_runtimes(egg);
+        if native.is_none() && container.is_none() {
+            return Err(Error::InvalidState(format!(
+                "There's no egg called {egg}; search the library or import one."
+            )));
+        }
+        let chosen = match self.pick_backend(egg, native.is_some(), container.is_some(), backend)? {
+            BackendKind::Native => native,
+            BackendKind::Docker => container,
+        };
+        chosen
+            .and_then(|id| self.recipe(&id))
+            .ok_or_else(|| Error::InvalidState(format!("{egg} isn't installed.")))
+    }
+
+    /// Makes a server from an egg (a library id, or an imported egg's id), on this
+    /// computer or in a container (`new.backend`, or as "Run in" picks). Returns the new
+    /// id at once, like [`Core::create`].
+    pub fn create_from_egg(&self, egg: &str, mut new: NewServer) -> Result<String> {
+        if crate::catalog::library::entry(egg).is_some() {
+            return self.create_from_library(egg, new);
+        }
+        let (native, container) = self.imported_runtimes(egg);
+        let backend = self.pick_backend(egg, native.is_some(), container.is_some(), new.backend)?;
+        new.recipe = match backend {
+            BackendKind::Native => native,
+            BackendKind::Docker => container,
+        }
+        .ok_or_else(|| {
+            Error::InvalidState(format!(
+                "There's no egg called {egg}; search the library or import one."
+            ))
+        })?;
+        new.backend = Some(backend);
+        self.create(new)
     }
 
     /// The server type a library entry makes when it runs on `backend` (or the way

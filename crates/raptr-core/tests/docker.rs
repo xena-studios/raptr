@@ -47,7 +47,7 @@ config:
     let config = ServerConfig {
         id: "box".into(),
         name: "Box".into(),
-        recipe: "egg-box".into(),
+        recipe: "box".into(),
         version: String::new(),
         values: BTreeMap::new(),
         eula_accepted: false,

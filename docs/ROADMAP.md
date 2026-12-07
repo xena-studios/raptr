@@ -32,7 +32,7 @@ Rules throughout:
 ## Release 1: Raptr 1.0
 
 ### Where we are
-Done and tested: the engine (`raptr-core`), the `raptr` command (`serve`, `mcp` with 33
+Done and tested: the engine (`raptr-core`), the `raptr` command (`serve`, `mcp` with 34
 tools, control commands), 352 eggs and their yolks, presets, the crash explainer and "Ask
 AI", safe updates, players and worlds, the memory guide, importing existing servers,
 keep-awake and auto-stop, backups and schedules, playit.gg, AI tools setup, fuzz targets,
@@ -70,10 +70,10 @@ Before the protocol, because its types (server types, "run in", create) depend o
 5. [x] Container engines: Docker contexts, Podman (rootless `keep-id`, SELinux labels,
        Podman machine sockets and pipes), Rancher Desktop on Windows; Settings →
        Containers to pick one; per-OS install suggestions; Podman in CI.
-6. [ ] `raptr egg import|export|check`; protocol and MCP use `egg` and `run_in`
+6. [x] `raptr egg import|export|check`; protocol and MCP use `egg` and `run_in`
        (`eggs_search`, `egg_import`, `egg_export` replace `list_recipes` and
        `library_search`); the fuzz target reads YAML and checks export → import.
-7. [ ] Docs: `eggs/README.md` (the format), "Write or import an egg" on raptr.dev, the
+7. [x] Docs: `eggs/README.md` (the format), "Write or import an egg" on raptr.dev, the
        site's game list from `egg.yaml`.
 
 ### Phase 1: the protocol as a contract

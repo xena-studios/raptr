@@ -27,8 +27,8 @@ Usage:
                                   or another `raptr serve` already runs.
   raptr mcp                       The MCP server for AI tools: Claude Code, Codex, … (stdio)
 
-  raptr recipes                   List the kinds of server you can make
-  raptr versions [recipe]         List versions (default recipe: minecraft-paper)
+  raptr versions [egg]            List versions of an egg that runs on this computer
+                                  (default: minecraft/paper)
   raptr list                      List your servers
   raptr network                   Show this computer's addresses (asks the router via UPnP)
   raptr addons <id> <plugin|mod|datapack> [list | search <words> | install <project>
@@ -52,8 +52,9 @@ Usage:
   raptr library [words]           Search the server library (every game and app Raptr can make)
   raptr library create <entry> <name> [--set KEY=VALUE]... [--accept-eula]
                                   Make a server from the library (e.g. minecraft/quilt)
-  raptr create <name> [--recipe <id> | --preset <id>] [--version <v>] [--set KEY=VALUE]...
-                [--backend native|docker] [--accept-eula]
+  raptr create <name> [--egg <id> | --preset <id>] [--version <v>] [--set KEY=VALUE]...
+                [--backend native|container] [--accept-eula]
+                                  Make a server from an egg (default: minecraft/paper)
   raptr presets                   List ready-made setups for `create --preset`
   raptr import <folder|.zip|.tar.gz> [--name <name>] [--version <v>] [--accept-eula]
                                   Bring in an existing server (copied, never moved): detects
@@ -76,11 +77,12 @@ These drive the running owner (the Raptr app, or `raptr serve`):
   raptr console <id> [--tail N] [--follow]
                                   Recent console lines; --follow keeps watching
 
-Add --json to recipes, versions, list, doctor, tools, addons list/search, schedules list,
+Add --json to versions, list, doctor, tools, addons list/search, schedules list,
 players, worlds and the commands above for machine-readable output.
 Set RAPTR_HOME to use a different data folder.";
 
-const DEFAULT_RECIPE: &str = "minecraft-paper";
+/// What `create` and `versions` use when no egg is given.
+const DEFAULT_EGG: &str = "minecraft/paper";
 
 fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -151,18 +153,9 @@ fn main() -> Result<()> {
 
     let core = Core::new(paths)?;
     match args.first().map(String::as_str) {
-        Some("recipes") => {
-            if json_out {
-                return print_json(&control::list_recipes(&core)["recipes"]);
-            }
-            for r in core.recipes() {
-                println!("{:<20} {} ({})", r.id, r.name, r.game);
-            }
-            Ok(())
-        }
         Some("versions") => versions(
             &core,
-            args.get(1).map_or(DEFAULT_RECIPE, String::as_str),
+            args.get(1).map_or(DEFAULT_EGG, String::as_str),
             json_out,
         ),
         Some("list") => {

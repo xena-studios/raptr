@@ -74,10 +74,10 @@ always get to say yes or no first.
 |---|---|
 | `list_servers` | Your servers and their states |
 | `server_status` | One server's state, players, address, CPU and memory, and after a crash, [what went wrong](/docs/running/crashes/) and the suggested fix |
-| `list_recipes` | The built-in kinds of server |
-| `library_search` | Search the whole [server library](/docs/library/) |
-| `versions` | The versions a kind of server has |
-| `create_server` | Make a new server, from a recipe, a library entry or a preset |
+| `eggs_search` | Search every kind of server: the [server library](/docs/library/) and eggs you imported, with how each runs here |
+| `versions` | The versions a game that runs on your computer has |
+| `create_server` | Make a new server from an egg or a preset, on your computer or in a container |
+| `egg_import`, `egg_export` | [Import an egg](/docs/eggs/) (Pterodactyl or Pelican), or export one as Pterodactyl JSON |
 | `import_server` | [Bring in an existing server](/docs/getting-started/import/) from a folder or archive |
 | `delete_server` | Delete a server (asks you first) |
 | `start`, `stop`, `restart`, `kill` | Power controls |

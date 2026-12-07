@@ -69,7 +69,7 @@ pub fn setup() -> (tempfile::TempDir, Core, String) {
     let config = ServerConfig {
         id: "fake".into(),
         name: "Fake".into(),
-        recipe: "fake".into(),
+        recipe: "fake-native".into(),
         version: String::new(),
         values: BTreeMap::from([("PORT".into(), free_port().to_string())]),
         eula_accepted: false,

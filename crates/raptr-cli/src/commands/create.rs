@@ -7,10 +7,12 @@ use raptr_core::model::BackendKind;
 use raptr_core::{Core, Event, NewServer, ServerState};
 use serde_json::json;
 
-use crate::{DEFAULT_RECIPE, flag, print_json};
+use crate::{DEFAULT_EGG, flag, print_json};
 
-pub(crate) fn versions(core: &Core, recipe: &str, json_out: bool) -> Result<()> {
-    let versions = core.block_on(core.versions(recipe))?;
+/// `raptr versions [egg]`: the versions an egg that runs on this computer offers.
+pub(crate) fn versions(core: &Core, egg: &str, json_out: bool) -> Result<()> {
+    let recipe = core.egg_recipe(egg, Some(BackendKind::Native))?;
+    let versions = core.block_on(core.versions(&recipe.id))?;
     let stable: Vec<&str> = versions
         .iter()
         .filter(|v| v.stable)
@@ -38,14 +40,19 @@ pub(crate) fn create(core: &Core, args: &[String]) -> Result<()> {
         ),
         None => None,
     };
-    let preset_recipe = preset.as_ref().map(|p| p.recipe());
-    let recipe_id = preset_recipe
-        .as_deref()
-        .or(flag(args, "--recipe"))
-        .unwrap_or(DEFAULT_RECIPE);
-    let recipe = core
-        .recipe(recipe_id)
-        .with_context(|| format!("no recipe called {recipe_id}; see `recipes`"))?;
+    let backend = backend_flag(args)?;
+    let egg = preset
+        .as_ref()
+        .map(|p| p.egg.as_str())
+        .or(flag(args, "--egg"))
+        .unwrap_or(DEFAULT_EGG);
+    let recipe = match &preset {
+        Some(preset) => core
+            .recipe(&preset.recipe())
+            .with_context(|| format!("{} doesn't run on this computer", preset.name))?,
+        None => core.egg_recipe(egg, backend)?,
+    };
+    let recipe_id = recipe.id.as_str();
     let accepted = args.iter().any(|a| a == "--accept-eula");
     if let Some(eula) = recipe.eula.filter(|_| !accepted) {
         bail!(
@@ -65,7 +72,6 @@ pub(crate) fn create(core: &Core, args: &[String]) -> Result<()> {
             .unwrap_or_default(),
     };
     let values = set_values(args)?;
-    let backend = backend_flag(args)?;
     let new = NewServer {
         name: name.clone(),
         recipe: recipe_id.to_string(),
@@ -78,7 +84,7 @@ pub(crate) fn create(core: &Core, args: &[String]) -> Result<()> {
     };
     let id = match preset {
         Some(preset) => core.create_from_preset(&preset.id, new)?,
-        None => core.create(new)?,
+        None => core.create_from_egg(egg, new)?,
     };
     wait_installed(core, &id)
 }
@@ -118,7 +124,7 @@ pub(crate) fn presets(core: &Core, json_out: bool) -> Result<()> {
     if json_out {
         let list: Vec<_> = presets
             .iter()
-            .map(|p| json!({ "id": p.id, "name": p.name, "description": p.description, "egg": p.egg, "recipe": p.recipe() }))
+            .map(|p| json!({ "id": p.id, "name": p.name, "description": p.description, "egg": p.egg }))
             .collect();
         return print_json(&json!(list));
     }

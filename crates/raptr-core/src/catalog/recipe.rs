@@ -648,9 +648,9 @@ pub fn is_built_in(id: &str) -> bool {
 
 /// Every server type: built in (the eggs' `native:` blocks), then what's in the data
 /// folder's `eggs/`: library entries servers were made from (`<id>.json` stubs naming
-/// one) and imported eggs (a folder each: in a container as `egg-<name>`, and on this
-/// computer as `<folder>` when it has `native:`). Ids must be unique; later duplicates
-/// are skipped.
+/// one) and imported eggs (a folder each, named by its id: in a container as `<id>`, and
+/// on this computer as `<id>-native` when it has `native:`). Ids must be unique; later
+/// duplicates are skipped.
 pub fn load_all(eggs_dir: &Path) -> Vec<Recipe> {
     let mut recipes = built_in();
     let mut add = |path: &Path, parsed: Result<Recipe, String>| match parsed {
@@ -682,18 +682,26 @@ pub fn load_all(eggs_dir: &Path) -> Vec<Recipe> {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if let Some(native) = crate::catalog::egg::native::compile(&egg, &folder) {
+            if let Some(native) =
+                crate::catalog::egg::native::compile(&egg, &imported_native_id(&folder))
+            {
                 add(&path, native);
             }
             if !egg.docker_images.is_empty() {
-                add(
-                    &path,
-                    crate::catalog::egg::compile(&egg, install.as_deref(), None),
-                );
+                let mut container = crate::catalog::egg::compile(&egg, install.as_deref(), None);
+                if let Ok(recipe) = &mut container {
+                    recipe.id = folder.clone();
+                }
+                add(&path, container);
             }
         }
     }
     recipes
+}
+
+/// The server type an imported egg (`<data>/eggs/<id>/`) makes on this computer.
+pub fn imported_native_id(id: &str) -> String {
+    format!("{id}-native")
 }
 
 /// What templates can refer to besides variables.

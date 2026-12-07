@@ -8,7 +8,7 @@ use crate::{Core, NewServer, ServerInfo, ServerState};
 
 use super::{CONSOLE_KEEP, Ctx, MAX_READ, RpcError, RpcResult};
 
-fn opt_str<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>, RpcError> {
+pub(super) fn opt_str<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>, RpcError> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.as_str())),
@@ -16,11 +16,11 @@ fn opt_str<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>, RpcError> {
     }
 }
 
-fn req_str<'a>(p: &'a Value, key: &str) -> Result<&'a str, RpcError> {
+pub(super) fn req_str<'a>(p: &'a Value, key: &str) -> Result<&'a str, RpcError> {
     opt_str(p, key)?.ok_or_else(|| RpcError::params(format!("missing \"{key}\"")))
 }
 
-fn opt_u64(p: &Value, key: &str) -> Result<Option<u64>, RpcError> {
+pub(super) fn opt_u64(p: &Value, key: &str) -> Result<Option<u64>, RpcError> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v
@@ -30,7 +30,7 @@ fn opt_u64(p: &Value, key: &str) -> Result<Option<u64>, RpcError> {
     }
 }
 
-fn opt_bool(p: &Value, key: &str) -> Result<bool, RpcError> {
+pub(super) fn opt_bool(p: &Value, key: &str) -> Result<bool, RpcError> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(b)) => Ok(*b),
@@ -95,9 +95,11 @@ pub const METHODS: &[&str] = &[
     "show_window",
     "list_servers",
     "server_status",
-    "list_recipes",
-    "library_search",
+    // Eggs (eggs.rs).
+    "eggs_search",
     "versions",
+    "egg_import",
+    "egg_export",
     "create_server",
     "import_server",
     "delete_server",
@@ -161,32 +163,6 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, p: &Value) -> RpcResult {
             let id = server_id(ctx, p)?;
             let info = core.server(id).ok_or_else(|| RpcError::params("gone"))?;
             Ok(server_json(core, &info, true))
-        }
-        "list_recipes" => Ok(list_recipes(core)),
-        "library_search" => library_search(
-            core,
-            opt_str(p, "query")?.unwrap_or_default(),
-            opt_str(p, "category")?,
-            opt_u64(p, "limit")?.unwrap_or(20).clamp(1, 400) as usize,
-        ),
-        "versions" => {
-            let recipe = req_str(p, "recipe")?;
-            if core.recipe(recipe).is_none() {
-                return Err(RpcError::params(format!(
-                    "no recipe {recipe:?}; call list_recipes"
-                )));
-            }
-            let all = opt_bool(p, "include_unstable")?;
-            let limit = opt_u64(p, "limit")?.unwrap_or(50).clamp(1, 1000) as usize;
-            let versions: Vec<Value> = core
-                .versions(recipe)
-                .await?
-                .into_iter()
-                .filter(|v| all || v.stable)
-                .take(limit)
-                .map(|v| json!({ "id": v.id, "stable": v.stable }))
-                .collect();
-            Ok(Value::Array(versions))
         }
         "create_server" => create_server(ctx, p).await,
         "import_server" => {
@@ -439,6 +415,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, p: &Value) -> RpcResult {
             Ok(json!({ "data_dir": core.paths().root(), "settings": settings }))
         }
         m if super::game::METHODS.contains(&m) => super::game::dispatch(core, m, p).await,
+        m if super::eggs::METHODS.contains(&m) => super::eggs::dispatch(core, m, p).await,
         _ => Err(RpcError::new(
             RpcError::NO_METHOD,
             format!("no method {method:?}; methods: {}", METHODS.join(", ")),
@@ -511,7 +488,7 @@ pub fn server_json(core: &Core, s: &ServerInfo, detailed: bool) -> Value {
 }
 
 /// A recipe's settings, as the control API shows them.
-fn variables_json(r: &crate::Recipe) -> Vec<Value> {
+pub(super) fn variables_json(r: &crate::Recipe) -> Vec<Value> {
     r.variables
         .iter()
         .filter(|v| !v.hidden)
@@ -529,101 +506,6 @@ fn variables_json(r: &crate::Recipe) -> Vec<Value> {
         .collect()
 }
 
-/// `library_search`: the server library's entries (built-in recipes and the library's eggs)
-/// whose name, description or category has every word of `query`.
-pub(super) fn library_search(
-    core: &Core,
-    query: &str,
-    category: Option<&str>,
-    limit: usize,
-) -> RpcResult {
-    use crate::catalog::library::Category;
-    let category = match category {
-        None | Some("") => None,
-        Some(word) => Some(
-            Category::ALL
-                .into_iter()
-                .find(|c| c.label().eq_ignore_ascii_case(word))
-                .ok_or_else(|| {
-                    RpcError::params("\"category\" is one of minecraft, games, voice, apps, other")
-                })?,
-        ),
-    };
-    let matches: Vec<_> = core
-        .library()
-        .iter()
-        .filter(|e| category.is_none_or(|c| e.category == c) && e.matches(query))
-        .collect();
-    let entries: Vec<Value> = matches
-        .iter()
-        .take(limit)
-        .map(|e| {
-            let recipe = core.library_recipe(&e.id, None).ok();
-            let runs: Vec<&str> = [
-                e.native.as_ref().map(|_| "native"),
-                e.container.then_some("container"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            json!({
-                "id": e.id,
-                "name": e.name,
-                "description": e.description,
-                "category": e.category.label().to_lowercase(),
-                "runs": runs,
-                "can_run": e.arch_fit().can_run(),
-                "note": e.arch_fit().note(),
-                "has_versions": recipe.as_ref().is_some_and(|r| r.provider.has_versions()),
-                "eula": recipe.as_ref().and_then(|r| r.eula).map(|e| json!({ "title": e.title(), "url": e.url() })),
-                "variables": recipe.as_ref().map(variables_json).unwrap_or_default(),
-            })
-        })
-        .collect();
-    // Presets: one-click starting points, made with create_server's "preset".
-    let presets: Vec<Value> = core
-        .presets()
-        .into_iter()
-        .filter(|preset| category.is_none_or(|c| c == Category::Minecraft) && preset.matches(query))
-        .map(|preset| {
-            json!({
-                "preset": preset.id,
-                "name": preset.name,
-                "description": preset.description,
-                "egg": preset.egg,
-                "recipe": preset.recipe(),
-                "addons": preset.addons.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
-    Ok(json!({ "total": matches.len(), "entries": entries, "presets": presets }))
-}
-
-/// The recipes as `list_recipes` returns them.
-pub fn list_recipes(core: &Core) -> Value {
-    let recipes: Vec<Value> = core
-        .recipes()
-        .into_iter()
-        .map(|r| {
-            let variables = variables_json(&r);
-            json!({
-                "id": r.id,
-                "name": r.name,
-                "game": r.game,
-                "description": r.description,
-                "has_versions": r.provider.has_versions(),
-                "eula": r.eula.map(|e| json!({ "title": e.title(), "url": e.url() })),
-                "backends": r.backends.iter().map(|b| match b {
-                    crate::BackendKind::Native => "native",
-                    crate::BackendKind::Docker => "docker",
-                }).collect::<Vec<_>>(),
-                "variables": variables,
-            })
-        })
-        .collect();
-    json!({ "recipes": recipes, "library": "call library_search for every game and app (the egg library) as well" })
-}
-
 pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
     let core = &ctx.core;
     let name = req_str(p, "name")?;
@@ -638,49 +520,25 @@ pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
             )));
         }
     };
-    // A library entry (`minecraft/quilt`, from library_search), or a recipe id.
+    // An egg (from eggs_search), or a preset (its egg, run on this computer).
     let preset = match opt_str(p, "preset")? {
         Some(id) => Some(crate::catalog::presets::get(id).ok_or_else(|| {
-            RpcError::params(format!(
-                "no preset {id:?}; see library_search's \"presets\""
-            ))
+            RpcError::params(format!("no preset {id:?}; see eggs_search's \"presets\""))
         })?),
         None => None,
     };
-    let preset_recipe = preset.as_ref().map(|pr| pr.recipe());
-    let preset_recipe = preset_recipe.as_deref();
-    let library = match (
-        opt_str(p, "library")?,
-        opt_str(p, "recipe")?.or(preset_recipe),
-    ) {
-        (Some(id), _) => Some(id),
-        (None, Some(id))
-            if core.recipe(id).is_none() && crate::catalog::library::entry(id).is_some() =>
-        {
-            Some(id)
-        }
-        (None, Some(_)) => None,
-        (None, None) => {
-            return Err(RpcError::params(
-                "pass \"recipe\", \"library\" or \"preset\"",
-            ));
-        }
+    let egg = match (opt_str(p, "egg")?, &preset) {
+        (Some(egg), _) => egg.to_string(),
+        (None, Some(preset)) => preset.egg.clone(),
+        (None, None) => return Err(RpcError::params("pass \"egg\" or \"preset\"")),
     };
-    let recipe = match library {
-        Some(id) => core.library_recipe(id, backend).map_err(|_| {
-            RpcError::params(format!("no library entry {id:?}; call library_search"))
+    let recipe = match &preset {
+        Some(preset) => core.recipe(&preset.recipe()).ok_or_else(|| {
+            RpcError::params(format!("{} doesn't run on this computer", preset.name))
         })?,
-        None => {
-            let id = match preset_recipe {
-                Some(id) => id,
-                None => req_str(p, "recipe")?,
-            };
-            core.recipe(id).ok_or_else(|| {
-                RpcError::params(format!(
-                    "no recipe {id:?}; call list_recipes or library_search"
-                ))
-            })?
-        }
+        None => core
+            .egg_recipe(&egg, backend)
+            .map_err(|e| RpcError::params(format!("{e} (call eggs_search)")))?,
     };
     let recipe_id = recipe.id.as_str();
     let version = match opt_str(p, "version")? {
@@ -725,10 +583,9 @@ pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
         modpack: None,
         loader_version: None,
     };
-    let id = match (&preset, library) {
-        (Some(preset), _) => core.create_from_preset(&preset.id, new)?,
-        (None, Some(entry)) => core.create_from_library(entry, new)?,
-        (None, None) => core.create(new)?,
+    let id = match &preset {
+        Some(preset) => core.create_from_preset(&preset.id, new)?,
+        None => core.create_from_egg(&egg, new)?,
     };
     Ok(json!({
         "id": id,

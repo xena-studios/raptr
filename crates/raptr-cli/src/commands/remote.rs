@@ -8,7 +8,7 @@ use raptr_core::integrations::control::{Client, ControlError};
 use raptr_core::storage::paths::Paths;
 use serde_json::{Value, json};
 
-use crate::{DEFAULT_RECIPE, flag, print_json};
+use crate::{DEFAULT_EGG, flag, print_json};
 
 use super::create::set_values;
 
@@ -154,7 +154,7 @@ pub(crate) fn remote_create(mut client: Client, args: &[String], json_out: bool)
         "create_server",
         json!({
             "name": name,
-            "recipe": flag(args, "--recipe").unwrap_or(DEFAULT_RECIPE),
+            "egg": flag(args, "--preset").is_none().then(|| flag(args, "--egg").unwrap_or(DEFAULT_EGG)),
             "version": flag(args, "--version"),
             "values": set_values(args)?,
             "accept_eula": args.iter().any(|a| a == "--accept-eula"),

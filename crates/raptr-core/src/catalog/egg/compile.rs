@@ -345,6 +345,11 @@ fn normal_arch(arch: &str) -> String {
     }
 }
 
+/// The id an imported egg gets: `egg-<its name>` (`egg-my-paper`).
+pub fn imported_id(egg: &Egg) -> String {
+    format!("egg-{}", slug(&egg.name))
+}
+
 /// Turns a saved egg into a recipe: a library stub (`{"library": "minecraft/quilt"}`)
 /// becomes that library entry's recipe; anything else is imported first.
 pub fn convert(text: &str) -> Result<Recipe, String> {

@@ -31,7 +31,7 @@ fn import_as_fake(
     plan: &raptr_core::server::import::ImportPlan,
 ) -> String {
     let mut new = plan.new.clone();
-    new.recipe = "fake".into();
+    new.recipe = "fake-native".into();
     let id = core.create_imported(plan, new).unwrap();
     wait_for(core, ServerState::Offline, &mut Vec::new());
     id
@@ -111,7 +111,7 @@ fn a_raptr_export_imports_as_it_is() {
         .unwrap();
     assert!(plan.raptr_export);
     assert_eq!(new_id, "fake-2");
-    assert_eq!(core.server(&new_id).unwrap().config.recipe, "fake");
+    assert_eq!(core.server(&new_id).unwrap().config.recipe, "fake-native");
 }
 
 #[test]

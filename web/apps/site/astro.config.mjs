@@ -62,7 +62,7 @@ export default defineConfig({
             "docs/getting-started/join",
           ],
         },
-        { label: "The server library", items: ["docs/library"] },
+        { label: "The server library", items: ["docs/library", "docs/eggs"] },
         {
           label: "Running a server",
           items: [
