@@ -9,7 +9,8 @@
 
 mod types;
 
-use schemars::{JsonSchema, generate::SchemaSettings};
+use schemars::JsonSchema;
+use schemars::generate::{Contract, SchemaSettings};
 use serde_json::Value;
 
 pub use types::*;
@@ -43,10 +44,24 @@ impl Method {
     }
 }
 
-/// A self-contained JSON Schema for `T`, with sub-schemas inlined, as MCP tools want.
+/// A self-contained JSON Schema for `T` as it's read (parameters), with sub-schemas
+/// inlined, as MCP tools want.
 pub fn schema_of<T: JsonSchema>() -> Value {
+    schema_with::<T>(Contract::Deserialize)
+}
+
+/// A self-contained JSON Schema for `T` as it's written (results and events): fields left
+/// out when empty aren't required.
+pub fn output_schema_of<T: JsonSchema>() -> Value {
+    schema_with::<T>(Contract::Serialize)
+}
+
+fn schema_with<T: JsonSchema>(contract: Contract) -> Value {
     let generator = SchemaSettings::draft2020_12()
-        .with(|s| s.inline_subschemas = true)
+        .with(|s| {
+            s.inline_subschemas = true;
+            s.contract = contract;
+        })
         .into_generator();
     let mut schema =
         serde_json::to_value(generator.into_root_schema_for::<T>()).expect("schemas serialize");
@@ -68,7 +83,7 @@ const fn method<P: JsonSchema, R: JsonSchema>(
         read_only: false,
         destructive: false,
         params: schema_of::<P>,
-        result: schema_of::<R>,
+        result: output_schema_of::<R>,
     }
 }
 
@@ -279,7 +294,7 @@ pub fn document() -> Value {
             )
         })
         .collect();
-    serde_json::json!({ "version": VERSION, "methods": methods, "event": schema_of::<Event>() })
+    serde_json::json!({ "version": VERSION, "methods": methods, "event": output_schema_of::<Event>() })
 }
 
 #[cfg(test)]

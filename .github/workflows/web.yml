@@ -29,8 +29,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Biome, tokens, TypeScript and astro check
+      - name: Biome, tokens, TypeScript, generated types and astro check
         run: pnpm check
+      - name: Unit tests (the fake engine and client)
+        run: pnpm test
       - name: Build
         run: pnpm build
         env:

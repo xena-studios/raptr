@@ -11,15 +11,7 @@
         "description": "No parameters."
       },
       "result": {
-        "required": [
-          "app",
-          "version",
-          "protocol",
-          "window",
-          "pid",
-          "data_dir",
-          "methods"
-        ],
+        "required": ["app", "version", "protocol", "window", "pid", "data_dir", "methods"],
         "properties": {
           "app": {
             "description": "Always `raptr`.",
@@ -67,9 +59,7 @@
         "description": "No parameters."
       },
       "result": {
-        "required": [
-          "shown"
-        ],
+        "required": ["shown"],
         "properties": {
           "shown": {
             "type": "boolean"
@@ -100,10 +90,7 @@
             },
             "game": {
               "description": "`Minecraft: Java Edition`, `Valheim`, …",
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             },
             "recipe": {
               "description": "The server type it's made from.",
@@ -135,19 +122,13 @@
             },
             "port": {
               "description": "The port players join on.",
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": ["integer", "null"],
               "format": "uint16",
               "minimum": 0,
               "maximum": 65535
             },
             "players": {
-              "type": [
-                "object",
-                "null"
-              ],
+              "type": ["object", "null"],
               "properties": {
                 "online": {
                   "type": "integer",
@@ -161,28 +142,16 @@
                 },
                 "names": {
                   "description": "Who's on (in server_status), when the server shares it.",
-                  "type": [
-                    "array",
-                    "null"
-                  ],
+                  "type": ["array", "null"],
                   "items": {
                     "type": "string"
                   }
                 }
               },
-              "required": [
-                "online",
-                "max"
-              ]
+              "required": ["online", "max"]
             }
           },
-          "required": [
-            "id",
-            "name",
-            "recipe",
-            "version",
-            "state"
-          ]
+          "required": ["id", "name", "game", "recipe", "version", "state", "port", "players"]
         },
         "type": "array"
       }
@@ -192,9 +161,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -208,14 +175,25 @@
         "required": [
           "id",
           "name",
+          "game",
           "recipe",
           "version",
           "state",
+          "port",
+          "players",
+          "recipe_name",
           "runtime",
+          "last_error",
+          "busy",
+          "address",
+          "memory_mb",
+          "cpu_percent",
           "folder",
           "auto_restart",
           "autostart",
-          "addon_kinds"
+          "addon_kinds",
+          "java_needed",
+          "diagnosis"
         ],
         "properties": {
           "id": {
@@ -226,10 +204,7 @@
           },
           "game": {
             "description": "`Minecraft: Java Edition`, `Valheim`, …",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "recipe": {
             "description": "The server type it's made from.",
@@ -261,19 +236,13 @@
           },
           "port": {
             "description": "The port players join on.",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint16",
             "minimum": 0,
             "maximum": 65535
           },
           "players": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "online": {
                 "type": "integer",
@@ -287,26 +256,17 @@
               },
               "names": {
                 "description": "Who's on (in server_status), when the server shares it.",
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": ["array", "null"],
                 "items": {
                   "type": "string"
                 }
               }
             },
-            "required": [
-              "online",
-              "max"
-            ]
+            "required": ["online", "max"]
           },
           "recipe_name": {
             "description": "The server type's name: `Paper`, `Valheim`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "runtime": {
             "description": "Where a server runs.",
@@ -325,38 +285,23 @@
           },
           "last_error": {
             "description": "What went wrong last.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "busy": {
             "description": "A job running on it (an install, a backup, an update), in words.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "address": {
             "description": "Where players on this network join.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "memory_mb": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint64",
             "minimum": 0
           },
           "cpu_percent": {
-            "type": [
-              "number",
-              "null"
-            ],
+            "type": ["number", "null"],
             "format": "double"
           },
           "folder": {
@@ -373,28 +318,18 @@
             "type": "array",
             "items": {
               "type": "string",
-              "enum": [
-                "plugin",
-                "mod",
-                "datapack"
-              ]
+              "enum": ["plugin", "mod", "datapack"]
             }
           },
           "java_needed": {
             "description": "The Java version it needs, when it's missing.",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint32",
             "minimum": 0
           },
           "diagnosis": {
             "description": "A crash or failed install, explained.",
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "title": {
                 "description": "Short: \"It ran out of memory\".",
@@ -429,11 +364,7 @@
                             "minimum": 0
                           }
                         },
-                        "required": [
-                          "kind",
-                          "mb",
-                          "more_mb"
-                        ]
+                        "required": ["kind", "mb", "more_mb"]
                       },
                       {
                         "type": "object",
@@ -448,10 +379,7 @@
                             "minimum": 0
                           }
                         },
-                        "required": [
-                          "kind",
-                          "major"
-                        ]
+                        "required": ["kind", "major"]
                       },
                       {
                         "description": "Install a Modrinth project (`project` is its slug, or its id once resolved).",
@@ -463,11 +391,7 @@
                           },
                           "addon_kind": {
                             "type": "string",
-                            "enum": [
-                              "plugin",
-                              "mod",
-                              "datapack"
-                            ]
+                            "enum": ["plugin", "mod", "datapack"]
                           },
                           "project": {
                             "type": "string"
@@ -476,12 +400,7 @@
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "kind",
-                          "addon_kind",
-                          "project",
-                          "name"
-                        ]
+                        "required": ["kind", "addon_kind", "project", "name"]
                       },
                       {
                         "type": "object",
@@ -492,21 +411,13 @@
                           },
                           "addon_kind": {
                             "type": "string",
-                            "enum": [
-                              "plugin",
-                              "mod",
-                              "datapack"
-                            ]
+                            "enum": ["plugin", "mod", "datapack"]
                           },
                           "file": {
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "kind",
-                          "addon_kind",
-                          "file"
-                        ]
+                        "required": ["kind", "addon_kind", "file"]
                       },
                       {
                         "description": "Move the server off `port` to a free one.",
@@ -523,10 +434,7 @@
                             "maximum": 65535
                           }
                         },
-                        "required": [
-                          "kind",
-                          "port"
-                        ]
+                        "required": ["kind", "port"]
                       },
                       {
                         "type": "object",
@@ -536,9 +444,7 @@
                             "const": "accept_eula"
                           }
                         },
-                        "required": [
-                          "kind"
-                        ]
+                        "required": ["kind"]
                       },
                       {
                         "type": "object",
@@ -551,10 +457,7 @@
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "kind",
-                          "name"
-                        ]
+                        "required": ["kind", "name"]
                       }
                     ]
                   },
@@ -565,10 +468,7 @@
               },
               "fix_label": {
                 "description": "The fix as a button would say it.",
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": ["string", "null"]
               },
               "details": {
                 "description": "The log lines that gave it away.",
@@ -578,11 +478,7 @@
                 }
               }
             },
-            "required": [
-              "title",
-              "explanation",
-              "details"
-            ]
+            "required": ["title", "explanation", "fix", "fix_label", "details"]
           }
         },
         "description": "A server in detail.",
@@ -598,10 +494,7 @@
         "properties": {
           "query": {
             "description": "Words to look for in names and descriptions; empty lists everything.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "category": {
@@ -612,13 +505,7 @@
                 "oneOf": [
                   {
                     "type": "string",
-                    "enum": [
-                      "minecraft",
-                      "games",
-                      "voice",
-                      "apps",
-                      "other"
-                    ]
+                    "enum": ["minecraft", "games", "voice", "apps", "other"]
                   },
                   {
                     "description": "Eggs the user imported.",
@@ -635,10 +522,7 @@
           },
           "limit": {
             "description": "At most this many (default 20).",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint64",
             "minimum": 0,
             "default": null
@@ -647,11 +531,7 @@
         "type": "object"
       },
       "result": {
-        "required": [
-          "total",
-          "entries",
-          "presets"
-        ],
+        "required": ["total", "entries", "presets"],
         "properties": {
           "total": {
             "description": "How many matched (entries may be fewer: see limit).",
@@ -679,13 +559,7 @@
                   "oneOf": [
                     {
                       "type": "string",
-                      "enum": [
-                        "minecraft",
-                        "games",
-                        "voice",
-                        "apps",
-                        "other"
-                      ]
+                      "enum": ["minecraft", "games", "voice", "apps", "other"]
                     },
                     {
                       "description": "Eggs the user imported.",
@@ -715,17 +589,11 @@
                 },
                 "can_run": {
                   "description": "This computer's CPU can run it (natively or under emulation).",
-                  "type": [
-                    "boolean",
-                    "null"
-                  ]
+                  "type": ["boolean", "null"]
                 },
                 "note": {
                   "description": "Why not, or that it runs under emulation.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "type": ["string", "null"]
                 },
                 "has_versions": {
                   "description": "It has versions to pick (see versions).",
@@ -733,10 +601,7 @@
                 },
                 "eula": {
                   "description": "A licence to accept before making the server.",
-                  "type": [
-                    "object",
-                    "null"
-                  ],
+                  "type": ["object", "null"],
                   "properties": {
                     "title": {
                       "type": "string"
@@ -745,10 +610,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "title",
-                    "url"
-                  ]
+                  "required": ["title", "url"]
                 },
                 "variables": {
                   "description": "Its settings, for create_server's values (the way it runs by default).",
@@ -767,10 +629,7 @@
                         "type": "string"
                       },
                       "help": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
+                        "type": ["string", "null"]
                       },
                       "options": {
                         "description": "The values it takes, when it's a choice.",
@@ -783,13 +642,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "key",
-                      "label",
-                      "default",
-                      "options",
-                      "required"
-                    ]
+                    "required": ["key", "label", "default", "help"]
                   }
                 },
                 "imported": {
@@ -803,8 +656,8 @@
                 "category",
                 "runs",
                 "has_versions",
-                "variables",
-                "imported"
+                "eula",
+                "variables"
               ]
             }
           },
@@ -834,13 +687,7 @@
                   }
                 }
               },
-              "required": [
-                "preset",
-                "name",
-                "description",
-                "egg",
-                "addons"
-              ]
+              "required": ["preset", "name", "description", "egg", "addons"]
             }
           }
         },
@@ -852,9 +699,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "egg"
-        ],
+        "required": ["egg"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -869,10 +714,7 @@
           },
           "limit": {
             "description": "At most this many (default 50).",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint64",
             "minimum": 0,
             "default": null
@@ -891,10 +733,7 @@
               "type": "boolean"
             }
           },
-          "required": [
-            "id",
-            "stable"
-          ]
+          "required": ["id", "stable"]
         },
         "type": "array"
       }
@@ -904,9 +743,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -916,26 +753,17 @@
           },
           "egg": {
             "description": "The egg, from eggs_search (e.g. minecraft/paper, steam/valheim, software/redis).",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "preset": {
             "description": "A preset id, from eggs_search's presets (e.g. survival-with-friends): its egg,\nsettings, add-ons and backups.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "version": {
             "description": "The game version, for eggs that run on this computer; defaults to the newest\nstable one.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "values": {
@@ -978,12 +806,7 @@
         }
       },
       "result": {
-        "required": [
-          "id",
-          "version",
-          "state",
-          "next"
-        ],
+        "required": ["id", "version", "state", "next"],
         "properties": {
           "id": {
             "type": "string"
@@ -1025,9 +848,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "path"
-        ],
+        "required": ["path"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1037,18 +858,12 @@
           },
           "name": {
             "description": "A name; defaults to the folder's.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "version": {
             "description": "The game version, when Raptr can't tell.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "accept_eula": {
@@ -1059,14 +874,7 @@
         }
       },
       "result": {
-        "required": [
-          "id",
-          "detected",
-          "recipe",
-          "notes",
-          "state",
-          "next"
-        ],
+        "required": ["id", "detected", "recipe", "notes", "state", "next"],
         "properties": {
           "id": {
             "type": "string"
@@ -1121,29 +929,19 @@
         "properties": {
           "path": {
             "description": "A file or egg folder on this computer.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "url": {
             "description": "An https address of an egg file.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           }
         },
         "type": "object"
       },
       "result": {
-        "required": [
-          "egg",
-          "name",
-          "notes"
-        ],
+        "required": ["egg", "name", "notes"],
         "properties": {
           "egg": {
             "description": "Pass it to create_server as egg.",
@@ -1168,9 +966,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "egg"
-        ],
+        "required": ["egg"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1186,11 +982,7 @@
         }
       },
       "result": {
-        "required": [
-          "name",
-          "format",
-          "json"
-        ],
+        "required": ["name", "format", "json"],
         "properties": {
           "name": {
             "type": "string"
@@ -1212,9 +1004,7 @@
       "readOnly": false,
       "destructive": true,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1231,9 +1021,7 @@
         }
       },
       "result": {
-        "required": [
-          "deleted"
-        ],
+        "required": ["deleted"],
         "properties": {
           "deleted": {
             "type": "string"
@@ -1247,9 +1035,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1260,13 +1046,7 @@
         }
       },
       "result": {
-        "required": [
-          "id",
-          "name",
-          "recipe",
-          "version",
-          "state"
-        ],
+        "required": ["id", "name", "game", "recipe", "version", "state", "port", "players"],
         "properties": {
           "id": {
             "type": "string"
@@ -1276,10 +1056,7 @@
           },
           "game": {
             "description": "`Minecraft: Java Edition`, `Valheim`, …",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "recipe": {
             "description": "The server type it's made from.",
@@ -1311,19 +1088,13 @@
           },
           "port": {
             "description": "The port players join on.",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint16",
             "minimum": 0,
             "maximum": 65535
           },
           "players": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "online": {
                 "type": "integer",
@@ -1337,19 +1108,13 @@
               },
               "names": {
                 "description": "Who's on (in server_status), when the server shares it.",
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": ["array", "null"],
                 "items": {
                   "type": "string"
                 }
               }
             },
-            "required": [
-              "online",
-              "max"
-            ]
+            "required": ["online", "max"]
           }
         },
         "description": "A server, briefly.",
@@ -1361,9 +1126,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1374,13 +1137,7 @@
         }
       },
       "result": {
-        "required": [
-          "id",
-          "name",
-          "recipe",
-          "version",
-          "state"
-        ],
+        "required": ["id", "name", "game", "recipe", "version", "state", "port", "players"],
         "properties": {
           "id": {
             "type": "string"
@@ -1390,10 +1147,7 @@
           },
           "game": {
             "description": "`Minecraft: Java Edition`, `Valheim`, …",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "recipe": {
             "description": "The server type it's made from.",
@@ -1425,19 +1179,13 @@
           },
           "port": {
             "description": "The port players join on.",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint16",
             "minimum": 0,
             "maximum": 65535
           },
           "players": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "online": {
                 "type": "integer",
@@ -1451,19 +1199,13 @@
               },
               "names": {
                 "description": "Who's on (in server_status), when the server shares it.",
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": ["array", "null"],
                 "items": {
                   "type": "string"
                 }
               }
             },
-            "required": [
-              "online",
-              "max"
-            ]
+            "required": ["online", "max"]
           }
         },
         "description": "A server, briefly.",
@@ -1475,9 +1217,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1488,13 +1228,7 @@
         }
       },
       "result": {
-        "required": [
-          "id",
-          "name",
-          "recipe",
-          "version",
-          "state"
-        ],
+        "required": ["id", "name", "game", "recipe", "version", "state", "port", "players"],
         "properties": {
           "id": {
             "type": "string"
@@ -1504,10 +1238,7 @@
           },
           "game": {
             "description": "`Minecraft: Java Edition`, `Valheim`, …",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "recipe": {
             "description": "The server type it's made from.",
@@ -1539,19 +1270,13 @@
           },
           "port": {
             "description": "The port players join on.",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint16",
             "minimum": 0,
             "maximum": 65535
           },
           "players": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "online": {
                 "type": "integer",
@@ -1565,19 +1290,13 @@
               },
               "names": {
                 "description": "Who's on (in server_status), when the server shares it.",
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": ["array", "null"],
                 "items": {
                   "type": "string"
                 }
               }
             },
-            "required": [
-              "online",
-              "max"
-            ]
+            "required": ["online", "max"]
           }
         },
         "description": "A server, briefly.",
@@ -1589,9 +1308,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1602,13 +1319,7 @@
         }
       },
       "result": {
-        "required": [
-          "id",
-          "name",
-          "recipe",
-          "version",
-          "state"
-        ],
+        "required": ["id", "name", "game", "recipe", "version", "state", "port", "players"],
         "properties": {
           "id": {
             "type": "string"
@@ -1618,10 +1329,7 @@
           },
           "game": {
             "description": "`Minecraft: Java Edition`, `Valheim`, …",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "recipe": {
             "description": "The server type it's made from.",
@@ -1653,19 +1361,13 @@
           },
           "port": {
             "description": "The port players join on.",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint16",
             "minimum": 0,
             "maximum": 65535
           },
           "players": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "online": {
                 "type": "integer",
@@ -1679,19 +1381,13 @@
               },
               "names": {
                 "description": "Who's on (in server_status), when the server shares it.",
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": ["array", "null"],
                 "items": {
                   "type": "string"
                 }
               }
             },
-            "required": [
-              "online",
-              "max"
-            ]
+            "required": ["online", "max"]
           }
         },
         "description": "A server, briefly.",
@@ -1703,10 +1399,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id",
-          "command"
-        ],
+        "required": ["id", "command"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1721,10 +1414,7 @@
         }
       },
       "result": {
-        "required": [
-          "sent",
-          "cursor"
-        ],
+        "required": ["sent", "cursor"],
         "properties": {
           "sent": {
             "type": "string"
@@ -1744,9 +1434,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1756,20 +1444,14 @@
           },
           "lines": {
             "description": "How many lines (default 100, max 2000).",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint64",
             "minimum": 0,
             "default": null
           },
           "since": {
             "description": "Only lines after this cursor.",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint64",
             "minimum": 0,
             "default": null
@@ -1777,11 +1459,7 @@
         }
       },
       "result": {
-        "required": [
-          "lines",
-          "cursor",
-          "more"
-        ],
+        "required": ["lines", "cursor", "more"],
         "properties": {
           "lines": {
             "type": "array",
@@ -1802,11 +1480,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "seq",
-                "source",
-                "text"
-              ]
+              "required": ["seq", "source", "text"]
             }
           },
           "cursor": {
@@ -1821,19 +1495,13 @@
           },
           "missed": {
             "description": "Lines that scrolled away before they could be read.",
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint64",
             "minimum": 0
           },
           "from": {
             "description": "Where the lines came from, when not the live console.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -1844,9 +1512,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1856,10 +1522,7 @@
           },
           "path": {
             "description": "The folder (\"\" or omitted for the top).",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           }
         }
@@ -1885,18 +1548,10 @@
             },
             "modified": {
               "description": "RFC 3339.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             }
           },
-          "required": [
-            "name",
-            "path",
-            "is_dir",
-            "size"
-          ]
+          "required": ["name", "path", "is_dir", "size", "modified"]
         },
         "type": "array"
       }
@@ -1906,10 +1561,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id",
-          "path"
-        ],
+        "required": ["id", "path"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1924,10 +1576,7 @@
         }
       },
       "result": {
-        "required": [
-          "path",
-          "content"
-        ],
+        "required": ["path", "content"],
         "properties": {
           "path": {
             "type": "string"
@@ -1944,11 +1593,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id",
-          "path",
-          "content"
-        ],
+        "required": ["id", "path", "content"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -1967,10 +1612,7 @@
         }
       },
       "result": {
-        "required": [
-          "path",
-          "bytes"
-        ],
+        "required": ["path", "bytes"],
         "properties": {
           "path": {
             "type": "string"
@@ -1989,10 +1631,7 @@
       "readOnly": false,
       "destructive": true,
       "params": {
-        "required": [
-          "id",
-          "path"
-        ],
+        "required": ["id", "path"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2013,9 +1652,7 @@
         }
       },
       "result": {
-        "required": [
-          "trashed"
-        ],
+        "required": ["trashed"],
         "properties": {
           "trashed": {
             "type": "string"
@@ -2029,9 +1666,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2041,34 +1676,19 @@
           },
           "kind": {
             "description": "plugin, mod or datapack. Optional when the server takes only one kind.",
-            "type": [
-              "string",
-              "null"
-            ],
-            "enum": [
-              "plugin",
-              "mod",
-              "datapack",
-              null
-            ],
+            "type": ["string", "null"],
+            "enum": ["plugin", "mod", "datapack", null],
             "default": null
           },
           "query": {
             "description": "Search words.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "sort": {
             "description": "relevance (default), downloads or updated.",
             "type": "string",
-            "enum": [
-              "relevance",
-              "downloads",
-              "updated"
-            ]
+            "enum": ["relevance", "downloads", "updated"]
           }
         }
       },
@@ -2098,14 +1718,7 @@
               "minimum": 0
             }
           },
-          "required": [
-            "project_id",
-            "slug",
-            "title",
-            "description",
-            "author",
-            "downloads"
-          ]
+          "required": ["project_id", "slug", "title", "description", "author", "downloads"]
         },
         "type": "array"
       }
@@ -2115,10 +1728,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id",
-          "project"
-        ],
+        "required": ["id", "project"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2128,16 +1738,8 @@
           },
           "kind": {
             "description": "plugin, mod or datapack. Optional when the server takes only one kind.",
-            "type": [
-              "string",
-              "null"
-            ],
-            "enum": [
-              "plugin",
-              "mod",
-              "datapack",
-              null
-            ],
+            "type": ["string", "null"],
+            "enum": ["plugin", "mod", "datapack", null],
             "default": null
           },
           "project": {
@@ -2147,10 +1749,7 @@
         }
       },
       "result": {
-        "required": [
-          "installed",
-          "note"
-        ],
+        "required": ["installed", "note"],
         "properties": {
           "installed": {
             "description": "The files added.",
@@ -2171,9 +1770,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2183,16 +1780,8 @@
           },
           "kind": {
             "description": "plugin, mod or datapack. Optional when the server takes only one kind.",
-            "type": [
-              "string",
-              "null"
-            ],
-            "enum": [
-              "plugin",
-              "mod",
-              "datapack",
-              null
-            ],
+            "type": ["string", "null"],
+            "enum": ["plugin", "mod", "datapack", null],
             "default": null
           },
           "check_updates": {
@@ -2217,30 +1806,17 @@
             },
             "project_id": {
               "description": "Set when Modrinth knows the file.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             },
             "version": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             },
             "update": {
               "description": "A newer version for this server.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             }
           },
-          "required": [
-            "file",
-            "name",
-            "enabled"
-          ]
+          "required": ["file", "name", "enabled", "project_id", "version", "update"]
         },
         "type": "array"
       }
@@ -2250,9 +1826,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2283,12 +1857,7 @@
               "type": "boolean"
             }
           },
-          "required": [
-            "name",
-            "created",
-            "size",
-            "automatic"
-          ]
+          "required": ["name", "created", "size", "automatic"]
         },
         "type": "array"
       }
@@ -2298,9 +1867,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2311,12 +1878,7 @@
         }
       },
       "result": {
-        "required": [
-          "name",
-          "created",
-          "size",
-          "automatic"
-        ],
+        "required": ["name", "created", "size", "automatic"],
         "properties": {
           "name": {
             "description": "Pass it to backup_restore.",
@@ -2343,10 +1905,7 @@
       "readOnly": false,
       "destructive": true,
       "params": {
-        "required": [
-          "id",
-          "name"
-        ],
+        "required": ["id", "name"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2367,9 +1926,7 @@
         }
       },
       "result": {
-        "required": [
-          "restored"
-        ],
+        "required": ["restored"],
         "properties": {
           "restored": {
             "type": "string"
@@ -2383,9 +1940,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2401,34 +1956,22 @@
         }
       },
       "result": {
-        "required": [
-          "id",
-          "next"
-        ],
+        "required": ["id", "build", "new_build", "new_version", "next"],
         "properties": {
           "id": {
             "type": "string"
           },
           "build": {
             "description": "The installed build, when the server has builds.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "new_build": {
             "description": "A newer build of the same game version (update_server installs it).",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "new_version": {
             "description": "A newer game version: the user's call, never installed by update_server.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "next": {
             "type": "string"
@@ -2442,9 +1985,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2455,10 +1996,7 @@
         }
       },
       "result": {
-        "required": [
-          "id",
-          "updating"
-        ],
+        "required": ["id", "updating"],
         "properties": {
           "id": {
             "type": "string"
@@ -2467,28 +2005,16 @@
             "type": "boolean"
           },
           "from": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "to": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "message": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "next": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -2504,10 +2030,7 @@
         "description": "No parameters."
       },
       "result": {
-        "required": [
-          "data_dir",
-          "settings"
-        ],
+        "required": ["data_dir", "settings"],
         "properties": {
           "data_dir": {
             "type": "string"
@@ -2524,9 +2047,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2551,10 +2072,7 @@
         "properties": {
           "edition": {
             "type": "string",
-            "enum": [
-              "java",
-              "bedrock"
-            ]
+            "enum": ["java", "bedrock"]
           },
           "running": {
             "type": "boolean"
@@ -2589,31 +2107,20 @@
                   "type": "string"
                 },
                 "uuid": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "type": ["string", "null"]
                 },
                 "reason": {
                   "description": "Bans: why.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "type": ["string", "null"]
                 },
                 "level": {
                   "description": "Ops: the permission level (1–4).",
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
+                  "type": ["integer", "null"],
                   "format": "uint64",
                   "minimum": 0
                 }
               },
-              "required": [
-                "name"
-              ]
+              "required": ["name"]
             }
           },
           "ops": {
@@ -2627,31 +2134,20 @@
                   "type": "string"
                 },
                 "uuid": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "type": ["string", "null"]
                 },
                 "reason": {
                   "description": "Bans: why.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "type": ["string", "null"]
                 },
                 "level": {
                   "description": "Ops: the permission level (1–4).",
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
+                  "type": ["integer", "null"],
                   "format": "uint64",
                   "minimum": 0
                 }
               },
-              "required": [
-                "name"
-              ]
+              "required": ["name"]
             }
           },
           "banned": {
@@ -2665,31 +2161,20 @@
                   "type": "string"
                 },
                 "uuid": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "type": ["string", "null"]
                 },
                 "reason": {
                   "description": "Bans: why.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "type": ["string", "null"]
                 },
                 "level": {
                   "description": "Ops: the permission level (1–4).",
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
+                  "type": ["integer", "null"],
                   "format": "uint64",
                   "minimum": 0
                 }
               },
-              "required": [
-                "name"
-              ]
+              "required": ["name"]
             }
           }
         },
@@ -2702,10 +2187,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id",
-          "action"
-        ],
+        "required": ["id", "action"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2730,37 +2212,25 @@
           },
           "player": {
             "description": "The player's name (not needed for whitelist_on/off).",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "reason": {
             "description": "For kick and ban.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           }
         }
       },
       "result": {
-        "required": [
-          "outcome",
-          "message"
-        ],
+        "required": ["outcome", "message"],
         "properties": {
           "outcome": {
             "description": "What came of a command.",
             "oneOf": [
               {
                 "type": "string",
-                "enum": [
-                  "done",
-                  "failed"
-                ]
+                "enum": ["done", "failed"]
               },
               {
                 "description": "It was already so (\"Nothing changed\").",
@@ -2787,9 +2257,7 @@
       "readOnly": true,
       "destructive": false,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2800,20 +2268,11 @@
         }
       },
       "result": {
-        "required": [
-          "edition",
-          "active",
-          "seed",
-          "running",
-          "worlds"
-        ],
+        "required": ["edition", "active", "seed", "running", "worlds"],
         "properties": {
           "edition": {
             "type": "string",
-            "enum": [
-              "java",
-              "bedrock"
-            ]
+            "enum": ["java", "bedrock"]
           },
           "active": {
             "description": "The world the server plays (`level-name`), even before it exists.",
@@ -2853,19 +2312,11 @@
                 },
                 "last_played": {
                   "description": "When it was last saved (`level.dat` changes at every save).",
-                  "type": [
-                    "string",
-                    "null"
-                  ],
+                  "type": ["string", "null"],
                   "format": "date-time"
                 }
               },
-              "required": [
-                "name",
-                "folders",
-                "active",
-                "size"
-              ]
+              "required": ["name", "folders", "active", "size", "last_played"]
             }
           }
         },
@@ -2878,10 +2329,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id",
-          "world"
-        ],
+        "required": ["id", "world"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2896,10 +2344,7 @@
         }
       },
       "result": {
-        "required": [
-          "active",
-          "note"
-        ],
+        "required": ["active", "note"],
         "properties": {
           "active": {
             "type": "string"
@@ -2916,9 +2361,7 @@
       "readOnly": false,
       "destructive": true,
       "params": {
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -2928,18 +2371,12 @@
           },
           "world": {
             "description": "The world's name; defaults to the active one.",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "seed": {
             "description": "A seed for the new world (empty for random).",
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "default": null
           },
           "confirm": {
@@ -2951,10 +2388,7 @@
         }
       },
       "result": {
-        "required": [
-          "reset",
-          "note"
-        ],
+        "required": ["reset", "note"],
         "properties": {
           "reset": {
             "description": "The world that was deleted.",
@@ -2976,10 +2410,7 @@
         "properties": {
           "servers": {
             "description": "Only these servers' events (all servers when left out). Events about the list of\nservers always come.",
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": ["array", "null"],
             "items": {
               "type": "string"
             },
@@ -2999,10 +2430,7 @@
         "type": "object"
       },
       "result": {
-        "required": [
-          "subscribed",
-          "method"
-        ],
+        "required": ["subscribed", "method"],
         "properties": {
           "subscribed": {
             "type": "boolean"
@@ -3020,10 +2448,7 @@
       "readOnly": false,
       "destructive": false,
       "params": {
-        "required": [
-          "id",
-          "seed"
-        ],
+        "required": ["id", "seed"],
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -3038,10 +2463,7 @@
         }
       },
       "result": {
-        "required": [
-          "seed",
-          "note"
-        ],
+        "required": ["seed", "note"],
         "properties": {
           "seed": {
             "type": "string"
@@ -3065,9 +2487,7 @@
             "const": "servers_changed"
           }
         },
-        "required": [
-          "type"
-        ]
+        "required": ["type"]
       },
       {
         "type": "object",
@@ -3080,10 +2500,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "type",
-          "id"
-        ]
+        "required": ["type", "id"]
       },
       {
         "type": "object",
@@ -3117,17 +2534,10 @@
             ]
           },
           "error": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
-        "required": [
-          "type",
-          "id",
-          "state"
-        ]
+        "required": ["type", "id", "state", "error"]
       },
       {
         "description": "A console line, numbered like console_tail's cursor.",
@@ -3157,18 +2567,10 @@
                 "type": "string"
               }
             },
-            "required": [
-              "seq",
-              "source",
-              "text"
-            ]
+            "required": ["seq", "source", "text"]
           }
         },
-        "required": [
-          "type",
-          "id",
-          "line"
-        ]
+        "required": ["type", "id", "line"]
       },
       {
         "description": "Every couple of seconds while it runs; both empty once it stops.",
@@ -3182,25 +2584,16 @@
             "type": "string"
           },
           "cpu_percent": {
-            "type": [
-              "number",
-              "null"
-            ],
+            "type": ["number", "null"],
             "format": "double"
           },
           "memory_mb": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint64",
             "minimum": 0
           }
         },
-        "required": [
-          "type",
-          "id"
-        ]
+        "required": ["type", "id", "cpu_percent", "memory_mb"]
       },
       {
         "description": "Every ~10 seconds for running Minecraft servers; empty once it stops.",
@@ -3214,10 +2607,7 @@
             "type": "string"
           },
           "players": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "online": {
                 "type": "integer",
@@ -3231,25 +2621,16 @@
               },
               "names": {
                 "description": "Who's on (in server_status), when the server shares it.",
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": ["array", "null"],
                 "items": {
                   "type": "string"
                 }
               }
             },
-            "required": [
-              "online",
-              "max"
-            ]
+            "required": ["online", "max"]
           }
         },
-        "required": [
-          "type",
-          "id"
-        ]
+        "required": ["type", "id", "players"]
       },
       {
         "description": "A job started or finished (an install, a backup, an update).",
@@ -3263,16 +2644,10 @@
             "type": "string"
           },
           "busy": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
-        "required": [
-          "type",
-          "id"
-        ]
+        "required": ["type", "id", "busy"]
       },
       {
         "type": "object",
@@ -3285,10 +2660,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "type",
-          "id"
-        ]
+        "required": ["type", "id"]
       },
       {
         "description": "The console showed it needs a newer Java.",
@@ -3302,18 +2674,12 @@
             "type": "string"
           },
           "major": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "format": "uint32",
             "minimum": 0
           }
         },
-        "required": [
-          "type",
-          "id"
-        ]
+        "required": ["type", "id", "major"]
       },
       {
         "description": "What the crash explainer made of a crash; empty once it runs again.",
@@ -3328,10 +2694,7 @@
           },
           "diagnosis": {
             "description": "A crash or failed install, explained.",
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "title": {
                 "description": "Short: \"It ran out of memory\".",
@@ -3366,11 +2729,7 @@
                             "minimum": 0
                           }
                         },
-                        "required": [
-                          "kind",
-                          "mb",
-                          "more_mb"
-                        ]
+                        "required": ["kind", "mb", "more_mb"]
                       },
                       {
                         "type": "object",
@@ -3385,10 +2744,7 @@
                             "minimum": 0
                           }
                         },
-                        "required": [
-                          "kind",
-                          "major"
-                        ]
+                        "required": ["kind", "major"]
                       },
                       {
                         "description": "Install a Modrinth project (`project` is its slug, or its id once resolved).",
@@ -3400,11 +2756,7 @@
                           },
                           "addon_kind": {
                             "type": "string",
-                            "enum": [
-                              "plugin",
-                              "mod",
-                              "datapack"
-                            ]
+                            "enum": ["plugin", "mod", "datapack"]
                           },
                           "project": {
                             "type": "string"
@@ -3413,12 +2765,7 @@
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "kind",
-                          "addon_kind",
-                          "project",
-                          "name"
-                        ]
+                        "required": ["kind", "addon_kind", "project", "name"]
                       },
                       {
                         "type": "object",
@@ -3429,21 +2776,13 @@
                           },
                           "addon_kind": {
                             "type": "string",
-                            "enum": [
-                              "plugin",
-                              "mod",
-                              "datapack"
-                            ]
+                            "enum": ["plugin", "mod", "datapack"]
                           },
                           "file": {
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "kind",
-                          "addon_kind",
-                          "file"
-                        ]
+                        "required": ["kind", "addon_kind", "file"]
                       },
                       {
                         "description": "Move the server off `port` to a free one.",
@@ -3460,10 +2799,7 @@
                             "maximum": 65535
                           }
                         },
-                        "required": [
-                          "kind",
-                          "port"
-                        ]
+                        "required": ["kind", "port"]
                       },
                       {
                         "type": "object",
@@ -3473,9 +2809,7 @@
                             "const": "accept_eula"
                           }
                         },
-                        "required": [
-                          "kind"
-                        ]
+                        "required": ["kind"]
                       },
                       {
                         "type": "object",
@@ -3488,10 +2822,7 @@
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "kind",
-                          "name"
-                        ]
+                        "required": ["kind", "name"]
                       }
                     ]
                   },
@@ -3502,10 +2833,7 @@
               },
               "fix_label": {
                 "description": "The fix as a button would say it.",
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": ["string", "null"]
               },
               "details": {
                 "description": "The log lines that gave it away.",
@@ -3515,17 +2843,10 @@
                 }
               }
             },
-            "required": [
-              "title",
-              "explanation",
-              "details"
-            ]
+            "required": ["title", "explanation", "fix", "fix_label", "details"]
           }
         },
-        "required": [
-          "type",
-          "id"
-        ]
+        "required": ["type", "id", "diagnosis"]
       },
       {
         "description": "Something was added to its activity log.",
@@ -3539,10 +2860,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "type",
-          "id"
-        ]
+        "required": ["type", "id"]
       },
       {
         "description": "This subscriber fell behind and missed events: re-read what it shows.",
@@ -3558,10 +2876,7 @@
             "minimum": 0
           }
         },
-        "required": [
-          "type",
-          "missed"
-        ]
+        "required": ["type", "missed"]
       }
     ],
     "description": "Something that happened in the engine, pushed to subscribers."
