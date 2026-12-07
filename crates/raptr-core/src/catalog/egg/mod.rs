@@ -18,6 +18,7 @@
 //! runs.
 
 pub mod compile;
+pub mod native;
 pub mod ptdl;
 
 use indexmap::IndexMap;
@@ -56,7 +57,8 @@ pub struct Egg {
     pub docker_images: IndexMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_denylist: Vec<String>,
-    /// The start command; `{{VARIABLE}}` placeholders are filled in.
+    /// The start command in a container; `{{VARIABLE}}` placeholders are filled in.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub startup: String,
     #[serde(default, skip_serializing_if = "Config::is_empty")]
     pub config: Config,
@@ -67,6 +69,10 @@ pub struct Egg {
     /// Raptr's features for this egg.
     #[serde(default, skip_serializing_if = "Settings::is_empty")]
     pub raptr: Settings,
+    /// How to run it on this computer, without a container ([`native::Native`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<native::Native>")]
+    pub native: Option<Value>,
     /// Anything else the egg had, kept so import and export lose nothing.
     #[serde(flatten)]
     #[schemars(skip)]
@@ -219,6 +225,9 @@ pub struct Settings {
     /// Tested for real (see `test`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub certified: bool,
+    /// Not listed in the server library: only made another way (an imported server).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unlisted: bool,
     /// How to test it: memory, variables, files, the command to send and what to expect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<Value>,
@@ -334,6 +343,9 @@ impl Egg {
             .is_some_and(|i| i.script.is_empty())
         {
             self.scripts.installation = None;
+        }
+        if let Some(native) = &mut self.native {
+            native::canonical(native);
         }
     }
 

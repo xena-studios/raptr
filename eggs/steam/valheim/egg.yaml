@@ -120,3 +120,52 @@ raptr:
       SERVER_NAME: raptr-conformance
       PASSWORD: conformance
     done_timeout: 20m
+native:
+  game: Valheim
+  provider: steamcmd
+  platforms:
+  - windows
+  - linux
+  steam:
+    app_id: 896660
+  startup:
+    command:
+      linux: '"{{server_dir}}/valheim_server.x86_64" -nographics -batchmode -name "{{NAME}}" -port {{PORT}} -world "{{WORLD}}" -password "{{PASSWORD}}" -public {{PUBLIC}} -savedir "{{server_dir}}/saves"'
+      windows: '"{{server_dir}}/valheim_server.exe" -nographics -batchmode -name "{{NAME}}" -port {{PORT}} -world "{{WORLD}}" -password "{{PASSWORD}}" -public {{PUBLIC}} -savedir "{{server_dir}}/saves"'
+    done_any:
+    - Game server connected
+    stop: ^C
+  variables:
+  - key: NAME
+    label: Server name
+    type: string
+    default: A Valheim server
+  - key: WORLD
+    label: World name
+    type: string
+    default: Dedicated
+  - key: PASSWORD
+    label: Password
+    help: At least 5 letters, and not part of the server name. Valheim requires one.
+    type: string
+    default: changeme
+  - key: PUBLIC
+    label: List publicly
+    help: 1 shows it in the community server list, 0 hides it.
+    type: int
+    default: '0'
+    min: 0
+    max: 1
+    advanced: true
+  - key: PORT
+    label: Port
+    help: Players join on this port; the next one (port + 1) is used too.
+    type: port
+    default: '2456'
+    protocol: udp
+    advanced: true
+  env:
+    LD_LIBRARY_PATH: '{{server_dir}}/linux64'
+    SteamAppId: '892970'
+  executables:
+  - valheim_server.x86_64

@@ -1,33 +1,52 @@
 use super::*;
 
 fn paper() -> Recipe {
-    Recipe::parse(BUILT_IN[0]).unwrap()
+    built_in()
+        .into_iter()
+        .find(|r| r.id == "minecraft-paper")
+        .unwrap()
 }
 
 #[test]
 fn per_os_commands_cover_every_platform() {
-    for text in BUILT_IN {
-        let raw: toml::Value = toml::from_str(text).unwrap();
-        let platforms: Vec<&str> = raw
+    let mut natives = 0;
+    for id in [
+        "minecraft/paper",
+        "standalone/terraria",
+        "steam/valheim",
+        "steam/rust",
+    ]
+    .into_iter()
+    .chain(
+        crate::catalog::library::entries()
+            .iter()
+            .map(|e| e.id.as_str()),
+    ) {
+        let egg = crate::catalog::library::egg(id).unwrap();
+        let Some(native) = &egg.native else {
+            continue;
+        };
+        natives += 1;
+        let platforms: Vec<&str> = native
             .get("platforms")
             .and_then(|p| p.as_array())
             .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
             .unwrap_or_else(|| vec!["windows", "macos", "linux"]);
-        if let Some(table) = raw["startup"]["command"].as_table() {
+        if let Some(table) = native["startup"]["command"].as_object() {
             for platform in platforms {
                 assert!(
                     table.contains_key(platform),
-                    "{} has no command for {platform}",
-                    raw["id"]
+                    "{id} has no command for {platform}"
                 );
             }
         }
     }
+    assert!(natives >= 4);
 }
 
 #[test]
 fn built_ins_parse() {
-    let recipes = load_all(Path::new("/nonexistent"), Path::new("/nonexistent"));
+    let recipes = load_all(Path::new("/nonexistent"));
     assert_eq!(recipes.len(), 16);
     // Every recipe has a command for each platform it claims.
     for recipe in &recipes {

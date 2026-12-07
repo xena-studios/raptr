@@ -1,8 +1,6 @@
-//! The server library: the eggs in `eggs/` (packed into the app by `build.rs`), with
-//! the built-in recipes that cover the same games shown instead of their eggs.
-//!
-//! Eggs run in Docker. A built-in recipe runs as a normal program, so where one covers
-//! a game on this OS (Paper, Fabric, Terraria, …) it replaces the egg and goes first.
+//! The server library: the eggs in `eggs/` (packed into the app by `build.rs`), one
+//! entry each. An egg runs in a container (its images and install script) and, when it
+//! has a `native:` block that supports this OS, on this computer too; those come first.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -12,23 +10,24 @@ use crate::catalog::egg::{self, Egg, LibraryHints};
 
 static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/library.bin.zst"));
 
-/// Built-in recipes and the library entries they stand in for.
-const BUILT_IN_FOR: &[(&str, &str)] = &[
-    ("minecraft-paper", "minecraft/paper"),
-    ("minecraft-purpur", "minecraft/purpur"),
-    ("minecraft-fabric", "minecraft/fabric"),
-    ("minecraft-vanilla", "minecraft/vanilla"),
-    ("minecraft-forge", "minecraft/forge"),
-    ("minecraft-neoforge", "minecraft/neoforge"),
-    ("minecraft-folia", "minecraft/folia"),
-    ("minecraft-velocity", "minecraft/velocity"),
-    ("minecraft-bedrock", "minecraft/bedrock"),
-    ("terraria", "standalone/terraria"),
-    ("valheim", "steam/valheim"),
-    ("palworld", "steam/palworld"),
-    ("satisfactory", "steam/satisfactory"),
-    ("project-zomboid", "steam/project-zomboid"),
-    ("rust", "steam/rust"),
+/// Eggs that run on this computer, in the order they're shown first. Any other egg with
+/// a `native:` block follows them.
+const FEATURED: &[&str] = &[
+    "minecraft/paper",
+    "minecraft/purpur",
+    "minecraft/fabric",
+    "minecraft/vanilla",
+    "minecraft/forge",
+    "minecraft/neoforge",
+    "minecraft/folia",
+    "minecraft/velocity",
+    "minecraft/bedrock",
+    "standalone/terraria",
+    "steam/valheim",
+    "steam/palworld",
+    "steam/satisfactory",
+    "steam/project-zomboid",
+    "steam/rust",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,7 +75,7 @@ impl Category {
 /// One thing the library can make.
 #[derive(Debug, Clone)]
 pub struct Entry {
-    /// `minecraft/paper`, or `builtin/<recipe>` for a built-in with no egg.
+    /// `minecraft/paper`.
     pub id: String,
     /// `Paper`, `Valheim` (Minecraft eggs lose their `Minecraft: ` prefix).
     pub name: String,
@@ -89,20 +88,22 @@ pub struct Entry {
     pub arch: Vec<String>,
     /// Its install script runs SteamCMD (see [`uses_steamcmd`]).
     pub steamcmd: bool,
-    /// The built-in recipe that makes it, instead of the egg.
-    pub builtin: Option<String>,
-    /// Built-in recipes: shown first.
+    /// The server type that runs it on this computer (`minecraft-paper`), when it can.
+    pub native: Option<String>,
+    /// It can run in a container (it has images).
+    pub container: bool,
+    /// Runs on this computer: shown first.
     pub featured: bool,
-    /// Sort order: built-ins, then Minecraft, then everything else by name.
+    /// Sort order: native ones, then Minecraft, then everything else by name.
     pub order: u32,
     /// Lowercase name, description and category, for searching.
     pub search: String,
 }
 
 impl Entry {
-    /// Eggs run in Docker; built-in recipes don't need it.
+    /// Only runs in a container.
     pub fn needs_docker(&self) -> bool {
-        self.builtin.is_none()
+        self.native.is_none()
     }
 
     pub fn arch_fit(&self) -> ArchFit {
@@ -284,15 +285,6 @@ fn ids() -> impl Iterator<Item = &'static str> {
         .filter_map(|(path, _)| path.strip_suffix("/egg.yaml"))
 }
 
-/// The first sentence of `text`.
-fn first_sentence(text: &str) -> String {
-    let line = text.lines().next().unwrap_or_default().trim();
-    match line.find(". ") {
-        Some(i) => line[..=i].to_string(),
-        None => line.to_string(),
-    }
-}
-
 /// Everything in the library, built-ins first. Built once, on first use.
 pub fn entries() -> &'static [Entry] {
     static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
@@ -303,68 +295,68 @@ pub fn entry(id: &str) -> Option<&'static Entry> {
     entries().iter().find(|e| e.id == id)
 }
 
+/// Every server type that runs on this computer (all OSes), compiled from the eggs'
+/// `native:` blocks: the featured ones first. Built once.
+pub fn natives() -> &'static [Recipe] {
+    static NATIVES: OnceLock<Vec<Recipe>> = OnceLock::new();
+    NATIVES.get_or_init(|| {
+        let mut out: Vec<(usize, Recipe)> = ids()
+            .filter_map(|id| {
+                let egg = egg(id).ok()?;
+                let recipe = egg::native::compile(&egg, &egg::native::native_id(id))?
+                    .unwrap_or_else(|e| panic!("{id}: {e}"));
+                let rank = FEATURED
+                    .iter()
+                    .position(|f| *f == id)
+                    .unwrap_or(FEATURED.len());
+                Some((rank, recipe))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        out.into_iter().map(|(_, r)| r).collect()
+    })
+}
+
 fn build_entries() -> Vec<Entry> {
     let mut out = Vec::new();
-    let mut replaced: Vec<&str> = Vec::new();
-    for (order, recipe) in crate::catalog::recipe::built_in().into_iter().enumerate() {
-        // A custom jar is only made by importing a server.
-        if !recipe.supports_this_os() || recipe.id == "custom-java" {
-            continue;
-        }
-        let egg = BUILT_IN_FOR
-            .iter()
-            .find(|(r, _)| *r == recipe.id)
-            .map(|(_, egg)| *egg)
-            .filter(|egg| file(egg, egg::EGG_FILE).is_some());
-        replaced.extend(egg);
-        let category = if recipe.game.starts_with("Minecraft") {
-            Category::Minecraft
-        } else {
-            egg.map_or(Category::Games, |e| Category::of_folder(folder(e)))
-        };
-        out.push(entry_from(
-            egg.map_or_else(|| format!("builtin/{}", recipe.id), str::to_string),
-            recipe.name.clone(),
-            recipe.description.clone(),
-            category,
-            egg.and_then(|e| file(e, "icon.png")),
-            Vec::new(),
-            false,
-            Some(recipe.id.clone()),
-            order as u32,
-        ));
-    }
     for id in ids() {
-        if replaced.contains(&id) {
-            continue;
-        }
         let Ok(head) = egg(id) else {
             continue;
         };
+        if head.raptr.unlisted {
+            continue;
+        }
+        let native_id = egg::native::native_id(id);
+        let native_recipe = natives()
+            .iter()
+            .find(|r| r.id == native_id && r.supports_this_os());
+        let native = native_recipe.map(|r| r.id.clone());
+        let container = !head.docker_images.is_empty();
+        if native.is_none() && !container {
+            continue;
+        }
         let category = Category::of_folder(folder(id));
-        let name = head
-            .name
-            .strip_prefix("Minecraft: ")
-            .unwrap_or(&head.name)
-            .to_string();
-        let arch = head.raptr.arch.clone();
         let steamcmd = head.scripts.installation.as_ref().is_some_and(|i| {
             uses_steamcmd(&i.container, install_script(id, &head).unwrap_or_default())
         });
+        let order = match FEATURED.iter().position(|f| *f == id) {
+            Some(rank) if native.is_some() => rank as u32,
+            _ if native.is_some() => 50,
+            _ if category == Category::Minecraft => 100,
+            _ => 1000,
+        };
         out.push(entry_from(
             id.to_string(),
-            name,
-            first_sentence(head.description.as_deref().unwrap_or_default()),
+            egg::native::short_name(&head),
+            egg::native::first_sentence(head.description.as_deref().unwrap_or_default()),
             category,
             file(id, "icon.png"),
-            arch,
-            steamcmd,
-            None,
-            if category == Category::Minecraft {
-                100
-            } else {
-                1000
-            },
+            // The CPUs of the way it runs by default: on this computer when it can.
+            native_recipe.map_or_else(|| head.raptr.arch.clone(), |r| r.arch.clone()),
+            steamcmd && native.is_none(),
+            native,
+            container,
+            order,
         ));
     }
     out.sort_by_key(|e| (e.order, e.name.to_lowercase()));
@@ -380,12 +372,13 @@ fn entry_from(
     icon: Option<&'static [u8]>,
     arch: Vec<String>,
     steamcmd: bool,
-    builtin: Option<String>,
+    native: Option<String>,
+    container: bool,
     order: u32,
 ) -> Entry {
     let search = format!("{name} {description} {}", category.label()).to_lowercase();
     Entry {
-        featured: builtin.is_some(),
+        featured: native.is_some(),
         id,
         name,
         description,
@@ -393,7 +386,8 @@ fn entry_from(
         icon,
         arch,
         steamcmd,
-        builtin,
+        native,
+        container,
         order,
         search,
     }
@@ -452,6 +446,10 @@ mod tests {
         let mut source_queries = 0;
         let mut patterns = 0;
         for id in &ids {
+            // Eggs that only run on this computer have no container side.
+            if egg(id).unwrap().docker_images.is_empty() {
+                continue;
+            }
             match recipe(id) {
                 Ok(recipe) => {
                     assert!(recipe.id.starts_with("lib-"), "{id}");
@@ -492,8 +490,10 @@ mod tests {
         // Built-ins first, then Minecraft.
         assert!(entries[0].featured);
         let paper = entry("minecraft/paper").unwrap();
-        assert_eq!(paper.builtin.as_deref(), Some("minecraft-paper"));
+        assert_eq!(paper.native.as_deref(), Some("minecraft-paper"));
+        assert!(paper.container, "Paper runs in a container too");
         assert!(paper.icon.is_some() && !paper.needs_docker());
+        assert!(entry("minecraft/custom-java").is_none(), "unlisted");
         let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids.iter().filter(|id| **id == "minecraft/paper").count(), 1);
         let quilt = entry("minecraft/quilt").unwrap();

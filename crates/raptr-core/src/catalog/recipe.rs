@@ -1,32 +1,15 @@
-//! Recipes: what a kind of server is, as data. Built-in ones ship inside the app; users
-//! can add their own as `.toml` files in `<data>/recipes`.
+//! Recipes: what the engine runs, compiled from an egg. An egg's container side
+//! (`catalog::egg::compile`) and its `native:` block (`catalog::egg::native`) each make
+//! one; the types here are also the shape of `native:`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::model::BackendKind;
 use crate::{Error, Result};
-
-const BUILT_IN: &[&str] = &[
-    include_str!("../../../../recipes/minecraft-paper.toml"),
-    include_str!("../../../../recipes/minecraft-purpur.toml"),
-    include_str!("../../../../recipes/minecraft-fabric.toml"),
-    include_str!("../../../../recipes/minecraft-vanilla.toml"),
-    include_str!("../../../../recipes/minecraft-forge.toml"),
-    include_str!("../../../../recipes/minecraft-neoforge.toml"),
-    include_str!("../../../../recipes/minecraft-folia.toml"),
-    include_str!("../../../../recipes/minecraft-velocity.toml"),
-    include_str!("../../../../recipes/minecraft-bedrock.toml"),
-    include_str!("../../../../recipes/custom-java.toml"),
-    include_str!("../../../../recipes/terraria.toml"),
-    include_str!("../../../../recipes/valheim.toml"),
-    include_str!("../../../../recipes/palworld.toml"),
-    include_str!("../../../../recipes/satisfactory.toml"),
-    include_str!("../../../../recipes/project-zomboid.toml"),
-    include_str!("../../../../recipes/rust.toml"),
-];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,7 +69,7 @@ pub struct Recipe {
     pub egg: Option<EggParts>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Addons {
     pub kind: AddonKind,
@@ -98,7 +81,9 @@ pub struct Addons {
     pub folder: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum AddonKind {
     Plugin,
@@ -189,7 +174,7 @@ fn native_only() -> Vec<BackendKind> {
     vec![BackendKind::Native]
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BackupCommands {
     /// Typed before copying, e.g. `save-off` and `save-all flush`.
@@ -207,7 +192,7 @@ fn all_platforms() -> Vec<String> {
     vec!["windows".into(), "macos".into(), "linux".into()]
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProviderKind {
     /// No downloads: the command runs whatever is already in the server's folder.
@@ -236,9 +221,10 @@ impl ProviderKind {
     }
 }
 
-#[derive(Deserialize)]
+/// One command, or one per OS (`windows`, `macos`, `linux`).
+#[derive(Deserialize, JsonSchema)]
 #[serde(untagged)]
-enum OsCommand {
+pub(crate) enum OsCommand {
     One(String),
     PerOs(BTreeMap<String, String>),
 }
@@ -251,7 +237,7 @@ fn command_for_this_os<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String,
     })
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SteamApp {
     pub app_id: u32,
@@ -260,7 +246,7 @@ pub struct SteamApp {
     pub beta: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeKind {
     #[default]
@@ -268,7 +254,7 @@ pub enum RuntimeKind {
     Java,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Eula {
     Minecraft,
@@ -288,7 +274,7 @@ impl Eula {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Startup {
     /// The command line. `{{KEY}}` is replaced by a variable's value; `{{java}}` by the
@@ -296,6 +282,7 @@ pub struct Startup {
     /// `{{server_dir}}` by the server's folder. Either one string, or a table by OS
     /// (`windows`, `macos`, `linux`); this OS's entry is picked when the recipe loads.
     #[serde(deserialize_with = "command_for_this_os")]
+    #[schemars(with = "OsCommand")]
     pub command: String,
     /// Text that means the server finished starting; every part must be in one line.
     /// Empty means "running as soon as it starts".
@@ -306,6 +293,7 @@ pub struct Startup {
     pub done_any: Vec<String>,
     /// Patterns that also mean "finished starting" (eggs' `regex:…` done lines).
     #[serde(skip)]
+    #[schemars(skip)]
     pub done_regex: Vec<regex::Regex>,
     /// Typed into the console to stop the server. `^C` sends Ctrl-C instead.
     #[serde(default = "default_stop")]
@@ -316,7 +304,7 @@ fn default_stop() -> String {
     "stop".into()
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Variable {
     pub key: String,
@@ -356,7 +344,7 @@ pub struct Variable {
     pub max_len: Option<usize>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Protocol {
     #[default]
@@ -365,7 +353,7 @@ pub enum Protocol {
     Both,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum VariableKind {
     #[default]
@@ -375,7 +363,7 @@ pub enum VariableKind {
     Port,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigFile {
     pub path: String,
@@ -385,7 +373,7 @@ pub struct ConfigFile {
     pub set: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ConfigFormat {
     Properties,
@@ -402,12 +390,6 @@ pub enum ConfigFormat {
 }
 
 impl Recipe {
-    pub fn parse(text: &str) -> Result<Recipe, String> {
-        let recipe: Recipe = toml::from_str(text).map_err(|e| e.to_string())?;
-        recipe.validate()?;
-        Ok(recipe)
-    }
-
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.id.is_empty()
             || !self
@@ -652,77 +634,64 @@ impl Variable {
     }
 }
 
-/// The recipes that ship inside the app, in their order.
+/// The server types that ship inside the app and run on this computer: the eggs'
+/// `native:` blocks (see [`crate::catalog::library::natives`]), in their order.
 pub fn built_in() -> Vec<Recipe> {
-    BUILT_IN
-        .iter()
-        .map(|text| Recipe::parse(text).expect("built-in recipes are valid"))
-        .collect()
+    crate::catalog::library::natives().to_vec()
 }
 
 pub fn is_built_in(id: &str) -> bool {
-    BUILT_IN
+    crate::catalog::library::natives()
         .iter()
-        .any(|text| Recipe::parse(text).is_ok_and(|r| r.id == id))
+        .any(|r| r.id == id)
 }
 
-/// Every recipe: built in, then the user's own `.toml` files, then imported eggs. Ids
-/// must be unique; later duplicates are skipped.
-pub fn load_all(dir: &Path, eggs_dir: &Path) -> Vec<Recipe> {
-    let mut recipes: Vec<Recipe> = BUILT_IN
-        .iter()
-        .map(|text| Recipe::parse(text).expect("built-in recipes are valid"))
-        .collect();
-    let add = |path: &Path, parsed: Result<Recipe, String>, recipes: &mut Vec<Recipe>| match parsed
-    {
+/// Every server type: built in (the eggs' `native:` blocks), then what's in the data
+/// folder's `eggs/`: library entries servers were made from (`<id>.json` stubs naming
+/// one) and imported eggs (a folder each: in a container as `egg-<name>`, and on this
+/// computer as `<folder>` when it has `native:`). Ids must be unique; later duplicates
+/// are skipped.
+pub fn load_all(eggs_dir: &Path) -> Vec<Recipe> {
+    let mut recipes = built_in();
+    let mut add = |path: &Path, parsed: Result<Recipe, String>| match parsed {
         Ok(recipe) if recipes.iter().any(|r| r.id == recipe.id) => {
-            tracing::warn!(
-                "{}: recipe id {} is already used",
-                path.display(),
-                recipe.id
-            )
+            tracing::warn!("{}: id {} is already used", path.display(), recipe.id)
         }
         Ok(recipe) => recipes.push(recipe),
-        Err(e) => tracing::warn!("skipping recipe {}: {e}", path.display()),
+        Err(e) => tracing::warn!("skipping {}: {e}", path.display()),
     };
-    for (dir, ext) in [(dir, "toml"), (eggs_dir, "json")] {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        let mut paths: Vec<_> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == ext))
-            .collect();
-        paths.sort();
-        for path in paths {
-            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string());
-            let parsed = text.and_then(|t| {
-                if ext == "toml" {
-                    Recipe::parse(&t)
-                } else {
-                    crate::catalog::egg::convert(&t)
-                }
-            });
-            add(&path, parsed, &mut recipes);
-        }
-    }
-    // Imported eggs, one folder each.
-    let mut folders: Vec<_> = std::fs::read_dir(eggs_dir)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.join(crate::catalog::egg::EGG_FILE).is_file())
-                .collect()
-        })
+    let mut paths: Vec<_> = std::fs::read_dir(eggs_dir)
+        .map(|entries| entries.flatten().map(|e| e.path()).collect())
         .unwrap_or_default();
-    folders.sort();
-    for dir in folders {
-        let parsed = crate::catalog::egg::read_folder(&dir).and_then(|(egg, install)| {
-            crate::catalog::egg::compile(&egg, install.as_deref(), None)
-        });
-        add(&dir, parsed, &mut recipes);
+    paths.sort();
+    for path in paths {
+        if path.extension().is_some_and(|e| e == "json") {
+            let parsed = std::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|t| crate::catalog::egg::convert(&t));
+            add(&path, parsed);
+        } else if path.join(crate::catalog::egg::EGG_FILE).is_file() {
+            let (egg, install) = match crate::catalog::egg::read_folder(&path) {
+                Ok(found) => found,
+                Err(e) => {
+                    add(&path, Err(e));
+                    continue;
+                }
+            };
+            let folder = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if let Some(native) = crate::catalog::egg::native::compile(&egg, &folder) {
+                add(&path, native);
+            }
+            if !egg.docker_images.is_empty() {
+                add(
+                    &path,
+                    crate::catalog::egg::compile(&egg, install.as_deref(), None),
+                );
+            }
+        }
     }
     recipes
 }

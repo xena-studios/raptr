@@ -239,7 +239,7 @@ fn unknown_jar_is_a_custom_java_server() {
     );
     let d = detect(dir.path()).unwrap();
     assert_eq!(d.kind, Kind::CustomJava);
-    assert_eq!(d.kind.recipe(), "custom-java");
+    assert_eq!(d.kind.recipe(), "minecraft-custom-java");
     assert_eq!(d.jar.as_deref(), Some("mohist-1.20.1.jar"));
     assert_eq!(d.memory_mb, Some(3072));
 }

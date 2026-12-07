@@ -57,7 +57,8 @@ raptr egg check my-egg/                         # check an egg before sharing it
 ```
 
 `create` also takes `--set KEY=VALUE` (any of the server's variables, like the port) and
-`--backend native|docker`.
+`--backend native|container` (on this computer or in a container; without it, Raptr
+runs servers on this computer when it can).
 
 ## Players and worlds (Minecraft)
 

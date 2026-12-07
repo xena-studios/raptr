@@ -83,6 +83,33 @@ and complete eggs as you type.
 The images come from [`yolks/`](../yolks): `raptr-yolks:<lang>_<version>` to run,
 `raptr-installers:debian` for install scripts, `raptr-steamcmd:debian` for SteamCMD games.
 
+## Running without a container: `native:`
+
+An egg can also run on this computer, as a normal program, when it has a `native:` block.
+It's what the built-in Minecraft, Terraria and Steam servers use:
+
+```yaml
+native:
+  game: 'Minecraft: Java Edition'
+  provider: papermc        # lists versions and downloads: papermc, mojang, fabric, forge,
+                           # neoforge, purpur, velocity, bedrock, steamcmd, terraria, none
+  runtime: java            # downloads the Java the version needs
+  eula: minecraft
+  startup:
+    command: '{{java}} -Xms{{MEMORY}}M -Xmx{{MEMORY}}M {{jvm_flags}} -jar server.jar nogui'
+    done: [Done (, For help, type]
+  variables:
+  - { key: MEMORY, label: Memory (MB), type: int, default: '2048', min: 512, max: 65536 }
+  - { key: PORT, label: Port, type: port, default: '25565', advanced: true }
+  config_files:
+  - { path: server.properties, format: properties, set: { server-port: '{{PORT}}' } }
+```
+
+`startup.command` can be one string or one per OS (`windows`, `macos`, `linux`). An egg
+with both a container side and `native:` lets people pick **Run in** when they make a
+server. Eggs with only `native:` (like `minecraft/custom-java`) set `raptr.unlisted` when
+they're only made another way.
+
 ## Import and export
 
 ```sh

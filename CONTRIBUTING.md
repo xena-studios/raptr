@@ -19,7 +19,7 @@ web/packages/protocol/ generated protocol types, the typed client and its transp
 web/packages/tokens/   design tokens shared by the app and the site
 eggs/                  the server library: one folder per egg (egg.yaml, install.sh, icon.png)
 yolks/                 the images eggs run in (raptr-yolks, raptr-installers, raptr-steamcmd)
-recipes/               built-in recipes and presets/ (TOML)
+presets/               ready-made setups (YAML) that name an egg
 assets/                app icons and the Raptr logo files
 fuzz/                  cargo-fuzz targets (nightly, not a workspace member)
 docs/                  ROADMAP, ARCHITECTURE, PLATFORMS, EGG-QA, decisions/
@@ -94,7 +94,7 @@ Tests:
 `fuzz/` holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets for the
 parsers that read what Raptr didn't write: eggs in every format Raptr imports, which must
 also survive export and import unchanged (`egg`),
-recipes (`recipe`), each config file writer (`config_properties`, `config_ini`,
+each config file writer (`config_properties`, `config_ini`,
 `config_json`, `config_yaml`, `config_xml`: editing a file must never panic, and
 making the same edit again must change nothing), control API request lines
 (`control_request`), and archive entry names (`archive_paths`: the path checks, and
@@ -104,7 +104,7 @@ It isn't a workspace member and needs nightly:
 ```sh
 rustup toolchain install nightly
 cargo install cargo-fuzz
-python3 fuzz/seed.py                 # seeds fuzz/corpus/ from eggs/, recipes/ and fixtures
+python3 fuzz/seed.py                 # seeds fuzz/corpus/ from eggs/ and fixtures
 cd fuzz
 cargo +nightly fuzz list
 cargo +nightly fuzz run config_json -- -max_total_time=120
@@ -175,8 +175,11 @@ how to import and export eggs, and the commands that check them are in
 [eggs/README.md](eggs/README.md). Notes from running every egg for real are in
 [docs/EGG-QA.md](docs/EGG-QA.md).
 
-## Adding a recipe
+## Running a server without a container
 
-A recipe is a TOML file (see the ones in `recipes/`). Try it without rebuilding by
-putting it in `<data>/recipes/`. To ship it, add it to `recipes/` and to `BUILT_IN` in
-`crates/raptr-core/src/catalog/recipe.rs`.
+An egg runs on this computer too when it has a `native:` block: the game's name, the
+`provider` that lists versions and downloads it, the Java it needs, the start command
+(per OS when it differs), its settings, and the config files Raptr edits. See
+`eggs/minecraft/paper/egg.yaml` for a full one and [eggs/README.md](eggs/README.md) for
+the format. A new provider is a module in `crates/raptr-core/src/catalog/providers/`.
+

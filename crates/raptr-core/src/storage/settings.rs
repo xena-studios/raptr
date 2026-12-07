@@ -76,6 +76,9 @@ pub struct AppSettings {
     /// first one installed.
     #[serde(default)]
     pub preferred_assistant: Option<String>,
+    /// Servers that can run either way run in a container unless the person picks.
+    #[serde(default)]
+    pub prefer_containers: bool,
     /// Stop the computer from going to sleep by itself while a server runs.
     #[serde(default = "yes")]
     pub keep_awake: bool,
@@ -110,6 +113,7 @@ impl Default for AppSettings {
             preferred_editor: None,
             preferred_terminal: None,
             preferred_assistant: None,
+            prefer_containers: false,
             keep_awake: true,
         }
     }

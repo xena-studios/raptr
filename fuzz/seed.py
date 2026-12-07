@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fills fuzz/corpus/<target>/ with seeds from the library, the recipes and test fixtures.
+"""Fills fuzz/corpus/<target>/ with seeds from the eggs and test fixtures.
 
 Run from anywhere: `python3 fuzz/seed.py`. The corpus folders aren't committed; libFuzzer
 adds what it finds to them.
@@ -105,8 +105,6 @@ def main():
             if parser in rules:
                 rules[parser].add(lines)
 
-    for path in sorted(glob.glob(os.path.join(ROOT, "recipes", "**", "*.toml"), recursive=True)):
-        put("recipe", read(path))
 
     for fmt in CONFIG_TARGETS:
         for sample in SAMPLES[fmt]:

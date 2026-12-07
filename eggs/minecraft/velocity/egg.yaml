@@ -81,3 +81,35 @@ raptr:
     done_timeout: 3m
     command: glist
     expect: 0 players are currently connected to the proxy
+native:
+  game: 'Minecraft: Java Edition'
+  provider: velocity
+  runtime: java
+  startup:
+    command: '{{java}} -Xms{{MEMORY}}M -Xmx{{MEMORY}}M -XX:+UseG1GC -jar server.jar --port {{PORT}}'
+    done:
+    - Done (
+    stop: end
+  variables:
+  - key: MEMORY
+    label: Memory (MB)
+    help: 'A proxy needs little: 512 is fine for most networks.'
+    type: int
+    default: '512'
+    min: 256
+    max: 16384
+  - key: PORT
+    label: Port
+    help: Players join on this port.
+    type: port
+    default: '25577'
+  config_files:
+  - path: velocity.toml
+    format: file
+    set:
+      bind =: bind = "0.0.0.0:{{PORT}}"
+  addons:
+  - kind: plugin
+    loaders:
+    - velocity
+    folder: plugins

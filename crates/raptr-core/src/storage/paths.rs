@@ -49,11 +49,6 @@ impl Paths {
         self.java_runtimes().join(major.to_string())
     }
 
-    /// The user's own recipes, `*.toml`.
-    pub fn recipes(&self) -> PathBuf {
-        self.root.join("recipes")
-    }
-
     /// A server's backups. Kept outside the server's folder, so they survive deleting it.
     pub fn backups(&self, id: &str) -> PathBuf {
         self.root.join("backups").join(id)

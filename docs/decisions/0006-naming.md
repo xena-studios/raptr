@@ -30,9 +30,10 @@ Raptr runs eggs, so its parts follow the names people who know Pterodactyl alrea
 
 `RPTR_v2` is `PTDL_v2` written as YAML, with the install script in its own file and a
 `raptr:` block; Raptr imports `PTDL_v1`, `PTDL_v2` and Pelican eggs and exports `PTDL_v2`
-([0008](0008-eggs-and-runtimes.md)). Built-in kinds of server that run without Docker
-(Paper, Fabric, Terraria, …) are TOML **recipes** in `recipes/`. In the app, people see
-"server", "game" and "add-on", never "egg", "yolk" or "recipe".
+([0008](0008-eggs-and-runtimes.md)). Eggs that also run without a
+container (Paper, Fabric, Terraria, …) say how in a `native:` block; the engine compiles
+eggs into **recipes**, an internal word. In the app, people see "server", "game" and
+"add-on", never "egg", "yolk" or "recipe".
 
 ## Code and files
 - One binary, `raptr`: `raptr serve` (headless engine), `raptr mcp` (AI tools),

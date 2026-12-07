@@ -52,7 +52,7 @@ impl Kind {
             Kind::Vanilla => "minecraft-vanilla",
             Kind::Velocity => "minecraft-velocity",
             Kind::Bedrock => "minecraft-bedrock",
-            Kind::CustomJava => "custom-java",
+            Kind::CustomJava => "minecraft-custom-java",
         }
     }
 }

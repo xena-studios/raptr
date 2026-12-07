@@ -88,3 +88,40 @@ raptr:
     done_timeout: 40m
     command: players
     expect: Players connected
+native:
+  game: Project Zomboid
+  provider: steamcmd
+  platforms:
+  - windows
+  - linux
+  steam:
+    app_id: 380870
+  startup:
+    command:
+      linux: '"{{server_dir}}/start-server.sh" -servername {{SERVER_NAME}} -adminpassword "{{ADMIN_PASSWORD}}" -port {{PORT}}'
+      windows: cmd /c "{{server_dir}}/StartServer64.bat" -servername {{SERVER_NAME}} -adminpassword "{{ADMIN_PASSWORD}}" -port {{PORT}}
+    done:
+    - SERVER STARTED
+    stop: quit
+  variables:
+  - key: SERVER_NAME
+    label: Server name
+    help: Letters and digits only; names the save and settings files.
+    type: string
+    default: raptr
+    advanced: true
+  - key: ADMIN_PASSWORD
+    label: Admin password
+    help: For the admin account; set before the first start.
+    type: string
+    default: changeme
+  - key: PORT
+    label: Port
+    help: Players join on this port (UDP).
+    type: port
+    default: '16261'
+    protocol: udp
+    advanced: true
+  executables:
+  - start-server.sh
+  - ProjectZomboid64

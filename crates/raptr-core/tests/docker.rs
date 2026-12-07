@@ -12,7 +12,7 @@ use raptr_core::{Core, Event, Installed, ServerConfig, ServerState};
 
 use common::*;
 
-/// Runs only when Docker is available: a busybox "server" in a container.
+/// Runs only when Docker is available: a shell-script "server" in a container.
 #[test]
 fn docker_backend_runs_a_container() {
     let dir = tempfile::tempdir().unwrap();
@@ -23,29 +23,27 @@ fn docker_backend_runs_a_container() {
         return;
     }
     drop(probe);
-    std::fs::create_dir_all(paths.recipes()).unwrap();
+    // An egg, run the way every egg runs in a container: the image's entrypoint
+    // evaluates STARTUP (Pterodactyl's Debian yolk; Raptr's aren't published yet).
+    std::fs::create_dir_all(paths.eggs().join("box")).unwrap();
     std::fs::write(
-        paths.recipes().join("box.toml"),
-        r#"
-id = "box"
-name = "Box"
-game = "Test"
-backends = ["docker"]
-
-[docker]
-image = "busybox:1.36"
-
-[startup]
-command = "sh /home/container/fake.sh"
-done = ["Done ("]
-stop = "stop"
+        paths.eggs().join("box/egg.yaml"),
+        r#"meta:
+  version: RPTR_v2
+name: Box
+docker_images:
+  Debian: ghcr.io/pterodactyl/yolks:debian
+startup: sh /home/container/fake.sh
+config:
+  startup:
+    done: Done (
 "#,
     )
     .unwrap();
     let config = ServerConfig {
         id: "box".into(),
         name: "Box".into(),
-        recipe: "box".into(),
+        recipe: "egg-box".into(),
         version: String::new(),
         values: BTreeMap::new(),
         eula_accepted: false,

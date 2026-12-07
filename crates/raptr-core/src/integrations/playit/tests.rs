@@ -42,8 +42,7 @@ fn tunnel_kinds_follow_the_game_and_protocol() {
 
 #[test]
 fn built_in_recipes_get_the_right_tunnels() {
-    let recipes =
-        crate::catalog::recipe::load_all(Path::new("/nonexistent"), Path::new("/nonexistent"));
+    let recipes = crate::catalog::recipe::load_all(Path::new("/nonexistent"));
     let kind = |id: &str| {
         let recipe = recipes.iter().find(|r| r.id == id).unwrap();
         let mut config: ServerConfig =
@@ -59,8 +58,11 @@ fn built_in_recipes_get_the_right_tunnels() {
         kind("minecraft-bedrock").map(|k| k.0),
         Some(TunnelKind::MinecraftBedrock)
     );
-    assert_eq!(kind("terraria").map(|k| k.0), Some(TunnelKind::Tcp));
-    assert_eq!(kind("valheim").map(|k| k.0), Some(TunnelKind::Udp));
+    assert_eq!(
+        kind("standalone-terraria").map(|k| k.0),
+        Some(TunnelKind::Tcp)
+    );
+    assert_eq!(kind("steam-valheim").map(|k| k.0), Some(TunnelKind::Udp));
 }
 
 #[test]

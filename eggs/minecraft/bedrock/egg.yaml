@@ -70,3 +70,51 @@ raptr:
     done_timeout: 10m
     command: list
     expect: There are 0/\d+ players online
+native:
+  game: 'Minecraft: Bedrock Edition'
+  provider: bedrock
+  eula: minecraft
+  platforms:
+  - windows
+  - linux
+  startup:
+    command:
+      linux: '"{{server_dir}}/bedrock_server"'
+      windows: '"{{server_dir}}/bedrock_server.exe"'
+    done:
+    - Server started.
+    stop: stop
+  variables:
+  - key: MOTD
+    label: Server name
+    help: Shown in the server list.
+    type: string
+    default: A Bedrock server
+  - key: PLAYERS
+    label: Max players
+    type: int
+    default: '10'
+    min: 1
+    max: 200
+  - key: PORT
+    label: Port
+    help: Players join on this port (UDP).
+    type: port
+    default: '19132'
+    protocol: udp
+    advanced: true
+  config_files:
+  - path: server.properties
+    format: properties
+    set:
+      max-players: '{{PLAYERS}}'
+      server-name: '{{MOTD}}'
+      server-port: '{{PORT}}'
+  env:
+    LD_LIBRARY_PATH: '{{server_dir}}'
+  executables:
+  - bedrock_server
+  keep_files:
+  - server.properties
+  - allowlist.json
+  - permissions.json

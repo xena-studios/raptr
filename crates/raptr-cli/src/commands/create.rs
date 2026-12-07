@@ -38,9 +38,9 @@ pub(crate) fn create(core: &Core, args: &[String]) -> Result<()> {
         ),
         None => None,
     };
-    let recipe_id = preset
-        .as_ref()
-        .map(|p| p.recipe.as_str())
+    let preset_recipe = preset.as_ref().map(|p| p.recipe());
+    let recipe_id = preset_recipe
+        .as_deref()
         .or(flag(args, "--recipe"))
         .unwrap_or(DEFAULT_RECIPE);
     let recipe = core
@@ -65,12 +65,7 @@ pub(crate) fn create(core: &Core, args: &[String]) -> Result<()> {
             .unwrap_or_default(),
     };
     let values = set_values(args)?;
-    let backend = match flag(args, "--backend") {
-        None => None,
-        Some("native") => Some(BackendKind::Native),
-        Some("docker") => Some(BackendKind::Docker),
-        Some(other) => bail!("--backend is native or docker, not {other}"),
-    };
+    let backend = backend_flag(args)?;
     let new = NewServer {
         name: name.clone(),
         recipe: recipe_id.to_string(),
@@ -123,7 +118,7 @@ pub(crate) fn presets(core: &Core, json_out: bool) -> Result<()> {
     if json_out {
         let list: Vec<_> = presets
             .iter()
-            .map(|p| json!({ "id": p.id, "name": p.name, "description": p.description, "recipe": p.recipe }))
+            .map(|p| json!({ "id": p.id, "name": p.name, "description": p.description, "egg": p.egg, "recipe": p.recipe() }))
             .collect();
         return print_json(&json!(list));
     }
@@ -137,14 +132,14 @@ pub(crate) fn library(core: &Core, args: &[String]) -> Result<()> {
     if args.first().map(String::as_str) != Some("create") {
         let query = args.join(" ");
         for entry in core.library().iter().filter(|e| e.matches(&query)) {
-            let how = if entry.needs_docker() {
-                "docker"
-            } else {
-                "built-in"
+            let how = match (entry.native.is_some(), entry.container) {
+                (true, true) => "native, container",
+                (true, false) => "native",
+                _ => "container",
             };
             let note = entry.arch_fit().note().unwrap_or_default();
             println!(
-                "{:<32} {:<28} {:<10} {how:<9} {note}",
+                "{:<32} {:<28} {:<10} {how:<18} {note}",
                 entry.id,
                 entry.name,
                 entry.category.label()
@@ -157,7 +152,8 @@ pub(crate) fn library(core: &Core, args: &[String]) -> Result<()> {
         .get(2)
         .filter(|a| !a.starts_with("--"))
         .context("give the server a name")?;
-    let recipe = core.library_recipe(id)?;
+    let backend = backend_flag(args)?;
+    let recipe = core.library_recipe(id, backend)?;
     let accepted = args.iter().any(|a| a == "--accept-eula");
     if let Some(eula) = recipe.eula.filter(|_| !accepted) {
         bail!(
@@ -182,7 +178,7 @@ pub(crate) fn library(core: &Core, args: &[String]) -> Result<()> {
         version,
         values: set_values(args)?,
         eula_accepted: accepted,
-        backend: None,
+        backend,
         modpack: None,
         loader_version: None,
     };
@@ -336,4 +332,14 @@ fn search_modpacks(
         );
     }
     Ok(())
+}
+
+/// `--backend native|container` (`docker` works too); unset lets Raptr pick.
+fn backend_flag(args: &[String]) -> Result<Option<BackendKind>> {
+    Ok(match flag(args, "--backend") {
+        None => None,
+        Some("native") => Some(BackendKind::Native),
+        Some("container" | "docker") => Some(BackendKind::Docker),
+        Some(other) => bail!("--backend is native or container, not {other}"),
+    })
 }

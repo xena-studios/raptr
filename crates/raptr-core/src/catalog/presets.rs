@@ -1,7 +1,7 @@
 //! Presets: one-click starting points on the New Server page ("Survival with friends",
 //! "Modded: Fabric + performance", "Creative build server"). Each is plain data in
-//! `recipes/presets/`: a recipe, values for its settings, `server.properties` lines,
-//! Modrinth add-ons and an automatic backup. [`crate::Core::create_from_preset`] makes
+//! `presets/`: an egg (run on this computer), values for its settings,
+//! `server.properties` lines, Modrinth add-ons and an automatic backup. [`crate::Core::create_from_preset`] makes
 //! the server with the normal create, then applies the rest.
 
 use std::collections::BTreeMap;
@@ -13,9 +13,9 @@ use crate::Result;
 use crate::catalog::recipe::AddonKind;
 
 const BUILT_IN: &[&str] = &[
-    include_str!("../../../../recipes/presets/survival-with-friends.toml"),
-    include_str!("../../../../recipes/presets/modded-fabric.toml"),
-    include_str!("../../../../recipes/presets/creative-build.toml"),
+    include_str!("../../../../presets/survival-with-friends.yaml"),
+    include_str!("../../../../presets/modded-fabric.yaml"),
+    include_str!("../../../../presets/creative-build.yaml"),
 ];
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -25,8 +25,8 @@ pub struct Preset {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// The recipe the server is made from.
-    pub recipe: String,
+    /// The egg the server is made from (`minecraft/paper`); it runs on this computer.
+    pub egg: String,
     /// Mods make it hungrier: the memory guide suggests more.
     #[serde(default)]
     pub modded: bool,
@@ -56,9 +56,9 @@ pub struct PresetAddon {
 
 impl Preset {
     pub fn parse(text: &str) -> std::result::Result<Self, String> {
-        let preset: Preset = toml::from_str(text).map_err(|e| e.to_string())?;
-        if preset.id.is_empty() || preset.recipe.is_empty() {
-            return Err("a preset needs an id and a recipe".into());
+        let preset: Preset = serde_norway::from_str(text).map_err(|e| e.to_string())?;
+        if preset.id.is_empty() || preset.egg.is_empty() {
+            return Err("a preset needs an id and an egg".into());
         }
         if let Some(bad) = preset.addons.iter().find(|a| {
             a.project.is_empty()
@@ -70,6 +70,11 @@ impl Preset {
             return Err(format!("{:?} isn't a Modrinth project", bad.project));
         }
         Ok(preset)
+    }
+
+    /// The server type it makes: its egg on this computer (`minecraft-paper`).
+    pub fn recipe(&self) -> String {
+        crate::catalog::egg::native::native_id(&self.egg)
     }
 
     /// Whether every word of `query` is in its name or description.
@@ -128,13 +133,13 @@ mod tests {
         assert_eq!(presets.len(), 3);
         for preset in &presets {
             assert!(
-                crate::catalog::recipe::is_built_in(&preset.recipe),
+                crate::catalog::recipe::is_built_in(&preset.recipe()),
                 "{}",
                 preset.id
             );
         }
         let survival = get("survival-with-friends").unwrap();
-        assert_eq!(survival.recipe, "minecraft-paper");
+        assert_eq!(survival.recipe(), "minecraft-paper");
         assert_eq!(survival.properties["white-list"], "true");
         assert_eq!(survival.properties["difficulty"], "normal");
         assert_eq!(survival.backup_every_hours, Some(24));
@@ -162,15 +167,7 @@ mod tests {
 
     #[test]
     fn rejects_odd_project_names() {
-        let text = r#"
-            id = "x"
-            name = "X"
-            recipe = "minecraft-paper"
-            [[addons]]
-            kind = "plugin"
-            project = "../etc"
-            name = "Bad"
-        "#;
+        let text = "id: x\nname: X\negg: minecraft/paper\naddons:\n- { kind: plugin, project: ../etc, name: Bad }\n";
         assert!(Preset::parse(text).is_err());
     }
 

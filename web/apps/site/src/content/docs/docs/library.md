@@ -1,6 +1,6 @@
 ---
 title: The server library
-description: Raptr can make 350+ kinds of server, Minecraft and Steam games, voice chat and apps. How native recipes and Docker eggs differ, and what runs on Apple Silicon.
+description: Raptr can make 350+ kinds of server, Minecraft and Steam games, voice chat and apps. What runs on your computer, what runs in a container, and what runs on Apple Silicon.
 ---
 
 **New server** opens Raptr's library: Minecraft first, then 350+ other games and apps.
@@ -8,11 +8,14 @@ Search for anything, pick a version, and Raptr downloads it and everything it ne
 
 ## Two ways a server runs
 
-### Built in: runs on your computer
+Every game and app in the library is an **egg**, the server definitions Pterodactyl made
+popular. Each one runs in a **container**, exactly the way a Pterodactyl panel would run
+it, and the games people host most also run **on your computer**, as a normal program,
+with nothing else to install.
 
-The games people host most have **built-in recipes**. They run as a normal program on
-your computer (**On this computer**), with nothing else to install: Raptr downloads the
-server and, for Minecraft, the right Java (Eclipse Temurin) itself.
+### On your computer
+
+Raptr downloads the server and, for Minecraft, the right Java (Eclipse Temurin) itself.
 
 - **Minecraft Java:** Paper, Purpur, Folia, Fabric, Forge, NeoForge, Vanilla and the
   Velocity proxy, plus servers from [Modrinth modpacks](/docs/running/addons/#modpacks).
@@ -21,15 +24,16 @@ server and, for Minecraft, the right Java (Eclipse Temurin) itself.
 - **Steam games:** Valheim, Palworld, Satisfactory, Project Zomboid and Rust, downloaded
   through SteamCMD.
 
-These are marked **Runs without Docker** in the library.
+These are marked **Runs without Docker** in the library. When a game runs both ways,
+**Run in** (under Advanced when you make the server) picks: **Automatic** (on your
+computer), **On this computer** or **In a container**. Turn on **Prefer containers** in
+Settings to make containers the automatic choice.
 
-### From the egg library: runs in Docker
+### In a container
 
-Everything else comes from Raptr's eggs: 350+ entries across Minecraft (proxies,
-forks, Bedrock servers), Steam games, other games, voice chat (TeamSpeak, Mumble), apps
-and services (Uptime Kuma, ntfy and many more) and language runtimes (Node.js, Python,
-Go). These are **eggs**, the server definitions Pterodactyl made popular, and they run in
-**Docker** exactly the way a Pterodactyl panel would run them.
+Everything else runs in a container: 350+ entries across Minecraft (proxies, forks,
+Bedrock servers), Steam games, other games, voice chat (TeamSpeak, Mumble), apps and
+services (Uptime Kuma, ntfy and many more) and language runtimes (Node.js, Python, Go).
 
 Docker keeps each server in its own container, so you need a Docker engine running:
 
@@ -50,7 +54,6 @@ folder.
   `raptr egg import egg-something.json`.
 - Raptr's own eggs export back out as Pterodactyl JSON (`raptr egg export`), so they work
   on a Pterodactyl or Pelican panel too.
-- Recipes are small TOML files saying what a server is; you can add one from a URL.
 
 ## What runs where
 

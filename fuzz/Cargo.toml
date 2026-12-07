@@ -1,4 +1,4 @@
-# Fuzz targets for the parsers that read things Raptr didn't write (eggs, recipes,
+# Fuzz targets for the parsers that read things Raptr didn't write (eggs,
 # config files, control requests, archive entry names). Not a workspace member: it
 # needs nightly and cargo-fuzz. See CONTRIBUTING.md ("Fuzzing").
 [package]
@@ -30,13 +30,6 @@ debug = 1
 [[bin]]
 name = "egg"
 path = "fuzz_targets/egg.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "recipe"
-path = "fuzz_targets/recipe.rs"
 test = false
 doc = false
 bench = false

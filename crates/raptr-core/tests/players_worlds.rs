@@ -20,32 +20,30 @@ use common::*;
 fn setup_minecraft() -> (tempfile::TempDir, Core, String) {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
-    std::fs::create_dir_all(paths.recipes()).unwrap();
-    let exe = env!("CARGO_BIN_EXE_raptr-fake-server").replace('\\', "\\\\");
+    std::fs::create_dir_all(paths.eggs().join("mc")).unwrap();
+    let exe = env!("CARGO_BIN_EXE_raptr-fake-server");
     std::fs::write(
-        paths.recipes().join("mc.toml"),
+        paths.eggs().join("mc/egg.yaml"),
         format!(
-            r#"
-id = "mc"
-name = "Fake Minecraft"
-game = "Minecraft: Java Edition"
-eula = "minecraft"
-
-[startup]
-command = '"{exe}" --port {{{{PORT}}}}'
-done = ["Done ("]
-stop = "stop"
-
-[backup]
-pause = ["save-off", "save-all flush"]
-wait_for = "Saved the game"
-resume = ["save-on"]
-
-[[variables]]
-key = "PORT"
-label = "Port"
-type = "port"
-default = "25565"
+            r#"meta:
+  version: RPTR_v2
+name: Fake Minecraft
+native:
+  game: 'Minecraft: Java Edition'
+  eula: minecraft
+  startup:
+    command: '"{exe}" --port {{{{PORT}}}}'
+    done: ["Done ("]
+    stop: stop
+  variables:
+  - key: PORT
+    label: Port
+    type: port
+    default: '25565'
+  backup:
+    pause: [save-off, save-all flush]
+    wait_for: Saved the game
+    resume: [save-on]
 "#
         ),
     )

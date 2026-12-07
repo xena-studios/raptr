@@ -13,40 +13,39 @@ use raptr_core::storage::paths::Paths;
 use raptr_core::storage::store;
 use raptr_core::{Core, Event, Installed, ServerConfig, ServerState};
 
-/// The fake server as a recipe: started with a port, stops on `stop`, and answers the
-/// backup pause commands like Minecraft does.
+/// The fake server as an egg that runs on this computer (`eggs/fake/egg.yaml`): started
+/// with a port, stops on `stop`, and answers the backup pause commands like Minecraft.
 pub fn write_fake_recipe(paths: &Paths) {
-    std::fs::create_dir_all(paths.recipes()).unwrap();
-    let exe = env!("CARGO_BIN_EXE_raptr-fake-server").replace('\\', "\\\\");
+    let dir = paths.eggs().join("fake");
+    std::fs::create_dir_all(&dir).unwrap();
+    // YAML single quotes keep backslashes (Windows paths) as they are.
+    let exe = env!("CARGO_BIN_EXE_raptr-fake-server");
     std::fs::write(
-        paths.recipes().join("fake.toml"),
+        dir.join("egg.yaml"),
         format!(
-            r#"
-id = "fake"
-name = "Fake"
-game = "Test"
-
-[startup]
-command = '"{exe}" --port {{{{PORT}}}}'
-done = ["Done ("]
-stop = "stop"
-
-[backup]
-pause = ["save-off", "save-all flush"]
-wait_for = "Saved the game"
-resume = ["save-on"]
-
-[[variables]]
-key = "PORT"
-label = "Port"
-type = "port"
-default = "25565"
-
-[[config_files]]
-path = "server.properties"
-format = "properties"
-[config_files.set]
-server-port = "{{{{PORT}}}}"
+            r#"meta:
+  version: RPTR_v2
+name: Fake
+native:
+  game: Test
+  startup:
+    command: '"{exe}" --port {{{{PORT}}}}'
+    done: ["Done ("]
+    stop: stop
+  variables:
+  - key: PORT
+    label: Port
+    type: port
+    default: '25565'
+  config_files:
+  - path: server.properties
+    format: properties
+    set:
+      server-port: '{{{{PORT}}}}'
+  backup:
+    pause: [save-off, save-all flush]
+    wait_for: Saved the game
+    resume: [save-on]
 "#
         ),
     )

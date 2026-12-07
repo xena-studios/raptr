@@ -93,3 +93,64 @@ raptr:
     done_timeout: 10m
     command: playing
     expect: No players connected
+native:
+  game: Terraria
+  provider: terraria
+  startup:
+    command:
+      linux: '"{{server_dir}}/TerrariaServer.bin.x86_64" -config "{{server_dir}}/serverconfig.txt"'
+      macos: '"{{server_dir}}/Terraria Server.app/Contents/MacOS/TerrariaServer" -config "{{server_dir}}/serverconfig.txt"'
+      windows: '"{{server_dir}}/TerrariaServer.exe" -config "{{server_dir}}/serverconfig.txt"'
+    done:
+    - Server started
+    stop: exit
+  variables:
+  - key: WORLD
+    label: World name
+    type: string
+    default: World
+  - key: SIZE
+    label: World size
+    help: 1 is small, 2 medium, 3 large. Only used when the world is first made.
+    type: int
+    default: '2'
+    min: 1
+    max: 3
+    advanced: true
+  - key: PLAYERS
+    label: Max players
+    type: int
+    default: '8'
+    min: 1
+    max: 255
+  - key: PASSWORD
+    label: Password
+    help: Leave empty for no password.
+    type: string
+    default: ''
+  - key: PORT
+    label: Port
+    help: Players join on this port.
+    type: port
+    default: '7777'
+    advanced: true
+  config_files:
+  - path: serverconfig.txt
+    format: properties
+    set:
+      autocreate: '{{SIZE}}'
+      maxplayers: '{{PLAYERS}}'
+      password: '{{PASSWORD}}'
+      port: '{{PORT}}'
+      world: '{{server_dir}}/worlds/{{WORLD}}.wld'
+      worldname: '{{WORLD}}'
+      worldpath: '{{server_dir}}/worlds'
+  executables:
+  - TerrariaServer
+  - TerrariaServer.bin.x86_64
+  - Terraria Server.app/Contents/MacOS/TerrariaServer
+  - Terraria Server.app/Contents/MacOS/TerrariaServer.bin.osx
+  keep_files:
+  - serverconfig.txt
+  folders:
+  - worlds

@@ -32,7 +32,6 @@ jobs:
       matrix:
         target:
           - egg
-          - recipe
           - config_properties
           - config_ini
           - config_json

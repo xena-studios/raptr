@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Custom Java server
+author: support@raptr.dev
+description: Runs a server .jar you already have.
+raptr:
+  license: AGPL-3.0-only
+  unlisted: true
+native:
+  game: 'Minecraft: Java Edition'
+  provider: none
+  runtime: java
+  eula: minecraft
+  startup:
+    command: '{{java}} -Xms{{MEMORY}}M -Xmx{{MEMORY}}M -jar {{JAR}} nogui'
+    done: []
+    stop: stop
+  variables:
+  - key: JAR
+    label: Server jar
+    help: The .jar in the server's folder that starts it.
+    type: string
+    default: server.jar
+    pattern: ^[A-Za-z0-9][A-Za-z0-9._+-]*\.jar$
+    required: true
+  - key: MEMORY
+    label: Memory (MB)
+    help: 2048 is plenty for a few friends; modded servers want 4096 or more.
+    type: int
+    default: '2048'
+    min: 512
+    max: 65536
+  - key: PORT
+    label: Port
+    help: Players join on this port.
+    type: port
+    default: '25565'
+    advanced: true
+  config_files:
+  - path: server.properties
+    format: properties
+    set:
+      server-port: '{{PORT}}'

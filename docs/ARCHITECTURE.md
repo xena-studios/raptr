@@ -41,7 +41,7 @@ the `raptr` command, and Windows and macOS file names ignore case.
 |---|---|
 | `server/` | [`Core`], the handle, and everything it does to a server: `create`, `presets` (making one from a preset), `import` (bringing in an existing server), `config`, `files`, `addons`, `lifecycle` (start/stop/kill), `state` (the state machine and events), `install`, `update` (safe updates: check for newer builds, update with automatic rollback), `idle` (stop when nobody is playing), `memory` (the memory guide), `players` and `worlds` (Minecraft); plus `tools` (Java choice, MOTD, version changes, mclo.gs), `doctor`, and `diagnose/` (the crash explainer: rules in `diagnose/rules.rs`, fixes). |
 | `runtime/` | What a server runs on: `backend` (Native or Docker), `supervisor` (one running process), `stats` (samples running servers; also keeps the computer awake via `awake` and stops empty servers via `server/idle`), `awake`, `docker/`, `java`, `steam`, `download`, `archive`. |
-| `catalog/` | Kinds of server: `recipe`, `eggs`, `library` (also which entries can run on this CPU), `configfile`, `presets` (read from `recipes/presets/`), `detect` (what kind of server an imported folder holds), and `providers/` (versions and downloads per game). |
+| `catalog/` | Kinds of server: `recipe`, `eggs`, `library` (also which entries can run on this CPU), `configfile`, `presets` (read from `presets/`), `detect` (what kind of server an imported folder holds), and `providers/` (versions and downloads per game). |
 | `storage/` | On disk: `paths`, `store` (`raptr.toml`), `files/` (paths kept inside the server's folder, archives, downloads), `trash`, `backup/`, `activity`, `settings`. |
 | `minecraft/` | `ping` and `motd`, `properties`, `modrinth` (add-ons), `modpack` (`.mrpack`), `players` (whitelist, ops, bans, console replies) and `worlds`. |
 | `integrations/` | `control/` (the control API: `methods`, `game` for players and worlds, `console` capture, the blocking `client`), `agent_guide` (`AGENTS.md` and `CLAUDE.md` in each server folder), `tools` (finding editors, terminals and AI assistants (Claude Code, Codex, Gemini CLI), opening paths in them, "Ask AI"), `ai_tools` (adding `raptr mcp` to AI tools' configs), `playit/` (share online), `network` (UPnP), `alerts` (webhooks), `updates/` (Raptr's own updates: the signed `latest.json` manifest, channels, installing per OS). |
@@ -91,16 +91,18 @@ Starting, Running, Stopping, Crashed) kept in `server/state.rs`; `server/lifecyc
 it before doing anything, and `runtime/supervisor.rs` drives one process from spawn to
 exit.
 
-## Recipes, eggs and the library
+## Eggs, recipes and the library
 
-- **Recipes** (`catalog/recipe.rs`) say what a kind of server is, as TOML: variables,
-  the start command, when it's ready, how to stop it, config files to write, add-on
-  kinds, which backends it supports. Built-in ones are in `recipes/` and compiled in;
-  users add their own in `<data>/recipes` or from a URL. Presets
-  (`recipes/presets/`, `catalog/presets.rs`) are a recipe plus settings, add-ons and a
-  backup schedule. A recipe's `provider`
-  (`catalog/providers/`) lists versions and resolves downloads (PaperMC, Mojang,
-  Fabric, Forge, SteamCMD, …).
+Every kind of server is an egg ([eggs/README.md](../eggs/README.md)). The engine
+compiles an egg into **recipes** (`catalog/recipe.rs`), the form it runs: variables, the
+start command, when it's ready, how to stop it, config files to write, add-on kinds.
+An egg makes up to two: one that runs in a container (from its images and install
+script) and one that runs on this computer (from its `native:` block, whose `provider`
+in `catalog/providers/` lists versions and resolves downloads: PaperMC, Mojang, Fabric,
+Forge, SteamCMD, …). Presets (`presets/*.yaml`, `catalog/presets.rs`) name an egg, run
+on this computer, and add settings, `server.properties` lines, add-ons and a backup
+schedule.
+
 - **Eggs** (`catalog/egg/`): Raptr's egg format (`mod.rs`, `RPTR_v2`: Pterodactyl's
   `PTDL_v2` as YAML, with the install script in `install.sh` and Raptr's features in a
   `raptr:` block), Pterodactyl and Pelican import and `PTDL_v2` export (`ptdl.rs`), and
@@ -108,9 +110,11 @@ exit.
   own images and install script, the way Pterodactyl's Wings runs them. Imported eggs live
   in `<data>/eggs/<id>/`.
 - **The library** (`catalog/library.rs`) is the eggs in `eggs/`, packed into the binary
-  by `crates/raptr-core/build.rs`. Where a built-in recipe covers the same game it is
-  shown instead of the egg, because it runs without Docker. The images they run in are
-  built from `yolks/` (`raptr-yolks`, `raptr-installers`, `raptr-steamcmd`).
+  by `crates/raptr-core/build.rs`, one entry each. An entry says whether it runs on this
+  computer (`native`), in a container (`container`), or both; "Run in" picks
+  (`Core::library_backend`: on this computer when it can, unless "Prefer containers" is
+  on). The images they run in are built from `yolks/` (`raptr-yolks`,
+  `raptr-installers`, `raptr-steamcmd`).
 
 ## Native and Docker backends
 
@@ -157,7 +161,7 @@ servers/<id>/          the server's own files, raptr.toml (its settings), CLAUDE
 backups/<id>/          objects/ (deduplicated, zstd) and snapshots/ (one manifest each)
 trash/<id>/            deleted files, kept 7 days
 activity/<id>.jsonl    the activity log
-recipes/  eggs/        the user's own recipes and imported eggs
+eggs/                  imported eggs (a folder each) and the library entries servers use
 runtimes/java/<major>  runtimes/steamcmd
 cache/icons/           add-on icons
 playit/                the playit.gg agent and its secret
@@ -170,10 +174,9 @@ control.sock | control.json
 
 ## Where to add things
 
-- **A server type.** Usually just a recipe: a `.toml` in `recipes/`, listed in
-  `BUILT_IN` in `catalog/recipe.rs`. If it needs version lists or downloads, add a
-  provider (below). A game that needs Docker is an egg in `eggs/` instead (see
-  CONTRIBUTING.md).
+- **A server type.** An egg in `eggs/<category>/<name>/` (see
+  [eggs/README.md](../eggs/README.md)). To make it run without a container too, give it
+  a `native:` block; if that needs version lists or downloads, add a provider (below).
 - **A provider.** A module in `catalog/providers/` with `versions` and `resolve`
   functions, a `ProviderKind` variant in `catalog/recipe.rs`, and match arms in
   `catalog/providers/mod.rs`.

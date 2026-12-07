@@ -2,7 +2,8 @@
 
 //! An egg: Pterodactyl or Pelican JSON (PTDL_v1/v2) or YAML, or a Raptr `egg.yaml`,
 //! optionally followed by a NUL byte and its install script. Whatever imports must
-//! compile without panicking and survive export to Pterodactyl JSON and back.
+//! compile (in a container and, with `native:`, on this computer) without panicking,
+//! and survive export to Pterodactyl JSON and back.
 
 use libfuzzer_sys::fuzz_target;
 use raptr_core::catalog::egg::{self, Egg, ptdl};
@@ -19,6 +20,9 @@ fuzz_target!(|data: &[u8]| {
         let again = Egg::from_yaml(&found.to_yaml("s")).expect("a written egg reads back");
         assert_eq!(again, found);
         if let Ok(recipe) = egg::compile(&found, script, None) {
+            raptr_fuzz::exercise_recipe(&recipe);
+        }
+        if let Some(Ok(recipe)) = egg::native::compile(&found, "fuzz") {
             raptr_fuzz::exercise_recipe(&recipe);
         }
     }

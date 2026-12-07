@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{Egg, FORMAT, INSTALL_FILE, Settings};
+use super::{Egg, FORMAT, INSTALL_FILE};
 
 /// The key that carries [`Settings`] inside an egg's JSON.
 pub const RAPTR_KEY: &str = "x-raptr";
@@ -173,8 +173,11 @@ pub fn import(text: &str) -> Result<Imported, String> {
         }
     }
 
-    // Raptr's features ride in `x-raptr`.
-    if let Some(settings) = object.remove(RAPTR_KEY) {
+    // Raptr's features, and how to run it without a container, ride in `x-raptr`.
+    if let Some(mut settings) = object.remove(RAPTR_KEY) {
+        if let Some(native) = settings.as_object_mut().and_then(|s| s.remove("native")) {
+            object.insert("native".into(), native);
+        }
         object.insert("raptr".into(), settings);
     }
 
@@ -304,18 +307,14 @@ pub fn export(egg: &Egg, install: Option<&str>, plain: bool) -> String {
     for (key, value) in &egg.extra {
         out.insert(key.clone(), value.clone());
     }
-    if !plain && !egg.raptr.is_empty() {
-        out.insert(
-            RAPTR_KEY.into(),
-            serde_json::to_value(&egg.raptr).expect("settings serialize"),
-        );
+    if !plain && (!egg.raptr.is_empty() || egg.native.is_some()) {
+        let mut settings = serde_json::to_value(&egg.raptr).expect("settings serialize");
+        if let (Some(fields), Some(native)) = (settings.as_object_mut(), &egg.native) {
+            fields.insert("native".into(), native.clone());
+        }
+        out.insert(RAPTR_KEY.into(), settings);
     }
     let mut text = serde_json::to_string_pretty(&Value::Object(out)).expect("JSON serializes");
     text.push('\n');
     text
-}
-
-/// Raptr's features in an exported egg, if it carries them.
-pub fn settings_of(json: &Value) -> Option<Settings> {
-    serde_json::from_value(json.get(RAPTR_KEY)?.clone()).ok()
 }

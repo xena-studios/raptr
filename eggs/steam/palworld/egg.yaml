@@ -109,3 +109,33 @@ raptr:
     done_timeout: 30m
     command: Info
     expect: Welcome to Pal Server
+native:
+  game: Palworld
+  provider: steamcmd
+  platforms:
+  - windows
+  - linux
+  steam:
+    app_id: 2394010
+  startup:
+    command:
+      linux: '"{{server_dir}}/PalServer.sh" -port={{PORT}} -players={{PLAYERS}}'
+      windows: '"{{server_dir}}/PalServer.exe" -port={{PORT}} -players={{PLAYERS}}'
+    stop: ^C
+  variables:
+  - key: PLAYERS
+    label: Max players
+    type: int
+    default: '16'
+    min: 1
+    max: 32
+  - key: PORT
+    label: Port
+    help: Players join on this port (UDP).
+    type: port
+    default: '8211'
+    protocol: udp
+    advanced: true
+  executables:
+  - PalServer.sh
+  - Pal/Binaries/Linux/PalServer-Linux-Shipping
