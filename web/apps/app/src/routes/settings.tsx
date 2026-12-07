@@ -1,29 +1,665 @@
+// App settings: how Raptr starts and behaves, the look, containers, the tools it opens,
+// AI tools, alerts, checks, and about.
+import type { AiToolsListResult, SettingsSetParams } from "@raptr/protocol";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
+import {
+  Bell,
+  Box,
+  Check,
+  Copy,
+  Info,
+  Monitor,
+  Palette,
+  Sparkles,
+  Stethoscope,
+  Wrench,
+} from "lucide-react";
+import { type ComponentType, useState } from "react";
+import { Empty, Failed, Loading } from "@/components/empty";
+import { Field, Rows, Select, SwitchRow } from "@/components/form";
+import { Logo } from "@/components/logo";
+import { PageHeader, Section } from "@/components/page";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
+import { cn } from "@/lib/cn";
+import { q, queryClient } from "@/lib/queries";
+import { inDesktop, raptr } from "@/lib/raptr";
+import { applyTheme, type ThemeChoice, type ThemeStyle } from "@/lib/theme";
+import { useAction } from "@/lib/use-action";
 
-export const SECTIONS = [
-  { id: "general", label: "General" },
-  { id: "appearance", label: "Appearance" },
-  { id: "about", label: "About" },
-] as const;
+type AppSettings = Record<string, unknown>;
+
+export const SECTIONS: {
+  id: string;
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+}[] = [
+  { id: "general", label: "General", icon: Monitor },
+  { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "containers", label: "Containers", icon: Box },
+  { id: "tools", label: "Editors & terminals", icon: Wrench },
+  { id: "ai", label: "AI tools", icon: Sparkles },
+  { id: "alerts", label: "Alerts", icon: Bell },
+  { id: "checks", label: "Checks", icon: Stethoscope },
+  { id: "about", label: "About", icon: Info },
+];
 
 export function Settings() {
   const { section } = useParams({ from: "/settings/$section" });
+  const settings = useQuery(q.settings());
+  const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
   return (
     <div className="flex h-full">
-      <nav aria-label="Settings" className="w-48 shrink-0 border-r p-3 pt-8">
+      <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-0.5 border-r p-3 pt-6">
+        <p className="px-2 pb-2 font-mono text-[0.65rem] tracking-[0.2em] text-muted-foreground uppercase">
+          Settings
+        </p>
         {SECTIONS.map((s) => (
           <Link
             key={s.id}
             to="/settings/$section"
             params={{ section: s.id }}
-            className="block rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
             activeProps={{ className: "bg-muted text-foreground" }}
           >
-            {s.label}
+            <s.icon className="size-4" /> {s.label}
           </Link>
         ))}
       </nav>
-      <div className="min-w-0 flex-1 overflow-y-auto p-8">{section}</div>
+      <div className="min-w-0 flex-1 overflow-y-auto">
+        <div data-tauri-drag-region className="h-6" />
+        <div className="mx-auto flex max-w-2xl flex-col gap-8 px-8 pb-12">
+          <PageHeader eyebrow="Settings" title={current?.label} />
+          {settings.isPending && <Loading />}
+          {settings.isError && (
+            <Failed error={settings.error} retry={() => void settings.refetch()} />
+          )}
+          {settings.data && (
+            <Body
+              section={current?.id ?? "general"}
+              s={settings.data.settings}
+              dataDir={settings.data.data_dir}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function useSet() {
+  return useAction({
+    run: (change: SettingsSetParams) => raptr.call("settings_set", change),
+    failed: "Couldn't change it",
+    onDone: (r) => queryClient.setQueryData(q.settings().queryKey, r),
+  });
+}
+
+function Body({ section, s, dataDir }: { section: string; s: AppSettings; dataDir: string }) {
+  switch (section) {
+    case "appearance":
+      return <Appearance s={s} />;
+    case "containers":
+      return <Containers s={s} />;
+    case "tools":
+      return <Tools s={s} />;
+    case "ai":
+      return <AiTools />;
+    case "alerts":
+      return <Alerts s={s} />;
+    case "checks":
+      return <Checks />;
+    case "about":
+      return <About dataDir={dataDir} />;
+    default:
+      return <General s={s} />;
+  }
+}
+
+function General({ s }: { s: AppSettings }) {
+  const set = useSet();
+  return (
+    <>
+      <Section title="Starting and closing">
+        <Rows>
+          <SwitchRow
+            label="Open Raptr when you log in"
+            help="It opens in the menu bar, and starts the servers set to start with it."
+            checked={Boolean(s.open_at_login)}
+            onChange={(on) => set.mutate({ open_at_login: on })}
+          />
+          <SwitchRow
+            label="Keep running when the window closes"
+            help="Servers keep going, and Raptr waits in the menu bar (the notification area on Windows). Off, closing the window quits."
+            checked={Boolean(s.keep_running_in_menu_bar)}
+            onChange={(on) => set.mutate({ keep_running_in_menu_bar: on })}
+          />
+          <SwitchRow
+            label="Keep the computer awake while a server runs"
+            help="So players aren't dropped when the computer would sleep. The screen can still turn off."
+            checked={Boolean(s.keep_awake)}
+            onChange={(on) => set.mutate({ keep_awake: on })}
+          />
+          <SwitchRow
+            label="Notifications"
+            help="When a server crashes or fails to install, and when one is ready while Raptr is in the background."
+            checked={Boolean(s.notifications)}
+            onChange={(on) => set.mutate({ notifications: on })}
+          />
+        </Rows>
+      </Section>
+      <Section title="Updates">
+        <Rows>
+          <SwitchRow
+            label="Check for new versions of Raptr"
+            checked={Boolean(s.check_for_updates)}
+            onChange={(on) => set.mutate({ check_for_updates: on })}
+          />
+          <div className="flex items-center justify-between gap-4 py-3">
+            <span>
+              <span className="block text-sm font-medium">Channel</span>
+              <span className="block text-xs text-muted-foreground">
+                Betas get new things first, and sometimes new bugs.
+              </span>
+            </span>
+            <Select
+              className="w-36"
+              aria-label="Update channel"
+              value={String(s.update_channel ?? "stable")}
+              onChange={(e) => set.mutate({ update_channel: e.target.value })}
+            >
+              <option value="stable">Stable</option>
+              <option value="beta">Beta</option>
+            </Select>
+          </div>
+        </Rows>
+      </Section>
+    </>
+  );
+}
+
+function Choice<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: { id: T; label: string; hint?: string }[];
+  onChange: (v: T) => void;
+  label: string;
+}) {
+  return (
+    <fieldset aria-label={label} className="m-0 grid grid-cols-3 gap-2 border-0 p-0">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          aria-pressed={value === o.id}
+          onClick={() => onChange(o.id)}
+          className={cn(
+            "flex flex-col items-start gap-0.5 rounded-lg border p-3 text-left transition-colors",
+            value === o.id ? "border-brand/70 bg-brand-wash" : "bg-card hover:border-foreground/30",
+          )}
+        >
+          <span className="text-sm font-medium">{o.label}</span>
+          {o.hint && <span className="text-xs text-muted-foreground">{o.hint}</span>}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+function Appearance({ s }: { s: AppSettings }) {
+  const set = useSet();
+  const theme = String(s.theme ?? "system") as ThemeChoice;
+  const style = String(s.theme_style ?? "standard") as ThemeStyle;
+  const size = Number(s.text_size ?? 16);
+  // Show the change at once; the save follows.
+  const change = (c: { theme?: ThemeChoice; theme_style?: ThemeStyle; text_size?: number }) => {
+    applyTheme(c.theme ?? theme, c.theme_style ?? style, c.text_size ?? size);
+    set.mutate(c);
+  };
+  return (
+    <>
+      <Section title="Theme">
+        <Choice
+          label="Theme"
+          value={theme}
+          onChange={(v) => change({ theme: v })}
+          options={[
+            { id: "system", label: "System", hint: "Follows your computer" },
+            { id: "light", label: "Daylight", hint: "Light" },
+            { id: "dark", label: "Console", hint: "Dark" },
+          ]}
+        />
+      </Section>
+      <Section title="Style">
+        <Choice
+          label="Style"
+          value={style}
+          onChange={(v) => change({ theme_style: v })}
+          options={[
+            { id: "standard", label: "Standard" },
+            { id: "high-contrast", label: "High contrast", hint: "Stronger text and lines" },
+            { id: "calm", label: "Calm", hint: "Greys, quieter red" },
+          ]}
+        />
+      </Section>
+      <Section title="Text size">
+        <div className="flex items-center gap-4 rounded-lg border bg-card p-4">
+          <span className="text-xs">A</span>
+          <input
+            type="range"
+            min={12}
+            max={24}
+            step={1}
+            value={size}
+            onChange={(e) => change({ text_size: Number(e.target.value) })}
+            className="flex-1 accent-[var(--raptr-accent)]"
+            aria-label="Text size"
+          />
+          <span className="text-lg">A</span>
+          <span className="w-12 text-right font-mono text-xs text-muted-foreground">{size}pt</span>
+        </div>
+      </Section>
+    </>
+  );
+}
+
+function Containers({ s }: { s: AppSettings }) {
+  const set = useSet();
+  const engines = useQuery(q.engines());
+  return (
+    <>
+      <Section
+        title="Where servers run"
+        description="Most servers run on this computer directly. Some run in a container: an isolated box with everything they need."
+      >
+        <Rows>
+          <SwitchRow
+            label="Prefer containers"
+            help="For servers that can run either way, Automatic picks a container. You can still pick per server under Advanced."
+            checked={Boolean(s.prefer_containers)}
+            onChange={(on) => set.mutate({ prefer_containers: on })}
+          />
+        </Rows>
+      </Section>
+      <Section
+        title="Container engine"
+        description="Raptr works with Docker Desktop, Docker Engine, OrbStack, Colima, Rancher Desktop and Podman."
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => void engines.refetch()}>
+            Look again
+          </Button>
+        }
+      >
+        {engines.isPending && <Loading label="Looking" />}
+        {engines.data && engines.data.engines.length === 0 && (
+          <Empty icon={Box} title="No container engine answers">
+            {engines.data.problem ??
+              "Install one (OrbStack or Docker Desktop on a Mac, Docker or Podman on Linux) to run container servers."}
+          </Empty>
+        )}
+        {!!engines.data?.engines.length && (
+          <ul className="divide-y rounded-lg border bg-card">
+            {engines.data.engines.map((e) => (
+              <li key={e.id} className="flex items-center gap-3 px-4 py-3">
+                <Box className="size-4 text-muted-foreground" />
+                <span className="flex-1 text-sm">
+                  {e.name}{" "}
+                  <span className="font-mono text-xs text-muted-foreground">{e.version}</span>
+                </span>
+                {e.in_use ? (
+                  <Badge variant="ok">
+                    <Check /> in use
+                  </Badge>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      set.mutate(
+                        { container_engine: e.id },
+                        { onSuccess: () => void engines.refetch() },
+                      )
+                    }
+                  >
+                    Use this one
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {Boolean(s.container_engine) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="self-start"
+            onClick={() =>
+              set.mutate({ container_engine: "" }, { onSuccess: () => void engines.refetch() })
+            }
+          >
+            Use whichever answers first
+          </Button>
+        )}
+      </Section>
+    </>
+  );
+}
+
+function ToolSelect({
+  label,
+  help,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  help: string;
+  value: string;
+  options: { id: string; name: string; installed: boolean }[];
+  onChange: (id: string) => void;
+}) {
+  const installed = options.filter((o) => o.installed);
+  return (
+    <Field label={label} help={help}>
+      <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+        <option value="">Automatic{installed[0] ? ` (${installed[0].name})` : ""}</option>
+        {installed.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name}
+          </option>
+        ))}
+        {options.length > installed.length && (
+          <optgroup label="Not installed">
+            {options
+              .filter((o) => !o.installed)
+              .map((o) => (
+                <option key={o.id} value={o.id} disabled>
+                  {o.name}
+                </option>
+              ))}
+          </optgroup>
+        )}
+      </Select>
+    </Field>
+  );
+}
+
+function Tools({ s }: { s: AppSettings }) {
+  const set = useSet();
+  const tools = useQuery(q.tools());
+  if (tools.isPending) return <Loading label="Looking for tools" />;
+  if (tools.isError) return <Failed error={tools.error} retry={() => void tools.refetch()} />;
+  const t = tools.data;
+  return (
+    <div className="flex flex-col gap-5 rounded-lg border bg-card p-4">
+      <ToolSelect
+        label="Code editor"
+        help="What “Open in your editor” uses for server files and folders."
+        value={String(s.preferred_editor ?? "")}
+        options={t.editors}
+        onChange={(id) => set.mutate({ preferred_editor: id })}
+      />
+      <ToolSelect
+        label="Terminal"
+        help="What “Open a terminal here” and Ask AI open."
+        value={String(s.preferred_terminal ?? "")}
+        options={t.terminals}
+        onChange={(id) => set.mutate({ preferred_terminal: id })}
+      />
+      <ToolSelect
+        label="AI assistant"
+        help="What Ask AI opens, in the server's folder with its log: Claude Code, Codex, Gemini CLI or another installed one."
+        value={String(s.preferred_assistant ?? "")}
+        options={t.assistants}
+        onChange={(id) => set.mutate({ preferred_assistant: id })}
+      />
+    </div>
+  );
+}
+
+function AiTools() {
+  const tools = useQuery(q.aiTools());
+  const setup = useAction({
+    run: (tool: string) => raptr.call("ai_tool_setup", { tool }),
+    done: (r) => r.message,
+    failed: "Couldn't set it up",
+    refresh: [["ai-tools"]],
+  });
+  return (
+    <Section
+      title="Connect AI tools"
+      description="AI tools can see and run your servers through Raptr's MCP server: ask Claude Code, Codex, Gemini CLI, Cursor or others to start a server, read a crash or install a plugin. Destructive actions always ask you first. Nothing leaves your computer."
+    >
+      {tools.isPending && <Loading label="Looking for AI tools" />}
+      {tools.isError && <Failed error={tools.error} retry={() => void tools.refetch()} />}
+      <ul className="flex flex-col gap-2">
+        {tools.data?.map((t) => (
+          <AiToolRow
+            key={t.id}
+            t={t}
+            busy={setup.isPending && setup.variables === t.id}
+            onSetUp={() => setup.mutate(t.id)}
+          />
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function AiToolRow({
+  t,
+  busy,
+  onSetUp,
+}: {
+  t: AiToolsListResult[number];
+  busy: boolean;
+  onSetUp: () => void;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <li className="rounded-lg border bg-card p-3">
+      <div className="flex items-center gap-3">
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2 text-sm font-medium">
+            {t.name}
+            {t.registered ? (
+              <Badge variant="ok">
+                <Check /> connected
+              </Badge>
+            ) : !t.installed ? (
+              <Badge variant="outline">not installed</Badge>
+            ) : null}
+          </span>
+          {t.note && <span className="block text-xs text-muted-foreground">{t.note}</span>}
+        </span>
+        <Button variant="ghost" size="sm" onClick={() => setShow(!show)}>
+          {show ? "Hide" : "By hand"}
+        </Button>
+        {!t.registered && t.can_set_up && (
+          <Button size="sm" onClick={onSetUp} disabled={busy}>
+            {busy ? "Setting up…" : "Set up"}
+          </Button>
+        )}
+      </div>
+      {show && (
+        <div className="mt-3 flex flex-col gap-2">
+          {t.config && (
+            <p className="font-mono text-xs text-muted-foreground selectable">{t.config}</p>
+          )}
+          <div className="relative">
+            <pre className="overflow-x-auto rounded-md bg-terminal p-3 pr-10 font-mono text-xs text-terminal-text selectable">
+              {t.snippet}
+            </pre>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="absolute top-2 right-2 text-terminal-dim hover:bg-white/10"
+              aria-label="Copy"
+              onClick={() =>
+                void navigator.clipboard.writeText(t.snippet).then(() => toast.success("Copied"))
+              }
+            >
+              <Copy />
+            </Button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Alerts({ s }: { s: AppSettings }) {
+  const set = useSet();
+  const has = s.webhook_url != null;
+  const [url, setUrl] = useState("");
+  return (
+    <Section
+      title="Discord or Slack"
+      description="Raptr posts to a webhook when a server crashes, so you hear about it away from the computer."
+    >
+      <div className="flex flex-col gap-4 rounded-lg border bg-card p-4">
+        <Field
+          label="Webhook address"
+          htmlFor="webhook"
+          help={
+            has
+              ? "A webhook is set. Enter a new one to replace it."
+              : "In Discord: Server Settings → Integrations → Webhooks → Copy Webhook URL."
+          }
+        >
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              set.mutate(
+                { webhook_url: url.trim() },
+                {
+                  onSuccess: () => {
+                    setUrl("");
+                    toast.success("Saved the webhook");
+                  },
+                },
+              );
+            }}
+          >
+            <Input
+              id="webhook"
+              type="url"
+              placeholder={has ? "•••••••• (set)" : "https://discord.com/api/webhooks/…"}
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              className="font-mono text-xs"
+            />
+            <Button type="submit" variant="outline" disabled={!url.trim().startsWith("https://")}>
+              Save
+            </Button>
+            {has && (
+              <Button type="button" variant="ghost" onClick={() => set.mutate({ webhook_url: "" })}>
+                Remove
+              </Button>
+            )}
+          </form>
+        </Field>
+        <SwitchRow
+          label="Also when servers start and stop"
+          checked={Boolean(s.webhook_power_events)}
+          disabled={!has}
+          onChange={(on) => set.mutate({ webhook_power_events: on })}
+        />
+      </div>
+    </Section>
+  );
+}
+
+function Checks() {
+  const doctor = useQuery({ ...q.doctor(), staleTime: 0 });
+  const tone = { ok: "text-ok", warn: "text-warn", fail: "text-danger" } as Record<string, string>;
+  return (
+    <Section
+      title="What could get in the way"
+      description="Raptr checks containers, Java, the router, ports and disk space. Nothing here changes anything."
+      actions={
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void doctor.refetch()}
+          disabled={doctor.isFetching}
+        >
+          {doctor.isFetching ? "Checking…" : "Check again"}
+        </Button>
+      }
+    >
+      {doctor.isPending && <Loading label="Checking" />}
+      {doctor.isError && <Failed error={doctor.error} retry={() => void doctor.refetch()} />}
+      <ul className="divide-y rounded-lg border bg-card">
+        {doctor.data?.map((c) => (
+          <li key={c.title} className="flex gap-3 px-4 py-3">
+            <span
+              className={cn(
+                "w-10 shrink-0 font-mono text-[0.65rem] tracking-wider uppercase",
+                tone[c.status],
+              )}
+            >
+              {c.status}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium">{c.title}</span>
+              <span className="block text-sm text-muted-foreground selectable">{c.detail}</span>
+              {c.fix && <span className="mt-1 block text-sm">{c.fix}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function About({ dataDir }: { dataDir: string }) {
+  const hello = useQuery(q.hello()).data;
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex items-center gap-4 rounded-lg border bg-card p-5">
+        <Logo className="size-12 text-brand" />
+        <div>
+          <p className="text-lg font-semibold">Raptr {hello?.version}</p>
+          <p className="text-sm text-muted-foreground">Game servers on your own computer.</p>
+          <p className="mt-1 font-mono text-xs text-muted-foreground">
+            protocol {hello?.protocol} · {inDesktop ? "desktop" : "browser (fake engine)"}
+          </p>
+        </div>
+      </div>
+      <Field label="Data folder" help="Servers, backups, settings and logs.">
+        <p className="rounded-md border bg-sunken px-3 py-2 font-mono text-xs selectable">
+          {dataDir}
+        </p>
+      </Field>
+      <p className="text-sm text-muted-foreground">
+        Open source under the AGPL-3.0.{" "}
+        <a
+          className="text-brand underline-offset-4 hover:underline"
+          href="https://github.com/xena-studios/raptr"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Source code
+        </a>{" "}
+        ·{" "}
+        <a
+          className="text-brand underline-offset-4 hover:underline"
+          href="https://github.com/xena-studios/raptr/issues"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Report a problem
+        </a>
+      </p>
     </div>
   );
 }

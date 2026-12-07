@@ -5,15 +5,14 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   redirect,
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/app-shell";
 import { Home } from "@/routes/home";
-import { NewServer } from "@/routes/new";
 import { Crashed, NotFound } from "@/routes/not-found";
 import { ServerLayout } from "@/routes/server/layout";
 import { ServerTab } from "@/routes/server/tab";
-import { Settings } from "@/routes/settings";
 
 const root = createRootRoute({
   component: AppShell,
@@ -26,7 +25,7 @@ const home = createRoute({ getParentRoute: () => root, path: "/", component: Hom
 const newServer = createRoute({
   getParentRoute: () => root,
   path: "/new",
-  component: NewServer,
+  component: lazyRouteComponent(() => import("@/routes/new"), "NewServer"),
   validateSearch: (search: Record<string, unknown>): { mode?: "import" | "egg" } =>
     search.mode === "import" || search.mode === "egg" ? { mode: search.mode } : {},
 });
@@ -64,7 +63,7 @@ const settings = createRoute({
 const settingsSection = createRoute({
   getParentRoute: () => settings,
   path: "$section",
-  component: Settings,
+  component: lazyRouteComponent(() => import("@/routes/settings"), "Settings"),
 });
 
 const tree = root.addChildren([

@@ -32,7 +32,10 @@ function patchServer(id: string, patch: Partial<ServerSummary & ServerDetails>) 
 function onEvent(event: Event) {
   switch (event.type) {
     case "servers_changed":
-      void queryClient.invalidateQueries({ queryKey: ["servers"] });
+      // A server's config changed (settings, schedules, a rename) or one came or went.
+      for (const key of ["servers", "server", "server-settings", "schedules", "network"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
       break;
     case "server_deleted":
       stats.delete(event.id);

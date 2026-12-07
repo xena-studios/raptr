@@ -10,10 +10,35 @@ export interface Tab {
   shows?: (s: ServerDetails) => boolean;
 }
 
-const isMinecraft = (s: ServerDetails) => s.recipe.startsWith("minecraft");
+const isMinecraft = (s: ServerDetails) =>
+  s.recipe.startsWith("minecraft") || (s.game ?? "").toLowerCase().startsWith("minecraft");
 
 export const TABS: Tab[] = [
   { id: "console", label: "Console", component: lazy(() => import("./console-tab")) },
+  { id: "files", label: "Files", component: lazy(() => import("./files-tab")) },
+  {
+    id: "players",
+    label: "Players",
+    component: lazy(() => import("./players-tab")),
+    shows: isMinecraft,
+  },
+  {
+    id: "worlds",
+    label: "Worlds",
+    component: lazy(() => import("./worlds-tab")),
+    shows: isMinecraft,
+  },
+  {
+    id: "addons",
+    label: "Add-ons",
+    component: lazy(() => import("./addons-tab")),
+    shows: (s) => s.addon_kinds.length > 0,
+  },
+  { id: "backups", label: "Backups", component: lazy(() => import("./backups-tab")) },
+  { id: "schedules", label: "Schedules", component: lazy(() => import("./schedules-tab")) },
+  { id: "network", label: "Network", component: lazy(() => import("./network-tab")) },
+  { id: "activity", label: "Activity", component: lazy(() => import("./activity-tab")) },
+  { id: "settings", label: "Settings", component: lazy(() => import("./settings-tab")) },
 ];
 
 export function tabsFor(server: ServerDetails): Tab[] {

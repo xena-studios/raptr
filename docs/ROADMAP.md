@@ -109,24 +109,24 @@ Before the protocol, because its types (server types, "run in", create) depend o
       assembly rather than discovery.
 
 ### Phase 3: the frame and design system
-- [ ] Tailwind theme from `@raptr/tokens`; fonts (Hanken Grotesk, JetBrains Mono, Latin
+- [x] Tailwind theme from `@raptr/tokens`; fonts (Hanken Grotesk, JetBrains Mono, Latin
       only); shadcn/ui on Base UI themed from the tokens, light and dark.
-- [ ] Data layer: TanStack Query for calls, one store fed by `subscribe` for live state;
+- [x] Data layer: TanStack Query for calls, one store fed by `subscribe` for live state;
       console lines straight into xterm.js (WebGL, DOM fallback).
-- [ ] App frame: sidebar (servers, state, new server), server page with tabs, Settings,
+- [x] App frame: sidebar (servers, state, new server), server page with tabs, Settings,
       routing, keyboard shortcuts (⌘1…⌘9, ⌘N, ⌘,, text size), empty and error states.
-- [ ] Fake-engine mode (`pnpm dev` in a browser) for every screen.
+- [x] Fake-engine mode (`pnpm dev` in a browser) for every screen.
 
 ### Phase 4: the screens
-- [ ] **Welcome** and **New server**: pick a game, presets, import (folder, backup),
+- [x] **Welcome** and **New server**: pick a game, presets, import (folder, backup),
       the library picker, configure (version, memory guide, port), install progress.
-- [ ] **Server page**: header and banners (state, address, start/stop, updates,
+- [x] **Server page**: header and banners (state, address, start/stop, updates,
       crash diagnosis with fix buttons and "Ask AI"), **Console** (xterm.js, history,
       command input), **Network** (LAN, UPnP, playit.gg), **Players and worlds**,
       **Files** (tree, list, CodeMirror editor, upload, trash), **Backups** (browser,
-      restore), **Schedules** (editor), **Add-ons and modpacks** (Modrinth), **Activity**,
+      restore), **Schedules** (editor), **Add-ons** (Modrinth; modpacks in the app move to 1.1), **Activity**,
       **Settings** (server and Minecraft settings, auto-stop, memory).
-- [ ] **App settings**: general, your tools (editors, terminals, "Open in…"), AI tools
+- [x] **App settings**: general, your tools (editors, terminals, "Open in…"), AI tools
       (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed, Windsurf, T3 Code; which
       assistant "Ask AI" opens), updates, about. No AI tool gets top billing anywhere.
 
@@ -162,7 +162,8 @@ Before the protocol, because its types (server types, "run in", create) depend o
 ## 1.1
 Bulk egg import from a repository folder (Pelican's egg repositories and the like);
 `raptr egg test` (run an egg's `test:` section for real); moving a server between
-running natively and in a container.
+running natively and in a container; installing Modrinth modpacks from the app (the
+engine can, the protocol doesn't yet).
 
 ## Release 2: remote servers and teams
 Per-device tokens, roles and per-server grants checked in the engine

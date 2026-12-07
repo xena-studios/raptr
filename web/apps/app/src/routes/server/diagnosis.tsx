@@ -1,10 +1,26 @@
-import { AlertTriangle, ChevronDown } from "lucide-react";
+import { AlertTriangle, ChevronDown, Sparkles, Wrench } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
+import { message } from "@/lib/errors";
+import { queryClient } from "@/lib/queries";
+import { raptr } from "@/lib/raptr";
 import type { Diagnosis } from "@/lib/types";
+import { useAction } from "@/lib/use-action";
 
-/** What went wrong, in words, with the lines that show it. */
-export function DiagnosisBanner({ diagnosis }: { id: string; diagnosis: Diagnosis }) {
+/** What went wrong, in words, with the fix Raptr can apply, Ask AI, and the lines
+ *  that show it. */
+export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diagnosis }) {
   const [open, setOpen] = useState(false);
+  const fix = useAction({
+    run: () => raptr.call("apply_fix", { id }),
+    done: (r) => r.message,
+    failed: "Couldn't fix it",
+    refresh: [
+      ["server", id],
+      ["server-settings", id],
+    ],
+  });
   return (
     <div role="alert" className="shrink-0 border-b border-danger/30 bg-danger-wash px-6 py-3">
       <div className="flex items-start gap-3">
@@ -33,7 +49,29 @@ export function DiagnosisBanner({ diagnosis }: { id: string; diagnosis: Diagnosi
             </>
           )}
         </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button variant="outline" size="sm" onClick={() => void askAi(id)}>
+            <Sparkles data-icon="inline-start" /> Ask AI
+          </Button>
+          {diagnosis.fix && (
+            <Button size="sm" onClick={() => fix.mutate()} disabled={fix.isPending}>
+              <Wrench data-icon="inline-start" /> {diagnosis.fix_label ?? "Fix it"}
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );
+}
+
+/** Opens the preferred AI assistant (Claude Code, Codex, Gemini CLI…) in the server's
+ *  folder, asking about its problem or `question`. */
+export async function askAi(id: string, question?: string) {
+  try {
+    const r = await raptr.call("ask_ai", { id, question: question ?? null });
+    toast.success(`Opened ${r.opened}`, "It's in a terminal, with the server's folder and log.");
+  } catch (e) {
+    toast.error("Couldn't open an AI assistant", message(e));
+    void queryClient.invalidateQueries({ queryKey: ["tools"] });
+  }
 }

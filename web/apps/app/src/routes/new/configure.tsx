@@ -1,0 +1,209 @@
+// Configure a new server: its name, version and settings, where it runs (Advanced) and
+// the EULA when there is one.
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, ChevronDown, ExternalLink } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { CheckRow, Field, Select } from "@/components/form";
+import { PageHeader } from "@/components/page";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { q } from "@/lib/queries";
+import { raptr } from "@/lib/raptr";
+import { useAction } from "@/lib/use-action";
+import type { Entry, Preset } from "../new";
+
+type Runtime = "native" | "container";
+
+export function Configure({
+  entry,
+  preset,
+  onBack,
+  onCreated,
+}: {
+  entry: Entry;
+  preset?: Preset;
+  onBack: () => void;
+  onCreated: (id: string) => void;
+}) {
+  const [name, setName] = useState(preset?.name ?? entry.name);
+  const [runtime, setRuntime] = useState<Runtime | "auto">("auto");
+  const [unstable, setUnstable] = useState(false);
+  const [version, setVersion] = useState("");
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [eula, setEula] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+
+  // Versions come from the egg as it runs natively; in a container the egg picks.
+  const listsVersions = entry.has_versions && runtime !== "container";
+  const versions = useQuery({ ...q.versions(entry.egg, unstable), enabled: listsVersions });
+  const chosenVersion =
+    version || versions.data?.find((v) => v.stable)?.id || versions.data?.[0]?.id || "";
+
+  const create = useAction({
+    run: () =>
+      raptr.call("create_server", {
+        name: name.trim(),
+        ...(preset ? { preset: preset.preset } : { egg: entry.egg }),
+        version: listsVersions ? chosenVersion || null : null,
+        values: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== "")),
+        accept_eula: eula,
+        runtime: runtime === "auto" ? null : runtime,
+      }),
+    failed: "Couldn't make the server",
+    done: () => `${name.trim()} is installing`,
+    refresh: [["servers"]],
+    onDone: (r) => onCreated(r.id),
+  });
+
+  const missing = entry.variables.filter((v) => v.required && !(values[v.key] ?? v.default));
+  const ready = name.trim() !== "" && (!entry.eula || eula) && missing.length === 0;
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (ready) create.mutate();
+  }
+
+  return (
+    <form onSubmit={submit} className="flex max-w-2xl flex-col gap-6">
+      <div>
+        <Button type="button" variant="ghost" size="sm" onClick={onBack} className="-ml-2">
+          <ArrowLeft data-icon="inline-start" /> Back
+        </Button>
+      </div>
+      <PageHeader
+        eyebrow={preset ? `Preset · ${entry.name}` : "New server"}
+        title={preset?.name ?? entry.name}
+      >
+        {preset?.description ?? entry.description}
+      </PageHeader>
+
+      <Field label="Name" htmlFor="name" help="What it's called in Raptr. You can change it later.">
+        <Input
+          id="name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={60}
+          required
+        />
+      </Field>
+
+      {listsVersions && (
+        <Field
+          label="Version"
+          htmlFor="version"
+          help={
+            versions.isError
+              ? "Couldn't load the versions; the newest stable one is used."
+              : undefined
+          }
+        >
+          <div className="flex items-center gap-3">
+            <Select
+              id="version"
+              value={chosenVersion}
+              onChange={(e) => setVersion(e.target.value)}
+              disabled={versions.isPending}
+            >
+              {versions.isPending && <option>Loading…</option>}
+              {versions.data?.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.id}
+                  {v.stable ? "" : " (pre-release)"}
+                </option>
+              ))}
+            </Select>
+            <CheckRow
+              checked={unstable}
+              onChange={setUnstable}
+              className="shrink-0 items-center text-muted-foreground"
+            >
+              Pre-releases
+            </CheckRow>
+          </div>
+        </Field>
+      )}
+
+      {entry.variables.map((v) => (
+        <Field key={v.key} label={v.label} htmlFor={`v-${v.key}`} help={v.help}>
+          {v.options && v.options.length > 0 ? (
+            <Select
+              id={`v-${v.key}`}
+              value={values[v.key] ?? v.default}
+              onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
+            >
+              {v.options.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </Select>
+          ) : (
+            <Input
+              id={`v-${v.key}`}
+              placeholder={v.default}
+              value={values[v.key] ?? ""}
+              required={v.required && !v.default}
+              onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
+            />
+          )}
+        </Field>
+      ))}
+
+      {entry.runs.length > 1 && (
+        <div className="rounded-lg border">
+          <button
+            type="button"
+            onClick={() => setAdvanced(!advanced)}
+            aria-expanded={advanced}
+            className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium"
+          >
+            Advanced
+            <ChevronDown className={advanced ? "size-4 rotate-180" : "size-4"} />
+          </button>
+          {advanced && (
+            <div className="border-t px-4 py-4">
+              <Field
+                label="Run in"
+                htmlFor="runtime"
+                help="Automatic runs it on this computer directly, or in a container when you prefer containers (Settings). A container needs Docker, Podman, OrbStack or similar."
+              >
+                <Select
+                  id="runtime"
+                  value={runtime}
+                  onChange={(e) => setRuntime(e.target.value as Runtime | "auto")}
+                >
+                  <option value="auto">Automatic</option>
+                  <option value="native">This computer</option>
+                  <option value="container">A container</option>
+                </Select>
+              </Field>
+            </div>
+          )}
+        </div>
+      )}
+
+      {entry.eula && (
+        <CheckRow checked={eula} onChange={setEula} className="rounded-lg border bg-card p-4">
+          <span>
+            I agree to the{" "}
+            <a
+              href={entry.eula.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-0.5 text-brand underline-offset-4 hover:underline"
+            >
+              {entry.eula.title} <ExternalLink className="size-3" />
+            </a>
+          </span>
+        </CheckRow>
+      )}
+
+      <div className="flex items-center gap-3">
+        <Button type="submit" size="lg" disabled={!ready || create.isPending}>
+          {create.isPending ? "Making it…" : "Make the server"}
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          It downloads and installs in the background.
+        </p>
+      </div>
+    </form>
+  );
+}
