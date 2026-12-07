@@ -1,15 +1,155 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 @import "@raptr/tokens/tokens.css";
-@import "@raptr/tokens/tailwind.css";
 @import "@raptr/tokens/fonts.css";
+@import "@xterm/xterm/css/xterm.css";
 
-html,
-body {
-  margin: 0;
-  background: var(--raptr-bg);
-  color: var(--raptr-text);
-  font-family: var(--raptr-font-sans);
-  -webkit-font-smoothing: antialiased;
-  user-select: none;
-  cursor: default;
+/* The theme follows <html data-theme>, which lib/theme.ts always sets (System resolves
+   to light or dark there), so `dark:` matches exactly when the dark tokens apply. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Every colour comes from @raptr/tokens. The UI kit speaks shadcn's names (primary,
+   card, muted…); they're mapped here onto Raptr's, plus Raptr's own (ok, warn, rule,
+   terminal…) for state and the console. */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-black: #000;
+  --color-white: #fff;
+
+  --color-background: var(--raptr-bg);
+  --color-foreground: var(--raptr-text);
+  --color-card: var(--raptr-raised);
+  --color-card-foreground: var(--raptr-text);
+  --color-popover: var(--raptr-raised);
+  --color-popover-foreground: var(--raptr-text);
+  --color-primary: var(--raptr-accent);
+  --color-primary-foreground: var(--raptr-on-accent);
+  --color-secondary: var(--raptr-muted);
+  --color-secondary-foreground: var(--raptr-text);
+  --color-muted: var(--raptr-muted);
+  --color-muted-foreground: var(--raptr-text-muted);
+  --color-accent: var(--raptr-muted);
+  --color-accent-foreground: var(--raptr-text);
+  --color-destructive: var(--raptr-danger);
+  --color-border: var(--raptr-rule);
+  --color-input: var(--raptr-rule);
+  --color-ring: var(--raptr-accent);
+
+  --color-raised: var(--raptr-raised);
+  --color-sunken: var(--raptr-sunken);
+  --color-rule: var(--raptr-rule);
+  --color-brand: var(--raptr-accent);
+  --color-brand-strong: var(--raptr-accent-strong);
+  --color-brand-wash: var(--raptr-accent-wash);
+  --color-ok: var(--raptr-ok);
+  --color-ok-wash: color-mix(in oklab, var(--raptr-ok) 16%, var(--raptr-bg));
+  --color-warn: var(--raptr-warn);
+  --color-warn-wash: color-mix(in oklab, var(--raptr-warn) 16%, var(--raptr-bg));
+  --color-danger: var(--raptr-danger);
+  --color-danger-wash: color-mix(in oklab, var(--raptr-danger) 16%, var(--raptr-bg));
+  --color-terminal: var(--raptr-terminal);
+  --color-terminal-text: var(--raptr-terminal-text);
+  --color-terminal-dim: var(--raptr-terminal-dim);
+  --color-terminal-rule: var(--raptr-terminal-rule);
+
+  --font-sans: var(--raptr-font-sans);
+  --font-heading: var(--raptr-font-sans);
+  --font-mono: var(--raptr-font-mono);
+  --ease-out-quint: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --radius-sm: var(--raptr-radius-sm);
+  --radius-md: var(--raptr-radius-md);
+  --radius-lg: var(--raptr-radius-md);
+  --radius-xl: var(--raptr-radius-lg);
+  --radius-2xl: var(--raptr-radius-lg);
+  --radius-pill: var(--raptr-radius-pill);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--raptr-bg);
+    color: var(--raptr-text);
+    font-family: var(--raptr-font-sans);
+    -webkit-font-smoothing: antialiased;
+    /* An app, not a page: no stray text selection or I-beam except where it helps. */
+    user-select: none;
+    cursor: default;
+    overflow: hidden;
+  }
+  input,
+  textarea,
+  [contenteditable],
+  .selectable {
+    user-select: text;
+    cursor: auto;
+  }
+  :focus-visible {
+    outline: 2px solid var(--raptr-accent);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion has to win */
+    animation-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion has to win */
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* High contrast: text and rules that read on their own, at least 7:1 (rules 3:1). */
+:root[data-style="high-contrast"][data-theme="dark"] {
+  --raptr-bg: #000000;
+  --raptr-raised: #0b0b0b;
+  --raptr-sunken: #000000;
+  --raptr-muted: #1c1c1c;
+  --raptr-rule: #8a8a8a;
+  --raptr-text: #ffffff;
+  --raptr-text-muted: #d4d4d4;
+  --raptr-accent: #ff8a87;
+}
+:root[data-style="high-contrast"][data-theme="light"] {
+  --raptr-bg: #ffffff;
+  --raptr-raised: #ffffff;
+  --raptr-sunken: #f2f2f2;
+  --raptr-muted: #e6e6e6;
+  --raptr-rule: #6b6b6b;
+  --raptr-text: #000000;
+  --raptr-text-muted: #2e2e2e;
+  --raptr-accent: #a3001a;
+}
+/* Calm: true greys and a quieter red. */
+:root[data-style="calm"][data-theme="dark"] {
+  --raptr-bg: #111214;
+  --raptr-raised: #18191c;
+  --raptr-sunken: #0c0d0e;
+  --raptr-muted: #222327;
+  --raptr-rule: #303136;
+  --raptr-text-muted: #9c9ea4;
+  --raptr-accent: #d8716e;
+  --raptr-accent-wash: #2b1d1d;
+}
+:root[data-style="calm"][data-theme="light"] {
+  --raptr-bg: #f7f7f8;
+  --raptr-raised: #f1f1f3;
+  --raptr-sunken: #ececee;
+  --raptr-muted: #e5e5e8;
+  --raptr-rule: #d8d8dc;
+  --raptr-text-muted: #5c5d63;
+  --raptr-accent: #b2373a;
+  --raptr-accent-wash: #f6e6e6;
 }

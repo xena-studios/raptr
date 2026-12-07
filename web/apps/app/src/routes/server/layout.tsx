@@ -1,0 +1,104 @@
+// A server's page: its name, state and power, the problem banner when it has one, the
+// tabs, and the tab itself.
+import { useQuery } from "@tanstack/react-query";
+import { Link, Outlet, useParams } from "@tanstack/react-router";
+import { Copy } from "lucide-react";
+import { Failed, Loading } from "@/components/empty";
+import { PowerButtons } from "@/components/power";
+import { StateLabel } from "@/components/state";
+import { toast } from "@/components/ui/toast";
+import { cn } from "@/lib/cn";
+import { gameLine } from "@/lib/format";
+import { q } from "@/lib/queries";
+import { inDesktop } from "@/lib/raptr";
+import type { ServerDetails } from "@/lib/types";
+import { DiagnosisBanner } from "./diagnosis";
+import { tabsFor } from "./tabs";
+
+export function ServerLayout() {
+  const { id } = useParams({ from: "/servers/$id" });
+  const server = useQuery(q.server(id));
+
+  if (server.isPending)
+    return (
+      <div className="p-8">
+        <Loading />
+      </div>
+    );
+  if (server.isError) {
+    return (
+      <div className="p-8">
+        <Failed error={server.error} retry={() => void server.refetch()} />
+      </div>
+    );
+  }
+  const s = server.data;
+  return (
+    <div className="flex h-full flex-col">
+      <header
+        data-tauri-drag-region
+        className={cn("shrink-0 border-b px-6", inDesktop ? "pt-3" : "pt-5")}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-3">
+              <h1 className="truncate text-xl font-semibold tracking-tight">{s.name}</h1>
+              <StateLabel state={s.state} busy={s.busy} />
+            </div>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
+              <span>{gameLine(s) || s.recipe_name || s.recipe}</span>
+              {s.address && <Address address={s.address} />}
+              {s.runtime === "container" && (
+                <span className="font-mono text-[0.65rem] tracking-wider uppercase">container</span>
+              )}
+            </p>
+          </div>
+          <PowerButtons id={s.id} state={s.state} />
+        </div>
+        <Tabs server={s} />
+      </header>
+      {s.diagnosis && (s.state === "crashed" || s.state === "install_failed") && (
+        <DiagnosisBanner id={s.id} diagnosis={s.diagnosis} />
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <Outlet />
+      </div>
+    </div>
+  );
+}
+
+function Address({ address }: { address: string }) {
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1 font-mono text-xs text-foreground/80 hover:text-foreground"
+      title="Copy the address"
+      onClick={() => {
+        void navigator.clipboard
+          .writeText(address)
+          .then(() => toast.success("Address copied", address));
+      }}
+    >
+      {address}
+      <Copy className="size-3" />
+    </button>
+  );
+}
+
+function Tabs({ server }: { server: ServerDetails }) {
+  return (
+    <nav aria-label="Server" className="-mb-px mt-3 flex gap-1 overflow-x-auto">
+      {tabsFor(server).map((t) => (
+        <Link
+          key={t.id}
+          to="/servers/$id/$tab"
+          params={{ id: server.id, tab: t.id }}
+          className="border-b-2 border-transparent px-2.5 pb-2 font-mono text-[0.7rem] tracking-wider whitespace-nowrap text-muted-foreground uppercase transition-colors hover:text-foreground"
+          activeProps={{ className: "border-brand! text-foreground!" }}
+        >
+          {t.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
