@@ -1,9 +1,7 @@
 ---
-// The product picture on the home page. Until real screenshots exist it shows
-// AppMock (HTML/CSS). To drop real ones in: put PNGs in src/assets/screens/
-// (e.g. server-dark.png and server-light.png, 2400 px wide, the app at its
-// default size) and pass them as `dark` and `light`; Astro makes WebP/AVIF
-// versions and the right one follows the visitor's theme.
+// The product picture on the home page: real screenshots of the app (src/assets/screens,
+// 2400 px wide, the app at 1200 × 760), the light one when the page is light. Without
+// them it shows AppMock (HTML/CSS).
 import { Picture } from "astro:assets";
 import AppMock from "./AppMock.astro";
 
@@ -14,17 +12,40 @@ interface Props {
   class?: string;
 }
 const { label, dark, light, class: className } = Astro.props;
+const sizes = "(min-width: 74rem) 72rem, 100vw";
 ---
 
-<figure class:list={["relative", className]} role="img" aria-label={label}>
+<figure class:list={["shot relative", className]} role="img" aria-label={label}>
   {
     dark ? (
-      <picture>
-        {light && <source media="(prefers-color-scheme: light)" srcset={light.src} />}
-        <Picture src={dark} alt="" formats={["avif", "webp"]} widths={[800, 1200, 2400]} sizes="(min-width: 74rem) 72rem, 100vw" class="h-auto w-full rounded-lg border border-rule" />
-      </picture>
+      <>
+        <Picture src={dark} alt="" formats={["avif", "webp"]} widths={[800, 1200, 2400]} sizes={sizes} class:list={["h-auto w-full rounded-lg border border-rule shadow-2xl", light && "shot-dark"]} />
+        {light && <Picture src={light} alt="" formats={["avif", "webp"]} widths={[800, 1200, 2400]} sizes={sizes} loading="lazy" class="shot-light h-auto w-full rounded-lg border border-rule shadow-2xl" />}
+      </>
     ) : (
       <AppMock />
     )
   }
 </figure>
+
+<style>
+  /* The same rule as the tokens: light when the system is light (unless the page pins
+     dark), or when the page pins light. */
+  .shot :global(.shot-light) {
+    display: none;
+  }
+  @media (prefers-color-scheme: light) {
+    :global(:root:not([data-theme="dark"])) .shot :global(.shot-light) {
+      display: block;
+    }
+    :global(:root:not([data-theme="dark"])) .shot :global(.shot-dark) {
+      display: none;
+    }
+  }
+  :global(:root[data-theme="light"]) .shot :global(.shot-light) {
+    display: block;
+  }
+  :global(:root[data-theme="light"]) .shot :global(.shot-dark) {
+    display: none;
+  }
+</style>
