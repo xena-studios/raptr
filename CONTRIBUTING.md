@@ -23,7 +23,7 @@ presets/               ready-made setups (YAML) that name an egg
 assets/                app icons and the Raptr logo files
 fuzz/                  cargo-fuzz targets (nightly, not a workspace member)
 docs/                  ROADMAP, ARCHITECTURE, PLATFORMS, EGG-QA, decisions/
-scripts/               check-cross, check-dco, make-windows-icon, update-key
+scripts/               check-cross, check-dco, make-windows-icon
 .github/               CI (Rust, web, yolks, fuzz), DCO check, templates, Dependabot
 ```
 

@@ -468,6 +468,13 @@ pub static METHODS: &[Method] = &[
         "Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes.",
     )
     .read_only(),
+    method::<NoParams, Option<CrashReport>>(
+        "crash_report",
+        "Raptr's newest crash report, if it has one (unseen means Raptr closed unexpectedly last time). Nothing is sent anywhere.",
+    )
+    .read_only()
+    .not_a_tool(),
+    method::<NoParams, Done>("crash_dismiss", "Stop showing the crash notice.").not_a_tool(),
 ];
 
 /// A method by name.

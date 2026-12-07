@@ -6468,6 +6468,63 @@
         },
         "type": "array"
       }
+    },
+    "crash_report": {
+      "description": "Raptr's newest crash report, if it has one (unseen means Raptr closed unexpectedly last time). Nothing is sent anywhere.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "file",
+          "text",
+          "unseen"
+        ],
+        "properties": {
+          "file": {
+            "description": "Where the report is.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The report: version, OS, what failed and the last log lines (nothing private).",
+            "type": "string"
+          },
+          "unseen": {
+            "description": "Nobody has seen it yet: Raptr closed unexpectedly last time.",
+            "type": "boolean"
+          }
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "crash_dismiss": {
+      "description": "Stop showing the crash notice.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
     }
   },
   "event": {

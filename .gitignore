@@ -15,3 +15,6 @@ web/**/.astro/
 # Playwright
 web/apps/app/test-results/
 web/apps/app/playwright-report/
+
+# The raptr sidecar the release workflow puts next to the app
+crates/raptr-desktop/binaries/

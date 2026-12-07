@@ -1054,6 +1054,8 @@ export class FakeEngine implements Transport {
       ],
       problem: null,
     }),
+    crash_report: () => null,
+    crash_dismiss: () => ({ message: "Dismissed." }),
     doctor: () => [
       { title: "Containers", status: "ok", detail: "OrbStack 28.5.1 answers.", fix: null },
       {

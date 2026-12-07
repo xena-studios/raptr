@@ -131,11 +131,11 @@ Before the protocol, because its types (server types, "run in", create) depend o
       assistant "Ask AI" opens), updates, about. No AI tool gets top billing anywhere.
 
 ### Phase 5: release quality
-- [ ] Updater plugin with beta and stable channels (replaces the engine's `updates`
+- [x] Updater plugin with beta and stable channels (replaces the engine's `updates`
       module); crash log with "copy report".
 - [ ] Yolks published (`raptr-yolks`, `raptr-installers`, `raptr-steamcmd`) and every
       egg pinned to their digests.
-- [ ] Release workflow: `tauri build` on macOS (arm64, x64), Windows, Linux; `raptr` as a
+- [x] Release workflow: `tauri build` on macOS (arm64, x64), Windows, Linux; `raptr` as a
       sidecar; the CLI-only tarballs for `install.sh`; `SHA256SUMS`; draft release;
       signing and notarisation when secrets exist (Windows through
       `.github/scripts/sign-windows.ps1`). The Tauri updater key replaces

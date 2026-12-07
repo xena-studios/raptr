@@ -16,6 +16,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { type ComponentType, useState } from "react";
+import { useInstallUpdate } from "@/components/app-update";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field, Rows, Select, SwitchRow } from "@/components/form";
 import { Logo } from "@/components/logo";
@@ -25,9 +26,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { message } from "@/lib/errors";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
 import { applyTheme, type ThemeChoice, type ThemeStyle } from "@/lib/theme";
+import { checkForUpdate } from "@/lib/updates";
 import { useAction } from "@/lib/use-action";
 
 type AppSettings = Record<string, unknown>;
@@ -155,9 +158,11 @@ function General({ s }: { s: AppSettings }) {
         <Rows>
           <SwitchRow
             label="Check for new versions of Raptr"
+            help="One request to GitHub at start and twice a day. Nothing about you is sent."
             checked={Boolean(s.check_for_updates)}
             onChange={(on) => set.mutate({ check_for_updates: on })}
           />
+          <UpdateNow />
           <div className="flex items-center justify-between gap-4 py-3">
             <span>
               <span className="block text-sm font-medium">Channel</span>
@@ -178,6 +183,48 @@ function General({ s }: { s: AppSettings }) {
         </Rows>
       </Section>
     </>
+  );
+}
+
+function UpdateNow() {
+  const update = useQuery({
+    queryKey: ["app-update"],
+    queryFn: checkForUpdate,
+    enabled: false,
+    retry: false,
+  });
+  const { install, busy, status } = useInstallUpdate();
+  if (!inDesktop) {
+    return <p className="py-3 text-sm text-muted-foreground">Updates are for the desktop app.</p>;
+  }
+  return (
+    <div className="flex items-center gap-4 py-3">
+      <span className="flex-1 text-sm">
+        {update.isFetching ? (
+          "Checking…"
+        ) : update.isError ? (
+          <span className="text-danger">{message(update.error)}</span>
+        ) : update.data ? (
+          `Raptr ${update.data.version} is out (you have ${update.data.current}).`
+        ) : update.isFetched ? (
+          "Raptr is up to date."
+        ) : null}
+      </span>
+      {update.data ? (
+        <Button size="sm" onClick={() => update.data && void install(update.data)} disabled={busy}>
+          {busy ? status : "Update and restart"}
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void update.refetch()}
+          disabled={update.isFetching}
+        >
+          Check now
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -640,6 +687,7 @@ function About({ dataDir }: { dataDir: string }) {
           {dataDir}
         </p>
       </Field>
+      <CopyCrashReport />
       <p className="text-sm text-muted-foreground">
         Open source under the AGPL-3.0.{" "}
         <a
@@ -661,5 +709,26 @@ function About({ dataDir }: { dataDir: string }) {
         </a>
       </p>
     </div>
+  );
+}
+
+function CopyCrashReport() {
+  const report = useQuery({
+    queryKey: ["crash-report"],
+    queryFn: () => raptr.call("crash_report"),
+  }).data;
+  if (!report) return null;
+  return (
+    <Button
+      variant="outline"
+      className="self-start"
+      onClick={() =>
+        void navigator.clipboard
+          .writeText(report.text)
+          .then(() => toast.success("Report copied", "Paste it into a GitHub issue."))
+      }
+    >
+      <Copy data-icon="inline-start" /> Copy the last crash report
+    </Button>
   );
 }

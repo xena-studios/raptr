@@ -32,7 +32,6 @@ sysinfo.workspace = true
 image.workspace = true
 walkdir.workspace = true
 auto-launch.workspace = true
-semver.workspace = true
 bollard.workspace = true
 igd-next.workspace = true
 chrono.workspace = true
@@ -49,7 +48,6 @@ schemars.workspace = true
 serde_path_to_error.workspace = true
 quick-xml.workspace = true
 regex.workspace = true
-minisign-verify.workspace = true
 
 # Packs the server library (library/) into one compressed blob (build.rs).
 [build-dependencies]
@@ -63,7 +61,6 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-minisign.workspace = true
 
 # A tiny stand-in for a game server, used by the supervisor tests so CI never
 # downloads Minecraft.
