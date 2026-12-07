@@ -11,6 +11,10 @@ updates:
     directory: /web
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    ignore:
+      # astro check doesn't support TypeScript 7 yet; move together when it does.
+      - dependency-name: typescript
+        versions: [">=7"]
   # The yolks' base images (yolks/*/Dockerfile).
   - package-ecosystem: docker
     directories: ["/yolks/*"]
