@@ -70,7 +70,7 @@ quick-xml = "0.41"
 regex = "1"
 tempfile = "3"
 # Checks the signature on Raptr's own update manifest (latest.json).
-minisign-verify = "0.2"
+minisign-verify = "0.3"
 # Tests only: makes a throwaway key pair to sign a test manifest.
 minisign = "0.10"
 
