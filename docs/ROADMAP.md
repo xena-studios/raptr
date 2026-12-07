@@ -64,8 +64,8 @@ Before the protocol, because its types (server types, "run in", create) depend o
        `eggs/NOTICE` credits the community eggs ours are based on (MIT and others).
 2. [x] Convert the 352 eggs with the importer (JSON + `raptr.yaml` → `egg.yaml` +
        `install.sh`); every egg round-trips YAML → PTDL JSON → YAML unchanged.
-3. [ ] `native:`: the 16 recipes move into eggs, `recipes/` goes, presets become YAML.
-4. [ ] One catalog entry per egg; "Run in" (Automatic, on this computer, in a container)
+3. [x] `native:`: the 16 recipes move into eggs, `recipes/` goes, presets become YAML.
+4. [x] One catalog entry per egg; "Run in" (Automatic, on this computer, in a container)
        and the "Prefer containers" setting; servers store their egg and runtime.
 5. [ ] Container engines: Docker contexts, Podman (rootless `keep-id`, SELinux labels,
        Podman machine sockets and pipes), Rancher Desktop on Windows; Settings →

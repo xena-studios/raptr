@@ -91,3 +91,55 @@ raptr:
     done_timeout: 10m
     command: list
     expect: There are 0 of a max of \d+ players
+native:
+  game: 'Minecraft: Java Edition'
+  provider: forge
+  runtime: java
+  eula: minecraft
+  startup:
+    command: '{{java}} -Xms{{MEMORY}}M -Xmx{{MEMORY}}M @{{args_file}} nogui'
+    done:
+    - Done (
+    - For help, type
+    stop: stop
+  variables:
+  - key: MEMORY
+    label: Memory (MB)
+    help: Modpacks usually want 4096 or more.
+    type: int
+    default: '4096'
+    min: 512
+    max: 65536
+  - key: PORT
+    label: Port
+    help: Players join on this port.
+    type: port
+    default: '25565'
+    advanced: true
+  - key: MOTD
+    label: Description
+    help: Shown under the server's name in the multiplayer list.
+    type: string
+    default: A Minecraft server
+    advanced: true
+  config_files:
+  - path: server.properties
+    format: properties
+    set:
+      motd: '{{MOTD}}'
+      server-port: '{{PORT}}'
+  addons:
+  - kind: mod
+    loaders:
+    - forge
+    folder: mods
+  - kind: datapack
+    loaders:
+    - datapack
+  backup:
+    pause:
+    - save-off
+    - save-all flush
+    wait_for: Saved the game
+    resume:
+    - save-on

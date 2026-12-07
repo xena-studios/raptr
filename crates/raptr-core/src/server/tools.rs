@@ -590,14 +590,12 @@ mod tests {
     use super::*;
     use crate::model::{BackendKind, Installed};
 
-    fn recipe(file: &str) -> Recipe {
-        let text = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../recipes")
-                .join(file),
-        )
-        .unwrap();
-        Recipe::parse(&text).unwrap()
+    /// A built-in server type, by id (`minecraft-paper`).
+    fn recipe(id: &str) -> Recipe {
+        crate::catalog::recipe::built_in()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap()
     }
 
     fn config(recipe: &Recipe) -> ServerConfig {
@@ -633,8 +631,8 @@ mod tests {
 
     #[test]
     fn version_change_keeps_matching_values() {
-        let paper = recipe("minecraft-paper.toml");
-        let purpur = recipe("minecraft-purpur.toml");
+        let paper = recipe("minecraft-paper");
+        let purpur = recipe("minecraft-purpur");
         let before = config(&paper);
         let after = changed_config(&before, &paper, &purpur, " 26.3 ").unwrap();
         assert_eq!(after.recipe, purpur.id);
@@ -652,8 +650,8 @@ mod tests {
 
     #[test]
     fn version_change_checks_game_version_and_values() {
-        let paper = recipe("minecraft-paper.toml");
-        let bedrock = recipe("minecraft-bedrock.toml");
+        let paper = recipe("minecraft-paper");
+        let bedrock = recipe("minecraft-bedrock");
         let before = config(&paper);
         let err = changed_config(&before, &paper, &bedrock, "1.21.120").unwrap_err();
         assert!(err.to_string().contains("Bedrock"), "{err}");
@@ -685,7 +683,7 @@ mod tests {
             "§aGreen §lbold & co\\n§7line two"
         );
         assert!(normalize_motd("two\nlines").is_err());
-        let paper = recipe("minecraft-paper.toml");
+        let paper = recipe("minecraft-paper");
         let values = motd_values(&paper, &paper.default_values(), "§cRed").unwrap();
         assert_eq!(values["MOTD"], "§cRed");
         assert_eq!(unescape_properties("\\u00A7aHi\\n"), "§aHi\\n");
@@ -695,7 +693,7 @@ mod tests {
     fn core_saves_motd_and_java() {
         let dir = tempfile::tempdir().unwrap();
         let paths = crate::storage::paths::Paths::at(dir.path().to_path_buf());
-        let paper = recipe("minecraft-paper.toml");
+        let paper = recipe("minecraft-paper");
         crate::storage::store::save(&paths, &config(&paper)).unwrap();
         let core = crate::Core::new(paths.clone()).unwrap();
 

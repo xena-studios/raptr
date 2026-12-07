@@ -33,6 +33,35 @@ impl Core {
     /// Returns the recipe and what changed on the way in.
     pub fn import_egg(&self, path: &Path) -> Result<(Recipe, Vec<String>)> {
         let imported = eggs::read_any(path).map_err(Error::InvalidState)?;
+        self.save_imported(imported)
+    }
+
+    /// Imports an egg from a web address (`https://`, a Pterodactyl or Pelican egg file).
+    pub fn import_egg_from_url(
+        &self,
+        url: &str,
+    ) -> impl Future<Output = Result<(Recipe, Vec<String>)>> + 'static {
+        let core = self.clone();
+        let url = url.trim().to_string();
+        self.spawn(async move {
+            if !url.starts_with("https://") {
+                return Err(Error::InvalidState(
+                    "Egg addresses must start with https://".into(),
+                ));
+            }
+            let response = core.inner.http.get(&url).send().await?.error_for_status()?;
+            if response.content_length().is_some_and(|n| n > 1024 * 1024) {
+                return Err(Error::InvalidState(
+                    "That file is too big to be an egg.".into(),
+                ));
+            }
+            let text = response.text().await?;
+            let imported = eggs::ptdl::import(&text).map_err(Error::InvalidState)?;
+            core.save_imported(imported)
+        })
+    }
+
+    fn save_imported(&self, imported: eggs::ptdl::Imported) -> Result<(Recipe, Vec<String>)> {
         let recipe = eggs::compile(&imported.egg, imported.install.as_deref(), None)
             .map_err(Error::InvalidState)?;
         if crate::catalog::recipe::is_built_in(&recipe.id) {
@@ -61,30 +90,62 @@ impl Core {
 
     // ---- The server library (see `catalog::library`) ----
 
-    /// Everything the library can make, built-in recipes first.
+    /// Everything the library can make, the ones that run on this computer first.
     pub fn library(&self) -> &'static [crate::catalog::library::Entry] {
         crate::catalog::library::entries()
     }
 
-    /// The recipe a library entry makes, to fill in the "New server" form.
-    pub fn library_recipe(&self, id: &str) -> Result<Recipe> {
-        let entry = crate::catalog::library::entry(id)
-            .ok_or_else(|| Error::InvalidState(format!("{id} isn't in the server library.")))?;
-        match &entry.builtin {
-            Some(builtin) => self
-                .recipe(builtin)
-                .ok_or_else(|| Error::InvalidState(format!("{builtin} isn't installed."))),
-            None => crate::catalog::library::recipe(id).map_err(Error::InvalidState),
+    /// How a server from this library entry runs: `wanted` if it can, else on this
+    /// computer when possible ("Prefer containers" turns that around), else in a
+    /// container.
+    pub fn library_backend(
+        &self,
+        entry: &crate::catalog::library::Entry,
+        wanted: Option<BackendKind>,
+    ) -> Result<BackendKind> {
+        let native = entry.native.is_some();
+        match wanted {
+            Some(BackendKind::Native) if native => Ok(BackendKind::Native),
+            Some(BackendKind::Native) => Err(Error::InvalidState(format!(
+                "{} only runs in a container here.",
+                entry.name
+            ))),
+            Some(BackendKind::Docker) if entry.container => Ok(BackendKind::Docker),
+            Some(BackendKind::Docker) => Err(Error::InvalidState(format!(
+                "{} only runs on this computer.",
+                entry.name
+            ))),
+            None if native && !(entry.container && self.settings().prefer_containers) => {
+                Ok(BackendKind::Native)
+            }
+            None if entry.container => Ok(BackendKind::Docker),
+            None => Ok(BackendKind::Native),
         }
     }
 
-    /// Makes a server from a library entry: a built-in recipe as usual, an egg in
-    /// Docker. Returns the new id at once, like [`Core::create`].
+    /// The server type a library entry makes when it runs on `backend` (or the way
+    /// [`Core::library_backend`] picks), to fill in the "New server" form.
+    pub fn library_recipe(&self, id: &str, backend: Option<BackendKind>) -> Result<Recipe> {
+        let entry = crate::catalog::library::entry(id)
+            .ok_or_else(|| Error::InvalidState(format!("{id} isn't in the server library.")))?;
+        match (self.library_backend(entry, backend)?, &entry.native) {
+            (BackendKind::Native, Some(native)) => self
+                .recipe(native)
+                .ok_or_else(|| Error::InvalidState(format!("{native} isn't installed."))),
+            _ => crate::catalog::library::recipe(id).map_err(Error::InvalidState),
+        }
+    }
+
+    /// Makes a server from a library entry, on this computer or in a container
+    /// (`new.backend`, or the way [`Core::library_backend`] picks). Returns the new id
+    /// at once, like [`Core::create`].
     pub fn create_from_library(&self, id: &str, mut new: NewServer) -> Result<String> {
         let entry = crate::catalog::library::entry(id)
             .ok_or_else(|| Error::InvalidState(format!("{id} isn't in the server library.")))?;
-        if let Some(builtin) = &entry.builtin {
-            new.recipe = builtin.clone();
+        let backend = self.library_backend(entry, new.backend)?;
+        if let (BackendKind::Native, Some(native)) = (backend, &entry.native) {
+            new.recipe = native.clone();
+            new.backend = Some(BackendKind::Native);
             return self.create(new);
         }
         if let (false, Some(note)) = (entry.arch_fit().can_run(), entry.arch_fit().note()) {
@@ -104,9 +165,7 @@ impl Core {
         {
             new.version = version.clone();
         }
-        let recipe = self
-            .inner
-            .add_recipe(recipe, &eggs::library_stub(id), "json")?;
+        let recipe = self.inner.save_library_stub(recipe, id)?;
         new.recipe = recipe.id;
         new.backend = Some(BackendKind::Docker);
         self.create(new)
@@ -212,28 +271,5 @@ impl Core {
         );
         self.inner.emit(Event::ServersChanged);
         Ok(id)
-    }
-
-    /// Adds a recipe from a web address (a `.toml` file).
-    pub fn add_recipe_from_url(&self, url: &str) -> impl Future<Output = Result<Recipe>> + 'static {
-        let inner = self.inner.clone();
-        let url = url.trim().to_string();
-        self.spawn(async move {
-            if !url.starts_with("https://") {
-                return Err(Error::InvalidState(
-                    "Recipe addresses must start with https://".into(),
-                ));
-            }
-            let response = inner.http.get(&url).send().await?.error_for_status()?;
-            if response.content_length().is_some_and(|n| n > 256 * 1024) {
-                return Err(Error::InvalidState(
-                    "That file is too big to be a recipe.".into(),
-                ));
-            }
-            let text = response.text().await?;
-            let recipe = Recipe::parse(&text)
-                .map_err(|e| Error::InvalidState(format!("That isn't a valid recipe: {e}")))?;
-            inner.add_recipe(recipe, &text, "toml")
-        })
     }
 }

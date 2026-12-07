@@ -11,7 +11,10 @@ impl Core {
     pub fn presets(&self) -> Vec<Preset> {
         presets::all()
             .into_iter()
-            .filter(|p| self.recipe(&p.recipe).is_some_and(|r| r.supports_this_os()))
+            .filter(|p| {
+                self.recipe(&p.recipe())
+                    .is_some_and(|r| r.supports_this_os())
+            })
             .collect()
     }
 
@@ -21,7 +24,8 @@ impl Core {
     pub fn create_from_preset(&self, preset: &str, mut new: NewServer) -> Result<String> {
         let preset = presets::get(preset)
             .ok_or_else(|| Error::InvalidState(format!("There's no preset called {preset}.")))?;
-        new.recipe = preset.recipe.clone();
+        new.recipe = preset.recipe();
+        new.backend = Some(crate::model::BackendKind::Native);
         for (key, value) in &preset.values {
             new.values
                 .entry(key.clone())

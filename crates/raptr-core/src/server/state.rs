@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::catalog::recipe::{self, Recipe};
+use crate::catalog::recipe::Recipe;
 use crate::model::{Players, Stats};
 use crate::runtime::supervisor::ProcessHandle;
 use crate::storage::store;
@@ -223,30 +223,15 @@ impl Inner {
         self.servers.lock().unwrap().keys().cloned().collect()
     }
 
-    /// Saves a user recipe (`toml`) or egg (`json`) and makes it available now. A
-    /// built-in recipe can't be replaced.
-    pub fn add_recipe(&self, recipe: Recipe, source: &str, ext: &str) -> Result<Recipe> {
-        let builtin = recipe::is_built_in(&recipe.id);
-        if builtin {
-            return Err(Error::InvalidState(format!(
-                "A built-in recipe is already called {}.",
-                recipe.id
-            )));
-        }
-        let dir = if ext == "json" {
-            self.paths.eggs()
-        } else {
-            self.paths.recipes()
-        };
+    /// Saves what a server made from a library egg points at (`<id>.json` naming the
+    /// entry, so it follows the app's copy of the egg) and makes it available now.
+    pub fn save_library_stub(&self, recipe: Recipe, library_id: &str) -> Result<Recipe> {
+        let dir = self.paths.eggs();
         std::fs::create_dir_all(&dir).map_err(Error::io("create folder", &dir))?;
-        let dest = dir.join(format!("{}.{ext}", recipe.id));
-        store::write_atomic(&dest, source.as_bytes())?;
-        let mut recipes = self.recipes.write().unwrap();
-        recipes.retain(|r| r.id != recipe.id);
-        recipes.push(recipe.clone());
-        drop(recipes);
-        self.emit(Event::ServersChanged);
-        Ok(recipe)
+        let dest = dir.join(format!("{}.json", recipe.id));
+        let stub = crate::catalog::egg::library_stub(library_id);
+        store::write_atomic(&dest, stub.as_bytes())?;
+        Ok(self.register_recipe(recipe))
     }
 
     /// Makes a recipe available now, replacing one with the same id (its files are

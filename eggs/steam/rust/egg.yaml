@@ -172,3 +172,54 @@ raptr:
     done_timeout: 60m
     command: status
     expect: hostname
+native:
+  game: Rust
+  provider: steamcmd
+  platforms:
+  - windows
+  - linux
+  steam:
+    app_id: 258550
+  startup:
+    command:
+      linux: '"{{server_dir}}/RustDedicated" -batchmode +server.port {{PORT}} +server.identity raptr +server.hostname "{{NAME}}" +server.maxplayers {{PLAYERS}} +server.worldsize {{WORLD_SIZE}} +server.seed {{SEED}}'
+      windows: '"{{server_dir}}/RustDedicated.exe" -batchmode +server.port {{PORT}} +server.identity raptr +server.hostname "{{NAME}}" +server.maxplayers {{PLAYERS}} +server.worldsize {{WORLD_SIZE}} +server.seed {{SEED}}'
+    done:
+    - Server startup complete
+    stop: quit
+  variables:
+  - key: NAME
+    label: Server name
+    type: string
+    default: A Rust server
+  - key: PLAYERS
+    label: Max players
+    type: int
+    default: '50'
+    min: 1
+    max: 500
+  - key: WORLD_SIZE
+    label: World size
+    type: int
+    default: '3000'
+    min: 1000
+    max: 6000
+    advanced: true
+  - key: SEED
+    label: Seed
+    type: int
+    default: '12345'
+    min: 0
+    max: 2147483647
+    advanced: true
+  - key: PORT
+    label: Port
+    help: Players join on this port (UDP).
+    type: port
+    default: '28015'
+    protocol: udp
+    advanced: true
+  env:
+    LD_LIBRARY_PATH: '{{server_dir}}/RustDedicated_Data/Plugins/x86_64'
+  executables:
+  - RustDedicated

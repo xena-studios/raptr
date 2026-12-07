@@ -171,7 +171,7 @@ impl Core {
             .build()
             .map_err(Error::io("start runtime", paths.root()))?;
         remove_stale_staging(&paths);
-        let recipes = recipe::load_all(&paths.recipes(), &paths.eggs());
+        let recipes = recipe::load_all(&paths.eggs());
 
         let mut servers = HashMap::new();
         for config in store::load_all(&paths)? {

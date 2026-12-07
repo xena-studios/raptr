@@ -43,7 +43,7 @@
       }
     },
     "startup": {
-      "description": "The start command; `{{VARIABLE}}` placeholders are filled in.",
+      "description": "The start command in a container; `{{VARIABLE}}` placeholders are filled in.",
       "type": "string"
     },
     "config": {
@@ -61,12 +61,22 @@
     "raptr": {
       "description": "Raptr's features for this egg.",
       "$ref": "#/$defs/Settings"
+    },
+    "native": {
+      "description": "How to run it on this computer, without a container ([`native::Native`]).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Native"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "meta",
-    "name",
-    "startup"
+    "name"
   ],
   "$defs": {
     "Meta": {
@@ -257,6 +267,10 @@
           "description": "Tested for real (see `test`).",
           "type": "boolean"
         },
+        "unlisted": {
+          "description": "Not listed in the server library: only made another way (an imported server).",
+          "type": "boolean"
+        },
         "test": {
           "description": "How to test it: memory, variables, files, the command to send and what to expect."
         }
@@ -359,6 +373,495 @@
       "required": [
         "repo",
         "path"
+      ]
+    },
+    "Native": {
+      "description": "The shape of `native:`, for the JSON Schema. The engine reads it as a [`Recipe`].",
+      "type": "object",
+      "properties": {
+        "game": {
+          "description": "What players see it as: `Minecraft: Java Edition`, `Terraria`, …",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The built-in code that lists versions and finds downloads: `papermc`, `mojang`,\n`fabric`, `forge`, `neoforge`, `purpur`, `velocity`, `bedrock`, `steamcmd`,\n`terraria`, or `none`.",
+          "$ref": "#/$defs/ProviderKind"
+        },
+        "runtime": {
+          "description": "`java` downloads the Java the version needs; `none` runs the server as it is.",
+          "$ref": "#/$defs/RuntimeKind"
+        },
+        "eula": {
+          "description": "A licence the user accepts before the server is made.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Eula"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "platforms": {
+          "description": "`windows`, `macos`, `linux`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "startup": {
+          "description": "`command` (`{{java}}`, `{{jvm_flags}}`, `{{server_dir}}` and the variables are\nfilled in), `done` (every part in one line means it's up) and `stop`.",
+          "$ref": "#/$defs/Startup"
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Variable2"
+          }
+        },
+        "config_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConfigFile"
+          }
+        },
+        "backup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BackupCommands"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "addons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Addons"
+          }
+        },
+        "steam": {
+          "description": "For `provider: steamcmd`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SteamApp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "executables": {
+          "description": "Files made executable after an install.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "keep_files": {
+          "description": "Files a reinstall or update must not overwrite.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "folders": {
+          "description": "Folders made on install.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "arch": {
+          "description": "CPU types it runs on; empty means any.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "game",
+        "startup"
+      ]
+    },
+    "ProviderKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "mojang",
+            "papermc",
+            "purpur",
+            "fabric",
+            "forge",
+            "neoforge",
+            "bedrock",
+            "terraria"
+          ]
+        },
+        {
+          "description": "No downloads: the command runs whatever is already in the server's folder.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "Paper's multithreaded fork.",
+          "type": "string",
+          "const": "folia"
+        },
+        {
+          "description": "PaperMC's proxy.",
+          "type": "string",
+          "const": "velocity"
+        },
+        {
+          "description": "A Steam dedicated server, installed with SteamCMD (see `[steam]`).",
+          "type": "string",
+          "const": "steamcmd"
+        }
+      ]
+    },
+    "RuntimeKind": {
+      "type": "string",
+      "enum": [
+        "none",
+        "java"
+      ]
+    },
+    "Eula": {
+      "type": "string",
+      "enum": [
+        "minecraft"
+      ]
+    },
+    "Startup": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "The command line. `{{KEY}}` is replaced by a variable's value; `{{java}}` by the\nJava executable; `{{jvm_flags}}` by the provider's recommended flags;\n`{{server_dir}}` by the server's folder. Either one string, or a table by OS\n(`windows`, `macos`, `linux`); this OS's entry is picked when the recipe loads.",
+          "$ref": "#/$defs/OsCommand"
+        },
+        "done": {
+          "description": "Text that means the server finished starting; every part must be in one line.\nEmpty means \"running as soon as it starts\".",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "done_any": {
+          "description": "Like `done`, but any one of these is enough (Pterodactyl eggs work this way).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "stop": {
+          "description": "Typed into the console to stop the server. `^C` sends Ctrl-C instead.",
+          "type": "string",
+          "default": "stop"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ]
+    },
+    "OsCommand": {
+      "description": "One command, or one per OS (`windows`, `macos`, `linux`).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "Variable2": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "type": {
+          "$ref": "#/$defs/VariableKind"
+        },
+        "default": {
+          "type": "string",
+          "default": ""
+        },
+        "hidden": {
+          "description": "Not shown in forms (eggs mark some variables as not for users).",
+          "type": "boolean",
+          "default": false
+        },
+        "advanced": {
+          "description": "Shown under \"Advanced\" in forms: most people never need to change it.",
+          "type": "boolean",
+          "default": false
+        },
+        "protocol": {
+          "description": "For ports: what players' traffic uses. Decides what UPnP forwards.",
+          "$ref": "#/$defs/Protocol"
+        },
+        "min": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "default": null
+        },
+        "max": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "default": null
+        },
+        "options": {
+          "description": "The only values allowed, shown as a dropdown.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "required": {
+          "description": "Can't be left empty.",
+          "type": "boolean",
+          "default": false
+        },
+        "pattern": {
+          "description": "A regular expression a non-empty value must match.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "min_len": {
+          "description": "Length limits for text, in characters.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        },
+        "max_len": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "label"
+      ]
+    },
+    "VariableKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "string",
+            "int"
+          ]
+        },
+        {
+          "description": "A network port players connect to.",
+          "type": "string",
+          "const": "port"
+        }
+      ]
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp",
+        "both"
+      ]
+    },
+    "ConfigFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "format": {
+          "$ref": "#/$defs/ConfigFormat"
+        },
+        "set": {
+          "description": "Keys to set before every start; values are templates.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "format"
+      ]
+    },
+    "ConfigFormat": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "properties",
+            "yaml"
+          ]
+        },
+        {
+          "description": "Each key is the start of a line; the whole line is replaced by the value.",
+          "type": "string",
+          "const": "file"
+        },
+        {
+          "description": "`section.key`; brackets around either part are dropped.",
+          "type": "string",
+          "const": "ini"
+        },
+        {
+          "description": "Dotted paths (`a.b[0].c`, `servers.*.port`).",
+          "type": "string",
+          "const": "json"
+        },
+        {
+          "description": "Element paths from the root (`Settings.Port`).",
+          "type": "string",
+          "const": "xml"
+        }
+      ]
+    },
+    "BackupCommands": {
+      "type": "object",
+      "properties": {
+        "pause": {
+          "description": "Typed before copying, e.g. `save-off` and `save-all flush`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "wait_for": {
+          "description": "A line that means the save finished; waited for up to 30 seconds.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "resume": {
+          "description": "Typed after copying, e.g. `save-on`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "Addons": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/AddonKind"
+        },
+        "loaders": {
+          "description": "Modrinth loader names that work, e.g. `[\"paper\", \"spigot\", \"bukkit\"]`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folder": {
+          "description": "Where they go, relative to the server folder. Datapacks always go in the\nworld's `datapacks` folder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "loaders"
+      ]
+    },
+    "AddonKind": {
+      "type": "string",
+      "enum": [
+        "plugin",
+        "mod",
+        "datapack"
+      ]
+    },
+    "SteamApp": {
+      "type": "object",
+      "properties": {
+        "app_id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "beta": {
+          "description": "A beta branch, if the server needs one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "app_id"
       ]
     }
   }

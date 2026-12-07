@@ -28,7 +28,9 @@ pub fn typical_mb(recipe: &Recipe, modded: bool) -> Option<(u32, u32)> {
         return Some((4096, 8192));
     }
     Some(match recipe.id.as_str() {
-        "minecraft-paper" | "minecraft-purpur" | "minecraft-folia" | "custom-java" => (2048, 4096),
+        "minecraft-paper" | "minecraft-purpur" | "minecraft-folia" | "minecraft-custom-java" => {
+            (2048, 4096)
+        }
         "minecraft-vanilla" => (2048, 3072),
         "minecraft-fabric" => (3072, 6144),
         "minecraft-forge" | "minecraft-neoforge" => (4096, 8192),

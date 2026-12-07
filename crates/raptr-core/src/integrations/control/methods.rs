@@ -558,13 +558,20 @@ pub(super) fn library_search(
         .iter()
         .take(limit)
         .map(|e| {
-            let recipe = core.library_recipe(&e.id).ok();
+            let recipe = core.library_recipe(&e.id, None).ok();
+            let runs: Vec<&str> = [
+                e.native.as_ref().map(|_| "native"),
+                e.container.then_some("container"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             json!({
                 "id": e.id,
                 "name": e.name,
                 "description": e.description,
                 "category": e.category.label().to_lowercase(),
-                "runs": if e.needs_docker() { "docker" } else { "native" },
+                "runs": runs,
                 "can_run": e.arch_fit().can_run(),
                 "note": e.arch_fit().note(),
                 "has_versions": recipe.as_ref().is_some_and(|r| r.provider.has_versions()),
@@ -583,7 +590,8 @@ pub(super) fn library_search(
                 "preset": preset.id,
                 "name": preset.name,
                 "description": preset.description,
-                "recipe": preset.recipe,
+                "egg": preset.egg,
+                "recipe": preset.recipe(),
                 "addons": preset.addons.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
             })
         })
@@ -619,6 +627,17 @@ pub fn list_recipes(core: &Core) -> Value {
 pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
     let core = &ctx.core;
     let name = req_str(p, "name")?;
+    // Where it runs: on this computer or in a container; unset picks.
+    let backend = match opt_str(p, "backend")? {
+        None => None,
+        Some("native") => Some(crate::BackendKind::Native),
+        Some("docker" | "container") => Some(crate::BackendKind::Docker),
+        Some(other) => {
+            return Err(RpcError::params(format!(
+                "\"backend\" is native or container, not {other:?}"
+            )));
+        }
+    };
     // A library entry (`minecraft/quilt`, from library_search), or a recipe id.
     let preset = match opt_str(p, "preset")? {
         Some(id) => Some(crate::catalog::presets::get(id).ok_or_else(|| {
@@ -628,7 +647,8 @@ pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
         })?),
         None => None,
     };
-    let preset_recipe = preset.as_ref().map(|pr| pr.recipe.as_str());
+    let preset_recipe = preset.as_ref().map(|pr| pr.recipe());
+    let preset_recipe = preset_recipe.as_deref();
     let library = match (
         opt_str(p, "library")?,
         opt_str(p, "recipe")?.or(preset_recipe),
@@ -647,7 +667,7 @@ pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
         }
     };
     let recipe = match library {
-        Some(id) => core.library_recipe(id).map_err(|_| {
+        Some(id) => core.library_recipe(id, backend).map_err(|_| {
             RpcError::params(format!("no library entry {id:?}; call library_search"))
         })?,
         None => {
@@ -695,16 +715,6 @@ pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
         }
         Some(_) => return Err(RpcError::params("\"values\" must be an object of strings")),
     }
-    let backend = match opt_str(p, "backend")? {
-        None => None,
-        Some("native") => Some(crate::BackendKind::Native),
-        Some("docker") => Some(crate::BackendKind::Docker),
-        Some(other) => {
-            return Err(RpcError::params(format!(
-                "\"backend\" is native or docker, not {other:?}"
-            )));
-        }
-    };
     let new = NewServer {
         name: name.to_string(),
         recipe: recipe_id.to_string(),
