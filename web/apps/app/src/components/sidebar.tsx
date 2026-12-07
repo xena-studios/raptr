@@ -3,12 +3,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus, Settings } from "lucide-react";
+import { UpdateNotice } from "@/components/app-update";
 import { Wordmark } from "@/components/logo";
 import { StateDot } from "@/components/state";
 import { cn } from "@/lib/cn";
 import { isUp } from "@/lib/format";
 import { q } from "@/lib/queries";
 import { inDesktop } from "@/lib/raptr";
+import { useAppUpdate } from "@/lib/updates";
 
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 export const modKey = isMac ? "⌘" : "Ctrl+";
@@ -17,6 +19,8 @@ export function Sidebar() {
   const servers = useQuery(q.servers());
   const list = servers.data ?? [];
   const up = list.filter((s) => isUp(s.state)).length;
+  const checks = useQuery(q.settings()).data?.settings.check_for_updates !== false;
+  const update = useAppUpdate(checks);
 
   return (
     <nav aria-label="Servers" className="flex h-full w-60 shrink-0 flex-col border-r bg-sunken">
@@ -80,7 +84,8 @@ export function Sidebar() {
         )}
       </ul>
 
-      <div className="border-t p-2">
+      <div className="flex flex-col gap-1 border-t p-2">
+        {update.data && <UpdateNotice update={update.data} />}
         <Link
           to="/settings/$section"
           params={{ section: "general" }}

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { CrashNotice } from "@/components/crash-notice";
 import { Sidebar } from "@/components/sidebar";
 import { q, queryClient } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
@@ -19,8 +20,11 @@ export function AppShell() {
   return (
     <div className="flex h-full">
       <Sidebar />
-      <main className="relative min-w-0 flex-1 overflow-hidden">
-        <Outlet />
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        <CrashNotice />
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <Outlet />
+        </div>
       </main>
     </div>
   );

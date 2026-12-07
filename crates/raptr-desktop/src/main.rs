@@ -11,6 +11,7 @@
 mod engine;
 mod notify;
 mod tray;
+mod updater;
 mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,12 +67,15 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Engine::new(core))
         .invoke_handler(tauri::generate_handler![
             engine::rpc,
             engine::subscribe,
             engine::unsubscribe,
             engine::log_error,
+            updater::app_update_check,
+            updater::app_update_install,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -171,6 +175,11 @@ fn keep_running(app: &AppHandle) -> bool {
         .core
         .settings()
         .keep_running_in_menu_bar
+}
+
+/// Quitting has been decided elsewhere (an update restarts the app).
+pub fn mark_quitting() {
+    QUITTING.store(true, Ordering::SeqCst);
 }
 
 /// Quits, asking first when servers run; they're stopped so they can save.

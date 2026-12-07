@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
-use crate::integrations::{network, updates};
+use crate::integrations::network;
 use crate::model::BackupSettings;
 use crate::storage::settings;
 use crate::{Error, Result};
@@ -173,28 +173,6 @@ impl Core {
                 .and_then(crate::runtime::docker::engine::EngineKind::from_id),
         );
         settings::save(&self.inner.paths, new)
-    }
-
-    /// A newer release on the chosen channel, if there is one. `force` skips the
-    /// hour-long cache (the CHECK NOW button).
-    pub fn check_for_updates(
-        &self,
-        force: bool,
-    ) -> impl Future<Output = Result<Option<updates::Update>>> + 'static {
-        let http = self.inner.http.clone();
-        let paths = self.inner.paths.clone();
-        let channel = self.settings().update_channel;
-        self.spawn(async move { updates::check(&http, &paths, channel, force).await })
-    }
-
-    /// Downloads an update's file and checks it against the signed manifest.
-    pub fn download_update(
-        &self,
-        asset: updates::Asset,
-    ) -> impl Future<Output = Result<std::path::PathBuf>> + 'static {
-        let http = self.inner.http.clone();
-        let paths = self.inner.paths.clone();
-        self.spawn(async move { updates::install::fetch(&http, &paths, &asset).await })
     }
 
     /// How many automatic backups to keep.

@@ -1,0 +1,221 @@
+name: Release
+
+# A tag v* builds everything and makes a draft release:
+#   - the desktop app (macOS arm64 and x64, Windows x64, Linux x64 .deb and AppImage), with
+#     `raptr` inside it as a sidecar, under the names web/apps/site/src/data/release.ts
+#     lists;
+#   - the `raptr` command alone for /install.sh (raptr-cli-<os>-<arch>.tar.gz);
+#   - SHA256SUMS for all of them.
+# Signing happens only when its secrets exist: Apple (Developer ID and notarisation),
+# Windows (.github/scripts/sign-windows.ps1) and the updater (TAURI_SIGNING_PRIVATE_KEY,
+# with RAPTR_UPDATER_PUBKEY built into the app). Publishing the draft is done by hand;
+# then the `updater` job points the app's update manifests at it.
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cli:
+    if: github.event_name != 'release'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, asset: raptr-cli-linux-x64.tar.gz }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, asset: raptr-cli-linux-arm64.tar.gz }
+          - { os: macos-14, target: aarch64-apple-darwin, asset: raptr-cli-macos-arm64.tar.gz }
+          - { os: macos-14, target: x86_64-apple-darwin, asset: raptr-cli-macos-x64.tar.gz }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked -p raptr-cli --target ${{ matrix.target }}
+      - name: Pack
+        run: |
+          mkdir -p out
+          tar -czf "out/${{ matrix.asset }}" -C "target/${{ matrix.target }}/release" raptr
+      - uses: actions/upload-artifact@v6
+        with:
+          name: cli-${{ matrix.target }}
+          path: out/*
+
+  desktop:
+    if: github.event_name != 'release'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, target: aarch64-apple-darwin, name: macos-arm64, bundles: "app,dmg" }
+          - { os: macos-14, target: x86_64-apple-darwin, name: macos-x64, bundles: "app,dmg" }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x64, bundles: nsis }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: linux-x64, bundles: "deb,appimage" }
+    runs-on: ${{ matrix.os }}
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      RAPTR_UPDATER_PUBKEY: ${{ vars.RAPTR_UPDATER_PUBKEY }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev patchelf
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+
+      # `raptr` rides inside the app (AI tools run `raptr mcp`; the terminal gets it too).
+      - name: The raptr sidecar
+        shell: bash
+        run: |
+          cargo build --release --locked -p raptr-cli --target ${{ matrix.target }}
+          mkdir -p crates/raptr-desktop/binaries
+          ext=""; [ "${{ runner.os }}" = Windows ] && ext=".exe"
+          cp "target/${{ matrix.target }}/release/raptr$ext" \
+            "crates/raptr-desktop/binaries/raptr-${{ matrix.target }}$ext"
+
+      - name: Build configuration
+        id: config
+        shell: bash
+        run: |
+          config='{"bundle":{"externalBin":["binaries/raptr"]'
+          # Updater artifacts (.sig files) need the signing key.
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then config="$config"',"createUpdaterArtifacts":true'; fi
+          # Windows signing through our script, when the certificate is there.
+          if [ "${{ runner.os }}" = Windows ] && [ -n "$WINDOWS_CERTIFICATE" ]; then
+            script="$(cygpath -m "$GITHUB_WORKSPACE/.github/scripts/sign-windows.ps1")"
+            config="$config"',"windows":{"signCommand":"pwsh -File '"$script"' %1"}'
+          fi
+          config="$config}}"
+          echo "json=$config" >> "$GITHUB_OUTPUT"
+
+      - name: Build the app
+        working-directory: web
+        shell: bash
+        run: >
+          pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          --config '${{ steps.config.outputs.json }}'
+
+      - name: Rename to the published names
+        shell: bash
+        run: |
+          b="target/${{ matrix.target }}/release/bundle"
+          mkdir -p out
+          case "${{ matrix.name }}" in
+            macos-*)
+              cp "$b"/dmg/*.dmg "out/raptr-${{ matrix.name }}.dmg"
+              if ls "$b"/macos/*.app.tar.gz >/dev/null 2>&1; then
+                cp "$b"/macos/*.app.tar.gz "out/raptr-${{ matrix.name }}.app.tar.gz"
+                cp "$b"/macos/*.app.tar.gz.sig "out/raptr-${{ matrix.name }}.app.tar.gz.sig"
+              fi ;;
+            windows-*)
+              cp "$b"/nsis/*-setup.exe "out/raptr-${{ matrix.name }}-setup.exe"
+              if ls "$b"/nsis/*-setup.exe.sig >/dev/null 2>&1; then
+                cp "$b"/nsis/*-setup.exe.sig "out/raptr-${{ matrix.name }}-setup.exe.sig"
+              fi ;;
+            linux-*)
+              cp "$b"/deb/*.deb "out/raptr-${{ matrix.name }}.deb"
+              cp "$b"/appimage/*.AppImage "out/raptr-${{ matrix.name }}.AppImage"
+              if ls "$b"/appimage/*.AppImage.sig >/dev/null 2>&1; then
+                cp "$b"/appimage/*.AppImage.sig "out/raptr-${{ matrix.name }}.AppImage.sig"
+              fi ;;
+          esac
+          ls -la out
+      - uses: actions/upload-artifact@v6
+        with:
+          name: desktop-${{ matrix.name }}
+          path: out/*
+
+  draft:
+    needs: [cli, desktop]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Checksums
+        working-directory: assets
+        run: sha256sum -- * | grep -v '\.sig$' > SHA256SUMS && cat SHA256SUMS
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          prerelease=""
+          case "$tag" in *-*) prerelease="--prerelease" ;; esac
+          notes="docs/releases/${tag}.md"
+          [ -f "$notes" ] || notes=/dev/null
+          gh release create "$tag" --draft $prerelease --title "Raptr ${tag#v}" \
+            --notes-file "$notes" assets/*
+
+  # When a release is published: the app's update manifests (stable.json for releases,
+  # beta.json for everything) on the `updater` release point at it.
+  updater:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the signatures
+        run: |
+          mkdir sigs
+          gh release download "${{ github.event.release.tag_name }}" -p '*.sig' -D sigs || true
+          ls sigs
+      - name: Write the manifests
+        id: manifest
+        run: |
+          if [ -z "$(ls sigs)" ]; then
+            echo "This release has no updater signatures (no signing key): nothing to point at."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node .github/scripts/updater-manifest.mjs \
+            "${{ github.event.release.tag_name }}" sigs > latest.json
+          cat latest.json
+      - name: Publish the manifests
+        if: steps.manifest.outputs.skip != 'true'
+        run: |
+          gh release view updater >/dev/null 2>&1 || \
+            gh release create updater --title "Update manifests" --notes "Where Raptr looks for updates. Don't delete." --prerelease
+          cp latest.json beta.json
+          gh release upload updater beta.json --clobber
+          if [ "${{ github.event.release.prerelease }}" != "true" ]; then
+            cp latest.json stable.json
+            gh release upload updater stable.json --clobber
+          fi

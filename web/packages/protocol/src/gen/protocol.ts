@@ -2763,6 +2763,40 @@ export type DoctorResult = {
   fix: string | null;
 }[];
 
+/** Raptr's newest crash report, if it has one (unseen means Raptr closed unexpectedly last time). Nothing is sent anywhere. */
+/**
+ * No parameters.
+ */
+export interface CrashReportParams {}
+
+export type CrashReportResult = {
+  /**
+   * Where the report is.
+   */
+  file: string;
+  /**
+   * The report: version, OS, what failed and the last log lines (nothing private).
+   */
+  text: string;
+  /**
+   * Nobody has seen it yet: Raptr closed unexpectedly last time.
+   */
+  unseen: boolean;
+} | null;
+
+/** Stop showing the crash notice. */
+/**
+ * No parameters.
+ */
+export interface CrashDismissParams {}
+
+export interface CrashDismissResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
 /** Something that happened in the engine, pushed to subscribers. */
 /**
  * Something that happened in the engine, pushed to subscribers.
@@ -2987,8 +3021,10 @@ export interface Methods {
   ai_tool_setup: { params: AiToolSetupParams; result: AiToolSetupResult; readOnly: false; destructive: false };
   container_engines: { params: ContainerEnginesParams; result: ContainerEnginesResult; readOnly: true; destructive: false };
   doctor: { params: DoctorParams; result: DoctorResult; readOnly: true; destructive: false };
+  crash_report: { params: CrashReportParams; result: CrashReportResult; readOnly: true; destructive: false };
+  crash_dismiss: { params: CrashDismissParams; result: CrashDismissResult; readOnly: false; destructive: false };
 }
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];

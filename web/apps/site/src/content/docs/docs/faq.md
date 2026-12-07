@@ -23,7 +23,7 @@ name and icon.
 No. Raptr has no telemetry and no analytics. Your servers, worlds and backups stay on your
 computer. Raptr only goes online to download what you ask for (servers, Java, add-ons),
 to look up versions and add-ons, to check GitHub for a new version of Raptr (you can turn
-that off in **Settings → Updates**), and to talk to playit.gg if you use Share online.
+that off in **Settings → General**), and to talk to playit.gg if you use Share online.
 Crash reports stay on your computer unless you copy one.
 
 ## Do I need an account?

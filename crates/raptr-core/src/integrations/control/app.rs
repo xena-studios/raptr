@@ -24,6 +24,8 @@ pub const METHODS: &[&str] = &[
     "playit_link",
     "playit_cancel_link",
     "playit_unlink",
+    "crash_report",
+    "crash_dismiss",
 ];
 
 pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {

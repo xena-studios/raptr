@@ -24,7 +24,7 @@ under **Updates**: **CHECK** looks now.
 
 ## Update automatically
 
-Turn on **Update automatically** in **Settings → Updates** and Raptr does all of that
+Turn on **Install updates by itself** in the server's **Settings** tab and Raptr does all of that
 every night at 5:00 AM, with a backup first.
 
 ## New game versions

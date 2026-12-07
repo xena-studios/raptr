@@ -138,3 +138,13 @@ pub struct PlayitAccount {
     pub url: Option<String>,
     pub error: Option<String>,
 }
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CrashReport {
+    /// Where the report is.
+    pub file: String,
+    /// The report: version, OS, what failed and the last log lines (nothing private).
+    pub text: String,
+    /// Nobody has seen it yet: Raptr closed unexpectedly last time.
+    pub unseen: bool,
+}
