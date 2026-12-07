@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Unciv
+author: support@raptr.dev
+description: The turn server for Unciv's multiplayer, where players' games are kept between turns. Installs the server of any Unciv release, checked against GitHub's checksum.
+docker_images:
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+startup: a=-no-auth; c=-no-chat; i=-no-Identify; [ "{{AUTH}}" = 1 ] && a=-auth; [ "{{CHAT}}" = 1 ] && c=-chat; [ "{{IDENTIFY}}" = 1 ] && i=-Identify; exec java -Xms64M -XX:MaxRAMPercentage=85.0 -Dlogback.configurationFile=logback.xml -jar UncivServer.jar -port={{SERVER_PORT}} -folder=MultiplayerFiles "$a" "$c" "$i"
+config:
+  startup:
+    done: Server running on http
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Unciv release whose server to install, such as 4.19.0, or latest for the newest. Use the version your players run, then reinstall the server.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|[0-9][0-9A-Za-z.-]*)$/
+- name: Passwords
+  description: Let each player protect their games with a password, so nobody else can play their turns.
+  env_variable: AUTH
+  default_value: '1'
+  rules: required|boolean
+- name: Chat
+  description: Let players chat in their games through the server.
+  env_variable: CHAT
+  default_value: '1'
+  rules: required|boolean
+- name: Log addresses
+  description: Show the address of each player in the console when they load or save a game.
+  env_variable: IDENTIFY
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/unciv
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Unciv's own server (https://github.com/yairm210/Unciv, MPL-2.0)
+  - 'Icon: Unciv''s icon, from https://github.com/yairm210/Unciv (MPL-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m

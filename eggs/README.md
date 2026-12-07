@@ -1,10 +1,106 @@
 # Eggs
 
-Raptr's eggs: the games and apps in the server library that run in Docker. Each `<category>/<name>/` has
-the egg (`egg-<name>.json`, Pterodactyl's format, so any Pterodactyl or Pelican egg can
-join), Raptr's settings for it (`raptr.yaml`: CPU types, players, add-ons, backup hooks,
-tests, credits and licence) and its icon (96 px PNG).
+Every game and app in Raptr's server library is an egg: what the server is, which image it
+runs in, how to install it and how to start it. Raptr's eggs are Pterodactyl's eggs written
+as YAML, so anyone who has written a Pterodactyl or Pelican egg can read and write them,
+and they import and export both ways without losing anything.
 
-The engine packs this folder into the binary at build time (`crates/raptr-core/build.rs`).
-The containers the eggs run in come from [`yolks/`](../yolks). How to add or change an
-entry: [CONTRIBUTING.md](../CONTRIBUTING.md#the-server-library).
+## An egg is a folder
+
+```
+eggs/<category>/<name>/
+  egg.yaml      the egg (format RPTR_v2)
+  install.sh    the install script, a real file you can lint and run (optional)
+  icon.png      96 px (optional)
+```
+
+Categories: `minecraft`, `steam` (SteamCMD games), `standalone` (other games), `voice`,
+`software` (apps and services), `generic` (language runtimes).
+
+## egg.yaml
+
+It's Pterodactyl's `PTDL_v2` egg, field for field, with three differences:
+
+1. The `config` sections are YAML, not JSON inside strings.
+2. The install script is `install.sh` next to the egg (`scripts.installation.script`
+   names it, and must be `install.sh`).
+3. A `raptr:` block holds Raptr's features.
+
+```yaml
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Paper'
+author: support@raptr.dev
+description: Paper, the fast Minecraft Java server …
+features: [eula, java_version, pid_limit]   # Pterodactyl's features
+docker_images:                              # label: image; the first is the default
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+startup: java -Xms128M -jar {{SERVER_JARFILE}} nogui
+config:
+  files:                                    # Pterodactyl's config file parsers
+    server.properties:
+      parser: properties
+      find:
+        server-port: '{{server.build.default.port}}'
+  startup:
+    done: ')! For help, type '              # the line that means it's up
+  stop: stop                                # left out when it's `stop`
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Minecraft version, or latest.
+  env_variable: MINECRAFT_VERSION
+  default_value: latest
+  rules: nullable|string|max:32             # Laravel rules, as on Pterodactyl
+raptr:
+  arch: [amd64, arm64]                      # CPU types it runs on
+  players: { query: minecraft }             # or `source` (Steam's A2S), with `port`
+  addons:                                   # Modrinth add-ons and where they go
+    plugins: { loaders: [paper, spigot, bukkit], dir: plugins, version: MINECRAFT_VERSION }
+  backup:                                   # around a backup of a running server
+    pre: [save-off, save-all flush]
+    post: [save-on]
+    wait_for: 'regex:Saved the (game|world)'
+    timeout: 5m
+  install: { timeout: 30m }
+  source: { repo: xena-studios/raptr, path: eggs/minecraft/paper }
+  license: MIT
+  credits: [Based on the Paper egg in pterodactyl/game-eggs (MIT)]
+  certified: true
+  test: { tier: fast, memory_mib: 3072, command: list, expect: 'There are 0' }
+```
+
+Defaults are left out: `user_viewable` and `user_editable` (true), `field_type` (`text`),
+`stop` (`stop`), and anything empty. The first line points editors at
+[`egg.schema.json`](egg.schema.json), so VS Code (with the YAML extension) and Zed check
+and complete eggs as you type.
+
+The images come from [`yolks/`](../yolks): `raptr-yolks:<lang>_<version>` to run,
+`raptr-installers:debian` for install scripts, `raptr-steamcmd:debian` for SteamCMD games.
+
+## Import and export
+
+```sh
+raptr egg import egg-something.json    # Pterodactyl or Pelican (PTDL_v1/v2, JSON or YAML)
+raptr egg export minecraft/paper --out paper.json   # PTDL_v2 for Pterodactyl or Pelican
+raptr egg check eggs/steam/valheim     # parse, compile, and shellcheck install.sh
+```
+
+Exports carry the `raptr:` block in an `x-raptr` key that Pterodactyl and Pelican ignore
+(`--plain` leaves it out), so Raptr → JSON → Raptr loses nothing. Imported eggs are saved in
+Raptr's data folder as `eggs/<id>/egg.yaml` and `install.sh`.
+
+## Changing eggs
+
+Edit `egg.yaml` and `install.sh`, then `cargo test -p raptr-core egg` (every egg must parse,
+be in canonical form, and round-trip through Pterodactyl JSON) and `raptr egg check`. If a
+change to the format rewrites eggs, `RAPTR_WRITE_EGGS=1 cargo test -p raptr-core
+every_library_egg` puts them all back in canonical form, and `RAPTR_WRITE_SCHEMA=1 cargo test
+-p raptr-core schema` refreshes the schema. After adding or removing eggs, refresh the site's
+game list with `pnpm --filter @raptr/site library`. Credits for eggs based on others' work are
+in each egg and in [NOTICE](NOTICE).

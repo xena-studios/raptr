@@ -1,0 +1,123 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Zombie Survival Game Online
+author: support@raptr.dev
+description: The open-world post-apocalyptic looter shooter of scavenging and surviving the undead. Installs the Windows dedicated server with SteamCMD, runs it under Proton and keeps it updated.
+docker_images:
+  Proton: ghcr.io/pelican-eggs/steamcmd:proton@sha256:099a9eba9b0e623c124680fd011948d09b2f5b24f49b0776b5821ff35e5b2530
+startup: 'cfg=ZSGO/Content/DedicatedServer/ServerConfig.json; pw="${SERVER_PASSWORD:-NoConfiguredPassword}"; gslt=false; [ -n "${GSLT_TOKEN:-}" ] && gslt=true; sed -i -E "s/(\"ServerPassword\": *)\"[^\"]*\"/\1\"$pw\"/; s/(\"SteamGSLT\": *)\"[^\"]*\"/\1\"${GSLT_TOKEN:-}\"/; s/(\"IsGSLTUsed\": *)\"?(true|false)\"?/\1$gslt/; s/(\"ValveAntiCheat\": *)\"?(true|false)\"?/\1{{ANTI_CHEAT}}/; s/(\"LAN\": *)\"?(true|false)\"?/\1{{LAN}}/; s/(\"AdvertiseServer\": *)\"?(true|false)\"?/\1{{ADVERTISE_SERVER}}/" "$cfg"; rm -f ZSGO/Saved/Logs/ZSGO.log; tail -n +1 -F ZSGO/Saved/Logs/ZSGO.log 2>/dev/null & (trap - INT TERM; PROTON_USE_XALIA=0 exec proton run ./ZSGO/Binaries/Win64/ZSGOServer-Win64-Shipping.exe -server -log -port={{SERVER_PORT}} -queryport={{QUERY_PORT}} -multihome=0.0.0.0) & pid=$!; trap ''(sleep 60; kill -TERM $pid 2>/dev/null) &'' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; sleep 1; exit $r'
+config:
+  files:
+    ZSGO/Content/DedicatedServer/ServerConfig.json:
+      parser: json
+      find:
+        ServerName: '{{server.build.env.SERVER_NAME}}'
+        WorldName: '{{server.build.env.WORLD_NAME}}'
+        ServerMap: '{{server.build.env.SERVER_MAP}}'
+        MaxPlayers: '{{server.build.env.MAX_PLAYERS}}'
+  startup:
+    done: regex:\(Engine Initialization\) Total time
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A ZSGO server
+  rules: required|string|min:5|max:128|regex:/^[^"\\]*$/
+- name: World name
+  description: The world name shown in the server browser.
+  env_variable: WORLD_NAME
+  default_value: Zombie Survival Game Online
+  rules: required|string|min:5|max:128|regex:/^[^"\\]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|alpha_dash|max:128
+- name: Map
+  description: The map the server loads.
+  env_variable: SERVER_MAP
+  default_value: MainLevel
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_]+$/
+- name: Max players
+  description: How many players can be on the server at once; the developers suggest at most 20.
+  env_variable: MAX_PLAYERS
+  default_value: '4'
+  rules: required|integer|between:1,32
+- name: Anti-cheat
+  description: true turns on Valve Anti-Cheat protection.
+  env_variable: ANTI_CHEAT
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: LAN only
+  description: true shows the server only in the LAN server list.
+  env_variable: LAN
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Listed
+  description: true lists the server in the server browser; false hides it.
+  env_variable: ADVERTISE_SERVER
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Game server token
+  description: A Steam game server login token, so the server keeps its identity; empty runs without one.
+  env_variable: GSLT_TOKEN
+  rules: nullable|string|alpha_num|size:32
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Proton.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2536350'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2536350
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/zsgo
+  license: MIT
+  credits:
+  - Based on the Zombie Survival Game Online egg in https://github.com/pelican-eggs/games-steamcmd (MIT).
+  - Based on the Zombie Survival Game Online egg in https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Zombie Survival Game Online''s logo, from its Steam store page (Sprewell Studios)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 6144
+    done_timeout: 40m

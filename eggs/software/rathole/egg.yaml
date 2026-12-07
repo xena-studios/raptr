@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: rathole
+author: support@raptr.dev
+description: 'A fast reverse tunnel, like frp or ngrok: exposes services behind NAT through this server. Clients sign in with a random token, made at install in server.toml.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export RUST_LOG={{LOG_LEVEL}}; exec ./rathole --server server.toml
+config:
+  files:
+    server.toml:
+      parser: ini
+      find:
+        server.bind_addr: 0.0.0.0:{{server.build.default.port}}
+  startup:
+    done:
+    - Listening at
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The rathole version to install, such as 0.5.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Log level
+  description: 'How much rathole writes to the console: error, warn, info, debug or trace.'
+  env_variable: LOG_LEVEL
+  default_value: info
+  rules: required|string|in:error,warn,info,debug,trace
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/rathole
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from rathole's own documentation (https://github.com/rathole-org/rathole, Apache-2.0)
+  - 'Icon: the rathole logo, from https://github.com/rathole-org/rathole (Apache-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 128
+    done_timeout: 2m
+    config:
+      server.toml: bind_addr = "0.0.0.0:{{port}}"

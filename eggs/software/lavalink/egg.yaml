@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Lavalink
+author: support@raptr.dev
+description: Lavalink is a standalone audio node that plays music for Discord bots, so the audio never reaches the bot's own process. The egg sets it up with a random password and the YouTube plugin.
+docker_images:
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+startup: java -Xms64M -XX:MaxRAMPercentage=85.0 -jar Lavalink.jar
+config:
+  files:
+    application.yml:
+      parser: yaml
+      find:
+        server.address: 0.0.0.0
+        server.port: '{{server.build.default.port}}'
+  startup:
+    done:
+    - Lavalink is ready to accept connections.
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Lavalink version to install, such as 4.2.2, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/lavalink
+  license: MIT
+  credits:
+  - Based on pterodactyl/application-eggs (MIT).
+  - Based on the Lavalink egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the Lavalink logo, from https://github.com/lavalink-devs'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 5m
+    config:
+      application.yml: 'port: {{port}}'

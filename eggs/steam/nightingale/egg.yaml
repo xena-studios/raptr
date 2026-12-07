@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Nightingale
+author: support@raptr.dev
+description: The gaslamp fantasy survival crafting game across the Fae Realms, for up to 6 players. Installs the Linux dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: set -f; v=; [ "{{VALIDATE}}" = 1 ] && v=validate; if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $v +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./NWX/Binaries/Linux/NWXServer-Linux-Shipping NWX -log -port={{SERVER_PORT}} -ini:Game:[/Script/Engine.GameSession]:MaxPlayers={{MAX_PLAYER}} $([ "{{CHEATS}}" = 1 ] && echo -EnableCheats)
+config:
+  files:
+    NWX/Config/ServerSettings.ini:
+      parser: ini
+      find:
+        '[/Script/NWX.NWXServerSettings].StartingDifficulty': '{{server.build.env.DIFFICULTY}}'
+        '[/Script/NWX.NWXServerSettings].Password': '{{server.build.env.PASSWORD}}'
+        '[/Script/NWX.NWXServerSettings].AdminPassword': '{{server.build.env.ADMIN_PASSWORD}}'
+  startup:
+    done: Game mode became ready
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: PASSWORD
+  rules: nullable|string|max:32|regex:/^[^\s"\\]*$/
+- name: Admin password
+  description: The password players authenticate with in the game to kick, ban and use cheats; empty turns that off.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^\s"\\]*$/
+- name: Starting difficulty
+  description: 'The difficulty of the very first realm: easy, medium, hard or extreme.'
+  env_variable: DIFFICULTY
+  default_value: easy
+  rules: required|string|in:easy,medium,hard,extreme
+- name: Max players
+  description: How many players can be on the server at once; more than 6 isn't supported by the game.
+  env_variable: MAX_PLAYER
+  default_value: '6'
+  rules: required|integer|between:1,16
+- name: Cheats
+  description: Allow the cheat and debug menu for players who know the admin password.
+  env_variable: CHEATS
+  default_value: '0'
+  rules: required|boolean
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '3796810'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:3796810
+raptr:
+  arch:
+  - amd64
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/nightingale
+  license: MIT
+  credits:
+  - Based on the Nightingale egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Nightingale egg in https://github.com/pterodactyl/game-eggs (MIT) and the developer's dedicated server guide (Inflexion Games)
+  - 'Icon: Nightingale''s logo, from its Steam store page (Inflexion Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 8192
+    done_timeout: 60m

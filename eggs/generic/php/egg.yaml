@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: PHP
+author: support@raptr.dev
+description: Runs a PHP website or app, such as a Laravel site or a bot, from your files or a Git repository. Websites are served by FrankenPHP; Composer packages are installed when composer.json changes. PHP settings go in .ini files in the php.d folder.
+docker_images:
+  PHP 8.5: ghcr.io/xena-studios/raptr-yolks:php_8.5
+  PHP 8.4: ghcr.io/xena-studios/raptr-yolks:php_8.4
+  PHP 8.3: ghcr.io/xena-studios/raptr-yolks:php_8.3
+startup: 'if [ -d .git ] && [ "{{AUTO_UPDATE}}" = "1" ]; then git pull --ff-only || echo "git pull failed: starting what is here"; fi; deps() { (php -r "echo PHP_VERSION;"; cat composer.json composer.lock 2>/dev/null) | sha256sum | cut -d" " -f1; }; if [ -f composer.json ] && [ "$(deps)" != "$(cat vendor/.raptr-installed 2>/dev/null)" ]; then composer install --no-dev --optimize-autoloader --no-progress || { echo "Composer couldn''t install the packages in composer.json."; exit 1; }; deps > vendor/.raptr-installed; fi; if [ "{{PHP_MODE}}" = "script" ]; then exec php "{{MAIN_FILE}}" {{PHP_ARGS}}; fi; if [ ! -d "{{WEB_ROOT}}" ]; then echo "The web root ({{WEB_ROOT}}) isn''t there: upload your site into it, or change Web root."; exit 1; fi; exec frankenphp php-server --listen 0.0.0.0:{{SERVER_PORT}} --root "{{WEB_ROOT}}"'
+config:
+  startup:
+    done:
+    - Caddy serving PHP app on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: App type
+  description: website serves the web root on the server's port, sending paths that aren't files to its index.php; script runs the main file, such as a bot or a worker.
+  env_variable: PHP_MODE
+  default_value: website
+  rules: required|string|in:website,script
+- name: Web root
+  description: The folder the website is served from, such as public or web; its index.php handles requests.
+  env_variable: WEB_ROOT
+  default_value: public
+  rules: required|string|max:200
+- name: Main file
+  description: The file a script app starts with, such as bot.php or bin/worker.php.
+  env_variable: MAIN_FILE
+  default_value: bot.php
+  rules: required|string|max:200
+- name: Git repository
+  description: An https link to the app's repository, cloned when the server is installed. Leave it empty to upload the files yourself.
+  env_variable: GIT_ADDRESS
+  rules: nullable|string|max:300
+- name: Git branch
+  description: The branch to clone. Empty uses the repository's default branch.
+  env_variable: GIT_BRANCH
+  rules: nullable|string|max:100
+- name: Git username
+  description: Your username on the Git host, for a private repository.
+  env_variable: GIT_USERNAME
+  rules: nullable|string|max:100
+- name: Git access token
+  description: An access token that can read the private repository.
+  env_variable: GIT_TOKEN
+  rules: nullable|string|max:300
+- name: Pull updates at start
+  description: Pull the repository's latest changes every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Arguments
+  description: Arguments passed to a script app.
+  env_variable: PHP_ARGS
+  rules: nullable|string|max:300
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/generic/php
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr, following its Node.js and Python eggs; websites are served by FrankenPHP (https://frankenphp.dev, MIT)
+  - 'Icon: the PHP logo, the https://github.com/php avatar (The PHP Group), centred on a square'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    files:
+      composer.json: |
+        {"require": {"psr/log": "^3.0"}}
+      public/index.php: |
+        <?php
+        require __DIR__ . '/../vendor/autoload.php';
+        echo interface_exists(Psr\Log\LoggerInterface::class) ? "ready" : "no packages";
+    done_timeout: 3m

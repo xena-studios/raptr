@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: JTS3ServerMod
+author: support@raptr.dev
+description: JTS3ServerMod is a TeamSpeak 3 bot for idle and AFK moves, welcome messages, bad name checks and more. It connects through ServerQuery; its other settings are in the config folder.
+docker_images:
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+startup: exec java -Xms64M -XX:MaxRAMPercentage=85.0 -jar JTS3ServerMod.jar
+config:
+  files:
+    config/server1/JTS3ServerMod_server.cfg:
+      parser: properties
+      find:
+        ts3_server_address: '{{server.build.env.TS3_ADDRESS}}'
+        ts3_server_query_port: '{{server.build.env.TS3_QUERY_PORT}}'
+        ts3_server_query_login: '{{server.build.env.TS3_QUERY_LOGIN}}'
+        ts3_server_query_password: '{{server.build.env.TS3_QUERY_PASSWORD}}'
+        ts3_virtualserver_port: '{{server.build.env.TS3_VOICE_PORT}}'
+  startup:
+    done:
+    - starts now
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: TeamSpeak address
+  description: The address of the TeamSpeak 3 server the bot joins.
+  env_variable: TS3_ADDRESS
+  rules: required|string|max:255
+- name: ServerQuery port
+  description: The TeamSpeak server's ServerQuery port.
+  env_variable: TS3_QUERY_PORT
+  default_value: '10011'
+  rules: required|integer|between:1,65535
+- name: ServerQuery login
+  description: The ServerQuery login name.
+  env_variable: TS3_QUERY_LOGIN
+  default_value: serveradmin
+  rules: required|string|max:100
+- name: ServerQuery password
+  description: The ServerQuery login's password.
+  env_variable: TS3_QUERY_PASSWORD
+  rules: nullable|string|max:100
+- name: Voice port
+  description: The voice port of the virtual server to join.
+  env_variable: TS3_VOICE_PORT
+  default_value: '9987'
+  rules: required|integer|between:1,65535
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/jts3servermod
+  license: MIT
+  credits:
+  - Based on the JTS3ServerMod egg in pterodactyl/application-eggs (MIT).
+  - Based on the JTS3ServerMod egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the TeamSpeak logo, from https://commons.wikimedia.org/wiki/File:TeamSpeak_logo.svg (CC-BY-SA 4.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      TS3_ADDRESS: 127.0.0.1
+    config:
+      config/server1/JTS3ServerMod_server.cfg: ts3_server_address = 127.0.0.1

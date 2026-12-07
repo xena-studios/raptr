@@ -1,0 +1,84 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Unreal Tournament
+author: support@raptr.dev
+description: The 1999 arena shooter, Game of the Year edition, with OldUnreal's community patch. It also uses the port after the server's port for the server browser, so add that one too. Other settings are in System/UnrealTournament.ini.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: cd System && exec ./ucc-bin server "{{MAP}}?Game={{GAME_TYPE}}?MaxPlayers={{MAX_PLAYERS}}" port={{SERVER_PORT}} ini=UnrealTournament.ini userini=User.ini -nohomedir
+config:
+  files:
+    System/UnrealTournament.ini:
+      parser: ini
+      find:
+        '[URL].Port': '{{server.build.default.port}}'
+        '[Engine.GameReplicationInfo].ServerName': '{{server.build.env.SERVER_NAME}}'
+        '[Engine.GameInfo].GamePassword': '{{server.build.env.SERVER_PASSWORD}}'
+        '[Engine.GameInfo].AdminPassword': '{{server.build.env.ADMIN_PASSWORD}}'
+        '[IpServer.UdpServerUplink].DoUplink': '{{server.build.env.PUBLIC}}'
+  startup:
+    done:
+    - Game engine initialized
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: OldUnreal's patch, such as v469e, or latest for the newest one. Players need a 469 patch too. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?4[0-9]{2}[a-z]?(-rc[0-9]+)?)$/
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: An Unreal Tournament server
+  rules: required|string|max:64
+- name: Map
+  description: The map the server starts on, such as DM-Deck16][ or CTF-Face; it must suit the game type.
+  env_variable: MAP
+  default_value: DM-Deck16][
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_\-\[\]]+$/
+- name: Game type
+  description: 'The game type: Botpack.DeathMatchPlus, Botpack.TeamGamePlus, Botpack.CTFGame, Botpack.Domination, Botpack.Assault or Botpack.LastManStanding, or a mod''s.'
+  env_variable: GAME_TYPE
+  default_value: Botpack.DeathMatchPlus
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,64
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64
+- name: Admin password
+  description: The password for adminlogin, which gives a player admin commands. Empty turns it off.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:64
+- name: Public
+  description: True lists the server on the master servers so players find it; False keeps it unlisted.
+  env_variable: PUBLIC
+  default_value: 'True'
+  rules: required|string|in:True,False
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/unreal-tournament
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr, following OldUnreal's Linux installer in https://github.com/OldUnreal/FullGameInstallers (the same downloads and steps)
+  - 'Icon: Unreal Tournament''s logo, from its Steam store page (Epic Games, app 13240)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 512
+    done_timeout: 5m

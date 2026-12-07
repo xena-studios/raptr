@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: SRS
+author: support@raptr.dev
+description: 'SRS is a simple, high-performance live streaming server: publish over RTMP or WebRTC, and watch over HLS, HTTP-FLV or WebRTC. Only the addresses you list may publish, and the HTTP API and console are on only with a password.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: '{ echo ''security {''; echo ''    enabled on;''; echo ''    allow play all;''; echo ''    allow publish 127.0.0.1;''; for a in $(echo "{{PUBLISH_FROM}}" | tr '','' '' ''); do echo "    allow publish $a;"; done; echo ''}''; } > .raptr-security.conf; [ -n "{{PUBLISH_FROM}}" ] || echo "Publishing is only allowed from the server itself: list your address in Publish from."; export SRS_LISTEN={{SERVER_PORT}} SRS_HTTP_SERVER_LISTEN={{HTTP_PORT}} SRS_RTC_SERVER_LISTEN={{WEBRTC_PORT}} SRS_HTTP_API_LISTEN={{API_PORT}} SRS_QUERY_LATEST_VERSION=off; c="{{PUBLIC_IP}}"; c=${c:-$SERVER_IP}; [ -z "$c" ] || [ "$c" = 0.0.0.0 ] || export SRS_RTC_SERVER_CANDIDATE=$c; if [ -n "{{API_PASSWORD}}" ]; then export SRS_HTTP_API_ENABLED=on SRS_HTTP_API_AUTH_ENABLED=on SRS_HTTP_API_AUTH_USERNAME=admin SRS_HTTP_API_AUTH_PASSWORD="{{API_PASSWORD}}"; else export SRS_HTTP_API_ENABLED=off; fi; exec ./objs/srs -c srs.conf'
+config:
+  startup:
+    done:
+    - RTMP listen at tcp://
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The SRS release to install, such as 6.0-r3, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+-[a-z0-9]+)$/
+- name: Publish from
+  description: The IP addresses or ranges (such as 203.0.113.7 or 10.0.0.0/8) allowed to publish streams, separated by spaces, or all for anyone. Empty allows only the server itself.
+  env_variable: PUBLISH_FROM
+  rules: nullable|string|max:500|regex:/^(all|[0-9a-fA-F.:\/]+)([ ,]+[0-9a-fA-F.:\/]+)*$/
+- name: HTTP port
+  description: The web port that serves HLS and HTTP-FLV streams, the players and the console. Add it to the server's ports first.
+  env_variable: HTTP_PORT
+  default_value: '8080'
+  rules: required|integer|between:1024,65535
+- name: WebRTC port
+  description: The UDP port WebRTC sends media over. Add it to the server's ports first.
+  env_variable: WEBRTC_PORT
+  default_value: '8000'
+  rules: required|integer|between:1024,65535
+- name: Public IP
+  description: The IP address WebRTC viewers connect to. Empty uses the server's IP address.
+  env_variable: PUBLIC_IP
+  rules: nullable|string|max:100|regex:/^[0-9a-fA-F.:]+$/
+- name: API port
+  description: The port of SRS's HTTP API, which the console uses, when it's on. Add it to the server's ports first.
+  env_variable: API_PORT
+  default_value: '1985'
+  rules: required|integer|between:1024,65535
+- name: API password
+  description: Turns on the HTTP API and the console, with the username admin and this password. Empty keeps them off.
+  env_variable: API_PASSWORD
+  rules: nullable|string|max:200
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/srs
+  license: MIT
+  credits:
+  - Written for Raptr from SRS's documentation; no upstream egg.
+  - Written for Raptr from SRS's documentation, https://ossrs.net (MIT); no upstream egg
+  - 'Icon: the SRS logo, from https://github.com/ossrs'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 3m

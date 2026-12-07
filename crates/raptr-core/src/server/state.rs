@@ -249,6 +249,17 @@ impl Inner {
         Ok(recipe)
     }
 
+    /// Makes a recipe available now, replacing one with the same id (its files are
+    /// already saved).
+    pub fn register_recipe(&self, recipe: Recipe) -> Recipe {
+        let mut recipes = self.recipes.write().unwrap();
+        recipes.retain(|r| r.id != recipe.id);
+        recipes.push(recipe.clone());
+        drop(recipes);
+        self.emit(Event::ServersChanged);
+        recipe
+    }
+
     pub fn recipe(&self, id: &str) -> Option<Recipe> {
         self.recipes
             .read()

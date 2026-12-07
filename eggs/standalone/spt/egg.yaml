@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Single Player Tarkov
+author: support@raptr.dev
+description: The server for SPT, the offline Escape from Tarkov mod, with Fika for co-op if you turn it on. Installs the chosen SPT release's Linux server, checked against GitHub's checksum; profiles and mods in SPT_Runtime/user are kept.
+docker_images:
+  .NET 10: ghcr.io/xena-studios/raptr-yolks:dotnet_10
+startup: cd SPT_Runtime && exec dotnet SPT.Server.Linux.dll
+config:
+  files:
+    SPT_Runtime/SPT_Data/configs/http.json:
+      parser: json
+      find:
+        ip: 0.0.0.0
+        port: '{{server.build.default.port}}'
+        backendIp: '{{server.build.default.ip}}'
+        backendPort: '{{server.build.default.port}}'
+  startup:
+    done: Server has started, happy playing
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The SPT release to install, 4.0 or newer, such as 4.1.2, or latest. Players need the same SPT version.
+  env_variable: SPT_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|[0-9][0-9A-Za-z.-]*)$/
+- name: Fika
+  description: Install Fika, the co-op mod, so friends can play raids together.
+  env_variable: FIKA
+  default_value: '0'
+  rules: required|boolean
+- name: Fika version
+  description: The Fika release to install, such as v2.4.0, or latest. It must be one made for the installed SPT version.
+  env_variable: FIKA_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?[0-9][0-9A-Za-z.-]*)$/
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/spt
+  license: MIT
+  credits:
+  - Based on the Stay In Tarkov egg in https://github.com/pterodactyl/game-eggs and the Single Player Tarkov egg in https://github.com/pelican-eggs/games-standalone (MIT).
+  - Based on the Stay In Tarkov egg in https://github.com/pterodactyl/game-eggs and the Single Player Tarkov egg in https://github.com/pelican-eggs/games-standalone (MIT)
+  - 'Icon: SPT''s logo, from https://github.com/sp-tarkov'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 4096
+    done_timeout: 10m

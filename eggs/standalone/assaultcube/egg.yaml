@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: AssaultCube
+author: support@raptr.dev
+description: AssaultCube, the free fast-paced multiplayer shooter. It uses the server port and the next one up, and is listed on the master server once it has a server key.
+docker_images:
+  Box64: ghcr.io/xena-studios/raptr-yolks:box64
+startup: r=; command -v box64 >/dev/null && r=box64; exec $r ./bin_unix/linux_64_server -f{{SERVER_PORT}} -c{{ASSAULT_SERVER_MAXPLAYERS}} -n"{{ASSAULT_SERVER_DESCRIPTION}}" -o"{{ASSAULT_SERVER_MOTD}}" -m{{ASSAULT_SERVER_MASTERSERVER}} ${ASSAULT_SERVER_KEY:+-Y$ASSAULT_SERVER_KEY} ${ASSAULT_SERVER_ADMINPASSWORD:+"-x$ASSAULT_SERVER_ADMINPASSWORD"} ${ASSAULT_SERVER_PLAYERPASSWORD:+"-p$ASSAULT_SERVER_PLAYERPASSWORD"}
+config:
+  startup:
+    done:
+    - dedicated server started, waiting for clients
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The AssaultCube release, such as v1.3.0.2, or latest for the newest one. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?[0-9]+(\.[0-9]+)*)$/
+- name: Server key
+  description: Your private server key (64 hex characters, made in the game with authkey new server). Without one the server is LAN only.
+  env_variable: ASSAULT_SERVER_KEY
+  rules: nullable|string|regex:/^[0-9a-fA-F]{64}$/
+- name: Description
+  description: The server's name in the server browser.
+  env_variable: ASSAULT_SERVER_DESCRIPTION
+  default_value: An AssaultCube server
+  rules: nullable|string|max:100|regex:/^[^"]*$/
+- name: Message of the day
+  description: The message players see when they join.
+  env_variable: ASSAULT_SERVER_MOTD
+  rules: nullable|string|max:300|regex:/^[^"]*$/
+- name: Max players
+  description: The most players that can be on the server.
+  env_variable: ASSAULT_SERVER_MAXPLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,16
+- name: Admin password
+  description: The password to claim admin on the server. Leave it empty for none.
+  env_variable: ASSAULT_SERVER_ADMINPASSWORD
+  rules: nullable|string|max:100|regex:/^[^"]*$/
+- name: Player password
+  description: The password players need to join. Leave it empty for a public server.
+  env_variable: ASSAULT_SERVER_PLAYERPASSWORD
+  rules: nullable|string|max:100|regex:/^[^"]*$/
+- name: Master server
+  description: The master server the server registers with.
+  env_variable: ASSAULT_SERVER_MASTERSERVER
+  default_value: ms.cubers.net
+  rules: required|string|max:100|regex:/^[A-Za-z0-9.:-]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/assaultcube
+  license: MIT
+  credits:
+  - Based on the AssaultCube egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the AssaultCube egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: AssaultCube''s logo, from https://github.com/assaultcube'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 5m

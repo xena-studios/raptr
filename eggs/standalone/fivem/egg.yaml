@@ -1,0 +1,96 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: FiveM
+author: support@raptr.dev
+description: Cfx.re's multiplayer server for GTA V (FiveM) and Red Dead Redemption 2 (RedM), with txAdmin if you want it. Needs a free license key from Cfx.re.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ -z "{{FIVEM_LICENSE}}" ]; then echo "FiveM needs a license key from portal.cfx.re. Set License key in Startup, then start the server again."; exit 1; fi; a=/home/container/alpine; c=(); [ "{{TXADMIN_ENABLE}}" = 1 ] || c=(+exec server.cfg); exec $a/opt/cfx-server/ld-musl-x86_64.so.1 --library-path "$a/usr/lib/v8/:$a/lib/:$a/usr/lib/" -- $a/opt/cfx-server/FXServer +set citizen_dir $a/opt/cfx-server/citizen/ +set sv_licenseKey "{{FIVEM_LICENSE}}" +set steam_webApiKey "{{STEAM_WEBAPIKEY}}" +set sv_maxclients {{MAX_PLAYERS}} +set gamename "$([ "{{TXHOST_GAME_NAME}}" = redm ] && echo rdr3 || echo gta5)" "${c[@]}"
+config:
+  files:
+    server.cfg:
+      parser: file
+      find:
+        endpoint_add_tcp: endpoint_add_tcp "0.0.0.0:{{server.build.default.port}}"
+        endpoint_add_udp: endpoint_add_udp "0.0.0.0:{{server.build.default.port}}"
+        sv_hostname: sv_hostname "{{server.build.env.SERVER_HOSTNAME}}"
+        sv_maxclients: sv_maxclients {{server.build.env.MAX_PLAYERS}}
+        set sv_licenseKey: set sv_licenseKey "{{server.build.env.FIVEM_LICENSE}}"
+        set steam_webApiKey: set steam_webApiKey "{{server.build.env.STEAM_WEBAPIKEY}}"
+  startup:
+    done: succeeded. Welcome!
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: License key
+  description: Your server's license key, free from portal.cfx.re. The server won't start without one.
+  env_variable: FIVEM_LICENSE
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9_-]*$/
+- name: Game
+  description: fivem for GTA V, or redm for Red Dead Redemption 2.
+  env_variable: TXHOST_GAME_NAME
+  default_value: fivem
+  rules: required|string|in:fivem,redm
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_HOSTNAME
+  default_value: A FiveM server
+  rules: required|string|max:100|regex:/^[^"]*$/
+- name: Max players
+  description: 'How many players can join at once: up to 48, or more with OneSync and a key that allows it.'
+  env_variable: MAX_PLAYERS
+  default_value: '48'
+  rules: required|integer|between:1,2048
+- name: Version
+  description: recommended (the default), latest, optional, critical, or a build's full name such as 7290-a654bcc2adfa27c4e020fc915a1a6343c3b4f921. Reinstall the server after changing it.
+  env_variable: FIVEM_VERSION
+  default_value: recommended
+  rules: required|string|max:64|regex:/^(recommended|latest|optional|critical|[0-9]+-[0-9a-f]{40})$/
+- name: Steam Web API key
+  description: A Steam Web API key, for Steam sign-in in resources, or none.
+  env_variable: STEAM_WEBAPIKEY
+  default_value: none
+  rules: required|string|max:64|regex:/^[A-Za-z0-9]+$/
+- name: Use txAdmin
+  description: Run txAdmin, Cfx.re's web dashboard for managing the server, on the txAdmin port instead of starting server.cfg directly.
+  env_variable: TXADMIN_ENABLE
+  default_value: '0'
+  rules: required|boolean
+- name: Port for txAdmin
+  description: The port txAdmin's web dashboard listens on; add it as an allocation.
+  env_variable: TXHOST_TXA_PORT
+  default_value: '40120'
+  rules: required|integer|between:1024,65535
+- name: Folder for txAdmin
+  description: Where txAdmin keeps its data.
+  env_variable: TXHOST_DATA_PATH
+  default_value: /home/container/txData
+  rules: required|string|max:200|regex:/^\/home\/container(\/[A-Za-z0-9_.-]+)*$/
+- name: Download link
+  description: A link to an fx.tar.xz to install instead of Cfx.re's build, which only staff can set.
+  env_variable: DOWNLOAD_URL
+  user_viewable: false
+  user_editable: false
+  rules: nullable|string|max:500
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/fivem
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the FiveM egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Cfx.re''s logo, from https://github.com/citizenfx'
+  certified: true
+  test:
+    tier: manual
+    reason: FXServer only starts with a Cfx.re license key, which is tied to an account (free from portal.cfx.re).
+    memory_mib: 2048
+    done_timeout: 5m

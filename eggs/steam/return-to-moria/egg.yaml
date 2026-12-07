@@ -1,0 +1,98 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'The Lord of the Rings: Return to Moria'
+author: support@raptr.dev
+description: 'Survival crafting in the Dwarven homeland of Moria, for up to 8 players: dig, build and fight to reclaim the halls. Installs the dedicated server with SteamCMD and keeps it updated (the Windows server, run under Wine).'
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: log=Moria/Saved/Logs/Moria.log; rm -f "$log"; (trap - INT; exec wine Moria/Binaries/Win64/MoriaServer-Win64-Shipping.exe -log) & pid=$!; trap '' INT; tail -n +1 -F "$log" --pid=$pid 2>/dev/null; wait $pid
+config:
+  files:
+    MoriaServerConfig.ini:
+      parser: ini
+      find:
+        Host.ListenPort: '{{server.build.default.port}}'
+        Main.OptionalPassword: '{{server.build.env.SERVER_PASSWORD}}'
+        World.Name: '{{server.build.env.WORLD_NAME}}'
+        Console.Enabled: 'false'
+  startup:
+    done: regex:Started hosting the game|\[AWorldLayout::Generate\(\)\] --HostNetPlatform
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: World
+  description: The world to load, or create when there's none by that name.
+  env_variable: WORLD_NAME
+  default_value: Moria
+  rules: required|string|max:64|regex:/^[^"\\\r\n]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\\r\n]*$/
+- name: Difficulty
+  description: The difficulty of the first world, when the install writes MoriaServerConfig.ini. Change it there for later worlds.
+  env_variable: DIFFICULTY
+  default_value: normal
+  rules: required|string|in:story,solo,normal,hard
+- name: Winetricks
+  description: The Windows runtime Wine installs for the server.
+  env_variable: WINETRICKS_RUN
+  default_value: vcrun2022
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:vcrun2022
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Windows build
+  description: The server runs the game's Windows build under Wine, so SteamCMD downloads that one.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: Wine's debug channels; -all keeps Wine quiet.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '3349480'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:3349480
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/return-to-moria
+  license: MIT
+  credits:
+  - 'Based on The Lord of the Rings: Return to Moria egg in https://github.com/pterodactyl/game-eggs (MIT).'
+  - 'Based on The Lord of the Rings: Return to Moria egg in https://github.com/pterodactyl/game-eggs (MIT)'
+  - 'Icon: The Lord of the Rings: Return to Moria''s logo, from its Steam store page (Free Range Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 8192
+    done_timeout: 40m

@@ -1,0 +1,100 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: SpongeForge'
+author: support@raptr.dev
+description: Sponge plugins together with Forge or NeoForge mods on Minecraft Java. Installs the loader version Sponge is built for and Sponge itself, checked against their checksums.
+features:
+- eula
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'read -r need most 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" -v most="$most" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This Minecraft version needs Java %s or newer, and the server runs Java %s. Choose Java %s in Startup, then start the server again.\n", need, have, need; exit 1 } if (most != "" && have + 0 > most + 0) { printf "This Minecraft version runs on Java %s at most, and the server runs Java %s. Choose Java %s in Startup, then start the server again.\n", most, have, most; exit 1 } exit }'' && if [ -f unix_args.txt ]; then exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseCompactObjectHeaders -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 -Dterminal.jline=false -Dterminal.ansi=true @user_jvm_args.txt @unix_args.txt nogui; else exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseCompactObjectHeaders -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} nogui; fi'
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        server-ip: ''
+        server-port: '{{server.build.default.port}}'
+        query.port: '{{server.build.default.port}}'
+  startup:
+    done: ')! For help, type '
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-yolks:java_25
+    entrypoint: bash
+variables:
+- name: Minecraft version
+  description: The Minecraft version, such as 1.21.1, or latest for the newest one Sponge supports. Reinstall the server after changing it.
+  env_variable: SF_MC_VERSION
+  default_value: latest
+  rules: required|string|max:32
+- name: Loader
+  description: 'Which mod loader runs Sponge: spongeforge for Forge, or spongeneo for NeoForge.'
+  env_variable: SPONGE_TYPE
+  default_value: spongeforge
+  rules: required|string|in:spongeforge,spongeneo
+- name: Sponge version
+  description: 'Which Sponge build: recommended, latest, or a full version such as 1.21.1-52.1.5-12.0.4.'
+  env_variable: SPONGE_VERSION
+  default_value: recommended
+  rules: required|string|max:64|regex:/^[0-9A-Za-z.+-]+$/
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: server.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  addons:
+    plugins:
+      loaders:
+      - sponge
+      dir: mods
+      version: SF_MC_VERSION
+    mods:
+      loaders:
+      - forge
+      - neoforge
+      dir: mods
+      version: SF_MC_VERSION
+    datapacks:
+      loaders:
+      - datapack
+      dir: world/datapacks
+      version: SF_MC_VERSION
+  backup:
+    pre:
+    - save-off
+    - save-all flush
+    post:
+    - save-on
+    wait_for: regex:Saved the (game|world)
+    timeout: 5m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/spongeforge
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs and pelican-eggs/minecraft (MIT).
+  - Based on the SpongeForge egg in https://github.com/pterodactyl/game-eggs and the Sponge egg in https://github.com/pelican-eggs/minecraft (MIT)
+  - 'Icon: SpongePowered''s logo, from https://github.com/SpongePowered'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 3072
+    eula: true
+    done_timeout: 10m
+    command: list
+    expect: There are 0 of a max of \d+ players

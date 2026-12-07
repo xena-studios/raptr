@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: ntfy
+author: support@raptr.dev
+description: ntfy sends push notifications to your phone or desktop from scripts with a simple HTTP request. Set an admin login and a default access to make topics private.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ -n "${ADMIN_PASSWORD:-}" ]; then h=$(printf '%s\n%s\n' "$ADMIN_PASSWORD" "$ADMIN_PASSWORD" | ./ntfy user hash 2>/dev/null | grep -o '\$2[aby]\$[^ ]*') && export NTFY_AUTH_USERS="{{ADMIN_USERNAME}}:$h:admin" || { echo "Couldn't set up the admin login."; exit 1; }; fi; if [ -n "${NTFY_BASE_URL:-}" ]; then export NTFY_ATTACHMENT_CACHE_DIR=attachments; else unset NTFY_BASE_URL; fi; exec ./ntfy serve --config server.yml --listen-http :{{SERVER_PORT}} --cache-file cache.db --auth-file user.db --auth-default-access {{NTFY_AUTH_DEFAULT_ACCESS}}
+config:
+  startup:
+    done:
+    - 'Listening on :'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The ntfy version to install, such as 2.38.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Default access
+  description: 'What people without a login may do with topics: read-write, read-only, write-only, or deny-all.'
+  env_variable: NTFY_AUTH_DEFAULT_ACCESS
+  default_value: read-write
+  rules: required|string|in:read-write,read-only,write-only,deny-all
+- name: Admin username
+  description: The admin's username, used when Admin password is set.
+  env_variable: ADMIN_USERNAME
+  default_value: admin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]+$/
+- name: Admin password
+  description: A password for an admin who can use every topic. Leave it empty for no admin login.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:128
+- name: Base URL
+  description: The address the server is reached at, including http or https. Needed for attachments and the web app's notifications.
+  env_variable: NTFY_BASE_URL
+  rules: nullable|string|max:200|regex:/^https?:\/\/[^\s\/]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/ntfy
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from ntfy's documentation, https://docs.ntfy.sh (Apache-2.0/GPL-2.0); no upstream egg
+  - 'Icon: the ntfy app icon, from https://github.com/binwiederhier/ntfy (web/public/static/images)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      ADMIN_PASSWORD: raptr-test
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all

@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: No Love Lost
+author: support@raptr.dev
+description: The PvPvE extraction game for crews of raiders on a dangerous planet. Installs the Windows dedicated server with SteamCMD, runs it under Proton and keeps it updated.
+docker_images:
+  Proton: ghcr.io/pelican-eggs/steamcmd:proton@sha256:099a9eba9b0e623c124680fd011948d09b2f5b24f49b0776b5821ff35e5b2530
+startup: rm -f "NoLoveLost/Saved/Logs/NoLoveLost.log"; tail -n +1 -F "NoLoveLost/Saved/Logs/NoLoveLost.log" 2>/dev/null & (trap - INT TERM; exec proton run ./NoLoveLost/Binaries/Win64/NoLoveLostServer-Win64-Shipping.exe -log -port={{SERVER_PORT}} -queryport={{QUERY_PORT}} -servername="{{SERVER_NAME}}") & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; sleep 1; exit $r
+config:
+  startup:
+    done: seconds to LoadMap
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A No Love Lost server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2833050'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2833050
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Proton.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/no-love-lost
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the No Love Lost egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: No Love Lost''s logo, from its Steam store page (Gagezilla Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 6144
+    done_timeout: 40m

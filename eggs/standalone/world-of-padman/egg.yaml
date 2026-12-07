@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: World of PADMAN
+author: support@raptr.dev
+description: World of PADMAN, the free comic-style arena shooter. Runs the dedicated server with the game's map rotation; more settings are in the config file in the wop folder.
+docker_images:
+  Box64: ghcr.io/xena-studios/raptr-yolks:box64
+startup: if [ "$(uname -m)" = x86_64 ]; then run=; else run=box64; fi; exec $run ./wopded.x86_64 +set fs_homepath . +set fs_basepath . +set fs_game {{FS_GAME}} +set dedicated {{DEDICATED_TYPE}} +set net_port {{SERVER_PORT}} +exec "{{SERVER_CONFIG}}" +sv_hostName "{{SERVER_HOSTNAME}}" +sv_maxClients {{MAX_PLAYERS}} +sv_allowDownload {{ALLOW_DOWNLOAD}} +rconPassword "{{RCON_PASSWORD}}" +vstr nextmap
+config:
+  startup:
+    done:
+    - 'InitGame:'
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The release, such as v1.7.0, or latest for the newest one. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?[0-9]+(\.[0-9]+)*)$/
+- name: Server name
+  description: The name shown in the server list. It can have colour codes such as ^2.
+  env_variable: SERVER_HOSTNAME
+  default_value: A World of PADMAN Server
+  rules: required|string|max:64|regex:/^[^"]*$/
+- name: Max players
+  description: The most players on the server, bots included.
+  env_variable: MAX_PLAYERS
+  default_value: '12'
+  rules: required|integer|between:1,64
+- name: Visibility
+  description: 1 for a LAN server, 2 to list it on the master server.
+  env_variable: DEDICATED_TYPE
+  default_value: '2'
+  rules: required|integer|in:1,2
+- name: Allow downloads
+  description: Let players download maps they don't have from the server.
+  env_variable: ALLOW_DOWNLOAD
+  default_value: '1'
+  rules: required|boolean
+- name: RCON password
+  description: The password for remote administration. Leave it empty to turn RCON off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"]*$/
+- name: Config file
+  description: The config file in the game folder that the server runs.
+  env_variable: SERVER_CONFIG
+  default_value: server-settings.cfg
+  rules: required|string|regex:/^[A-Za-z0-9._-]+\.cfg$/
+- name: Game folder
+  description: The folder with the game's data, or a mod's folder.
+  env_variable: FS_GAME
+  default_value: wop
+  rules: required|string|regex:/^[A-Za-z0-9_-]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/world-of-padman
+  license: MIT
+  credits:
+  - Based on the World of PADMAN egg in https://github.com/pelican-eggs/games-standalone (MIT).
+  - Based on the World of PADMAN egg in https://github.com/pelican-eggs/games-standalone (MIT)
+  - 'Icon: World of PADMAN''s icon, from https://github.com/PadWorld-Entertainment/worldofpadman'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 10m
+    command: status
+    expect: 'map: wop_'

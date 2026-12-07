@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Homepage
+author: support@raptr.dev
+description: Homepage is a start page for your services and bookmarks, with widgets for many self-hosted apps. The egg builds it on the first start and serves it behind a password you set; edit the files in the config folder to build your page.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+startup: 'v=$(cat source/.raptr-version 2>/dev/null); b="$v $(node --version)"; if [ "$b" != "$(cat app/.raptr-built 2>/dev/null)" ]; then [ -f source/package.json ] || { echo "Reinstall the server to download Homepage."; exit 1; }; echo "Building Homepage $v for Node.js $(node --version). This takes a few minutes, once."; (cd source && export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NEXT_TELEMETRY_DISABLED=1 CI=1 NEXT_PUBLIC_VERSION="$v" npm_config_store_dir=/home/container/source/.pnpm-store && corepack pnpm@10 install --frozen-lockfile --reporter=append-only && corepack pnpm@10 run build) || { echo "Homepage''s build failed: see the errors above."; exit 1; }; rm -rf app.new && cp -a source/.next/standalone app.new && cp -a source/public app.new/public && cp -a source/.next/static app.new/.next/static && echo "$b" > app.new/.raptr-built && rm -rf app && mv app.new app && rm -rf source/node_modules source/.next source/.pnpm-store && echo "Built Homepage $v." || exit 1; fi; if [ -z "${HOMEPAGE_AUTH_PASSWORD:-}" ]; then echo "Set Login password in the server''s settings, then start the server again."; exit 1; fi; url="${HOMEPAGE_EXTERNAL_URL:-}"; [ -n "$url" ] || url="http://${SERVER_IP:-127.0.0.1}:{{SERVER_PORT}}"; host=${url#*://}; host=${host%%/*}; export HOMEPAGE_EXTERNAL_URL="$url" HOMEPAGE_ALLOWED_HOSTS="$host,localhost:{{SERVER_PORT}},127.0.0.1:{{SERVER_PORT}}${ALLOWED_HOSTS:+,$ALLOWED_HOSTS}" HOMEPAGE_AUTH_ENABLED=true HOMEPAGE_AUTH_SECRET="$(cat .auth-secret)" HOMEPAGE_CONFIG_DIR=/home/container/config LOG_TARGETS=stdout NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT={{SERVER_PORT}}; cd app && exec node server.js'
+config:
+  startup:
+    done:
+    - Ready in
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Homepage version to install, such as 2.8.0, or latest. Reinstall to change it, and the next start builds it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Login password
+  description: The password to sign in to Homepage with, at least 12 characters.
+  env_variable: HOMEPAGE_AUTH_PASSWORD
+  rules: nullable|string|min:12|max:200
+- name: Address
+  description: The full address you open Homepage at, with http or https in front. Empty uses the server's address and port.
+  env_variable: HOMEPAGE_EXTERNAL_URL
+  rules: nullable|string|max:200
+- name: Allowed hosts
+  description: Other host names Homepage answers to, with their port where it isn't 80 or 443, separated by commas.
+  env_variable: ALLOWED_HOSTS
+  rules: nullable|string|max:300
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/homepage
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Homepage's documentation, https://gethomepage.dev (GPL-3.0); no upstream egg
+  - 'Icon: the Homepage logo, from https://github.com/gethomepage'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 15m
+    variables:
+      HOMEPAGE_AUTH_PASSWORD: raptr-test-password

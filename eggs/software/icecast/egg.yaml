@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Icecast
+author: support@raptr.dev
+description: Icecast is an internet radio server that takes audio from streaming software such as BUTT, Mixxx or Liquidsoap and serves it to listeners. The egg installs Xiph's own build and writes its config with random passwords at install.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: LD_LIBRARY_PATH=/home/container/icecast/lib exec ./icecast/bin/icecast2 -c icecast.xml
+config:
+  files:
+    icecast.xml:
+      parser: xml
+      find:
+        icecast.listen-socket.port: '{{server.build.default.port}}'
+  startup:
+    done:
+    - regex:Icecast .* server started
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: 'The Icecast version to install: latest, or the newest release by its number, such as 2.5.0.'
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|\d+\.\d+\.\d+)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/icecast
+  license: MIT
+  credits:
+  - Written from scratch.
+  - Written for Raptr from Icecast's own documentation (https://icecast.org/docs/)
+  - 'Icon: the Icecast logo, https://commons.wikimedia.org/wiki/File:Icecast_logo_large_2004.svg (CC BY 3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 3m

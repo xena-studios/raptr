@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: HedgeDoc
+author: support@raptr.dev
+description: 'HedgeDoc is a collaborative Markdown editor: write notes, slides and diagrams together in the browser. The egg keeps notes in SQLite, with sign-in by email and password and sign-ups closed.'
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: h=$( (node --version; cat hedgedoc/yarn.lock) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat hedgedoc/node_modules/.raptr-installed 2>/dev/null)" ]; then echo "Installing HedgeDoc's dependencies"; (cd hedgedoc && YARN_ENABLE_TELEMETRY=0 YARN_ENABLE_PROGRESS_BARS=0 node .yarn/releases/yarn-*.cjs workspaces focus --production && rm -rf .yarn/cache) && echo "$h" > hedgedoc/node_modules/.raptr-installed || exit 1; fi; export NODE_ENV=production CMD_CONFIG_FILE=/home/container/config.json CMD_HOST=0.0.0.0 CMD_PORT={{SERVER_PORT}} CMD_DB_URL=sqlite:///home/container/data/hedgedoc.sqlite CMD_UPLOADS_PATH=/home/container/uploads CMD_SESSION_SECRET="$(cat .session-secret)" CMD_EMAIL=true CMD_ALLOW_ANONYMOUS_EDITS="${CMD_ALLOW_ANONYMOUS}"; [ -n "${CMD_DOMAIN:-}" ] || unset CMD_DOMAIN; cd hedgedoc || exit 1; if [ -n "${ADMIN_PASSWORD:-}" ]; then node -e 'require("./lib/models").runMigrations().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })' || exit 1; out=$(node bin/manage_users --add "${ADMIN_EMAIL}" --pass "${ADMIN_PASSWORD}" 2>&1); rc=$?; if [ $rc = 0 ]; then echo "Created the account ${ADMIN_EMAIL}."; elif [ $rc != 2 ]; then echo "$out"; exit 1; fi; fi; exec node app.js
+config:
+  startup:
+    done:
+    - HTTP Server listening at
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The HedgeDoc version to install, such as 1.12.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Admin email
+  description: The email address of the account created at the start, when Admin password is set.
+  env_variable: ADMIN_EMAIL
+  default_value: admin@example.com
+  rules: required|string|max:100|regex:/^[^@\s]+@[^@\s]+$/
+- name: Admin password
+  description: The account's password, set when the account is created. Leave it empty to make no account.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100
+- name: Sign-ups
+  description: Set it to true to let anyone create an account with their email address.
+  env_variable: CMD_ALLOW_EMAIL_REGISTER
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Anonymous notes
+  description: Set it to true to let people who aren't signed in create and edit notes.
+  env_variable: CMD_ALLOW_ANONYMOUS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Domain
+  description: The address people use, such as notes.example.com, for links HedgeDoc makes. Leave it empty to use relative links.
+  env_variable: CMD_DOMAIN
+  rules: nullable|string|max:253|regex:/^[A-Za-z0-9.-]+(:\d+)?$/
+- name: HTTPS
+  description: Set it to true when people reach HedgeDoc over HTTPS (through a proxy), so its links use https.
+  env_variable: CMD_PROTOCOL_USESSL
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/hedgedoc
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from HedgeDoc's own documentation (https://hedgedoc.org, AGPL-3.0)
+  - 'Icon: the HedgeDoc logo, from https://github.com/hedgedoc'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 8m
+    variables:
+      ADMIN_PASSWORD: raptr-test-password

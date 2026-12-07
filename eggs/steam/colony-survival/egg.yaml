@@ -1,0 +1,100 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Colony Survival
+author: support@raptr.dev
+description: The voxel colony builder where you command colonists and defend against nightly monsters. Installs the dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: 'v=; [ "{{VALIDATE}}" = 1 ] && v=validate; if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $v +quit || echo "Steam couldn''t update the game, so the server starts as it is."; fi; exec ./colonyserver.x86_64 -batchmode -nographics -logfile - +server.config server.config.json > >(trap '''' INT; exec sed -u -E ''/^\(Filename: .* Line: [0-9]+\)$/d; /^[[:space:]]*$/d'') 2>&1'
+config:
+  files:
+    server.config.json:
+      parser: json
+      find:
+        NewOptions.WorldName: '{{server.build.env.WORLD_NAME}}'
+        ServerSettings.ServerName: '{{server.build.env.SERVER_NAME}}'
+        ServerSettings.ServerPassword: '{{server.build.env.SERVER_PASSWORD}}'
+        ServerSettings.ServerIP: 0.0.0.0
+        ServerSettings.ServerGamePort: '{{server.build.default.port}}'
+        ServerSettings.MaxPlayerCount: '{{server.build.env.MAX_PLAYERS}}'
+        ServerSettings.ServerListPublicly: '{{server.build.env.PUBLIC_SERVER}}'
+        ServerSettings.RCONPassword: '{{server.build.env.RCON_PASSWORD}}'
+  startup:
+    done: regex:\[MasterServer\] Registered|\[SteamAPI\] Connected to steam servers
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A Colony Survival server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: World
+  description: The world to load, or create when there's none by that name.
+  env_variable: WORLD_NAME
+  default_value: world
+  rules: required|string|max:32|regex:/^[A-Za-z0-9 _-]+$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '10'
+  rules: required|integer|between:1,64
+- name: Public
+  description: List the server in the in-game server browser. Off, players join through Steam friends or by address.
+  env_variable: PUBLIC_SERVER
+  default_value: '1'
+  rules: required|boolean
+- name: RCON password
+  description: The password for the game's remote console tool, or empty to turn it off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '748090'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:748090
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/colony-survival
+  license: MIT
+  credits:
+  - Based on the Colony Survival egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Colony Survival egg in https://github.com/pterodactyl/game-eggs (MIT) and the hosting files that ship with the server (Pipliz)
+  - 'Icon: Colony Survival''s logo, from its Steam store page (Pipliz)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 3072
+    done_timeout: 20m

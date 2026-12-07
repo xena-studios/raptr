@@ -2,6 +2,7 @@
 
 pub mod addons;
 pub mod create;
+pub mod egg;
 pub mod game;
 pub mod remote;
 pub mod run;

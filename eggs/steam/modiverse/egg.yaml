@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Modiverse
+author: support@raptr.dev
+description: The sandbox for playing and making mods such as TTT, Deathrun and FortWars. Installs the dedicated server with SteamCMD and keeps it updated; mods and the map cycle are in ServerData/ServerConfiguration.json.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./KJMod/Binaries/Linux/KJModServer KJMod -port={{SERVER_PORT}} -queryport={{QUERY_PORT}} -SteamServerName="{{HOSTNAME}}" -maxplayers={{MAX_PLAYERS}} -KJModBaseUGCFolder=ServerData -DoNotRestartOnEmpty -InitUGCs
+config:
+  startup:
+    done: regex:Bringing up level for play took
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: HOSTNAME
+  default_value: A Modiverse server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '32'
+  rules: required|integer|between:2,128
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '1549820'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1549820
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/modiverse
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Modiverse egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Modiverse''s logo, from its Steam store page (KillerJim)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 4096
+    done_timeout: 20m

@@ -1,0 +1,95 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Ruby
+author: support@raptr.dev
+description: Runs a Ruby app, such as a Discord bot or a Sinatra or Rails site, from your files or a Git repository. Gems in the Gemfile are installed with Bundler when it changes.
+docker_images:
+  Ruby 4.0: ghcr.io/xena-studios/raptr-yolks:ruby_4.0
+  Ruby 3.4: ghcr.io/xena-studios/raptr-yolks:ruby_3.4
+  Ruby 3.3: ghcr.io/xena-studios/raptr-yolks:ruby_3.3
+startup: 'if [ -d .git ] && [ "{{AUTO_UPDATE}}" = "1" ]; then git pull --ff-only || echo "git pull failed: starting what is here"; fi; export PORT={{SERVER_PORT}}; export BUNDLE_WITHOUT="{{BUNDLE_WITHOUT}}"; [ -n "$BUNDLE_WITHOUT" ] || unset BUNDLE_WITHOUT; if [ -n "{{RUBY_GEMS}}" ]; then gem install --conservative --no-document {{RUBY_GEMS}} || exit 1; fi; deps() { (ruby --version; echo "{{BUNDLE_WITHOUT}}"; cat Gemfile Gemfile.lock 2>/dev/null) | sha256sum | cut -d" " -f1; }; if [ -f Gemfile ]; then if [ "$(deps)" != "$(cat .gem/.raptr-installed 2>/dev/null)" ]; then MAKEFLAGS=-j2 bundle install --jobs 2 || { echo "Bundler couldn''t install the gems in the Gemfile."; exit 1; }; mkdir -p .gem && deps > .gem/.raptr-installed; fi; exec bundle exec ruby "{{RUBY_FILE}}" {{RUBY_ARGS}}; fi; exec ruby "{{RUBY_FILE}}" {{RUBY_ARGS}}'
+config:
+  startup:
+    done: []
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Main file
+  description: The file that starts your app, such as app.rb, bot.rb or bin/rails.
+  env_variable: RUBY_FILE
+  default_value: app.rb
+  rules: required|string|max:200
+- name: Groups to skip
+  description: Gemfile groups Bundler leaves out, separated by colons; empty installs every group.
+  env_variable: BUNDLE_WITHOUT
+  default_value: development:test
+  rules: nullable|string|max:200
+- name: Git repository
+  description: An https link to the app's repository, cloned when the server is installed. Leave it empty to upload the files yourself.
+  env_variable: GIT_ADDRESS
+  rules: nullable|string|max:300
+- name: Git branch
+  description: The branch to clone. Empty uses the repository's default branch.
+  env_variable: GIT_BRANCH
+  rules: nullable|string|max:100
+- name: Git username
+  description: Your username on the Git host, for a private repository.
+  env_variable: GIT_USERNAME
+  rules: nullable|string|max:100
+- name: Git access token
+  description: An access token that can read the private repository.
+  env_variable: GIT_TOKEN
+  rules: nullable|string|max:300
+- name: Pull updates at start
+  description: Pull the repository's latest changes every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Extra gems
+  description: Gems to install as well, for an app without a Gemfile, separated by spaces.
+  env_variable: RUBY_GEMS
+  rules: nullable|string|max:500
+- name: Arguments
+  description: Arguments passed to your app, such as server -b 0.0.0.0 for Rails, which listens on the server's port (PORT).
+  env_variable: RUBY_ARGS
+  rules: nullable|string|max:300
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/generic/ruby
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr, following its Node.js and Python eggs
+  - 'Icon: the Ruby logo, the https://github.com/ruby avatar (Yukihiro Matsumoto, CC BY-SA 2.5)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    files:
+      Gemfile: |
+        source "https://rubygems.org"
+        gem "json", "~> 2.7"
+      app.rb: |
+        # Stands in for a bot: says it's ready, then echoes the console. json
+        # is a native gem, so Bundler builds it.
+        require "json"
+
+        puts JSON.parse('["ready"]').first
+        $stdout.sync = true
+        begin
+          $stdin.each_line { |l| puts "got: #{l.strip}" unless l.strip.empty? }
+        rescue Interrupt
+        end
+    done_timeout: 5m
+    ready: ^ready$
+    command: hello
+    expect: '^got: hello$'

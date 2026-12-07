@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Headscale
+author: support@raptr.dev
+description: A self-hosted control server for Tailscale clients, with its database in SQLite. Headscale's commands, such as creating users and keys, are typed in the console.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'site="{{SERVER_URL}}"; if [ -z "$site" ]; then case "${SERVER_IP:-}" in ""|0.0.0.0) site="http://localhost:{{SERVER_PORT}}" ;; *) site="http://${SERVER_IP}:{{SERVER_PORT}}" ;; esac; fi; export HEADSCALE_SERVER_URL="$site" HEADSCALE_DISABLE_CHECK_UPDATES=$([ "{{UPDATE_CHECK}}" = 1 ] && echo false || echo true); mkdir -p data; (trap - INT TERM; exec ./headscale -c config.yaml serve) & pid=$!; trap ''kill -TERM $pid 2>/dev/null; wait $pid; exit'' INT TERM; echo "Type Headscale commands in the console, such as: users create alice, or: preauthkeys create --user 1"; while kill -0 $pid 2>/dev/null; do read -r -t 2 -a a; rc=$?; if [ $rc -gt 128 ]; then continue; elif [ $rc != 0 ]; then break; fi; case "${a[0]:-}" in "") ;; stop) kill -TERM $pid; break ;; headscale) ./headscale -c config.yaml "${a[@]:1}" </dev/null ;; *) ./headscale -c config.yaml "${a[@]}" </dev/null ;; esac; done; wait $pid'
+config:
+  files:
+    config.yaml:
+      parser: yaml
+      find:
+        listen_addr: 0.0.0.0:{{server.build.default.port}}
+  startup:
+    done:
+    - regex:listening and serving HTTP on
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Headscale version to install, such as 0.29.7, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Address
+  description: The public address Tailscale clients connect to, starting with http or https (https behind a reverse proxy for real use). Empty uses the server's IP and port.
+  env_variable: SERVER_URL
+  rules: nullable|string|max:200|regex:/^https?:\/\/[^\s\"]+$/
+- name: Check for updates
+  description: Let Headscale check GitHub for new versions and say so in the console.
+  env_variable: UPDATE_CHECK
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/headscale
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Headscale's own documentation and example configuration (https://github.com/juanfont/headscale, BSD-3-Clause)
+  - 'Icon: the Headscale logo, from https://github.com/juanfont/headscale (BSD-3-Clause)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    command: users list
+    expect: ID
+    config:
+      config.yaml: 'listen_addr: 0.0.0.0:{{port}}'

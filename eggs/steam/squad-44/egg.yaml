@@ -1,0 +1,143 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Squad 44
+author: support@raptr.dev
+description: The large-scale Second World War tactical shooter, formerly Post Scriptum. Installs the dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./PostScriptum/Binaries/Linux/PostScriptumServer PostScriptum -log -MultiHome=0.0.0.0 Port={{SERVER_PORT}} QueryPort={{QUERY_PORT}} FIXEDMAXPLAYERS={{MAX_PLAYERS}}
+config:
+  files:
+    PostScriptum/ServerConfig/Server.cfg:
+      parser: file
+      find:
+        ServerName=: ServerName={{server.build.env.SERVER_NAME}}
+        MaxPlayers=: MaxPlayers={{server.build.env.MAX_PLAYERS}}
+        ServerPassword=: ServerPassword={{server.build.env.SERVER_PASSWORD}}
+        NumReservedSlots=: NumReservedSlots={{server.build.env.RESERVED_SLOTS}}
+        ShouldAdvertise=: ShouldAdvertise={{server.build.env.ADVERTISE}}
+        AllowTeamChanges=: AllowTeamChanges={{server.build.env.ALLOW_TEAM_CHANGE}}
+        PreventTeamChangeIfUnbalanced=: PreventTeamChangeIfUnbalanced={{server.build.env.TEAM_CHANGE}}
+        EnforceTeamBalance=: EnforceTeamBalance={{server.build.env.TEAM_BALANCE}}
+        RecordDemos=: RecordDemos={{server.build.env.DEMO_RECORDING}}
+    PostScriptum/ServerConfig/Rcon.cfg:
+      parser: file
+      find:
+        IP=: IP=0.0.0.0
+        Port=: Port={{server.build.env.RCON_PORT}}
+        Password=: Password={{server.build.env.RCON_PASSWORD}}
+  startup:
+    done: Engine Initialization
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A Squad 44 server
+  rules: required|string|max:64|regex:/^[^\r\n]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '80'
+  rules: required|integer|between:2,100
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^\S*$/
+- name: Reserved slots
+  description: How many of the slots are kept for players on the server's reserved list.
+  env_variable: RESERVED_SLOTS
+  default_value: '0'
+  rules: required|integer|between:0,100
+- name: Advertise
+  description: List the server in the public server browser (true or false).
+  env_variable: ADVERTISE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Allow team changes
+  description: Let players switch teams (true or false).
+  env_variable: ALLOW_TEAM_CHANGE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Block unbalanced changes
+  description: Stop players switching to the bigger team (true or false).
+  env_variable: TEAM_CHANGE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Enforce team balance
+  description: Balance the teams when they're uneven (true or false).
+  env_variable: TEAM_BALANCE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Record demos
+  description: Record a demo of every match on the server (true or false); they take disk space.
+  env_variable: DEMO_RECORDING
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '10037'
+  rules: required|integer|between:1025,65535
+- name: RCON port
+  description: The port for remote admin tools; give it an allocation to use it.
+  env_variable: RCON_PORT
+  default_value: '21114'
+  rules: required|integer|between:1025,65535
+- name: RCON password
+  description: The password for remote admin tools, or empty to turn RCON off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '746200'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:746200
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/squad-44
+  license: MIT
+  credits:
+  - Based on the Post Scriptum egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Post Scriptum egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Squad 44''s logo, from its Steam store page (Offworld Industries)'
+  certified: true
+  test:
+    tier: manual
+    reason: the server is about 35 GB, more than standard CI runners have room for
+    memory_mib: 8192
+    done_timeout: 60m

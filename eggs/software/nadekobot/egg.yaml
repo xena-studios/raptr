@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: NadekoBot
+author: support@raptr.dev
+description: NadekoBot is a Discord bot for moderation, music, games, an economy and more. The egg installs a release with FFmpeg and yt-dlp for its music commands, and it needs a Discord bot token.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'export PATH="/home/container/bin:$PATH"; [ -n "$BOT_TOKEN" ] || unset BOT_TOKEN; [ -n "$BOT_OWNERIDS__0" ] || unset BOT_OWNERIDS__0; [ -f data/creds.yml ] || cp data/creds_example.yml data/creds.yml; if [ "{{YT_DLP_AUTO_UPDATE}}" = true ]; then bin/yt-dlp -U 2>&1 | tail -n 1; fi; if [ -z "${BOT_TOKEN:-}" ] && ! grep -qE "^token: *[''\"]?[A-Za-z0-9]" data/creds.yml; then if ./NadekoBot --commandlist /tmp/raptr-commands.json >/dev/null 2>&1 && [ -s /tmp/raptr-commands.json ]; then echo "NadekoBot works, but needs a Discord bot token: set it in Startup (or in data/creds.yml), then restart the server."; exec sleep infinity; else echo "NadekoBot could not load its commands. Reinstall the server to repair it."; exit 1; fi; fi; exec ./NadekoBot'
+config:
+  startup:
+    done:
+    - regex:Shard \d+ ready
+    - regex:^[^"]*NadekoBot works, but needs a Discord bot token
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Discord bot token
+  description: The bot's token, from the Discord Developer Portal. Leave it empty to use the one in data/creds.yml.
+  env_variable: BOT_TOKEN
+  rules: nullable|string|max:200
+- name: Owner ID
+  description: Your Discord user ID, which may use the bot's owner commands. More owners go in data/creds.yml.
+  env_variable: BOT_OWNERIDS__0
+  rules: nullable|string|regex:/^\d{17,20}$/
+- name: Update yt-dlp at start
+  description: Update yt-dlp when the bot starts, since YouTube changes often.
+  env_variable: YT_DLP_AUTO_UPDATE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Version
+  description: The NadekoBot version to install, such as 7.10.2, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/nadekobot
+  license: MIT
+  credits:
+  - Written for Raptr from NadekoBot's own Docker setup (AGPL-3.0).
+  - Written for Raptr, following NadekoBot's own Docker image in https://github.com/nadeko-bot/nadekobot (AGPL-3.0)
+  - 'Icon: NadekoBot''s avatar, from https://github.com/nadeko-bot (AGPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 10m

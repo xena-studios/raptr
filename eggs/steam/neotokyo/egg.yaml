@@ -1,0 +1,108 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: NEOTOKYO
+author: support@raptr.dev
+description: The cyberpunk tactical shooter on the Source engine. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: rm -f NeotokyoSource/console.log; tail -n +1 -F NeotokyoSource/console.log 2>/dev/null & (trap - INT TERM; exec wine ./srcds.exe -console -game NeotokyoSource -port {{SERVER_PORT}} -condebug -norestart +sv_lan 0 +maxplayers {{MAX_PLAYERS}} +map {{SRCDS_MAP}}) & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r
+config:
+  files:
+    NeotokyoSource/cfg/server.cfg:
+      parser: file
+      find:
+        'hostname ': hostname "{{server.build.env.SERVER_NAME}}"
+        'sv_password ': sv_password "{{server.build.env.SERVER_PASSWORD}}"
+        'rcon_password ': rcon_password "{{server.build.env.RCON_PASSWORD}}"
+  startup:
+    done: regex:Connection to Steam servers successful|VAC secure mode is activated
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A NEOTOKYO server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Map
+  description: 'The map the server starts on: _ctg maps are capture the ghost, _tdm team deathmatch, such as nt_dawn_ctg or nt_rise_ctg.'
+  env_variable: SRCDS_MAP
+  default_value: nt_dawn_ctg
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_.-]+$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: RCON password
+  description: The password for remote admin tools, or empty to turn RCON off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '24'
+  rules: required|integer|between:2,32
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '313600'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:313600
+- name: Wine architecture
+  description: The Wine prefix type the 32-bit server needs.
+  env_variable: WINEARCH
+  default_value: win32
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:win32
+- name: Windows install
+  description: Makes the image's start-up update fetch the Windows server.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: Wine's debug channels; -all keeps Wine's own noise out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/neotokyo
+  license: MIT
+  credits:
+  - Written for Raptr from NEOTOKYO's server documentation.
+  - Written for Raptr from NEOTOKYO's own server documentation, on the pattern of Raptr's Contagion egg
+  - 'Icon: NEOTOKYO''s logo, from its Steam store page (Studio Radi-8)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 2048
+    done_timeout: 40m

@@ -51,7 +51,9 @@ raptr library valheim            # search the whole server library
 raptr library create steam/valheim my-valheim --set SERVER_NAME="Our world"
 raptr modpack search "better minecraft"
 raptr modpack create pack <version> --accept-eula
-raptr import-egg egg-something.json
+raptr egg import egg-something.json            # a Pterodactyl or Pelican egg
+raptr egg export minecraft/paper --out paper.json   # back out as Pterodactyl JSON
+raptr egg check my-egg/                         # check an egg before sharing it
 ```
 
 `create` also takes `--set KEY=VALUE` (any of the server's variables, like the port) and

@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Folding@home
+author: support@raptr.dev
+description: Folding@home lends your CPU to scientists simulating proteins to fight diseases. Runs the official client; link it to your Folding@home account with a token to start folding and manage it on the web.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./fah-client --http-addresses=127.0.0.1:{{SERVER_PORT}} --log-color=false --log-rotate-dir=logs --user="$FAH_USERNAME" --team={{FAH_TEAM}} --cpus={{FAH_CPUS}} --cause={{FAH_CAUSE}} --machine-name="$FAH_MACHINE_NAME" ${FAH_PASSKEY:+--passkey="$FAH_PASSKEY"} ${FAH_ACCOUNT_TOKEN:+--account-token="$FAH_ACCOUNT_TOKEN"}
+config:
+  startup:
+    done:
+    - Listening for HTTP on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Folding@home client version to install, such as 8.5.6, or latest.
+  env_variable: FAH_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|8\.\d+\.\d+)$/|max:20
+- name: Account token
+  description: The token from your account settings on foldingathome.org. The client stays paused until it's linked to an account.
+  env_variable: FAH_ACCOUNT_TOKEN
+  rules: nullable|string|max:100
+- name: Machine name
+  description: The name this machine has in your Folding@home account.
+  env_variable: FAH_MACHINE_NAME
+  default_value: raptr
+  rules: required|string|alpha_dash|max:64
+- name: Username
+  description: The donor name your points are credited to.
+  env_variable: FAH_USERNAME
+  default_value: Anonymous
+  rules: required|string|max:100
+- name: Team
+  description: The number of the team your points go to; 0 for none.
+  env_variable: FAH_TEAM
+  default_value: '0'
+  rules: required|integer|min:0
+- name: Passkey
+  description: Your passkey, for bonus points.
+  env_variable: FAH_PASSKEY
+  rules: nullable|string|alpha_num|size:32
+- name: CPUs
+  description: How many CPU threads to fold with. Keep it within the server's CPU limit.
+  env_variable: FAH_CPUS
+  default_value: '2'
+  rules: required|integer|between:1,256
+- name: Cause
+  description: The research to prefer.
+  env_variable: FAH_CAUSE
+  default_value: any
+  rules: required|string|in:any,alzheimers,cancer,huntingtons,parkinsons,influenza,diabetes,covid-19
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/folding-at-home
+  license: MIT
+  credits:
+  - Based on the Folding@home egg in https://github.com/pterodactyl/application-eggs (MIT).
+  - Based on the Folding@home egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the Folding@home logo, from https://github.com/FoldingAtHome'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m

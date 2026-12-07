@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Etherpad
+author: support@raptr.dev
+description: 'Etherpad is a collaborative text editor: everyone on a pad sees the text change as it''s typed. The egg keeps pads in SQLite, with the admin pages behind the admin account.'
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 26: ghcr.io/xena-studios/raptr-yolks:nodejs_26
+startup: '[ -n "${ADMIN_PASSWORD:-}" ] || unset ADMIN_PASSWORD; if [ "${UPDATE_CHECK}" = 1 ]; then export UPDATES_TIER=notify PRIVACY_UPDATE_CHECK=true; else export UPDATES_TIER=off PRIVACY_UPDATE_CHECK=false; fi; export NODE_ENV=production ETHERPAD_PRODUCTION=true PORT={{SERVER_PORT}}; exec node --require ./etherpad/src/node_modules/tsx/dist/cjs/index.cjs etherpad/src/node/server.ts --settings /home/container/settings.json --apikey /home/container/APIKEY.txt --credentials /home/container/credentials.json'
+config:
+  startup:
+    done:
+    - You can access your Etherpad instance at
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Etherpad version to install, such as 3.3.17, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Admin password
+  description: The password of the admin account, which signs in to /admin. Leave it empty to have no admin account.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100
+- name: Update check
+  description: Set it to 1 to let Etherpad check GitHub for new versions and show them on the admin pages.
+  env_variable: UPDATE_CHECK
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/etherpad
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Etherpad's own documentation and packages (https://github.com/ether/etherpad, Apache-2.0)
+  - 'Icon: the Etherpad icon shipped with Etherpad (src/etherpad_icon.svg, Apache-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 5m
+    variables:
+      ADMIN_PASSWORD: raptr-test-password

@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: CryoFall
+author: support@raptr.dev
+description: The sci-fi colony survival game with farming, crafting, trade and PvP. Installs the dedicated server with SteamCMD; it runs on .NET 6.
+docker_images:
+  .NET 6: ghcr.io/pelican-eggs/yolks:dotnet_6@sha256:0d90918c48b170e07f0397dacde8c5449eeb6b479e20520c9d161f2bf29bb936
+startup: cd Binaries/Server && exec dotnet CryoFall_Server.dll loadOrNew
+config:
+  files:
+    Data/SettingsServer.xml:
+      parser: xml
+      find:
+        settings.network.port: '{{server.build.default.port}}'
+        settings.network.is_public_server: '{{server.build.env.PUBLIC_SERVER}}'
+        settings.server.name: '{{server.build.env.SERVER_NAME}}'
+        settings.server.players_max_count: '{{server.build.env.MAX_PLAYERS}}'
+  startup:
+    done: 'UDPServer: Socket-server listening on'
+  stop: stop 0
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A CryoFall server
+  rules: required|string|max:64|regex:/^[^<>&]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '100'
+  rules: required|integer|between:1,1000
+- name: Public
+  description: List the server in the game's public server list. Off, players join by address.
+  env_variable: PUBLIC_SERVER
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '1061710'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1061710
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/cryofall
+  license: MIT
+  credits:
+  - Based on the CryoFall egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the CryoFall egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: CryoFall''s logo, from its Steam store page (AtomicTorch Studio)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 3072
+    done_timeout: 15m

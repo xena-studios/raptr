@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: InspIRCd
+author: support@raptr.dev
+description: A modular IRC server. Runs plain IRC on the server's port, with an admin operator whose password you set.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export CLOAK_KEY="$(cat data/cloak-key)"; [ -n "${OPER_PASSWORD:-}" ] || export OPER_PASSWORD="$(head -c 24 /dev/urandom | base64)"; exec ./bin/inspircd --nofork --nopid --config conf/inspircd.conf
+config:
+  files:
+    conf/inspircd.conf:
+      parser: file
+      find:
+        <bind address="" port=": <bind address="" port="{{server.build.default.port}}" type="clients">
+  startup:
+    done:
+    - is now running as
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The InspIRCd version to install, such as 4.12.1, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Network name
+  description: The network's name, shown to people when they connect.
+  env_variable: NETWORK_NAME
+  default_value: RaptrNet
+  rules: required|string|max:32|regex:/^[A-Za-z0-9._-]+$/
+- name: Server hostname
+  description: The server's name on the network, a hostname such as irc.example.com.
+  env_variable: SERVER_HOSTNAME
+  default_value: irc.example.com
+  rules: required|string|max:63|regex:/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/
+- name: Operator password
+  description: The password for the admin operator, used with /OPER admin <password>. Leave it empty to have no usable operator.
+  env_variable: OPER_PASSWORD
+  rules: nullable|string|min:8|max:100|regex:/^[^\s\"&<>]+$/
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/voice/inspircd
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from InspIRCd's own documentation and packages (https://github.com/inspircd/inspircd, GPL-2.0)
+  - 'Icon: the InspIRCd logo, from https://github.com/inspircd'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    config:
+      conf/inspircd.conf: <bind address="" port="{{port}}" type="clients">

@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: NATS
+author: support@raptr.dev
+description: NATS is a fast messaging system for publish and subscribe, request and reply, and streams. Downloads the official nats-server release, with JetStream persistence and an optional login.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./nats-server -c nats.conf -a 0.0.0.0 -p {{SERVER_PORT}} $([ "{{JETSTREAM}}" = 1 ] && echo "-js -sd data") ${USERNAME:+--user "$USERNAME"} ${PASSWORD:+--pass "$PASSWORD"} ${AUTH_TOKEN:+--auth "$AUTH_TOKEN"}
+config:
+  startup:
+    done:
+    - Server is ready
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The nats-server version to install, such as 2.15.3, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/|max:30
+- name: JetStream
+  description: Turn on JetStream, which stores streams and key-value data in the data folder.
+  env_variable: JETSTREAM
+  default_value: '1'
+  rules: required|boolean
+- name: Username
+  description: A username clients must log in with. Leave it empty for no login.
+  env_variable: USERNAME
+  rules: nullable|string|max:64
+- name: Password
+  description: The password that goes with the username.
+  env_variable: PASSWORD
+  rules: nullable|string|max:128
+- name: Token
+  description: A token clients must send instead of a username and password. Leave it empty for none.
+  env_variable: AUTH_TOKEN
+  rules: nullable|string|max:255
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/nats
+  license: MIT
+  credits:
+  - Based on the NATS egg in https://github.com/pterodactyl/application-eggs (MIT).
+  - Based on the NATS egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the NATS logo, from https://github.com/nats-io (Synadia / CNCF)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      JETSTREAM: '1'

@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: The Battle for Wesnoth
+author: support@raptr.dev
+description: The turn-based fantasy strategy game's multiplayer server, for players to meet in a lobby and host games. Installs Debian's build of the Wesnoth 1.18 server, checked against Debian's checksums.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: rm -f .wesnothd/socket; mkdir -p .wesnothd; (trap - INT TERM; LD_LIBRARY_PATH=wesnoth/lib exec wesnoth/wesnothd -c wesnothd.cfg -p {{SERVER_PORT}}) & p=$!; trap '(sleep 60; kill -TERM $p 2>/dev/null) &' INT TERM; while kill -0 $p 2>/dev/null; do if read -r -t 1 l; then [ -p .wesnothd/socket ] && printf "%s\n" "$l" > .wesnothd/socket; elif [ $? -lt 128 ]; then sleep 1; fi; done; wait $p
+config:
+  files:
+    wesnothd.cfg:
+      parser: file
+      find:
+        motd=: motd="{{server.build.env.MOTD}}"
+        passwd=: passwd="{{server.build.env.PASSWD}}"
+  startup:
+    done: Server commands may be written to this file.
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Message of the day
+  description: The message players see when they join the lobby.
+  env_variable: MOTD
+  default_value: Welcome to the server!
+  rules: nullable|string|max:200|regex:/^[^"]*$/
+- name: Admin password
+  description: The password for /query admin, which makes a player a server admin. Empty turns it off.
+  env_variable: PASSWD
+  rules: nullable|string|max:40|regex:/^[^"]*$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/wesnoth
+  license: MIT
+  credits:
+  - Based on pelican-eggs/games-standalone (MIT).
+  - Based on the Battle for Wesnoth egg in https://github.com/pelican-eggs/games-standalone (MIT)
+  - 'Icon: Wesnoth''s logo, from https://github.com/wesnoth'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    command: status
+    expect: STATUS REPORT

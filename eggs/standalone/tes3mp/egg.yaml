@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: TES3MP
+author: support@raptr.dev
+description: 'Morrowind multiplayer: players with Morrowind and the TES3MP client explore Vvardenfell together. The server needs no game files, and runs on ARM through Box64.'
+docker_images:
+  Box64: ghcr.io/xena-studios/raptr-yolks:box64
+startup: export LD_LIBRARY_PATH=./lib BOX64_LD_LIBRARY_PATH=./lib; if command -v box64 >/dev/null; then BOX64_LOG=0 exec box64 ./tes3mp-server.x86_64; else exec ./tes3mp-server.x86_64; fi
+config:
+  files:
+    tes3mp-server-default.cfg:
+      parser: ini
+      find:
+        General.port: '{{server.build.default.port}}'
+        General.localAddress: 0.0.0.0
+        General.hostname: '{{server.build.env.SERVER_NAME}}'
+        General.maximumPlayers: '{{server.build.env.MAX_PLAYERS}}'
+        General.password: '{{server.build.env.SERVER_PASSWORD}}'
+        MasterServer.enabled: '{{server.build.env.PUBLIC}}'
+  startup:
+    done: Called "OnServerPostInit"
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The TES3MP release, such as 0.8.1, or latest for the newest. Players need the same version. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|[0-9][0-9.]*)$/
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A TES3MP server
+  rules: required|string|max:60
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '64'
+  rules: required|integer|min:1|max:256
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:60
+- name: Public
+  description: true lists the server in the in-game server browser, false keeps it off the list.
+  env_variable: PUBLIC
+  default_value: 'true'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/tes3mp
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from TES3MP's own server package (https://github.com/TES3MP/TES3MP, GPL-3.0)
+  - 'Icon: TES3MP''s avatar, from https://github.com/TES3MP'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    variables:
+      PUBLIC: 'false'
+    done_timeout: 3m

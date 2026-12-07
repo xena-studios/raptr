@@ -171,7 +171,7 @@ pub struct EggParts {
     /// The variable holding the game version add-ons must fit (`MINECRAFT_VERSION`).
     pub version_variable: Option<String>,
     /// The variable holding the port that answers Steam's player query (A2S), for
-    /// eggs whose `raptr.yaml` has `players: {query: source}`.
+    /// eggs whose `raptr:` block has `players: {query: source}`.
     pub source_query: Option<String>,
 }
 
@@ -701,11 +701,28 @@ pub fn load_all(dir: &Path, eggs_dir: &Path) -> Vec<Recipe> {
                 if ext == "toml" {
                     Recipe::parse(&t)
                 } else {
-                    crate::catalog::eggs::convert(&t)
+                    crate::catalog::egg::convert(&t)
                 }
             });
             add(&path, parsed, &mut recipes);
         }
+    }
+    // Imported eggs, one folder each.
+    let mut folders: Vec<_> = std::fs::read_dir(eggs_dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.join(crate::catalog::egg::EGG_FILE).is_file())
+                .collect()
+        })
+        .unwrap_or_default();
+    folders.sort();
+    for dir in folders {
+        let parsed = crate::catalog::egg::read_folder(&dir).and_then(|(egg, install)| {
+            crate::catalog::egg::compile(&egg, install.as_deref(), None)
+        });
+        add(&dir, parsed, &mut recipes);
     }
     recipes
 }

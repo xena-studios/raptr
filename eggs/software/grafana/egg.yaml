@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Grafana
+author: support@raptr.dev
+description: Grafana is a dashboard and visualization platform for metrics, logs and traces from sources such as Prometheus and Loki. Sign in as admin with the password admin, then choose a new one.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export GF_ANALYTICS_REPORTING_ENABLED={{USAGE_REPORTS}}; exec ./bin/grafana server --homepath /home/container
+config:
+  files:
+    conf/custom.ini:
+      parser: ini
+      find:
+        server.http_port: '{{server.build.default.port}}'
+  startup:
+    done:
+    - HTTP Server Listen
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Grafana version to install, such as 12.3.0, or latest. Reinstall to change it.
+  env_variable: GRAFANA_VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Plugins
+  description: Plugins to install, separated by commas, such as yesoreyeram-infinity-datasource. Reinstall to add them.
+  env_variable: GRAFANA_PLUGINS
+  rules: nullable|string|max:500|regex:/^[a-z0-9,._ -]*$/
+- name: Usage reports
+  description: Send anonymous usage statistics to Grafana Labs (true or false); this overrides reporting_enabled in custom.ini.
+  env_variable: USAGE_REPORTS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/grafana
+  license: MIT
+  credits:
+  - Based on the Grafana egg in pterodactyl/application-eggs (MIT).
+  - Based on the Grafana egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the Grafana logo, from https://github.com/grafana (Grafana Labs)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    variables:
+      GRAFANA_PLUGINS: yesoreyeram-infinity-datasource
+    config:
+      conf/custom.ini: http_port = {{port}}

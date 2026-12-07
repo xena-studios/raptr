@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Odamex
+author: support@raptr.dev
+description: Odamex, the classic Doom multiplayer port for deathmatch, co-op and CTF. Builds the Odamex server and comes with Freedoom's free game data; your own WADs go in wads/ and your settings in server.cfg.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./odasrv -port {{SERVER_PORT}} -iwad {{IWAD}} -waddir /home/container/wads +set sv_upnp 0 +exec server.cfg +set sv_hostname "{{SERVER_NAME}}" +set sv_maxclients {{MAX_PLAYERS}} +set sv_maxplayers {{MAX_PLAYERS}} +set sv_gametype {{GAME_TYPE}} +set join_password "{{SERVER_PASSWORD}}" +set rcon_password "{{RCON_PASSWORD}}" +set sv_usemasters {{PUBLIC}}
+config:
+  startup:
+    done:
+    - Odamex Server Initialized
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Odamex release, such as 12.3.0, or latest for the newest one. Players need the same release. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9]+\.[0-9]+\.[0-9]+)$/
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: An Odamex server
+  rules: required|string|max:64|regex:/^[^"]*$/
+- name: IWAD
+  description: 'The game data the server runs: freedoom2.wad, freedoom1.wad or freedm.wad (Freedoom, included), or a Doom IWAD you upload to wads/.'
+  env_variable: IWAD
+  default_value: freedoom2.wad
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]+\.(wad|WAD)$/
+- name: Game type
+  description: 0 co-op, 1 deathmatch, 2 team deathmatch, 3 capture the flag, 4 horde.
+  env_variable: GAME_TYPE
+  default_value: '1'
+  rules: required|integer|in:0,1,2,3,4
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,255
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"]*$/
+- name: RCON password
+  description: The password for remote admin commands over rcon. Empty turns rcon off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"]*$/
+- name: Public
+  description: 1 lists the server on Odamex's master servers so players find it; 0 keeps it unlisted.
+  env_variable: PUBLIC
+  default_value: '1'
+  rules: required|integer|in:0,1
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/odamex
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr; the build follows Odamex's own Docker image (docker/ in https://github.com/odamex/odamex, GPL-2.0)
+  - 'Game data: Freedoom (https://freedoom.github.io, BSD-3-Clause)'
+  - 'Icon: Odamex''s logo, from https://github.com/odamex'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 1024
+    done_timeout: 3m
+    command: sv_gametype
+    expect: '"sv_gametype" is "1"'

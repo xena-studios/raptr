@@ -59,10 +59,10 @@ fuzz/  assets/  docs/  scripts/  .github/
 
 ### Phase 0: eggs and runtimes ([0008](decisions/0008-eggs-and-runtimes.md))
 Before the protocol, because its types (server types, "run in", create) depend on it.
-1. [ ] The `egg.yaml` model (`RPTR_v2`), its JSON Schema, `install.sh` loading, and
+1. [x] The `egg.yaml` model (`RPTR_v2`), its JSON Schema, `install.sh` loading, and
        Pterodactyl/Pelican import and `PTDL_v2` export, with round-trip tests.
        `eggs/NOTICE` credits the community eggs ours are based on (MIT and others).
-2. [ ] Convert the 352 eggs with the importer (JSON + `raptr.yaml` → `egg.yaml` +
+2. [x] Convert the 352 eggs with the importer (JSON + `raptr.yaml` → `egg.yaml` +
        `install.sh`); every egg round-trips YAML → PTDL JSON → YAML unchanged.
 3. [ ] `native:`: the 16 recipes move into eggs, `recipes/` goes, presets become YAML.
 4. [ ] One catalog entry per egg; "Run in" (Automatic, on this computer, in a container)

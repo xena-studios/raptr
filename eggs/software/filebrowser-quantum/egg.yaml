@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: FileBrowser Quantum
+author: support@raptr.dev
+description: FileBrowser Quantum is a web file manager with search, previews, sharing and WebDAV. The egg serves the files folder, with sign-ups closed and an admin account whose password you set.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ -z "${FILEBROWSER_ADMIN_PASSWORD:-}" ]; then echo "Set Admin password in the server's settings, then start the server again."; exit 1; fi; exec ./filebrowser -c config.yaml
+config:
+  files:
+    config.yaml:
+      parser: yaml
+      find:
+        http.port: '{{server.build.default.port}}'
+        auth.adminUsername: '{{server.build.env.ADMIN_USERNAME}}'
+  startup:
+    done:
+    - Running at
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The FileBrowser Quantum version to install, such as 2.0.2 or 2.1.5-beta, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/
+- name: Admin username
+  description: The name of the admin account.
+  env_variable: ADMIN_USERNAME
+  default_value: admin
+  rules: required|string|max:50|regex:/^[A-Za-z0-9._@-]+$/
+- name: Admin password
+  description: The admin account's password, at least 8 characters. It is set again at every start, so change it here.
+  env_variable: FILEBROWSER_ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/filebrowser-quantum
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from FileBrowser Quantum's documentation, https://github.com/gtsteffaniak/filebrowser (Apache-2.0); no upstream egg
+  - 'Icon: FileBrowser Quantum''s icon, from https://github.com/gtsteffaniak/filebrowser (Apache-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    variables:
+      FILEBROWSER_ADMIN_PASSWORD: raptr-test-password
+    config:
+      config.yaml: 'port: {{port}}'

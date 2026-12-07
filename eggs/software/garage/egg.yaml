@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Garage
+author: support@raptr.dev
+description: Garage is lightweight, S3-compatible object storage. The egg runs it as one node with the S3 API on the server's port; type Garage's commands in the console to make keys and buckets.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: '[ -x garage ] || { echo "Reinstall the server to download Garage."; exit 1; }; export RUST_LOG="${RUST_LOG:-warn,garage=info,garage_util=warn,garage_net=warn,garage_table=warn,garage_api_admin=warn,garage_rpc=warn,garage_model=warn,garage_db=warn}"; set -f; g() { ./garage -c garage.toml "$@"; }; (trap - INT TERM; exec ./garage -c garage.toml server) & pid=$!; trap '':'' INT; trap ''kill -INT $pid 2>/dev/null'' TERM; (for i in $(seq 30); do sleep 2; l=$(g layout show 2>&1) && break; done; case "$l" in *"Current cluster layout version: 0"*) id=$(g node id -q 2>/dev/null); g layout assign -z dc1 -c "{{CAPACITY}}" "${id%%@*}" > /dev/null && g layout apply --version 1 > /dev/null && echo "Garage is set up as one node with {{CAPACITY}} of storage." ;; esac; echo "Type Garage''s commands in the console, such as: key create my-key, bucket create my-bucket, bucket allow --read --write --owner my-bucket --key my-key") & while kill -0 $pid 2>/dev/null; do if read -r -t 1 line; then [ -z "$line" ] || g $line; elif [ $? -le 128 ]; then sleep 1; fi; done; wait $pid'
+config:
+  files:
+    garage.toml:
+      parser: file
+      find:
+        'api_bind_addr = "[::]:': api_bind_addr = "[::]:{{server.build.default.port}}"
+  startup:
+    done:
+    - S3 API server listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Garage version to install, such as 2.5.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/
+- name: Storage capacity
+  description: How much storage the node offers, such as 100G or 2T, set on the first start. Change it later with layout assign in the console.
+  env_variable: CAPACITY
+  default_value: 100G
+  rules: required|string|max:20|regex:/^\d+[KMGTP]B?$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/garage
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Garage's documentation, https://garagehq.deuxfleurs.fr (AGPL-3.0); no upstream egg
+  - 'Icon: the Garage logo, from https://garagehq.deuxfleurs.fr'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    command: status
+    expect: HEALTHY NODES
+    config:
+      garage.toml: api_bind_addr = "[::]:{{port}}"

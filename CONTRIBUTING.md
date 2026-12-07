@@ -17,7 +17,7 @@ web/apps/site/         raptr.dev (Astro + Starlight)
 web/apps/cloud/        Raptr Cloud on Cloudflare Workers (release 2, placeholder)
 web/packages/protocol/ generated protocol types, the typed client and its transports
 web/packages/tokens/   design tokens shared by the app and the site
-eggs/                  the server library's eggs (egg-<name>.json, raptr.yaml, icon)
+eggs/                  the server library: one folder per egg (egg.yaml, install.sh, icon.png)
 yolks/                 the images eggs run in (raptr-yolks, raptr-installers, raptr-steamcmd)
 recipes/               built-in recipes and presets/ (TOML)
 assets/                app icons and the Raptr logo files
@@ -92,7 +92,8 @@ Tests:
 ## Fuzzing
 
 `fuzz/` holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets for the
-parsers that read what Raptr didn't write: eggs and their `raptr.yaml` (`egg`),
+parsers that read what Raptr didn't write: eggs in every format Raptr imports, which must
+also survive export and import unchanged (`egg`),
 recipes (`recipe`), each config file writer (`config_properties`, `config_ini`,
 `config_json`, `config_yaml`, `config_xml`: editing a file must never panic, and
 making the same edit again must change nothing), control API request lines
@@ -168,20 +169,11 @@ Add a line to `CHANGELOG.md` under "Unreleased" for anything a user would notice
 
 ## The server library
 
-The games and apps that run in Docker are eggs in `eggs/<category>/<name>/`, packed into
-the engine at build time by `crates/raptr-core/build.rs`:
-
-- `egg-<name>.json`: the egg (`RPTR_v1`: Pterodactyl's `PTDL_v2` with Raptr's settings
-  allowed at the top level). Images come from `ghcr.io/xena-studios/raptr-yolks`,
-  install scripts run in `raptr-installers:debian` (see [yolks/](yolks/README.md)).
-- `raptr.yaml`: Raptr's settings for it: CPU types (`arch`), players, add-ons, backup
-  hooks, a `test:` section, credits and licence.
-- `icon.png`: 96 px.
-
-Check a change with `cargo test -p raptr-core` and `raptr library`, and run the egg for
-real with its `test:` settings; notes from doing that for every egg are in
-[docs/EGG-QA.md](docs/EGG-QA.md). After adding or removing eggs, refresh the
-site's game list with `pnpm --filter @raptr/site library`.
+The games and apps that run in Docker are eggs, one folder each in `eggs/<category>/<name>/`
+(`egg.yaml`, `install.sh`, `icon.png`), packed into the engine at build time. The format,
+how to import and export eggs, and the commands that check them are in
+[eggs/README.md](eggs/README.md). Notes from running every egg for real are in
+[docs/EGG-QA.md](docs/EGG-QA.md).
 
 ## Adding a recipe
 

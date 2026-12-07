@@ -4,7 +4,7 @@
 
 pub mod configfile;
 pub mod detect;
-pub mod eggs;
+pub mod egg;
 pub mod library;
 pub mod presets;
 pub mod providers;

@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Actual Budget
+author: support@raptr.dev
+description: Actual Budget is a local-first personal finance app for envelope budgeting. Runs its sync server and web app; open the server's address to set the password.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: h=$( (node --version; cat package.json) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat node_modules/.raptr-installed 2>/dev/null)" ]; then echo "Installing Actual Budget's packages"; rm -rf node_modules; npm install --omit=dev --no-audit --no-fund --no-progress --no-update-notifier --loglevel=error && npm cache clean --force --loglevel=error && echo "$h" > node_modules/.raptr-installed || exit 1; fi; export ACTUAL_PORT={{SERVER_PORT}} ACTUAL_HOSTNAME=0.0.0.0 ACTUAL_DATA_DIR=/home/container/data; exec node node_modules/@actual-app/sync-server/build/app.js
+config:
+  startup:
+    done:
+    - Listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Actual Budget version to install, such as 26.11.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/actual-budget
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Actual's documentation, https://actualbudget.org/docs (MIT)
+  - 'Icon: the Actual Budget logo, from https://github.com/actualbudget (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 10m

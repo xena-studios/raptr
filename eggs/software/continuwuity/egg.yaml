@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Continuwuity
+author: support@raptr.dev
+description: Continuwuity is a fast, lightweight Matrix chat server in one file. Create the first account with the registration token printed on the first start. Other servers reach it over HTTPS on port 443 or 8448, through a proxy.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: '[ -n "${CONTINUWUITY_REGISTRATION_TOKEN:-}" ] || unset CONTINUWUITY_REGISTRATION_TOKEN; CONTINUWUITY_CONFIG=continuwuity.toml CONTINUWUITY_SERVER_NAME="{{SERVER_NAME}}" CONTINUWUITY_ADDRESS=0.0.0.0 CONTINUWUITY_PORT={{SERVER_PORT}} CONTINUWUITY_DATABASE_PATH=database CONTINUWUITY_ALLOW_ANNOUNCEMENTS_CHECK=$([ "{{ANNOUNCEMENTS}}" = 1 ] && echo true || echo false) exec ./continuwuity'
+config:
+  startup:
+    done:
+    - Listening on
+  stop: ^SIGTERM
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Continuwuity version to install, such as 26.9.4, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/
+- name: Server name
+  description: Your Matrix domain, the end of user IDs such as @you:example.com. It can't be changed once the server has started.
+  env_variable: SERVER_NAME
+  rules: required|string|max:200|regex:/^[A-Za-z0-9.-]+(:\d{1,5})?$/
+- name: Registration token
+  description: A token people must give to create an account. Leave it empty to make tokens in the admin room instead.
+  env_variable: CONTINUWUITY_REGISTRATION_TOKEN
+  rules: nullable|string|max:128
+- name: Announcements
+  description: Check continuwuity.org now and then for announcements from its developers.
+  env_variable: ANNOUNCEMENTS
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/continuwuity
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Continuwuity's documentation, https://continuwuity.org (Apache-2.0); no upstream egg
+  - 'Icon: the Continuwuity logo, from https://forgejo.ellis.link/continuwuation'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    variables:
+      SERVER_NAME: matrix.example.com

@@ -1,0 +1,175 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Empyrion: Galactic Survival'
+author: support@raptr.dev
+description: The space sandbox of ships, bases and planets to survive on. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: mkdir -p Logs; rm -f Logs/raptr.log; (exec tail -n +1 -F Logs/raptr.log 2>/dev/null) & (until (exec 3<>/dev/tcp/127.0.0.1/{{TELNET_PORT}}) 2>/dev/null; do sleep 2; done; { printf "%s\n" "$TELNET_PASSWORD"; exec cat; } | exec telnet 127.0.0.1 {{TELNET_PORT}}) <&0 & cd DedicatedServer && wine EmpyrionDedicated.exe -batchmode -nographics -dedicated dedicated.yaml -logFile ../Logs/raptr.log; r=$?; sleep 1; exit $r
+config:
+  files:
+    dedicated.yaml:
+      parser: yaml
+      find:
+        ServerConfig.Srv_Port: '{{server.build.default.port}}'
+        ServerConfig.Srv_Name: '{{server.build.env.SERVER_NAME}}'
+        ServerConfig.Srv_Description: '{{server.build.env.SERVER_DESCRIPTION}}'
+        ServerConfig.Srv_Password: '{{server.build.env.SERVER_PASSWORD}}'
+        ServerConfig.Srv_MaxPlayers: '{{server.build.env.MAX_PLAYERS}}'
+        ServerConfig.Srv_Public: '{{server.build.env.SERVER_PUBLIC}}'
+        ServerConfig.Tel_Enabled: true
+        ServerConfig.Tel_Port: '{{server.build.env.TELNET_PORT}}'
+        ServerConfig.Tel_Pwd: '{{server.build.env.TELNET_PASSWORD}}'
+        ServerConfig.EACActive: '{{server.build.env.EAC_ACTIVE}}'
+        ServerConfig.MaxAllowedSizeClass: '{{server.build.env.MAX_ALLOWED_SIZE_CLASS}}'
+        ServerConfig.AllowedBlueprints: '{{server.build.env.ALLOWED_BLUEPRINTS}}'
+        ServerConfig.HeartbeatServer: '{{server.build.env.SERVER_HEARTBEAT}}'
+        ServerConfig.TimeoutBootingPfServer: '{{server.build.env.TIMEOUT_BOOTING_PF_SERVER}}'
+        GameConfig.GameName: '{{server.build.env.GAME_NAME}}'
+        GameConfig.Mode: '{{server.build.env.GAME_MODE}}'
+        GameConfig.Seed: '{{server.build.env.GAME_SEED}}'
+        GameConfig.CustomScenario: '{{server.build.env.CUSTOM_SCENARIO}}'
+  startup:
+    done: Connected to 127.0.0.1
+  stop: saveandexit 0
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: An Empyrion server
+  rules: required|string|max:40|regex:/^[^\r\n]*$/
+- name: Description
+  description: The server's description in the list, where [b]bold[/b] and [url=...]links[/url] work.
+  env_variable: SERVER_DESCRIPTION
+  rules: nullable|string|max:127|regex:/^[^\r\n]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^\S*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '8'
+  rules: required|integer|between:1,100
+- name: Public
+  description: List the server in the server browser (true or false); otherwise players join by address.
+  env_variable: SERVER_PUBLIC
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Save name
+  description: The save game to load, or create when there's none by that name.
+  env_variable: GAME_NAME
+  default_value: DediGame
+  rules: required|string|max:32|regex:/^[A-Za-z0-9_-]+$/
+- name: Game mode
+  description: Survival or Creative, for a new save.
+  env_variable: GAME_MODE
+  default_value: Survival
+  rules: required|string|in:Survival,Creative
+- name: Seed
+  description: The seed a new save's galaxy is made from; the same seed makes the same galaxy.
+  env_variable: GAME_SEED
+  default_value: '1011345'
+  rules: required|integer|between:1,9999999
+- name: Scenario
+  description: The scenario a new save uses, by its folder name in Content/Scenarios.
+  env_variable: CUSTOM_SCENARIO
+  default_value: Default Multiplayer
+  rules: required|string|max:64|regex:/^[^\r\n]*$/
+- name: EasyAntiCheat
+  description: Run EasyAntiCheat, which every player then needs (true or false).
+  env_variable: EAC_ACTIVE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Allowed blueprints
+  description: All, StockOnly (only the game's own) or None (no blueprints).
+  env_variable: ALLOWED_BLUEPRINTS
+  default_value: All
+  rules: required|string|in:All,StockOnly,None
+- name: Max blueprint size
+  description: The largest blueprint size class players may build or spawn; 1 allows only small ones.
+  env_variable: MAX_ALLOWED_SIZE_CLASS
+  default_value: '10'
+  rules: required|integer|between:1,30
+- name: Heartbeat timeout
+  description: Seconds without a heartbeat before a playfield server is restarted, dropping its players; 0 turns it off.
+  env_variable: SERVER_HEARTBEAT
+  default_value: '15'
+  rules: required|integer|between:0,180
+- name: Playfield boot timeout
+  description: Seconds a playfield server may take to start before it's stopped; 0 turns it off.
+  env_variable: TIMEOUT_BOOTING_PF_SERVER
+  default_value: '90'
+  rules: required|integer|between:0,600
+- name: Console port
+  description: The server's telnet console port, which the console uses inside the server; don't give it an allocation.
+  env_variable: TELNET_PORT
+  default_value: '30004'
+  rules: required|integer|between:1025,65535
+- name: Console password
+  description: The password of the telnet console, which the console signs in with; at least 8 letters, digits or ._- characters.
+  env_variable: TELNET_PASSWORD
+  rules: required|string|min:8|max:64|regex:/^[A-Za-z0-9._-]+$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '530870'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:530870
+raptr:
+  arch:
+  - amd64
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/empyrion
+  license: MIT
+  credits:
+  - 'Based on the Empyrion: Galactic Survival egg in https://github.com/pterodactyl/game-eggs (MIT).'
+  - 'Based on the Empyrion: Galactic Survival egg in https://github.com/pterodactyl/game-eggs (MIT)'
+  - 'Icon: Empyrion: Galactic Survival''s icon, from Steam (Eleon Game Studios)'
+  certified: true
+  test:
+    tier: manual
+    reason: the server is about 19 GB, more than standard CI runners have room for
+    memory_mib: 8192
+    variables:
+      TELNET_PASSWORD: conformance
+    done_timeout: 60m
+    command: help
+    expect: saveandexit

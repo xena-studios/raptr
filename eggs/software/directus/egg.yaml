@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Directus
+author: support@raptr.dev
+description: Directus is a headless CMS that turns a database into a REST and GraphQL API with an admin app. The egg runs it on SQLite, with an admin account made on the first start. Its licence is free for organisations under 5 million dollars a year.
+docker_images:
+  Node.js 26: ghcr.io/xena-studios/raptr-yolks:nodejs_26
+startup: h=$( (node --version; cat package.json) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat node_modules/.raptr-installed 2>/dev/null)" ]; then echo "Installing Directus and its dependencies"; npm install --omit=dev --no-audit --no-fund --loglevel=error && npm cache clean --force --loglevel=error && echo "$h" > node_modules/.raptr-installed || exit 1; fi; if [ ! -f data/database.db ] && [ -z "${ADMIN_PASSWORD:-}" ]; then echo "Set Admin password in the server's settings, then start the server again."; exit 1; fi; [ -n "${ADMIN_PASSWORD:-}" ] || unset ADMIN_PASSWORD; [ -n "${PUBLIC_URL:-}" ] || unset PUBLIC_URL; export HOST=0.0.0.0 PORT={{SERVER_PORT}} PROJECT_OWNER_ENABLED=false; node node_modules/@directus/api/dist/cli/run.js bootstrap || exit 1; node node_modules/@directus/api/dist/cli/run.js start 2>&1 | (trap '' INT TERM; while IFS= read -r l; do printf '%s\n' "$l"; case "$l" in *'shut down OK'*) (sleep 3; kill 0) & ;; esac; done)
+config:
+  startup:
+    done:
+    - Server started at
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Directus version to install, such as 12.6.1, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/
+- name: Admin email
+  description: The email address the admin signs in with, used for the account made on the first start.
+  env_variable: ADMIN_EMAIL
+  default_value: admin@example.com
+  rules: required|string|max:100|regex:/^[^@\s]+@[^@\s]+$/
+- name: Admin password
+  description: The admin account's password, needed for the first start. Change it later in the admin app.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100
+- name: Public URL
+  description: The full address people open Directus at, with http or https in front, for links and emails. Empty leaves it unset.
+  env_variable: PUBLIC_URL
+  rules: nullable|string|max:200
+- name: Usage reports
+  description: Send anonymous usage statistics to Directus's developers.
+  env_variable: TELEMETRY
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/directus
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Directus's documentation, https://directus.io/docs (Directus is BSL-1.1); no upstream egg
+  - 'Icon: the Directus logo, from https://github.com/directus'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1536
+    done_timeout: 12m
+    variables:
+      ADMIN_PASSWORD: raptr-test-password

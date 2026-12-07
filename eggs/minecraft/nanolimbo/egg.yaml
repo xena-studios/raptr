@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: NanoLimbo'
+author: support@raptr.dev
+description: NanoLimbo, a very light Minecraft limbo server that keeps players connected in an empty world while your main server is down. Any release, checked against GitHub's checksum.
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'read -r need 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This server needs Java %s or newer, and it runs Java %s. Choose Java %s in Startup, then start the server again.\n", need, have, need; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions -XX:+ParallelRefProcEnabled -XX:MaxInlineLevel=15 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}}'
+config:
+  files:
+    settings.yml:
+      parser: yaml
+      find:
+        bind.ip: 0.0.0.0
+        bind.port: '{{server.build.default.port}}'
+  startup:
+    done: Server started on
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The NanoLimbo release, such as v1.13.0, or latest for the newest one. Reinstall after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:32
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: server.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+- name: Download link
+  description: A link to download the server jar from instead of GitHub, which only staff can set.
+  env_variable: DOWNLOAD_URL
+  user_viewable: false
+  user_editable: false
+  rules: nullable|string|max:500
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/nanolimbo
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the NanoLimbo egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: a plain NL lettermark drawn for Raptr, since NanoLimbo has no logo'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 3m
+    command: conn
+    expect: 'Connections: 0'

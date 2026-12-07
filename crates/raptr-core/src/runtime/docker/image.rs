@@ -21,7 +21,7 @@ pub(super) fn engine_emulates_intel(info: &bollard::models::SystemInfo) -> bool 
 }
 
 /// The platform an egg's containers (install and server) must run as. `arch` is the
-/// egg's CPU types (`raptr.yaml`): an Intel-only egg on an ARM computer runs as
+/// egg's CPU types (`raptr.arch`): an Intel-only egg on an ARM computer runs as
 /// `linux/amd64` under emulation where Docker can, since otherwise Docker would pick the
 /// ARM build of a multi-arch image and the server's own x86 download would fail.
 /// `None` lets Docker pick.

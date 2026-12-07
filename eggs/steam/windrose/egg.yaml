@@ -1,0 +1,106 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Windrose
+author: support@raptr.dev
+description: 'The PvE pirate survival adventure: sail, fight, build and explore with up to 10 players. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated; players join with an invite code.'
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: 'pp=false; [ -n "$SERVER_PASSWORD" ] && pp=true; sed -i -E "s/(\"IsPasswordProtected\": *)(true|false|\"true\"|\"false\")/\1$pp/; s/(\"UseDirectConnection\": *)(true|false|\"true\"|\"false\")/\1{{USE_DIRECT_CONNECTION}}/" R5/ServerDescription.json; rm -f "R5/Saved/Logs/R5.log"; tail -n +1 -F "R5/Saved/Logs/R5.log" 2>/dev/null & (trap - INT TERM; exec wine ./R5/Binaries/Win64/WindroseServer-Win64-Shipping.exe -log) & pid=$!; trap ''(sleep 60; kill -TERM $pid 2>/dev/null) &'' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r'
+config:
+  files:
+    R5/ServerDescription.json:
+      parser: json
+      find:
+        ServerDescription_Persistent.ServerName: '{{server.build.env.SERVER_NAME}}'
+        ServerDescription_Persistent.InviteCode: '{{server.build.env.INVITE_CODE}}'
+        ServerDescription_Persistent.Password: '{{server.build.env.SERVER_PASSWORD}}'
+        ServerDescription_Persistent.MaxPlayerCount: '{{server.build.env.MAX_PLAYERS}}'
+        ServerDescription_Persistent.UserSelectedRegion: '{{server.build.env.SERVER_REGION}}'
+        ServerDescription_Persistent.DirectConnectionServerPort: '{{server.build.default.port}}'
+  startup:
+    done: regex:UEngine::LoadMap Load map complete|Bringing up level for play took
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see when they join.
+  env_variable: SERVER_NAME
+  default_value: A Windrose server
+  rules: required|string|max:64
+- name: Invite code
+  description: 'The code players join with: 6 to 32 letters and digits, case-sensitive. Empty, the server makes one up.'
+  env_variable: INVITE_CODE
+  rules: nullable|string|regex:/^([A-Za-z0-9]{6,32})?$/
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"\\]*$/
+- name: Max players
+  description: How many players can be on the server at once; 4 runs best.
+  env_variable: MAX_PLAYERS
+  default_value: '4'
+  rules: required|integer|between:1,10
+- name: Region
+  description: 'The region the server says it''s in: SEA, CIS or EU, or empty to let it choose.'
+  env_variable: SERVER_REGION
+  rules: nullable|string|in:SEA,CIS,EU
+- name: Direct connection
+  description: true lets players join by address and port instead of the invite code.
+  env_variable: USE_DIRECT_CONNECTION
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '4129620'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:4129620
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine logging
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/windrose
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs and pelican-eggs/games-steamcmd (MIT).
+  - Based on the Windrose eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Windrose''s logo, from its Steam store page (Kraken Express)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 8192
+    done_timeout: 40m

@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Yarr
+author: support@raptr.dev
+description: Yarr is a small, self-hosted RSS and Atom feed reader in the browser. Downloads the official release and keeps your feeds in one database file.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./yarr -addr 0.0.0.0:{{SERVER_PORT}} -db feed.sql ${PASSWORD:+-auth "$USERNAME:$PASSWORD"}
+config:
+  startup:
+    done:
+    - starting server
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Yarr version to install, such as 2.9, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+(\.\d+)+)$/|max:20
+- name: Username
+  description: The username to log in to Yarr with.
+  env_variable: USERNAME
+  default_value: admin
+  rules: required|string|alpha_dash|max:64
+- name: Password
+  description: The password to log in with. Leave it empty to let anyone who can reach the port read your feeds.
+  env_variable: PASSWORD
+  rules: nullable|string|max:128
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/yarr
+  license: MIT
+  credits:
+  - Based on the Yarr egg in https://github.com/pterodactyl/application-eggs (MIT).
+  - Based on the Yarr egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: Yarr''s app icon, from https://github.com/nkanaev/yarr (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      PASSWORD: raptr-test

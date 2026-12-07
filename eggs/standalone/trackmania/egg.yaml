@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Trackmania
+author: support@raptr.dev
+description: The dedicated server for Trackmania. Runs on the LAN without an account; with a dedicated server login it's listed online for everyone.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./TrackmaniaServer /dedicated_cfg=dedicated_cfg.txt /game_settings="{{GAME_CONFIG}}" /nodaemon
+config:
+  files:
+    UserData/Config/dedicated_cfg.txt:
+      parser: xml
+      find:
+        dedicated.masterserver_account.login: '{{server.build.env.MASTERSERVER_LOGIN}}'
+        dedicated.masterserver_account.password: '{{server.build.env.MASTERSERVER_PASSWORD}}'
+        dedicated.server_options.name: '{{server.build.env.SERVER_NAME}}'
+        dedicated.server_options.comment: '{{server.build.env.SERVER_COMMENT}}'
+        dedicated.server_options.password: '{{server.build.env.SERVER_PASSWORD}}'
+        dedicated.server_options.max_players: '{{server.build.env.MAX_PLAYERS}}'
+        dedicated.system_config.server_port: '{{server.build.default.port}}'
+  startup:
+    done: '...Load succeeds'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server login
+  description: The login of a dedicated server account, made on the Trackmania website. Empty runs a LAN server.
+  env_variable: MASTERSERVER_LOGIN
+  rules: nullable|string|max:64
+- name: Server login password
+  description: That dedicated server account's password.
+  env_variable: MASTERSERVER_PASSWORD
+  rules: nullable|string|max:64
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Trackmania server
+  rules: required|string|max:255
+- name: Comment
+  description: A description shown with the server.
+  env_variable: SERVER_COMMENT
+  rules: nullable|string|max:1024
+- name: Server password
+  description: A password players need to join. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64
+- name: Max players
+  description: The most players connected at once.
+  env_variable: MAX_PLAYERS
+  default_value: '32'
+  rules: required|integer|between:1,255
+- name: Match settings
+  description: The match settings file, relative to UserData/Maps, that sets the mode and the maps.
+  env_variable: GAME_CONFIG
+  default_value: MatchSettings/example.txt
+  rules: required|string|max:255|regex:/^[A-Za-z0-9 ._\/\\-]+$/
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/trackmania
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Trackmania egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Trackmania''s logo, from https://www.trackmania.com, on a dark square'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 5m

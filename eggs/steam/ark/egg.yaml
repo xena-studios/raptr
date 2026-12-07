@@ -1,0 +1,120 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'ARK: Survival Evolved'
+author: support@raptr.dev
+description: 'The dinosaur survival game: tame, breed and ride over 100 creatures with up to 70 players. Installs the dedicated server with SteamCMD and keeps it updated, with Workshop mods and a console through RCON.'
+docker_images:
+  Source: ghcr.io/pelican-eggs/games:source@sha256:f60bd60fccd837636fd69dbf2cbc5273f4d5ff4db2107babeaa9340008033877
+startup: cd ShooterGame/Binaries/Linux; setsid ./ShooterGameServer "{{SERVER_MAP}}?listen?SessionName={{SESSION_NAME}}?Port={{SERVER_PORT}}?QueryPort={{QUERY_PORT}}?RCONEnabled=True?RCONPort={{RCON_PORT}}?MaxPlayers={{MAX_PLAYERS}}?ServerAdminPassword=$ARK_ADMIN_PASSWORD${ARK_PASSWORD:+?ServerPassword=$ARK_PASSWORD}${MOD_ID:+?GameModIds=$MOD_ID}" -server -log -automanagedmods $([ "{{BATTLE_EYE}}" = 1 ] || echo -NoBattlEye) {{ARGS}} & pid=$!; stop() { echo "Saving the world and stopping"; rcon -a 127.0.0.1:{{RCON_PORT}} -p "$ARK_ADMIN_PASSWORD" saveworld; rcon -a 127.0.0.1:{{RCON_PORT}} -p "$ARK_ADMIN_PASSWORD" DoExit; wait $pid; exit 0; }; trap stop INT TERM; until rcon -a 127.0.0.1:{{RCON_PORT}} -p "$ARK_ADMIN_PASSWORD" listplayers >/dev/null 2>&1; do kill -0 $pid 2>/dev/null || exit 1; sleep 5; done; rcon -a 127.0.0.1:{{RCON_PORT}} -p "$ARK_ADMIN_PASSWORD" <&0 & wait $!; wait $pid
+config:
+  startup:
+    done: 'Waiting commands for 127.0.0.1:'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SESSION_NAME
+  default_value: An ARK server
+  rules: required|string|max:64|regex:/^[^"?\\\r\n]*$/
+- name: Map
+  description: The map, such as TheIsland, ScorchedEarth_P, Aberration_P, Extinction, Ragnarok, Valguero_P or CrystalIsles.
+  env_variable: SERVER_MAP
+  default_value: TheIsland
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_]+$/
+- name: Server password
+  description: The password players join with, or empty for none. Letters, numbers, - and _.
+  env_variable: ARK_PASSWORD
+  rules: nullable|alpha_dash|max:64
+- name: Admin password
+  description: The admin and RCON password, which the console needs. Letters, numbers, - and _.
+  env_variable: ARK_ADMIN_PASSWORD
+  rules: required|alpha_dash|max:64
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '20'
+  rules: required|integer|between:1,255
+- name: BattlEye
+  description: Run BattlEye anti-cheat.
+  env_variable: BATTLE_EYE
+  default_value: '1'
+  rules: required|boolean
+- name: Mods
+  description: Workshop mod IDs, separated by commas, which the game downloads at start.
+  env_variable: MOD_ID
+  rules: nullable|string|max:512|regex:/^[0-9,]*$/
+- name: Query port
+  description: The port Steam's server list asks about the server on. Give the server this port.
+  env_variable: QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1024,65535
+- name: RCON port
+  description: The remote console's port, which the server's console here talks to the game through.
+  env_variable: RCON_PORT
+  default_value: '27020'
+  rules: required|integer|between:1024,65535
+- name: Extra arguments
+  description: More server options, such as -crossplay or -ForceAllowCaveFlyers, added at the end.
+  env_variable: ARGS
+  rules: nullable|string|max:256
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '376030'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:376030
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  backup:
+    pre:
+    - saveworld
+    wait_for: regex:World Saved|Server received, But no response
+    timeout: 5m
+  install:
+    timeout: 4h
+  workshop:
+    app_id: 346110
+    variable: MOD_ID
+    apply: restart
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/ark
+  license: MIT
+  credits:
+  - 'Based on the ARK: Survival Evolved eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-steamcmd (MIT).'
+  - 'Based on the ARK: Survival Evolved eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-steamcmd (MIT)'
+  - 'Icon: ARK: Survival Evolved''s logo, from its Steam store page (Studio Wildcard)'
+  certified: true
+  test:
+    tier: manual
+    reason: the server is about 23 GB, more than standard CI runners have room for
+    memory_mib: 8192
+    variables:
+      ARK_ADMIN_PASSWORD: conformance
+    done_timeout: 60m
+    command: listplayers
+    expect: 'regex:No Players Connected|[0-9]+\. '

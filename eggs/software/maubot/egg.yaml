@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: maubot
+author: support@raptr.dev
+description: A plugin-based bot system for Matrix, managed in its own web interface. Bots, plugins and their data are kept in SQLite.
+docker_images:
+  Python 3.13: ghcr.io/xena-studios/raptr-yolks:python_3.13
+  Python 3.12: ghcr.io/xena-studios/raptr-yolks:python_3.12
+startup: v=$(cat .maubot-version); h=$( (python3 --version; echo "$v") | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat .venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing maubot $v"; rm -rf .venv; python3 -m venv .venv && .venv/bin/pip install -q --no-cache-dir --disable-pip-version-check "maubot==$v" && echo "$h" > .venv/.raptr-installed || exit 1; fi; .venv/bin/python .raptr-config.py || exit 1; exec .venv/bin/python -m maubot -c config.yaml
+config:
+  startup:
+    done:
+    - regex:maubot.server.*Listening on http
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The maubot version to install, such as 0.6.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Admin username
+  description: The account for maubot's web interface, made at the first start.
+  env_variable: ADMIN_USER
+  default_value: admin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]+$/
+- name: Admin password
+  description: That account's password, used only at the first start. Leave it empty to use a random one, saved in admin-password.txt.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100
+- name: Address
+  description: The public address of maubot, starting with http or https. Empty uses the server's IP and port.
+  env_variable: PUBLIC_URL
+  rules: nullable|string|max:200|regex:/^https?:\/\/[^\s\"]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/maubot
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from maubot's own documentation and example configuration (https://github.com/maubot/maubot, AGPL-3.0)
+  - 'Icon: the maubot logo, from https://github.com/maubot'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 8m
+    variables:
+      ADMIN_PASSWORD: raptr-test-pw

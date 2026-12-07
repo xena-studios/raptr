@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Glance
+author: support@raptr.dev
+description: Glance is a self-hosted start page that puts feeds, calendars, bookmarks and status widgets on one dashboard. The egg serves it on the server's port behind a login you set; edit glance.yml to build your page.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ -z "${GLANCE_PASSWORD:-}" ] && grep -q 'GLANCE_PASSWORD}' glance.yml; then echo "Set Login password in the server's settings, or remove the auth block from glance.yml, then start the server again."; exit 1; fi; exec ./glance -config glance.yml
+config:
+  startup:
+    done:
+    - Starting server on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Glance version to install, such as 0.8.8, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/
+- name: Login name
+  description: The name visitors sign in with.
+  env_variable: GLANCE_USERNAME
+  default_value: admin
+  rules: required|string|max:50|regex:/^[A-Za-z0-9._-]+$/
+- name: Login password
+  description: The password visitors sign in with, at least 8 characters.
+  env_variable: GLANCE_PASSWORD
+  rules: nullable|string|min:8|max:100
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/glance
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Glance's documentation, https://github.com/glanceapp/glance (AGPL-3.0); no upstream egg
+  - 'Icon: the Glance logo, from https://github.com/glanceapp'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      GLANCE_PASSWORD: raptr-test-password

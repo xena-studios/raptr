@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: VictoriaMetrics
+author: support@raptr.dev
+description: A fast time series database that takes metrics from Prometheus, InfluxDB, Graphite and OpenTelemetry, and answers PromQL queries. Everything is behind a password.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: pw="{{WEB_PASSWORD}}"; if [ -z "$pw" ]; then [ -s web-password.txt ] || (umask 077; head -c 18 /dev/urandom | base64 | tr -d "\n/+=" > web-password.txt); pw=$(cat web-password.txt); echo "Web password is empty, so VictoriaMetrics uses the password in web-password.txt (username {{WEB_USER}})."; fi; exec ./victoria-metrics -storageDataPath=data -httpListenAddr=:{{SERVER_PORT}} -retentionPeriod={{RETENTION}} -promscrape.config=scrape.yml -httpAuth.username="{{WEB_USER}}" -httpAuth.password="$pw" -memory.allowedPercent=60 -loggerTimezone="${TZ:-UTC}"
+config:
+  startup:
+    done:
+    - started server at http
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The VictoriaMetrics version to install, such as 1.156.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Web username
+  description: The username for the web interface and API.
+  env_variable: WEB_USER
+  default_value: admin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]+$/
+- name: Web password
+  description: The password for the web interface and API. Leave it empty to use a random one, saved in web-password.txt.
+  env_variable: WEB_PASSWORD
+  rules: nullable|string|min:8|max:100|regex:/^\S+$/
+- name: Data retention
+  description: 'How long metrics are kept: a number of months, or a time such as 30d, 12w or 2y.'
+  env_variable: RETENTION
+  default_value: '1'
+  rules: required|string|max:10|regex:/^\d+(h|d|w|y)?$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/victoriametrics
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from VictoriaMetrics's own documentation (https://github.com/VictoriaMetrics/VictoriaMetrics, Apache-2.0)
+  - 'Icon: the VictoriaMetrics logo, from https://github.com/VictoriaMetrics'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 2m
+    variables:
+      WEB_PASSWORD: raptr-test-pw

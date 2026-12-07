@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Gatus
+author: support@raptr.dev
+description: Gatus is a status page and health checker for websites, APIs and services, with alerts. Builds Gatus from its source and runs it with the endpoints in config.yaml.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export GATUS_CONFIG_PATH=config.yaml GATUS_LOG_LEVEL={{GATUS_LOG_LEVEL}}; exec ./gatus
+config:
+  startup:
+    done:
+    - Listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Gatus version to build, such as 5.38.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Log level
+  description: 'How much Gatus logs: DEBUG, INFO, WARN or ERROR.'
+  env_variable: GATUS_LOG_LEVEL
+  default_value: INFO
+  rules: required|string|in:DEBUG,INFO,WARN,ERROR
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/gatus
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Gatus's documentation, https://github.com/TwiN/gatus (Apache-2.0)
+  - 'Icon: Gatus''s logo, from https://github.com/TwiN/gatus (Apache-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m

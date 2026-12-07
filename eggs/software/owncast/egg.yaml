@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Owncast
+author: support@raptr.dev
+description: Owncast is a self-hosted live video and web chat server that streams from OBS or any RTMP software. The egg installs it with ffmpeg, so it is ready to stream to.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: ./owncast -webserverip 0.0.0.0 -webserverport {{SERVER_PORT}} -rtmpport {{RTMP_PORT}} ${ADMIN_PASSWORD:+-adminpassword "$ADMIN_PASSWORD"} ${STREAM_KEY:+-streamkey "$STREAM_KEY"}
+config:
+  startup:
+    done:
+    - Web server is listening
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Owncast version to install, such as 0.3.0, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20
+- name: RTMP port
+  description: The port OBS or other streaming software sends the stream to. Add it to the server's ports first.
+  env_variable: RTMP_PORT
+  default_value: '8091'
+  rules: required|integer|between:1024,65535
+- name: Admin password
+  description: Sets the password of the admin page (user admin) at every start. Empty keeps the one set in the admin page.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:128
+- name: Stream key
+  description: A stream key used at every start, on top of the keys set in the admin page. Empty uses only those.
+  env_variable: STREAM_KEY
+  rules: nullable|string|min:8|max:128
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/owncast
+  license: MIT
+  credits:
+  - Based on pterodactyl/application-eggs (MIT).
+  - Based on the owncast.online egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the Owncast logo, from https://github.com/owncast'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m

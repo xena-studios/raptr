@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: KissMP
+author: support@raptr.dev
+description: The server for KISS Multiplayer, the BeamNG.drive multiplayer mod. Installs the KissMP release your players use, checked against GitHub's checksum.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: jq --argjson l "$([ "{{SHOW_IN_LIST}}" = 1 ] && echo true || echo false)" --arg m "{{MAP}}" '.show_in_server_list = $l | .map = $m | .upnp_enabled = false' config.json > config.json.new && mv -f config.json.new config.json; exec ./kissmp-server
+config:
+  files:
+    config.json:
+      parser: json
+      find:
+        port: '{{server.build.default.port}}'
+        server_name: '{{server.build.env.SERVER_NAME}}'
+        description: '{{server.build.env.SERVER_DESC}}'
+        max_players: '{{server.build.env.MAX_PLAYERS}}'
+  startup:
+    done: Server is running!
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: 'The KissMP release, such as 0.8.0, or latest for the newest: the same one your players have. Reinstall the server after changing it.'
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?[0-9][0-9._]*)$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A KissMP server
+  rules: required|string|max:60
+- name: Description
+  description: The description players see in the server list.
+  env_variable: SERVER_DESC
+  default_value: BeamNG.drive multiplayer
+  rules: required|string|max:200
+- name: Map
+  description: The map's info file, such as /levels/smallgrid/info.json or /levels/gridmap_v2/info.json or /levels/west_coast_usa/info.json.
+  env_variable: MAP
+  default_value: /levels/smallgrid/info.json
+  rules: required|string|max:120|regex:/^\/levels\/[A-Za-z0-9_.-]+\/info\.json$/
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '8'
+  rules: required|integer|min:1|max:64
+- name: Show in server list
+  description: List the server in KissMP's public server list. Off, players join by address.
+  env_variable: SHOW_IN_LIST
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/kissmp
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the KissMP egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: KissMP''s logo, from https://github.com/TheHellBox/KISS-multiplayer (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m

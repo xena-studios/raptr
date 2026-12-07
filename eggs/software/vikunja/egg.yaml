@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Vikunja
+author: support@raptr.dev
+description: Vikunja is a self-hosted to-do app for tasks and projects, with lists, kanban boards and CalDAV. Sign-ups stay closed unless you open them; the first account comes from the server's settings.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export VIKUNJA_SERVICE_INTERFACE=":{{SERVER_PORT}}"; if [ "{{OPEN_SIGNUPS}}" = 1 ]; then export VIKUNJA_SERVICE_ENABLEREGISTRATION=true; else export VIKUNJA_SERVICE_ENABLEREGISTRATION=false; fi; unset VIKUNJA_SERVICE_PUBLICURL VIKUNJA_CORS_ENABLE; if [ -n "{{PUBLIC_URL}}" ]; then export VIKUNJA_SERVICE_PUBLICURL="{{PUBLIC_URL}}"; else export VIKUNJA_CORS_ENABLE=false; fi; if [ -n "{{ADMIN_USERNAME}}" ] && [ -n "{{ADMIN_PASSWORD}}" ] && [ ! -f .raptr-first-user ]; then ./vikunja user create -u "{{ADMIN_USERNAME}}" -e "{{ADMIN_EMAIL}}" -p "{{ADMIN_PASSWORD}}" && touch .raptr-first-user || echo "The first account wasn't created (it may already exist)."; fi; exec ./vikunja
+config:
+  startup:
+    done:
+    - HTTP server listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Vikunja version to install, such as 2.8.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: First username
+  description: The username of the first account, created at the next start with First email and First password.
+  env_variable: ADMIN_USERNAME
+  rules: nullable|string|alpha_dash|max:250
+- name: First email
+  description: The first account's email address.
+  env_variable: ADMIN_EMAIL
+  rules: nullable|string|regex:/^[^@\s]+@[^@\s]+$/|max:250
+- name: First password
+  description: The first account's password (at least 8 characters). Change it in Vikunja afterwards; this is used only once.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:72
+- name: Open sign-ups
+  description: Let anyone who can reach the server make an account.
+  env_variable: OPEN_SIGNUPS
+  default_value: '0'
+  rules: required|boolean
+- name: Address
+  description: The full public address of Vikunja, starting with http or https, used in emails and links. Needed for the desktop app; leave it empty to use the address it's opened at.
+  env_variable: PUBLIC_URL
+  rules: nullable|string|max:200|regex:/^https?:\/\/[^\s"]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/vikunja
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Vikunja's documentation, https://vikunja.io/docs (AGPL-3.0)
+  - 'Icon: Vikunja''s logo, from https://github.com/go-vikunja (AGPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      ADMIN_USERNAME: raptr
+      ADMIN_EMAIL: raptr@example.com
+      ADMIN_PASSWORD: raptr-test-pw

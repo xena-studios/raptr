@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: PairDrop
+author: support@raptr.dev
+description: PairDrop sends files and messages between devices straight from the browser, peer to peer, like AirDrop for every platform. Devices on the same network find each other, and others pair with a code.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: cd app && h=$(cat package.json package-lock.json | sha256sum | cut -d' ' -f1); if [ "$h" != "$(cat node_modules/.raptr-installed 2>/dev/null)" ]; then npm ci --omit=dev --no-fund --no-audit --no-update-notifier && echo "$h" > node_modules/.raptr-installed || exit 1; fi; [ -f ../rtc_config.json ] && export RTC_CONFIG=../rtc_config.json; PORT={{SERVER_PORT}} RATE_LIMIT={{RATE_LIMIT}} WS_FALLBACK={{WS_FALLBACK}} exec node server/index.js
+config:
+  startup:
+    done:
+    - PairDrop is running on port
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The PairDrop version to install, such as 1.11.2, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Rate limit
+  description: Limit each address to 1000 requests in 5 minutes. Behind a proxy, it trusts one proxy's forwarded address.
+  env_variable: RATE_LIMIT
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Fallback through the server
+  description: Send files through the server when devices can't connect directly. It uses the server's bandwidth and isn't end-to-end encrypted.
+  env_variable: WS_FALLBACK
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/pairdrop
+  license: MIT
+  credits:
+  - Written for Raptr from PairDrop's documentation; no upstream egg.
+  - Written for Raptr from PairDrop's documentation, https://github.com/schlagmichdoch/PairDrop (GPL-3.0); no upstream egg
+  - 'Icon: PairDrop''s app icon, from https://github.com/schlagmichdoch/PairDrop (public/images/android-chrome-512x512.png)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 4m

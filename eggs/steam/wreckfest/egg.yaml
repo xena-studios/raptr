@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Wreckfest
+author: support@raptr.dev
+description: The demolition derby racing game. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: rm -f server_console.log; touch server_console.log; wine ./Wreckfest_x64.exe -s server_config=server_config.cfg & pid=$!; tail -n +1 -F server_console.log --pid=$pid
+config:
+  files:
+    server_config.cfg:
+      parser: file
+      find:
+        server_name=: server_name={{server.build.env.SERVER_NAME}}
+        password=: password={{server.build.env.SERVER_PASSWORD}}
+        max_players=: max_players={{server.build.env.MAX_PLAYERS}}
+        steam_port=: steam_port={{server.build.env.STEAM_PORT}}
+        game_port=: game_port={{server.build.default.port}}
+        query_port=: query_port={{server.build.env.QUERY_PORT}}
+        log=: log=server_console.log
+  startup:
+    done: Server connected
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Wreckfest server
+  rules: required|string|max:63
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:31
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '24'
+  rules: required|integer|between:2,24
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27016'
+  rules: required|integer|between:1025,65535
+- name: Steam port
+  description: The port the server talks to Steam on; give it an allocation.
+  env_variable: STEAM_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '361580'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:361580
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/wreckfest
+  license: MIT
+  credits:
+  - Based on the Wreckfest egg in https://github.com/pelican-eggs/games-steamcmd (MIT).
+  - Based on the Wreckfest egg in https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Wreckfest''s icon, from Steam (Bugbear Entertainment)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    done_timeout: 40m

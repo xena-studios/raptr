@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Navidrome
+author: support@raptr.dev
+description: Navidrome is a music streaming server for your own collection, with a web player and support for Subsonic apps. The egg installs it with ffmpeg for transcoding and creates the admin account with a password made at install.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: mkdir -p "{{MUSIC_FOLDER}}"; ND_ENABLEINSIGHTSCOLLECTOR={{INSIGHTS}} ND_FFMPEGPATH=/home/container/ffmpeg exec ./navidrome --address 0.0.0.0 --port {{SERVER_PORT}} --datafolder data --musicfolder "{{MUSIC_FOLDER}}"
+config:
+  startup:
+    done:
+    - Navidrome server is ready
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Navidrome version to install, such as 0.64.2, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Music folder
+  description: The folder, in the server's files, that Navidrome reads your music from.
+  env_variable: MUSIC_FOLDER
+  default_value: music
+  rules: required|string|max:128|regex:/^[A-Za-z0-9._\/-]+$/
+- name: Usage statistics
+  description: Send anonymous usage statistics to Navidrome's developers once a day (true or false).
+  env_variable: INSIGHTS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/navidrome
+  license: MIT
+  credits:
+  - Written from scratch.
+  - Written for Raptr from Navidrome's own documentation (https://www.navidrome.org/docs/)
+  - 'Icon: the Navidrome logo, the navidrome avatar from https://github.com/navidrome'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m

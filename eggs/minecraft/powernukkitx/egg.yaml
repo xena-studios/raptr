@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: PowerNukkitX'
+author: support@raptr.dev
+description: 'PowerNukkitX, a Minecraft: Bedrock Edition server written in Java, with Nukkit plugins, custom blocks and items, and vanilla features such as redstone and mobs. Installs any release, checked against GitHub''s checksums.'
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+startup: 'touch pnx.yml; if grep -q "^  enableMetrics:" pnx.yml; then sed -i "s/^  enableMetrics:.*/  enableMetrics: {{BSTATS}}/" pnx.yml; elif grep -q "^misc-settings:" pnx.yml; then sed -i "/^misc-settings:/a\\  enableMetrics: {{BSTATS}}" pnx.yml; else printf "misc-settings:\n  enableMetrics: %s\n" {{BSTATS}} >> pnx.yml; fi; read -r need 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This server needs Java %s or newer, but Java %s is chosen. Choose Java %s or newer in Startup, then start the server again.\n", need, have, need; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseZGC -XX:+UseStringDeduplication -Dfile.encoding=UTF-8 -Djansi.passthrough=true -Dterminal.ansi=true --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED --add-opens java.base/java.net=ALL-UNNAMED --enable-native-access=ALL-UNNAMED -cp "powernukkitx.jar:libs/*" org.powernukkitx.PowerNukkitX --skip-setup --accept-license --language eng'
+config:
+  files:
+    pnx.yml:
+      parser: yaml
+      find:
+        settings.ip: 0.0.0.0
+        settings.port: '{{server.build.default.port}}'
+  startup:
+    done: )! For help, type
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The PowerNukkitX release, such as 3.0.6, latest for the newest one, or snapshot or nightly for a development build. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^[A-Za-z0-9._-]{1,32}$/
+- name: Usage statistics
+  description: Send anonymous statistics about the server to bStats.org, where PowerNukkitX's developers see them (true or false).
+  env_variable: BSTATS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  backup:
+    pre:
+    - save-off
+    - save-all
+    post:
+    - save-on
+    wait_for: Saved the world
+    timeout: 5m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/powernukkitx
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' PowerNukkitX egg (MIT).
+  - Based on the PowerNukkitX egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: PowerNukkitX''s logo, from https://github.com/PowerNukkitX'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 5m
+    command: list
+    expect: There are 0/\d+ players online

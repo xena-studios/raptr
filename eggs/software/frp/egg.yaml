@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: frp
+author: support@raptr.dev
+description: frp is a fast reverse proxy that exposes servers behind a NAT or firewall. Runs frps, the server that frp clients connect to with a shared token.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'if [ -z "${FRPS_TOKEN:-}" ]; then echo "Set Auth token in the server''s settings first: without one, anyone could use this server."; exit 1; fi; exec ./frps -c frps.toml'
+config:
+  startup:
+    done:
+    - frps started successfully
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The frp version to install, such as 0.72.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Auth token
+  description: The token frp clients must use to connect (auth.token in frpc.toml). The server won't start without one.
+  env_variable: FRPS_TOKEN
+  rules: nullable|string|min:8|max:200|regex:/^[^"\\]*$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/frp
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from frp's documentation, https://github.com/fatedier/frp (Apache-2.0)
+  - 'Icon: frp''s logo, from https://github.com/fatedier/frp (Apache-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 128
+    done_timeout: 2m
+    variables:
+      FRPS_TOKEN: raptr-test-token

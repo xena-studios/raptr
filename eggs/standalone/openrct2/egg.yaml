@@ -1,0 +1,141 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: OpenRCT2
+author: support@raptr.dev
+description: The open-source RollerCoaster Tycoon 2, hosting a park for players to build together. Installs any OpenRCT2 release, checked against GitHub's checksum, and picks up the latest autosave at start.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: save="{{SAVE_URI}}"; if [ "{{LOAD_AUTOSAVE}}" = true ]; then a=$(ls -t ServerData/save/autosave/*.park 2>/dev/null | head -n 1); [ -z "$a" ] || save=$a; fi; echo "Hosting $save"; LD_LIBRARY_PATH=./OpenRCT2 exec ./OpenRCT2/openrct2-cli host "$save" --port {{SERVER_PORT}} --user-data-path /home/container/ServerData/
+config:
+  files:
+    ServerData/config.ini:
+      parser: ini
+      find:
+        general.autosave: '{{server.build.env.AUTOSAVE_INTERVAL}}'
+        general.autosave_amount: '{{server.build.env.AUTOSAVE_AMOUNT}}'
+        network.player_name: '"{{server.build.env.SERVER_PLAYER_NAME}}"'
+        network.default_port: '{{server.build.default.port}}'
+        network.default_password: '"{{server.build.env.SERVER_PASSWORD}}"'
+        network.advertise: '{{server.build.env.SERVER_ADVERTISE}}'
+        network.maxplayers: '{{server.build.env.MAX_PLAYERS}}'
+        network.server_name: '"{{server.build.env.SERVER_NAME}}"'
+        network.server_description: '"{{server.build.env.SERVER_DESCRIPTION}}"'
+        network.server_greeting: '"{{server.build.env.SERVER_GREETING}}"'
+        network.provider_name: '"{{server.build.env.PROVIDER_NAME}}"'
+        network.provider_email: '"{{server.build.env.PROVIDER_EMAIL}}"'
+        network.provider_website: '"{{server.build.env.PROVIDER_WEBSITE}}"'
+        network.log_chat: '{{server.build.env.LOG_CHAT}}'
+        network.log_server_actions: '{{server.build.env.LOG_SERVER_ACTIONS}}'
+        network.pause_server_if_no_clients: '{{server.build.env.PAUSE_NO_CLIENTS}}'
+  startup:
+    done: Listening for clients on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: 'The OpenRCT2 release, such as v0.5.7, or latest for the newest: the same one your players have. Reinstall the server after changing it.'
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v[0-9][0-9.]*)$/
+- name: Park
+  description: 'The park to host: a .park, .sv6 or .sv4 file in the server''s folder, or a link to one.'
+  env_variable: SAVE_URI
+  default_value: ServerData/save/save.park
+  rules: required|string|min:4|max:300|regex:/^[^"]*$/
+- name: Load latest autosave
+  description: true to host the newest autosave instead of the park, when there is one, so the park carries on after a restart.
+  env_variable: LOAD_AUTOSAVE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Autosave interval
+  description: 0 every minute, 1 every 5 minutes, 2 every 15, 3 every 30, 4 every hour, 5 never.
+  env_variable: AUTOSAVE_INTERVAL
+  default_value: '1'
+  rules: required|integer|between:0,5
+- name: Autosaves to keep
+  description: How many autosaves to keep before the oldest is deleted.
+  env_variable: AUTOSAVE_AMOUNT
+  default_value: '10'
+  rules: required|integer|min:1|max:100
+- name: Max players
+  description: How many players can join at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|min:1|max:255
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"]*$/
+- name: Public
+  description: true to list the server in OpenRCT2's server list.
+  env_variable: SERVER_ADVERTISE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Pause when empty
+  description: true to pause the park while nobody is connected.
+  env_variable: PAUSE_NO_CLIENTS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: An OpenRCT2 server
+  rules: required|string|max:80|regex:/^[^"]*$/
+- name: Description
+  description: The description players see in the server list.
+  env_variable: SERVER_DESCRIPTION
+  rules: nullable|string|max:200|regex:/^[^"]*$/
+- name: Server player name
+  description: The server shows in the player list as a player with this name.
+  env_variable: SERVER_PLAYER_NAME
+  default_value: Server
+  rules: required|string|max:32|regex:/^[^"]*$/
+- name: Greeting
+  description: The message players get when they join.
+  env_variable: SERVER_GREETING
+  rules: nullable|string|max:200|regex:/^[^"]*$/
+- name: Provider name
+  description: Who runs the server, shown in the server's details.
+  env_variable: PROVIDER_NAME
+  rules: nullable|string|max:80|regex:/^[^"]*$/
+- name: Provider email
+  description: An email address shown in the server's details.
+  env_variable: PROVIDER_EMAIL
+  rules: nullable|string|max:80|regex:/^[^"]*$/
+- name: Provider website
+  description: A website shown in the server's details.
+  env_variable: PROVIDER_WEBSITE
+  rules: nullable|string|max:200|regex:/^[^"]*$/
+- name: Log chat
+  description: true to log the chat to ServerData/chatlogs.
+  env_variable: LOG_CHAT
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Log actions
+  description: true to log what players do to ServerData/serverlogs.
+  env_variable: LOG_SERVER_ACTIONS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/openrct2
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the OpenRCT2 egg in https://github.com/pterodactyl/game-eggs (MIT), whose starting park the install downloads
+  - 'Icon: OpenRCT2''s logo, from https://github.com/OpenRCT2'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    variables:
+      SERVER_ADVERTISE: 'false'
+    done_timeout: 3m

@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: SearXNG
+author: support@raptr.dev
+description: 'SearXNG is a private metasearch engine: it asks Google, Bing, DuckDuckGo and many others at once, without tracking or profiling the people who search. Installs the chosen commit, and keeps your settings.yml between updates.'
+docker_images:
+  Python 3.13: ghcr.io/xena-studios/raptr-yolks:python_3.13
+  Python 3.12: ghcr.io/xena-studios/raptr-yolks:python_3.12
+startup: '[ -f searxng/searx/webapp.py ] || { echo "SearXNG isn''t installed: reinstall the server."; exit 1; }; want="$(cat searxng/requirements.txt searxng/requirements-server.txt | sha256sum | cut -c1-16) $(python3 --version) $(uname -m)"; if [ "$want" != "$(cat .venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing SearXNG''s Python packages."; export TMPDIR=/home/container/.raptr-build; rm -rf $TMPDIR; mkdir -p $TMPDIR; { python3 -m venv --clear .venv && .venv/bin/pip install -q --no-cache-dir --disable-pip-version-check -r searxng/requirements.txt -r searxng/requirements-server.txt && echo "$want" > .venv/.raptr-installed; } || { rm -rf $TMPDIR; echo "SearXNG''s Python packages couldn''t be installed."; exit 1; }; rm -rf $TMPDIR; unset TMPDIR; fi; export SEARXNG_SETTINGS_PATH=/home/container/settings.yml SEARXNG_PORT={{SERVER_PORT}} SEARXNG_BIND_ADDRESS=0.0.0.0; for v in SEARXNG_BASE_URL SEARXNG_CONTACT_URL SEARXNG_VALKEY_URL; do [ -n "${!v}" ] || unset $v; done; cd searxng && exec ../.venv/bin/granian --interface wsgi --host 0.0.0.0 --port {{SERVER_PORT}} --no-ws --blocking-threads 4 --workers-kill-timeout 30 searx.webapp:app'
+config:
+  startup:
+    done:
+    - regex:Started worker
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: 'The SearXNG commit to install: latest for the newest, or a full commit hash. SearXNG has no releases; reinstall the server to update it.'
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9a-f]{40})$/
+- name: Public address
+  description: The full address people open SearXNG at, for links and the search engine people add to their browser.
+  env_variable: SEARXNG_BASE_URL
+  rules: nullable|string|regex:/^https?:\/\/\S+$/|max:300
+- name: Contact address
+  description: How the instance's admin can be reached, such as mailto:admin@example.com. Wikipedia, Wikidata and OpenStreetMap results need it.
+  env_variable: SEARXNG_CONTACT_URL
+  rules: nullable|string|regex:/^(https?|mailto):\S+$/|max:300
+- name: Image proxy
+  description: Load result images through this server, so the sites they come from don't see who is searching.
+  env_variable: SEARXNG_IMAGE_PROXY
+  default_value: '1'
+  rules: required|boolean
+- name: Limiter
+  description: Block bots that flood the instance with searches. Needs a Valkey or Redis server, set below.
+  env_variable: SEARXNG_LIMITER
+  default_value: '0'
+  rules: required|boolean
+- name: Valkey address
+  description: A Valkey or Redis server for the limiter, such as valkey://203.0.113.5:6379/0.
+  env_variable: SEARXNG_VALKEY_URL
+  rules: nullable|string|regex:/^(valkey|valkeys|redis|rediss|unix):\/\/\S+$/|max:300
+- name: Public instance
+  description: Turn on the protections for an instance anyone can use. Needs the limiter.
+  env_variable: SEARXNG_PUBLIC_INSTANCE
+  default_value: '0'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/searxng
+  license: MIT
+  credits:
+  - Written for Raptr from SearXNG's documentation and container (https://github.com/searxng/searxng, AGPL-3.0)
+  - 'Icon: the SearXNG logo, from https://github.com/searxng (AGPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 8m
+    variables:
+      SEARXNG_CONTACT_URL: mailto:test@example.com

@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Brickadia
+author: support@raptr.dev
+description: The multiplayer brick building sandbox. Installs the dedicated server with SteamCMD and keeps it updated; it needs a server hosting token from a Brickadia account.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: v=; [ "{{VALIDATE}}" = 1 ] && v=validate; if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $v +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./Brickadia/Binaries/Linux/BrickadiaServer-Linux-Shipping -server -log -world="{{WORLD_NAME}}" -port={{SERVER_PORT}} -token="{{SERVER_HOSTING_TOKEN}}"
+config:
+  files:
+    .config/Epic/Brickadia/Saved/Config/LinuxServer/GameUserSettings.ini:
+      parser: ini
+      find:
+        '[Server__BP_ServerSettings_General_C BP_ServerSettings_General_C].ServerName': '{{server.build.env.SERVER_NAME}}'
+        '[Server__BP_ServerSettings_General_C BP_ServerSettings_General_C].ServerPassword': '{{server.build.env.SERVER_PASSWORD}}'
+        '[Server__BP_ServerSettings_General_C BP_ServerSettings_General_C].bPubliclyListed': '{{server.build.env.SERVER_LIST_PUBLIC}}'
+  startup:
+    done: 'LogBrickadia: Finished preloading primary assets'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server hosting token
+  description: The token from your Brickadia account's server hosting page, which the server signs in with.
+  env_variable: SERVER_HOSTING_TOKEN
+  rules: required|string|max:100|regex:/^[A-Za-z0-9._-]+$/
+- name: World
+  description: The world the server loads and saves to, created when there's none by that name.
+  env_variable: WORLD_NAME
+  default_value: world
+  rules: required|string|max:100|regex:/^[A-Za-z0-9 _-]+$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Brickadia server
+  rules: required|string|max:100|regex:/^[^"\\]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:100
+- name: Public
+  description: List the server in the public server list.
+  env_variable: SERVER_LIST_PUBLIC
+  default_value: 'True'
+  rules: required|string|in:True,False
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '3017590'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:3017590
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/brickadia
+  license: MIT
+  credits:
+  - Based on the Brickadia egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Brickadia egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Brickadia''s icon, from Steam (Brickadia)'
+  certified: true
+  test:
+    tier: manual
+    reason: the server needs a hosting token from a Brickadia account
+    memory_mib: 4096
+    variables:
+      SERVER_HOSTING_TOKEN: placeholder
+    done_timeout: 20m

@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Hedgewars
+author: support@raptr.dev
+description: 'The turn-based artillery game with hedgehogs. Runs a Hedgewars lobby server: players add its address in the game''s network menu, then make rooms and play together.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: export LD_LIBRARY_PATH=./lib; exec ./hedgewars-server --port={{SERVER_PORT}} --dedicated=True
+config:
+  startup:
+    done: Listening on port
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/hedgewars
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Hedgewars' server (https://hedgewars.org, GPL-2.0), with Debian's hedgewars package
+  - 'Icon: Hedgewars'' icon, from Debian''s hedgewars package (GPL-2.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 3m

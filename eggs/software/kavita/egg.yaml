@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Kavita
+author: support@raptr.dev
+description: Kavita is a reading server for comics, manga and ebooks, with a web reader and OPDS for reading apps. The egg creates the admin account with a password made at install and turns off its usage statistics.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: cd kavita && exec ./Kavita
+config:
+  files:
+    config/appsettings.json:
+      parser: json
+      find:
+        Port: '{{server.build.default.port}}'
+        IpAddresses: ''
+  startup:
+    done:
+    - Now listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Kavita version to install, such as 0.9.1.4, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+(\.\d+){2,3})$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/kavita
+  license: MIT
+  credits:
+  - Written from scratch.
+  - Written for Raptr from Kavita's own documentation (https://wiki.kavitareader.com)
+  - 'Icon: the Kavita logo, the Kareadita avatar from https://github.com/Kareadita'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 5m

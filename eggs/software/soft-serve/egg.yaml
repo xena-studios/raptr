@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Soft Serve
+author: support@raptr.dev
+description: 'Soft Serve is a self-hostable Git server for the command line: browse, clone and push repositories over SSH. The egg runs it with SQLite, makes your SSH key the admin''s, and keeps repositories private unless you open them.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: 'export SOFT_SERVE_DATA_PATH=/home/container/data; if [ ! -f data/soft-serve.db ] && [ -z "{{ADMIN_KEYS}}" ]; then echo "Set Admin SSH keys first: without one, nobody could manage Soft Serve."; exit 1; fi; [ -n "{{ADMIN_KEYS}}" ] && export SOFT_SERVE_INITIAL_ADMIN_KEYS="{{ADMIN_KEYS}}"; h="{{PUBLIC_HOST}}"; h=${h:-$SERVER_IP}; h=${h:-localhost}; SOFT_SERVE_NAME="{{SERVER_NAME}}" SOFT_SERVE_ANON_ACCESS={{ANON_ACCESS}} SOFT_SERVE_SSH_LISTEN_ADDR=:{{SERVER_PORT}} SOFT_SERVE_SSH_PUBLIC_URL=ssh://$h:{{SERVER_PORT}} SOFT_SERVE_HTTP_ENABLED={{HTTP_ENABLED}} SOFT_SERVE_HTTP_LISTEN_ADDR=:{{HTTP_PORT}} SOFT_SERVE_HTTP_PUBLIC_URL=http://$h:{{HTTP_PORT}} SOFT_SERVE_GIT_ENABLED=false SOFT_SERVE_STATS_ENABLED=false exec ./soft serve'
+config:
+  startup:
+    done:
+    - regex:[Ss]tarting SSH server
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Soft Serve version to install, such as 0.12.4, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Admin SSH keys
+  description: Your SSH public key (such as ssh-ed25519 AAAA... you@laptop), made the admin's on the first start. More admins can be added over SSH later.
+  env_variable: ADMIN_KEYS
+  rules: nullable|string|max:2000
+- name: Name
+  description: The server's name, shown in its menu.
+  env_variable: SERVER_NAME
+  default_value: Soft Serve
+  rules: required|string|max:80
+- name: Anonymous access
+  description: 'What people without an account can do: no-access, read-only or read-write. Each repository can still be made public or private.'
+  env_variable: ANON_ACCESS
+  default_value: no-access
+  rules: required|string|in:no-access,read-only,read-write
+- name: Public address
+  description: The host name or IP address shown in clone links. Empty uses the server's IP address.
+  env_variable: PUBLIC_HOST
+  rules: nullable|string|max:200|regex:/^[A-Za-z0-9.:\[\]-]+$/
+- name: Git over HTTP
+  description: Also serve Git over HTTP on its own port, added to the server first.
+  env_variable: HTTP_ENABLED
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: HTTP port
+  description: The port Git over HTTP listens on, when it's on.
+  env_variable: HTTP_PORT
+  default_value: '23232'
+  rules: required|integer|between:1024,65535
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/soft-serve
+  license: MIT
+  credits:
+  - Written for Raptr from Soft Serve's documentation; no upstream egg.
+  - Written for Raptr from Soft Serve's documentation, https://github.com/charmbracelet/soft-serve (MIT); no upstream egg
+  - 'Icon: the cone from Soft Serve''s header image, https://stuff.charm.sh/soft-serve/soft-serve-header.png (Charm)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m
+    variables:
+      ADMIN_KEYS: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHyweYeECyQsUARA/q6rjw+SxpFSxb/FKRA6XYoYED/A raptr-test

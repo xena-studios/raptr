@@ -1,0 +1,85 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Custom Source game
+author: support@raptr.dev
+description: 'Any game or mod on Valve''s Source engine that SteamCMD can download anonymously, by its dedicated server''s Steam app ID, such as Half-Life 2: Deathmatch or Day of Defeat: Source. Installs it with SteamCMD and keeps it updated.'
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; if [ -x srcds_run_64 ]; then run=./srcds_run_64; else run=./srcds_run; fi; exec $run -game {{SRCDS_GAME}} -console -norestart -strictportbind -ip 0.0.0.0 -port {{SERVER_PORT}} +maxplayers {{MAX_PLAYERS}} +map {{SRCDS_MAP}} ${STEAM_ACC:++sv_setsteamaccount $STEAM_ACC} {{ARGS}}
+config:
+  startup:
+    done: regex:Connection to Steam servers successful|gameserver Steam ID
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Steam app ID
+  description: 'The dedicated server''s Steam app ID, such as 232370 for Half-Life 2: Deathmatch. Reinstall after changing it.'
+  env_variable: SRCDS_APPID
+  default_value: '232370'
+  rules: required|string|regex:/^[0-9]{1,9}$/
+- name: Game folder
+  description: The game's folder (srcds -game), such as hl2mp, dod or cstrike.
+  env_variable: SRCDS_GAME
+  default_value: hl2mp
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_-]+$/
+- name: Map
+  description: The map the server starts on.
+  env_variable: SRCDS_MAP
+  default_value: dm_lockdown
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_.-]+$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,128
+- name: Game server token
+  description: A game server login token from steamcommunity.com/dev/managegameservers, for games that want one.
+  env_variable: STEAM_ACC
+  rules: nullable|string|alpha_num|size:32
+- name: Extra arguments
+  description: More srcds options, such as +sv_lan 0, added at the end.
+  env_variable: ARGS
+  rules: nullable|string|max:256
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/custom-srcds
+  license: MIT
+  credits:
+  - Based on the Custom Source Engine Game egg in https://github.com/pterodactyl/panel (MIT).
+  - Based on the Custom Source Engine Game egg in https://github.com/pterodactyl/panel (MIT)
+  - 'Icon: the Source engine''s logo, from Wikimedia Commons (Valve)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 1024
+    done_timeout: 30m
+    command: status
+    expect: hostname

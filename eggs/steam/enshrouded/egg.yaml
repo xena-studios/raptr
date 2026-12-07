@@ -1,0 +1,114 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Enshrouded
+author: support@raptr.dev
+description: The voxel survival action RPG for up to 16 players. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: python3 .raptr-groups.py || exit 1; rm -f logs/enshrouded_server.log; mkdir -p logs; touch logs/enshrouded_server.log; set -m; wine ./enshrouded_server.exe > logs/wine.log 2>&1 & pid=$!; trap "kill -INT $pid" INT TERM; tail -n +1 -F logs/enshrouded_server.log --pid=$pid & rc=0; while kill -0 $pid 2>/dev/null; do wait $pid; rc=$?; done; [ "$rc" = 0 ] || { echo "The server stopped with code $rc. Wine's last lines:"; grep -v "Crypto API failed" logs/wine.log | tail -n 20; exit $rc; }
+config:
+  files:
+    enshrouded_server.json:
+      parser: json
+      find:
+        name: '{{server.build.env.SRV_NAME}}'
+        queryPort: '{{server.build.default.port}}'
+        slotCount: '{{server.build.env.MAX_PLAYERS}}'
+        userGroups[0].password: '{{server.build.env.SRV_PW}}'
+        userGroups[1].password: '{{server.build.env.SRV_PW2}}'
+        userGroups[2].password: '{{server.build.env.SRV_PW3}}'
+        userGroups[3].password: '{{server.build.env.SRV_PW4}}'
+  startup:
+    done: '[Session] ''HostOnline'' (up)!'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SRV_NAME
+  default_value: An Enshrouded server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '16'
+  rules: required|integer|between:1,16
+- name: Admin password
+  description: Players joining with it can do everything, kicking and banning included. Not only digits.
+  env_variable: SRV_PW
+  rules: required|string|max:32|not_regex:/^\d+$/
+- name: Friend password
+  description: Players joining with it can build and use chests. Empty lets anyone join as a friend. Only the most trusted group without a password is open.
+  env_variable: SRV_PW2
+  rules: nullable|string|max:32|not_regex:/^\d+$/
+- name: Guest password
+  description: Players joining with it can play but not build or open chests. Empty lets anyone join as a guest. Only the most trusted group without a password is open.
+  env_variable: SRV_PW3
+  rules: nullable|string|max:32|not_regex:/^\d+$/
+- name: Visitor password
+  description: Players joining with it can only look around. Empty lets anyone join as a visitor. Only the most trusted group without a password is open.
+  env_variable: SRV_PW4
+  rules: nullable|string|max:32|not_regex:/^\d+$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2278520'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2278520
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/enshrouded
+  license: MIT
+  credits:
+  - Based on the Enshrouded eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-steamcmd (MIT).
+  - Based on the Enshrouded egg in https://github.com/pterodactyl/game-eggs (MIT) and https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Enshrouded''s icon, from Steam (Keen Games)'
+  certified: true
+  test:
+    tier: manual
+    reason: under Wine the server starts, answers queries and stops in CI, but its second start (after the suite's reinstall) never prints HostOnline; restarts inside one container (killed, signalled, loading a save) come online in 5s, and the cause isn't found yet
+    memory_mib: 8192
+    variables:
+      SRV_PW: conformance-admin
+      SRV_PW2: conformance-friend
+    done_timeout: 60m

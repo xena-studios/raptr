@@ -1,0 +1,96 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Pavlov VR
+author: support@raptr.dev
+description: The VR shooter with realistic reloading and community maps and modes. Installs the dedicated server with SteamCMD and keeps it updated; it also uses the port 400 above the game's.
+docker_images:
+  SteamCMD Ubuntu: ghcr.io/pelican-eggs/steamcmd:ubuntu@sha256:c79047b2370a2ad613d37ad8b7c2d75dcf8ec7c236db57a1c7791245e2b26452
+startup: exec ./Pavlov/Binaries/Linux/PavlovServer-Linux-Shipping Pavlov -PORT={{SERVER_PORT}} ${API_KEY:+-KEY="$API_KEY"}
+config:
+  files:
+    Pavlov/Saved/Config/LinuxServer/Game.ini:
+      parser: ini
+      find:
+        '[/Script/Pavlov.DedicatedServer].ServerName': '{{server.build.env.SERVER_NAME}}'
+        '[/Script/Pavlov.DedicatedServer].MaxPlayers': '{{server.build.env.MAX_PLAYERS}}'
+    Pavlov/Saved/Config/RconSettings.txt:
+      parser: file
+      find:
+        Password=: Password={{server.build.env.RCON_PASSWORD}}
+        Port=: Port={{server.build.env.RCON_PORT}}
+  startup:
+    done: Starting Server Status Helper on Port
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Pavlov VR server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Max players
+  description: 'How many players can be on the server at once: up to 24 on PC, 10 for Quest (the shack branch).'
+  env_variable: MAX_PLAYERS
+  default_value: '10'
+  rules: required|integer|between:1,24
+- name: API key
+  description: The server list key from Vankrupt Games; without one the server runs but isn't listed.
+  env_variable: API_KEY
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9-]*$/
+- name: RCON password
+  description: The password RCON tools log in with.
+  env_variable: RCON_PASSWORD
+  rules: required|string|max:32|regex:/^[^\s]+$/
+- name: RCON port
+  description: The TCP port RCON listens on; give it an allocation.
+  env_variable: RCON_PORT
+  default_value: '8188'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, such as shack, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '622970'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:622970
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/pavlov
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Pavlov VR egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Pavlov VR''s logo, from its Steam store page (Vankrupt Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    variables:
+      RCON_PASSWORD: conformance
+    done_timeout: 40m

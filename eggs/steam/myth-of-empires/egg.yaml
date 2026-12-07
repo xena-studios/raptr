@@ -1,0 +1,117 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Myth of Empires
+author: support@raptr.dev
+description: The ancient-world war sandbox of survival, crafting and armies. Installs the Windows dedicated server with SteamCMD, runs it under Proton and keeps it updated.
+docker_images:
+  Proton: ghcr.io/pelican-eggs/steamcmd:proton@sha256:099a9eba9b0e623c124680fd011948d09b2f5b24f49b0776b5821ff35e5b2530
+startup: export PROTON_USE_WINED3D=1 PROTON_NO_ESYNC=1; mkdir -p MOE/Saved/Logs; rm -f MOE/Saved/Logs/MOE.log; tail -n +1 -F MOE/Saved/Logs/MOE.log 2>/dev/null & (trap - INT TERM; exec proton run MOE/Binaries/Win64/MOEServer.exe {{MAP_NAME}} -game -server -DataLocalFile -NotCheckServerSteamAuth -log -LOCALLOGTIMES -PrivateServer -MultiHome=0.0.0.0 -OutAddress={{SERVER_IP}} -SessionName="{{SERVER_NAME}}" ${SERVER_PASSWORD:+-PrivateServerPassword="$SERVER_PASSWORD"} -GameServerPVPType={{PVP}} -MaxPlayers={{MAX_PLAYERS}} -MapDifficultyRate=1 -UseACE -EnableVACBan=1 -ServerId={{SERVER_ID}} -ClusterId={{CLUSTER_ID}} -Port={{SERVER_PORT}} -QueryPort={{QUERY_PORT}} -bStartShutDownServiceInPrivateServer=false ${ADMIN_IDS:+-ServerAdminAccounts="$ADMIN_IDS"} {{EXTRA_FLAGS}}) & pid=$!; trap '(sleep 40; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; sleep 2; exit $r
+config:
+  startup:
+    done: 'LogInit: Display: Starting Game.'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Myth of Empires server
+  rules: required|string|max:80|regex:/^[^"\\\r\n]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[A-Za-z0-9_.-]*$/
+- name: Map
+  description: 'The map: LargeTerrain_Central_Main or LargeTerrain_Central2_Main.'
+  env_variable: MAP_NAME
+  default_value: LargeTerrain_Central_Main
+  rules: required|string|in:LargeTerrain_Central_Main,LargeTerrain_Central2_Main
+- name: PvP
+  description: Let players fight each other.
+  env_variable: PVP
+  default_value: '1'
+  rules: required|boolean
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '25'
+  rules: required|integer|between:1,150
+- name: Admins
+  description: The SteamID64s of the server's admins, separated by semicolons.
+  env_variable: ADMIN_IDS
+  rules: nullable|string|max:256|regex:/^[0-9]{17}(;[0-9]{17})*$/
+- name: Server ID
+  description: This server's ID in its cluster; every server in a cluster needs its own.
+  env_variable: SERVER_ID
+  default_value: '100'
+  rules: required|integer|between:1,99999
+- name: Cluster ID
+  description: The cluster the server belongs to; servers with the same one share characters.
+  env_variable: CLUSTER_ID
+  default_value: '1'
+  rules: required|integer|between:1,99999
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '12888'
+  rules: required|integer|between:1025,65535
+- name: Extra options
+  description: More command-line options, each starting with a dash, such as -ServerLevelAddMul=1.5.
+  env_variable: EXTRA_FLAGS
+  rules: nullable|string|max:256|regex:/^(-[A-Za-z0-9_]+(=[A-Za-z0-9_.,:]+)?( |$))*$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '1794810'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1794810
+raptr:
+  arch:
+  - amd64
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/myth-of-empires
+  license: MIT
+  credits:
+  - Based on the Myth of Empires egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Myth of Empires egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Myth of Empires'' logo, from its Steam store page (Angela Game)'
+  certified: true
+  test:
+    tier: manual
+    reason: 'The server needs more memory than a standard runner can give it: its own minimum is 9 GiB, and on CI''s 16 GB runner it was killed for memory at both 8 and 12 GiB.'
+    memory_mib: 12288
+    done_timeout: 60m

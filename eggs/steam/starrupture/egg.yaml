@@ -1,0 +1,89 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: StarRupture
+author: support@raptr.dev
+description: The open-world base builder of extracting resources and fighting monsters on a volatile planet. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: 'save="StarRupture/Saved/SaveGames/{{SESSION_NAME}}/AutoSave0.sav"; if [ -f "$save" ]; then new=false; load=true; else new=true; load=false; fi; printf ''{"SessionName": "%s", "SaveGameInterval": "%s", "StartNewGame": "%s", "LoadSavedGame": "%s", "SaveGameName": "AutoSave0.sav"}\n'' "{{SESSION_NAME}}" "{{SAVE_INTERVAL}}" "$new" "$load" > DSSettings.txt; mkdir -p StarRupture/Saved/Logs; rm -f StarRupture/Saved/Logs/StarRupture.log; tail -n +1 -F StarRupture/Saved/Logs/StarRupture.log 2>/dev/null | grep --line-buffered -v -E ''LogCore: Warning|LogUObjectBase: Error'' & (trap - INT TERM; exec wine ./StarRupture/Binaries/Win64/StarRuptureServerEOS-Win64-Shipping.exe -Log -Port={{SERVER_PORT}} -RCWebControlDisable -RCWebInterfaceDisable) & pid=$!; trap ''(sleep 60; kill -TERM $pid 2>/dev/null) &'' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r'
+config:
+  startup:
+    done: OnUpdateSessionComplete
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Session
+  description: The session (world) to load, or start when it has no save yet.
+  env_variable: SESSION_NAME
+  default_value: StarRuptureServer
+  rules: required|string|max:40|regex:/^[A-Za-z0-9_-]+$/
+- name: Save interval
+  description: How often the world is saved, in seconds.
+  env_variable: SAVE_INTERVAL
+  default_value: '300'
+  rules: required|integer|between:60,86400
+- name: Wine components
+  description: The Windows runtime Wine installs on first start, which the server needs.
+  env_variable: WINETRICKS_RUN
+  default_value: vcrun2022
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:vcrun2022
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '3809400'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:3809400
+raptr:
+  arch:
+  - amd64
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/starrupture
+  license: MIT
+  credits:
+  - Based on the StarRupture egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the StarRupture egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: StarRupture''s icon, from Steam (Creepy Jar)'
+  certified: true
+  test:
+    tier: manual
+    reason: the server is about 21 GB, more than standard CI runners have room for
+    memory_mib: 12288
+    done_timeout: 60m

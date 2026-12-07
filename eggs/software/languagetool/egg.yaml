@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: LanguageTool
+author: support@raptr.dev
+description: LanguageTool is an open source grammar, style and spell checker for more than 20 languages. Runs its HTTP server, with optional n-gram data for better results.
+docker_images:
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+startup: exec java -XX:MaxRAMPercentage=80 -cp languagetool-server.jar org.languagetool.server.HTTPServer --port {{SERVER_PORT}} --public --allow-origin --config config.properties $([ -n "$(ls -A models 2>/dev/null)" ] && echo "--languageModel models")
+config:
+  startup:
+    done:
+    - Server started
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The LanguageTool version to install, such as 6.6, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|\d+\.\d+[a-z]?)$/|max:20
+- name: N-gram data
+  description: Languages to download n-gram data for, separated by spaces, such as en de. Each takes several gigabytes.
+  env_variable: TRAIN_MODELS
+  rules: nullable|string|regex:/^[a-z]{2}( [a-z]{2})*$/|max:100
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/languagetool
+  license: MIT
+  credits:
+  - Based on the LanguageTool egg in https://github.com/pterodactyl/application-eggs (MIT).
+  - Based on the LanguageTool egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the LanguageTool logo, from https://github.com/languagetool-org (LanguageTooler GmbH)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 4m

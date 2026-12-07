@@ -1,0 +1,103 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Wurm Unlimited
+author: support@raptr.dev
+description: The sandbox fantasy MMO you host yourself. Installs the dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/pelican-eggs/steamcmd:debian@sha256:c59cff8cd1202c8f283b8b36344166a9fc16e3f781aa1be7d10187cd9d7566d8
+startup: (trap '' INT TERM; tail -n 0 -F "{{SERVER_WORLD}}/Logs/wurm.log.0" 2>/dev/null | while IFS= read -r l; do case "$l" in *"shut down nicely"*) sleep 10; kill 0; sleep 10; kill -KILL 0 ;; esac; done) & ./WurmServerLauncher start={{SERVER_WORLD}} ip=0.0.0.0 externalport={{SERVER_PORT}} queryport={{QUERY_PORT}} maxplayers={{MAX_PLAYERS}} servername="{{SERVERNAME}}" adminpwd="{{ADMINPWD}}" serverpassword="{{SERVERPWD}}" epicsettings={{EPIC}} pvp={{PVP}}
+config:
+  files:
+    LaunchConfig.ini:
+      parser: properties
+      find:
+        CleanLogsOnStart: '{{server.build.env.SERVER_CLEAN_LOGS_ON_START}}'
+  startup:
+    done: Wurm Server launcher finished at
+  stop: shutdown
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVERNAME
+  default_value: A Wurm Unlimited server
+  rules: required|string|max:64|regex:/^[^"\\\r\n]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVERPWD
+  rules: nullable|string|max:64|regex:/^[^"\\\s]*$/
+- name: Admin password
+  description: The password that unlocks admin commands in game, or empty for none.
+  env_variable: ADMINPWD
+  rules: nullable|string|max:20|regex:/^[^"\\\s]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '25'
+  rules: required|integer|between:1,1000
+- name: World
+  description: 'The world folder to run: dist/Adventure, dist/Creative, or one of your own.'
+  env_variable: SERVER_WORLD
+  default_value: dist/Adventure
+  rules: required|string|max:128|regex:/^[A-Za-z0-9_.\/-]+$/
+- name: PvP
+  description: true lets players fight each other.
+  env_variable: PVP
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Epic settings
+  description: true uses Wurm Online's Epic rules, such as its skill curve.
+  env_variable: EPIC
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Clean logs on start
+  description: true clears the old log files at every start.
+  env_variable: SERVER_CLEAN_LOGS_ON_START
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27016'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '402370'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:402370
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/wurm-unlimited
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Wurm Unlimited egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Wurm Unlimited''s logo, from its Steam store page (Code Club AB)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 3072
+    done_timeout: 15m

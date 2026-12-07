@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: One Hour One Life
+author: support@raptr.dev
+description: Jason Rohrer's multiplayer survival game of parenting and civilisation building. Builds the server from the game's source at the version you choose; its settings are in the settings folder.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: printf '%s' "{{SERVER_PORT}}" > settings/port.ini; printf '%s' "{{SERVER_NAME}}" > settings/serverID.ini; printf '%s' "{{PASSWORD}}" > settings/clientPassword.ini; printf '%s' "{{REQUIRE_PASSWORD}}" > settings/requireClientPassword.ini; exec ./OneLifeServer
+config:
+  startup:
+    done: Listening for connection on port
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The game version to build, such as 438, or latest. Players need the same version.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:10|regex:/^(latest|v?[0-9]+)$/
+- name: Server name
+  description: 'The server''s name: letters, digits, - and _.'
+  env_variable: SERVER_NAME
+  default_value: onehouronelife
+  rules: required|string|max:40|regex:/^[A-Za-z0-9_-]+$/
+- name: Require password
+  description: 1 asks players for the password, 0 lets anyone join.
+  env_variable: REQUIRE_PASSWORD
+  default_value: '1'
+  rules: required|string|in:0,1
+- name: Password
+  description: The password players join with, when it's required.
+  env_variable: PASSWORD
+  rules: nullable|string|max:40|regex:/^[A-Za-z0-9_-]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/one-hour-one-life
+  license: MIT
+  credits:
+  - Based on the One Hour One Life egg in pelican-eggs/games-standalone (MIT).
+  - Based on the One Hour One Life egg in https://github.com/pelican-eggs/games-standalone (MIT)
+  - 'Icon: One Hour One Life''s logo, from its Steam store page (Jason Rohrer)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 10m

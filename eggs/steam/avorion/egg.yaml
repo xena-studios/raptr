@@ -1,0 +1,141 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Avorion
+author: support@raptr.dev
+description: 'The co-op space sandbox: build ships from scalable blocks, trade, fight and claim a procedural galaxy. Installs the dedicated server with SteamCMD and keeps it updated.'
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; ini="galaxy/{{GALAXY_NAME}}/server.ini"; if [ ! -f "$ini" ]; then mkdir -p "galaxy/{{GALAXY_NAME}}"; printf "[System]\nbackupsPath=/home/container/backups\n" > "$ini"; elif grep -q "^backupsPath=$" "$ini"; then sed -i "s|^backupsPath=$|backupsPath=/home/container/backups|" "$ini"; fi; for k in sendCrashReports hangDetection; do if grep -q "^$k=" "$ini"; then sed -i "s/^$k=.*/$k={{CRASH_REPORTS}}/" "$ini"; else sed -i "/^\[System\]/a $k={{CRASH_REPORTS}}" "$ini"; fi; done; export LD_LIBRARY_PATH="./linux64:$LD_LIBRARY_PATH"; exec ./bin/AvorionServer --galaxy-name "{{GALAXY_NAME}}" --datapath galaxy --admin {{ADMIN_ID}} --port {{SERVER_PORT}} --query-port {{QUERY_PORT}} --steam-query-port {{STEAM_QUERY_PORT}} --steam-master-port {{STEAM_MASTER_PORT}} --server-name "{{SERVER_NAME}}" --max-players {{MAX_PLAYERS}} --difficulty {{DIFFICULTY}} --collision-damage {{COLLISION_DMG}} --save-interval {{SAVE_INTERVAL}} --same-start-sector {{SAME_START_SECTOR}} --threads {{GAME_THREADS}} --listed {{SERVER_LISTED}}
+config:
+  startup:
+    done: Server startup complete
+  stop: /stop
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Galaxy
+  description: The galaxy to load, or create when there's none by that name.
+  env_variable: GALAXY_NAME
+  default_value: Avorion
+  rules: required|string|max:32|regex:/^[A-Za-z0-9 _-]+$/
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: An Avorion server
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Admin Steam ID
+  description: The 17-digit Steam ID of the player who administers the server.
+  env_variable: ADMIN_ID
+  rules: required|string|regex:/^7656119[0-9]{10}$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '10'
+  rules: required|integer|between:1,64
+- name: Difficulty
+  description: From -3 (easiest) to 3 (hardest), used when the galaxy is created.
+  env_variable: DIFFICULTY
+  default_value: '0'
+  rules: required|integer|in:-3,-2,-1,0,1,2,3
+- name: Collision damage
+  description: How much damage colliding objects take, from 0 (none) to 1 (full).
+  env_variable: COLLISION_DMG
+  default_value: '1'
+  rules: required|numeric|between:0,1
+- name: Save interval
+  description: How often the galaxy is saved, in seconds.
+  env_variable: SAVE_INTERVAL
+  default_value: '300'
+  rules: required|integer|min:60
+- name: Same start sector
+  description: true starts every player in the same sector; false gives each a sector of their own on the outer rim.
+  env_variable: SAME_START_SECTOR
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Threads
+  description: How many threads update sectors.
+  env_variable: GAME_THREADS
+  default_value: '1'
+  rules: required|integer|between:1,20
+- name: Listed
+  description: true lists the server in the public server list.
+  env_variable: SERVER_LISTED
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Query port
+  description: The port the game's own query uses; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27003'
+  rules: required|integer|between:1025,65535
+- name: Steam query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: STEAM_QUERY_PORT
+  default_value: '27020'
+  rules: required|integer|between:1025,65535
+- name: Steam master port
+  description: The port Steam's master server talks to; give it an allocation.
+  env_variable: STEAM_MASTER_PORT
+  default_value: '27021'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, such as beta, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '565060'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:565060
+- name: Crash reports
+  description: Send crash and hang reports to the game's developers (true or false).
+  env_variable: CRASH_REPORTS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: STEAM_QUERY_PORT
+  backup:
+    pre:
+    - /save
+    wait_for: All sectors saved successfully
+    timeout: 5m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/avorion
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Avorion egg in https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Avorion''s logo, from its Steam store page (Boxelware)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 4096
+    variables:
+      ADMIN_ID: '76561197960265728'
+    done_timeout: 20m
+    command: /save
+    expect: All sectors saved successfully

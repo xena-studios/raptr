@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Multi Theft Auto
+author: support@raptr.dev
+description: 'Multi Theft Auto, the multiplayer mod for Grand Theft Auto: San Andreas. Installs the current server with the default resources; add your own in mods/deathmatch/resources.'
+docker_images:
+  MTA: ghcr.io/pelican-eggs/games:mta@sha256:62209c629b503455cd8a85cb30f37df3c748b246e81d281a4830d4d426c7fc51
+startup: ./mta-server -n -u
+config:
+  files:
+    mods/deathmatch/mtaserver.conf:
+      parser: xml
+      find:
+        config.servername: '{{server.build.env.SERVER_NAME}}'
+        config.serverip: auto
+        config.serverport: '{{server.build.default.port}}'
+        config.httpport: '{{server.build.env.SERVER_WEBPORT}}'
+        config.maxplayers: '{{server.build.env.MAX_PLAYERS}}'
+  startup:
+    done: Server started and is ready to accept connections
+  stop: shutdown
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name shown in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A Multi Theft Auto server
+  rules: required|string|max:96|regex:/^[^<>&]*$/
+- name: Max players
+  description: The most players connected at once.
+  env_variable: MAX_PLAYERS
+  default_value: '32'
+  rules: required|integer|between:1,4096
+- name: HTTP port
+  description: The TCP port players download resources from. Allocate it to the server too.
+  env_variable: SERVER_WEBPORT
+  default_value: '22005'
+  rules: required|integer|between:1024,65535
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/multi-theft-auto
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Multi Theft Auto egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Multi Theft Auto''s logo, from https://github.com/multitheftauto'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    command: ver
+    expect: MTA:SA Server v

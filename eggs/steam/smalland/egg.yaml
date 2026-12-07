@@ -1,0 +1,139 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Smalland: Survive the Wilds'
+author: support@raptr.dev
+description: The tiny-scale multiplayer survival adventure where insects tower over you. Installs the Linux dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: set -f; v=; [ "{{VALIDATE}}" = 1 ] && v=validate; if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $v +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; f=start-server.sh; [ -f $f ] || { echo "start-server.sh, which holds the server's Epic Online Services keys, is missing. Reinstall the server."; exit 1; }; eos() { tr -d '\r' < $f | sed -n "s/^$1=\"\(.*\)\"$/\1/p" | head -n 1; }; dep=$(eos DEPLOYMENTID); cid=$(eos CLIENTID); sec=$(eos CLIENTSECRET); pk=$(eos PRIVATEKEY); [ -n "$dep" ] && [ -n "$cid" ] && [ -n "$sec" ] || { echo "start-server.sh has no Epic Online Services keys (DEPLOYMENTID, CLIENTID, CLIENTSECRET). Reinstall the server."; exit 1; }; exec ./SMALLAND/Binaries/Linux/SMALLANDServer-Linux-Shipping SMALLAND /Game/Maps/WorldGame/WorldGame_Smalland?SERVERNAME=\"{{SERVERNAME}}\"?WORLDNAME=\"{{WORLDNAME}}\"${PASSWORD:+?PASSWORD=\"$PASSWORD\"}$([ "{{FRIENDLYFIRE}}" = 1 ] && echo ?FRIENDLYFIRE)$([ "{{PEACEFULMODE}}" = 1 ] && echo ?PEACEFULMODE)$([ "{{KEEPINVENTORY}}" = 1 ] && echo ?KEEPINVENTORY)$([ "{{DETERIORATION}}" = 1 ] || echo ?NODETERIORATION)$([ "{{TAMEDCREATURESIMMORTAL}}" = 1 ] && echo ?TAMEDCREATURESIMMORTAL)$([ "{{PRIVATE}}" = 1 ] && echo ?PRIVATE)$([ "{{CROSSPLAY}}" = 1 ] && echo ?CROSSPLAY)?lengthofdayseconds={{LENGTHOFDAYSECONDS}}?lengthofseasonseconds={{LENGTHOFSEASONSECONDS}}?creaturehealthmodifier={{CREATUREHEALTHMODIFIER}}?creaturedamagemodifier={{CREATUREDAMAGEMODIFIER}}?nourishmentlossmodifier={{NOURISHMENTLOSSMODIFIER}}?falldamagemodifier={{FALLDAMAGEMODIFIER}}?SESSIONPLATFORM=pc -ini:Engine:[EpicOnlineServices]:DeploymentId=$dep -ini:Engine:[EpicOnlineServices]:DedicatedServerClientId=$cid -ini:Engine:[EpicOnlineServices]:DedicatedServerClientSecret=$sec ${pk:+-ini:Engine:[EpicOnlineServices]:DedicatedServerPrivateKey=$pk} -port={{SERVER_PORT}} -NOSTEAM -log
+config:
+  startup:
+    done: Session 'GameSession' is being set as 'listening'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVERNAME
+  default_value: A Smalland server
+  rules: required|string|max:32|regex:/^[^"\\?]*$/
+- name: World
+  description: The world save to load, or create when there's none by that name.
+  env_variable: WORLDNAME
+  default_value: World
+  rules: required|string|max:32|regex:/^[A-Za-z0-9_-]+$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: PASSWORD
+  rules: nullable|string|min:3|max:32|regex:/^[^\s"\\?]*$/
+- name: Private
+  description: Hide the server from the server browser.
+  env_variable: PRIVATE
+  default_value: '0'
+  rules: required|boolean
+- name: Crossplay
+  description: Let players on other platforms see and join the server.
+  env_variable: CROSSPLAY
+  default_value: '1'
+  rules: required|boolean
+- name: Friendly fire
+  description: Let players hurt each other.
+  env_variable: FRIENDLYFIRE
+  default_value: '0'
+  rules: required|boolean
+- name: Peaceful mode
+  description: Creatures don't attack.
+  env_variable: PEACEFULMODE
+  default_value: '0'
+  rules: required|boolean
+- name: Keep inventory
+  description: Players keep their items when they die.
+  env_variable: KEEPINVENTORY
+  default_value: '0'
+  rules: required|boolean
+- name: Deterioration
+  description: Weather wears down buildings.
+  env_variable: DETERIORATION
+  default_value: '1'
+  rules: required|boolean
+- name: Immortal tamed creatures
+  description: Tamed creatures can't die.
+  env_variable: TAMEDCREATURESIMMORTAL
+  default_value: '0'
+  rules: required|boolean
+- name: Day length
+  description: How long a day lasts, in seconds.
+  env_variable: LENGTHOFDAYSECONDS
+  default_value: '1800'
+  rules: required|integer|between:300,86400
+- name: Season length
+  description: How long a season lasts, in seconds.
+  env_variable: LENGTHOFSEASONSECONDS
+  default_value: '10800'
+  rules: required|integer|between:600,604800
+- name: Creature health
+  description: Creatures' health, in percent of normal.
+  env_variable: CREATUREHEALTHMODIFIER
+  default_value: '100'
+  rules: required|integer|between:20,300
+- name: Creature damage
+  description: Creatures' damage, in percent of normal.
+  env_variable: CREATUREDAMAGEMODIFIER
+  default_value: '100'
+  rules: required|integer|between:20,300
+- name: Hunger and thirst
+  description: How fast players get hungry and thirsty, in percent of normal.
+  env_variable: NOURISHMENTLOSSMODIFIER
+  default_value: '100'
+  rules: required|integer|between:0,100
+- name: Fall damage
+  description: Fall damage, in percent of normal.
+  env_variable: FALLDAMAGEMODIFIER
+  default_value: '100'
+  rules: required|integer|between:50,100
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '808040'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:808040
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/smalland
+  license: MIT
+  credits:
+  - 'Based on the Smalland: Survive the Wilds egg in https://github.com/pterodactyl/game-eggs (MIT).'
+  - 'Based on the Smalland: Survive the Wilds egg in https://github.com/pterodactyl/game-eggs (MIT) and the start-server.sh that ships with the server (Merge Games)'
+  - 'Icon: Smalland: Survive the Wilds'' logo, from its Steam store page (Merge Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    done_timeout: 30m

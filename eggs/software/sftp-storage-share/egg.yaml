@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: SFTP Storage Share
+author: support@raptr.dev
+description: A private file share reached over SFTP, with no game or app. Add subusers to share it, and give it as much disk as you need.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+startup: 'echo "This server only stores files: connect over SFTP to reach them. It doesn''t need to be running."; exec sleep infinity'
+config:
+  startup:
+    done:
+    - only stores files
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/sftp-storage-share
+  license: MIT
+  credits:
+  - Based on the SFTP Storage Share egg in pterodactyl/application-eggs (MIT).
+  - Based on the SFTP Storage Share egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the file folder emoji from Twemoji, https://commons.wikimedia.org/wiki/File:Twemoji12_1f4c1.svg (CC-BY 4.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 64
+    done_timeout: 1m

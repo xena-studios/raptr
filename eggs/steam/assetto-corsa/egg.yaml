@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Assetto Corsa
+author: support@raptr.dev
+description: Runs AssettoServer, the open-source Assetto Corsa server built for freeroam, with AI traffic and plugins; no Steam account needed. Your cfg and content folders, as Content Manager packs them, are kept.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: if [ -z "{{ADMIN_PASSWORD}}" ]; then echo "AssettoServer needs an admin password. Set Admin password in Startup, then start the server again."; exit 1; fi; exec ./AssettoServer
+config:
+  files:
+    cfg/server_cfg.ini:
+      parser: ini
+      find:
+        SERVER.NAME: '{{server.build.env.SERVER_NAME}}'
+        SERVER.PASSWORD: '{{server.build.env.SERVER_PASSWORD}}'
+        SERVER.ADMIN_PASSWORD: '{{server.build.env.ADMIN_PASSWORD}}'
+        SERVER.UDP_PORT: '{{server.build.default.port}}'
+        SERVER.TCP_PORT: '{{server.build.default.port}}'
+        SERVER.HTTP_PORT: '{{server.build.env.HTTP_PORT}}'
+        SERVER.MAX_CLIENTS: '{{server.build.env.MAX_CLIENTS}}'
+  startup:
+    done: Starting update loop
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The AssettoServer release to install, such as v0.0.54, or latest. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:32|regex:/^(latest|v?[0-9][0-9A-Za-z.-]*)$/
+- name: Server name
+  description: The name shown in the server list.
+  env_variable: SERVER_NAME
+  default_value: An Assetto Corsa server
+  rules: required|string|max:64
+- name: Password
+  description: The password players need to join. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64
+- name: Admin password
+  description: The password that makes a player an admin in game. The server won't start without one.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|max:64
+- name: HTTP port
+  description: A second port the server needs for Content Manager and the server list; add it as an allocation.
+  env_variable: HTTP_PORT
+  default_value: '8081'
+  rules: required|integer|between:1024,65535
+- name: Max players
+  description: The most players that can be connected at once, up to the cars in entry_list.ini.
+  env_variable: MAX_CLIENTS
+  default_value: '8'
+  rules: required|integer|between:1,255
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/assetto-corsa
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Assetto Corsa (Freeroam + AI) egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: AssettoServer''s logo, from https://assettoserver.org'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    variables:
+      ADMIN_PASSWORD: raptr-conformance
+    files:
+      cfg/extra_cfg.yml: |
+        IgnoreConfigurationErrors:
+          MissingCarChecksums: true
+          MissingTrackParams: true
+    done_timeout: 3m

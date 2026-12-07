@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Velocity-CTD'
+author: support@raptr.dev
+description: Velocity-CTD, a fork of the Velocity proxy with a player queue, Redis for running several proxies, and network commands such as alert, find and send. Runs Velocity plugins.
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+startup: mkdir -p plugins/bStats; b=plugins/bStats/config.txt; touch $b; if ! grep -q "^server-uuid=" $b; then read -r u < /proc/sys/kernel/random/uuid; echo "server-uuid=$u" >> $b; fi; if grep -q "^enabled=" $b; then sed -i "s/^enabled=.*/enabled={{BSTATS}}/" $b; else echo "enabled={{BSTATS}}" >> $b; fi; java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions -XX:+ParallelRefProcEnabled -XX:+AlwaysPreTouch -XX:MaxInlineLevel=15 -jar {{SERVER_JARFILE}}
+config:
+  files:
+    velocity.toml:
+      parser: file
+      find:
+        'bind = ': bind = "0.0.0.0:{{server.build.default.port}}"
+  startup:
+    done: Done (
+  stop: end
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Build
+  description: The Velocity-CTD build, such as 423, or latest for the newest one. Reinstall the server after changing it.
+  env_variable: BUILD_NUMBER
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9]+)$/
+- name: Jar file
+  description: The name of the proxy's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: velocity.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+- name: Download link
+  description: A link to download the proxy jar from instead of GitHub, which only staff can set.
+  env_variable: DL_PATH
+  user_viewable: false
+  user_editable: false
+  rules: nullable|string|max:500
+- name: Usage statistics
+  description: Send anonymous statistics about the proxy and its plugins to bStats.org, where plugin authors see them (true or false).
+  env_variable: BSTATS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  players:
+    query: minecraft
+  addons:
+    plugins:
+      loaders:
+      - velocity
+      dir: plugins
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/velocity-ctd
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr
+  - 'Icon: GemstoneGG''s logo, from https://github.com/GemstoneGG'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    command: glist
+    expect: 0 players are currently connected to the proxy

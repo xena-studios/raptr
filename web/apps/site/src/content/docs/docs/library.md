@@ -45,8 +45,11 @@ folder.
 
 ### Your own eggs and recipes
 
-- **Other ways to add…** → **Import a Pterodactyl egg (.json)…** turns any Pterodactyl
-  or Pelican egg into a server type. It runs in Docker, unchanged.
+- **Other ways to add…** → **Import an egg…** turns any Pterodactyl or Pelican egg
+  (JSON or YAML) into a server type. It runs in Docker, unchanged. From a terminal:
+  `raptr egg import egg-something.json`.
+- Raptr's own eggs export back out as Pterodactyl JSON (`raptr egg export`), so they work
+  on a Pterodactyl or Pelican panel too.
 - Recipes are small TOML files saying what a server is; you can add one from a URL.
 
 ## What runs where

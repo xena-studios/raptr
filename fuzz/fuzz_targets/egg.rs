@@ -1,31 +1,44 @@
 #![no_main]
 
-//! An egg (PTDL_v1/v2, RPTR_v1 JSON), optionally followed by a NUL byte and the
-//! library's `raptr.yaml` for it.
+//! An egg: Pterodactyl or Pelican JSON (PTDL_v1/v2) or YAML, or a Raptr `egg.yaml`,
+//! optionally followed by a NUL byte and its install script. Whatever imports must
+//! compile without panicking and survive export to Pterodactyl JSON and back.
 
 use libfuzzer_sys::fuzz_target;
-use raptr_core::catalog::eggs::{self, LibraryHints, RaptrSettings};
+use raptr_core::catalog::egg::{self, Egg, ptdl};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };
-    let (json, yaml) = match text.split_once('\0') {
-        Some((json, yaml)) => (json, Some(yaml)),
+    let (text, script) = match text.split_once('\0') {
+        Some((egg, script)) => (egg, Some(script)),
         None => (text, None),
     };
-    let settings = yaml.and_then(|y| RaptrSettings::from_yaml(y).ok());
-    let hints = yaml.map(|_| LibraryHints {
-        id: "fuzz/egg",
-        settings,
-        default_port: 25565,
-    });
-    if let Ok(recipe) = eggs::convert_with(json, hints) {
+    if let Ok(found) = Egg::from_yaml(text) {
+        let again = Egg::from_yaml(&found.to_yaml("s")).expect("a written egg reads back");
+        assert_eq!(again, found);
+        if let Ok(recipe) = egg::compile(&found, script, None) {
+            raptr_fuzz::exercise_recipe(&recipe);
+        }
+    }
+    let Ok(imported) = ptdl::import(text) else {
+        return;
+    };
+    // A script only belongs with an egg that has an install step.
+    let install = imported
+        .egg
+        .install_file()
+        .and(imported.install.as_deref().or(script));
+    if let Ok(recipe) = egg::compile(&imported.egg, install, None) {
         raptr_fuzz::exercise_recipe(&recipe);
     }
-    if yaml.is_none()
-        && let Ok(recipe) = eggs::convert(json)
-    {
-        raptr_fuzz::exercise_recipe(&recipe);
+    // An egg.yaml read on its own has no install script; Raptr always reads eggs with
+    // their folder, so only check the round trip when the script is there.
+    if imported.egg.install_file().is_some() && install.is_none() {
+        return;
     }
+    let json = ptdl::export(&imported.egg, install, false);
+    let back = ptdl::import(&json).expect("an exported egg imports");
+    assert_eq!(back.egg, imported.egg);
 });

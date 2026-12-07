@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: TS3 Manager
+author: support@raptr.dev
+description: TS3 Manager is a web interface for managing TeamSpeak 3 servers through their ServerQuery. Open the server's address and sign in with a ServerQuery login.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./ts3-manager --port {{SERVER_PORT}}
+config:
+  startup:
+    done:
+    - Server listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The TS3 Manager version to install, such as 2.2.6, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Allowed servers
+  description: The TeamSpeak servers it may connect to, as addresses separated by commas. Leave it empty to allow any.
+  env_variable: WHITELIST
+  rules: nullable|string|max:500
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/ts3-manager
+  license: MIT
+  credits:
+  - Based on the TS3 Manager egg in pterodactyl/application-eggs (MIT).
+  - Based on the TS3 Manager egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the TS3 Manager logo, from https://github.com/joni1802/ts3-manager (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m

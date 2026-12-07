@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: ViaProxy'
+author: support@raptr.dev
+description: ViaProxy, a standalone proxy that lets players on any Minecraft version, from Classic to the newest and Bedrock, join your server. Any release, checked against GitHub's checksum.
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'read -r need 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This server needs Java %s or newer, and it runs Java %s. Choose Java %s in Startup, then start the server again.\n", need, have, need; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions -XX:+ParallelRefProcEnabled -XX:MaxInlineLevel=15 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} config viaproxy.yml'
+config:
+  files:
+    viaproxy.yml:
+      parser: yaml
+      find:
+        bind-address: 0.0.0.0:{{server.build.default.port}}
+        target-address: '{{server.build.env.TARGET_ADDRESS}}'
+  startup:
+    done: Binding proxy server to
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The ViaProxy release, such as 3.4.14, or latest for the newest one. Reinstall after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:32
+- name: Target server
+  description: The address and port of the server players are sent to, such as play.example.com:25565.
+  env_variable: TARGET_ADDRESS
+  default_value: 127.0.0.1:25566
+  rules: required|string|max:255
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: viaproxy.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/viaproxy
+  license: MIT
+  credits:
+  - Based on pelican-eggs/minecraft (MIT).
+  - Based on the ViaProxy egg in https://github.com/pelican-eggs/minecraft (MIT)
+  - 'Icon: ViaVersion''s logo, the avatar of https://github.com/ViaVersion'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 3m
+    command: help
+    expect: stop \(Stop ViaProxy\)

@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: StarMade
+author: support@raptr.dev
+description: 'The voxel space sandbox: build ships and stations block by block and fight over a shared universe. Installs any StarMade build from Schine''s update server, every file checked against Schine''s checksums.'
+docker_images:
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+startup: java -Xms128M -XX:MaxRAMPercentage=85.0 -javaagent:StarMade.jar --add-opens=java.base/jdk.internal.ref=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED -jar StarMade.jar -server -port:{{SERVER_PORT}}
+config:
+  startup:
+    done: Server initialization OK... now waiting for connections
+  stop: /shutdown 0
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: 'The StarMade build, such as 0.305.16, or latest for the newest: the same one your players have. Reinstall the server after changing it.'
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|[0-9][0-9.]*)$/
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/starmade
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the StarMade egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: StarMade''s logo, from https://www.star-made.org, on a dark background'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 3072
+    done_timeout: 10m
+    command: /server_message_broadcast info raptr
+    expect: 'used: ''SERVER_MESSAGE_BROADCAST'''

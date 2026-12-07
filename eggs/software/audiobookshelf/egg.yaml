@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Audiobookshelf
+author: support@raptr.dev
+description: Audiobookshelf is an audiobook and podcast server with a web player, progress sync and apps for phones. The egg builds it from its source and creates the root account with a password made at install.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+  Node.js 22: ghcr.io/xena-studios/raptr-yolks:nodejs_22
+startup: cd audiobookshelf && m=index.js; [ ! -f dist-server/index.js ] || m=dist-server/index.js; NODE_ENV=production PORT={{SERVER_PORT}} HOST=0.0.0.0 CONFIG_PATH=/home/container/config METADATA_PATH=/home/container/metadata exec node $m
+config:
+  startup:
+    done:
+    - Listening on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Audiobookshelf version to install, such as 2.37.2, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  install:
+    timeout: 1h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/audiobookshelf
+  license: MIT
+  credits:
+  - Written from scratch.
+  - Written for Raptr from Audiobookshelf's own documentation and Dockerfile (https://github.com/advplyr/audiobookshelf)
+  - 'Icon: the Audiobookshelf logo, client/static/Logo.png in https://github.com/advplyr/audiobookshelf (GPL-3.0)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 3m

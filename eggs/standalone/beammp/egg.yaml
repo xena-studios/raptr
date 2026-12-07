@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: BeamMP
+author: support@raptr.dev
+description: The multiplayer server for BeamNG.drive, through the BeamMP mod. Needs an AuthKey from BeamMP's Keymaster; Lua plugins go in Resources/Server and mods in Resources/Client.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: ./BeamMP-Server | while IFS= read -r l; do printf "%s\n" "$l"; case "$l" in *"[INFO] Shutdown.") kill 0 ;; esac; done
+config:
+  files:
+    ServerConfig.toml:
+      parser: file
+      find:
+        Name =: Name = "{{server.build.env.NAME}}"
+        Description =: Description = "{{server.build.env.DESCRIPTION}}"
+        Port =: Port = {{server.build.default.port}}
+        AuthKey =: AuthKey = "{{server.build.env.AUTHKEY}}"
+        Private =: Private = {{server.build.env.PRIVATE}}
+        MaxPlayers =: MaxPlayers = {{server.build.env.MAX_PLAYERS}}
+        MaxCars =: MaxCars = {{server.build.env.MAX_CARS}}
+        Map =: Map = "{{server.build.env.MAP}}"
+  startup:
+    done: ALL SYSTEMS STARTED SUCCESSFULLY
+  stop: exit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The BeamMP server release to install, such as v3.9.3, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?[0-9][0-9A-Za-z.-]*)$/
+- name: AuthKey
+  description: Your server's key from BeamMP's Keymaster. The server doesn't start without one.
+  env_variable: AUTHKEY
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9-]*$/
+- name: Server name
+  description: The name shown in the server list.
+  env_variable: NAME
+  default_value: A BeamMP server
+  rules: required|string|max:128|regex:/^[^"\\]*$/
+- name: Description
+  description: The description shown in the server list.
+  env_variable: DESCRIPTION
+  default_value: A BeamMP server
+  rules: required|string|max:256|regex:/^[^"\\]*$/
+- name: Private
+  description: Keep the server out of the public server list.
+  env_variable: PRIVATE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Max players
+  description: The most players connected at once.
+  env_variable: MAX_PLAYERS
+  default_value: '8'
+  rules: required|integer|between:1,100
+- name: Max cars
+  description: The most cars each player can spawn.
+  env_variable: MAX_CARS
+  default_value: '1'
+  rules: required|integer|between:1,50
+- name: Map
+  description: The map's info.json path, such as /levels/west_coast_usa/info.json.
+  env_variable: MAP
+  default_value: /levels/gridmap_v2/info.json
+  rules: required|string|max:128|regex:/^\/levels\/[A-Za-z0-9_.\/-]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/beammp
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the BeamMP Servers egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: BeamMP''s logo, the favicon of https://beammp.com'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    variables:
+      AUTHKEY: 00000000-0000-0000-0000-000000000000
+      PRIVATE: 'true'
+    done_timeout: 3m
+    command: status
+    expect: Connected Players:\s+0

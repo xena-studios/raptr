@@ -1,0 +1,120 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: PixARK
+author: support@raptr.dev
+description: The voxel dinosaur survival and crafting game. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: world=${SRV_NAME// /_}; world=${WORLD_NAME:-$world}; mkdir -p ShooterGame/Saved/Logs; rm -f ShooterGame/Saved/Logs/ShooterGame.log; tail -n +1 -F ShooterGame/Saved/Logs/ShooterGame.log 2>/dev/null & (trap - INT TERM; exec wine ./ShooterGame/Binaries/Win64/PixARKServer.exe "CubeWorld_Light?listen?DelayRegisterServer=True?bRawSockets=True?SessionName={{SRV_NAME}}?AltSaveDirectoryName=PteroPixArk${ARK_PASSWORD:+?ServerPassword=$ARK_PASSWORD}?ServerAdminPassword={{ARK_ADMIN_PASSWORD}}?MaxPlayers={{MAX_PLAYERS}}?RCONEnabled=True?RCONPort={{RCPORT}}" -Seed={{WORLD_SEED}} -OreSeed={{WORLD_SEED}} -cubeworld="$world" -ConfigsUseAltDir -server -gameplaylogging -CULTUREFORCOOKING=en -NoBattlEye -QueryPort={{QPORT}} -Port={{SERVER_PORT}} -CubePort={{CUBEPORT}} -nosteamclient -NoHangDetection) & pid=$!; trap '(sleep 60; kill -TERM $pid 2>/dev/null) &' INT TERM; wait $pid; r=$?; while kill -0 $pid 2>/dev/null; do wait $pid; r=$?; done; wineserver -w 2>/dev/null; sleep 1; exit $r
+config:
+  startup:
+    done: regex:Full Startup:|has successfully started
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SRV_NAME
+  default_value: A PixARK server
+  rules: required|string|max:30|regex:/^[^"?\\\r\n]*$/
+- name: World name
+  description: The world's folder name, or empty for the server name with spaces as underscores.
+  env_variable: WORLD_NAME
+  rules: nullable|string|max:30|regex:/^[A-Za-z0-9_-]*$/
+- name: World seed
+  description: The seed for a new world's terrain and ores.
+  env_variable: WORLD_SEED
+  default_value: '12345'
+  rules: required|integer|min:0
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: ARK_PASSWORD
+  rules: nullable|alpha_dash|max:64
+- name: Admin password
+  description: The password for admin commands in game and for RCON.
+  env_variable: ARK_ADMIN_PASSWORD
+  rules: required|alpha_dash|max:64
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '10'
+  rules: required|integer|between:1,100
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QPORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: RCON port
+  description: The port remote admin tools (RCON) connect to; give it an allocation.
+  env_variable: RCPORT
+  default_value: '27018'
+  rules: required|integer|between:1025,65535
+- name: Cube port
+  description: The port the world's terrain is sent on; give it an allocation.
+  env_variable: CUBEPORT
+  default_value: '27017'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Wine packages
+  description: The Windows runtimes the image installs into Wine on the first start.
+  env_variable: WINETRICKS_RUN
+  default_value: vcrun2019
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:vcrun2019
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '824360'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:824360
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/pixark
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the PixARK egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: PixARK''s logo, from Steam (Snail Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 8192
+    variables:
+      ARK_ADMIN_PASSWORD: conformance
+    done_timeout: 45m

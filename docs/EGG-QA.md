@@ -4,7 +4,7 @@ Live run of the server library on an Apple Silicon Mac (arm64) with OrbStack
 (Docker API 1.56, containerd image store), with a fresh `RAPTR_HOME`.
 
 For each egg: `raptr library create <entry> …` with the variables and
-files from the egg's `raptr.yaml` `test:` section, a free port, then `run`, wait
+files from the egg's `raptr.test` section, a free port, then `run`, wait
 for **Running** (the egg's done line, within `test.done_timeout`), check
 `test.config` (our config-file editing), send `test.command` and look for
 `test.expect`, read the player count where there is one, then `stop`.

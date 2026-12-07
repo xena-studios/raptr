@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Cube 2: Sauerbraten'
+author: support@raptr.dev
+description: The free old-school deathmatch shooter with co-op map editing. Installs the newest Sauerbraten server, checked against SourceForge's checksum, and runs on ARM through Box64.
+docker_images:
+  Box64: ghcr.io/xena-studios/raptr-yolks:box64
+startup: b=; command -v box64 >/dev/null && b=box64; BOX64_LOG=0 exec $b ./linux_64_server
+config:
+  files:
+    server-init.cfg:
+      parser: file
+      find:
+        'serverport ': serverport {{server.build.default.port}}
+        'maxclients ': maxclients {{server.build.env.CUBE_MAXPLAYERS}}
+        'serverdesc ': serverdesc "{{server.build.env.CUBE_SERVERDESCRIPTION}}"
+        'serverpass ': serverpass "{{server.build.env.CUBE_PASSWORD}}"
+        'adminpass ': adminpass "{{server.build.env.CUBE_ADMINPASSWORD}}"
+        'mastername ': mastername "{{server.build.env.CUBE_MASTERSERVER}}"
+  startup:
+    done: dedicated server started, waiting for clients...
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: CUBE_SERVERDESCRIPTION
+  default_value: A Sauerbraten server
+  rules: required|string|max:60|regex:/^[^"]*$/
+- name: Max players
+  description: How many players can join at once; each one adds a lot of bandwidth.
+  env_variable: CUBE_MAXPLAYERS
+  default_value: '8'
+  rules: required|integer|between:1,128
+- name: Admin password
+  description: The password for /setmaster, which gives a player admin rights. Empty turns it off.
+  env_variable: CUBE_ADMINPASSWORD
+  rules: nullable|string|max:60|regex:/^[^"]*$/
+- name: Password
+  description: The password players join with. Empty, anyone can join.
+  env_variable: CUBE_PASSWORD
+  rules: nullable|string|max:60|regex:/^[^"]*$/
+- name: Master server
+  description: The master server the server registers with, so players find it.
+  env_variable: CUBE_MASTERSERVER
+  default_value: sauerbraten.org
+  rules: required|string|max:120|regex:/^[A-Za-z0-9.-]+$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/sauerbraten
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - 'Based on the Cube 2: Sauerbraten egg in https://github.com/pterodactyl/game-eggs (MIT)'
+  - 'Icon: the cube from Sauerbraten''s logo, from http://sauerbraten.org'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 256
+    done_timeout: 2m

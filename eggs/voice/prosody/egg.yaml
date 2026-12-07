@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Prosody
+author: support@raptr.dev
+description: Prosody is a lightweight XMPP (Jabber) chat server. The egg serves one domain to clients on the server's port, with accounts made by the admin rather than open sign-ups.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: p=/home/container/pkgs; t=$(uname -m)-linux-gnu; export LD_LIBRARY_PATH=$p/usr/lib/$t LUA_PATH_5_4="$p/usr/share/lua/5.4/?.lua;$p/usr/share/lua/5.4/?/init.lua;;" LUA_CPATH_5_4="$p/usr/lib/$t/lua/5.4/?.so;;"; if [ -n "${ADMIN_PASSWORD:-}" ] && [ ! -f "data/$(printf %s "${XMPP_DOMAIN}" | sed 's/\./%2e/g; s/-/%2d/g')/accounts/${ADMIN_USER}.dat" ]; then $p/usr/bin/lua5.4 $p/usr/bin/prosodyctl register "${ADMIN_USER}" "${XMPP_DOMAIN}" "${ADMIN_PASSWORD}" && echo "Created the account ${ADMIN_USER}@${XMPP_DOMAIN}." || exit 1; fi; exec $p/usr/bin/lua5.4 $p/usr/bin/prosody -F
+config:
+  startup:
+    done:
+    - Activated service 'c2s' on
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Domain
+  description: The XMPP domain accounts belong to (the part after @), such as chat.example.com. The install makes a self-signed certificate for it.
+  env_variable: XMPP_DOMAIN
+  default_value: localhost
+  rules: required|string|max:253|regex:/^[a-z0-9-]+(\.[a-z0-9-]+)*$/
+- name: Admin username
+  description: The admin account's name (before the @), which can manage the server from an XMPP client.
+  env_variable: ADMIN_USER
+  default_value: admin
+  rules: required|string|max:64|regex:/^[a-z0-9._-]+$/
+- name: Admin password
+  description: The admin account's password, used when the account is created. Leave it empty to make no account.
+  env_variable: ADMIN_PASSWORD
+  rules: nullable|string|min:8|max:100
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/voice/prosody
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Prosody's own documentation (https://prosody.im, MIT) and Debian's prosody package
+  - 'Icon: the Prosody logo, from https://prosody.im/prosody.svg'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 3m
+    variables:
+      ADMIN_PASSWORD: raptr-test-password

@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: MediaMTX
+author: support@raptr.dev
+description: MediaMTX is a media server that takes live video and audio over RTSP, RTMP, SRT or WebRTC and serves it to viewers over all of them and HLS. The egg sets it up so anyone can watch, and only the publish user, with a password made at install, can send streams.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: ./mediamtx mediamtx.yml
+config:
+  files:
+    mediamtx.yml:
+      parser: yaml
+      find:
+        rtspAddress: :{{server.build.default.port}}
+        rtmpAddress: :{{server.build.env.RTMP_PORT}}
+        hlsAddress: :{{server.build.env.HLS_PORT}}
+        webrtcAddress: :{{server.build.env.WEBRTC_PORT}}
+        webrtcLocalUDPAddress: :{{server.build.env.WEBRTC_UDP_PORT}}
+        srtAddress: :{{server.build.env.SRT_PORT}}
+  startup:
+    done:
+    - '[RTSP] started with listener'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The MediaMTX version to install, such as 1.21.4, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: RTMP port
+  description: The port OBS and other RTMP software publish to and read from. Add it to the server's ports first.
+  env_variable: RTMP_PORT
+  default_value: '1935'
+  rules: required|integer|between:1024,65535
+- name: HLS port
+  description: The web port that serves streams to browsers over HLS. Add it to the server's ports first.
+  env_variable: HLS_PORT
+  default_value: '8888'
+  rules: required|integer|between:1024,65535
+- name: WebRTC port
+  description: The web port for WebRTC viewers and publishers (TCP). Add it to the server's ports first.
+  env_variable: WEBRTC_PORT
+  default_value: '8889'
+  rules: required|integer|between:1024,65535
+- name: WebRTC media port
+  description: The UDP port WebRTC sends media over. Add it to the server's ports first.
+  env_variable: WEBRTC_UDP_PORT
+  default_value: '8189'
+  rules: required|integer|between:1024,65535
+- name: SRT port
+  description: The UDP port for SRT publishers and readers. Add it to the server's ports first.
+  env_variable: SRT_PORT
+  default_value: '8890'
+  rules: required|integer|between:1024,65535
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/mediamtx
+  license: MIT
+  credits:
+  - Written from scratch.
+  - Written for Raptr from MediaMTX's own documentation (https://github.com/bluenviron/mediamtx)
+  - 'Icon: the MediaMTX logo, the bluenviron avatar from https://github.com/bluenviron'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 3m

@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Space Station 14
+author: support@raptr.dev
+description: Space Station 14, the multiplayer space station roleplay game. Installs the official server build, or a fork's from its build manifest.
+docker_images:
+  .NET 10: ghcr.io/xena-studios/raptr-yolks:dotnet_10
+startup: exec ./Robust.Server
+config:
+  files:
+    server_config.toml:
+      parser: file
+      find:
+        port =: port = {{server.build.default.port}}
+        hostname =: hostname = "{{server.build.env.SERVER_NAME}}"
+        tickrate =: tickrate = {{server.build.env.SERVER_TICK}}
+        max_connections =: max_connections = {{server.build.env.SERVER_MAX_PLAYERS}}
+  startup:
+    done:
+    - Server Version
+  stop: shutdown
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The build's commit hash from the manifest, or latest for the newest build. Reinstall the server after changing it.
+  env_variable: SS14_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9a-f]{6,40})$/
+- name: Build manifest
+  description: The build manifest to install from. Change it to run a fork's builds.
+  env_variable: BUILD_MANIFEST
+  default_value: https://wizards.cdn.spacestation14.com/fork/wizards/manifest
+  rules: required|string|url|max:300
+- name: Server name
+  description: The name shown in the server list.
+  env_variable: SERVER_NAME
+  default_value: MyServer
+  rules: required|string|max:48
+- name: Tick rate
+  description: Server ticks per second.
+  env_variable: SERVER_TICK
+  default_value: '30'
+  rules: required|integer|between:1,120
+- name: Max connections
+  description: The most players that can be connected at once.
+  env_variable: SERVER_MAX_PLAYERS
+  default_value: '256'
+  rules: required|integer|between:1,1024
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/space-station-14
+  license: MIT
+  credits:
+  - Based on the Space Station 14 egg in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Spacestation 14 egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Space Station 14''s icon, from https://github.com/space-wizards/space-station-14'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 10m
+    command: listplayers
+    expect: Player Name\s+Status

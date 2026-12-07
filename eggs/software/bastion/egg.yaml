@@ -1,0 +1,83 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Bastion
+author: support@raptr.dev
+description: Bastion is a multi-purpose Discord bot for moderation, automation and music. Installs a Bastion release and builds it on first start; it needs a MongoDB database.
+docker_images:
+  Node.js 24: ghcr.io/xena-studios/raptr-yolks:nodejs_24
+startup: 'if [ -z "$BOT_TOKEN" ] || [ -z "$MONGO_URI" ]; then echo "Set the bot token and the MongoDB connection in the server''s startup settings, then start it again."; exit 1; fi; h=$(cat .bastion-version package-lock.json 2>/dev/null | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat dist/.raptr-built 2>/dev/null)" ]; then echo "Installing Bastion''s packages and building it. This takes a few minutes."; npm ci --no-fund --no-audit && npm run build && echo "$h" > dist/.raptr-built || exit 1; fi; if [ "{{PUBLISH_COMMANDS}}" = 1 ]; then npm run --silent commands || echo "Publishing the slash commands failed: starting anyway."; fi; export BASTION_API_PORT={{SERVER_PORT}}; exec node .'
+config:
+  startup:
+    done:
+    - — Ready
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Bastion release to install, such as 10.19.0, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+\.\d+\.\d+)$/|max:20
+- name: Bot token
+  description: Your Discord bot's token, from the Discord Developer Portal.
+  env_variable: BOT_TOKEN
+  rules: nullable|string|max:100
+- name: Bot ID
+  description: Your Discord application's client ID.
+  env_variable: BOT_ID
+  rules: nullable|string|regex:/^\d{15,25}$/
+- name: Owner ID
+  description: The Discord user ID of the bot's owner, added to the owners in settings.yaml.
+  env_variable: OWNER_ID
+  rules: nullable|string|regex:/^\d{15,25}$/
+- name: MongoDB connection
+  description: The MongoDB connection string, such as mongodb://user:password@host:27017/bastion.
+  env_variable: MONGO_URI
+  rules: nullable|string|max:300
+- name: Publish commands at start
+  description: Register Bastion's slash commands with Discord every time it starts.
+  env_variable: PUBLISH_COMMANDS
+  default_value: '1'
+  rules: required|boolean
+- name: Music activity
+  description: Show the track that's playing as the bot's activity.
+  env_variable: BASTION_MUSIC_ACTIVITY
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Relay direct messages
+  description: Forward direct messages the bot gets to its owner.
+  env_variable: BASTION_RELAY_DMS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Unsafe mode
+  description: Allow the owner-only exec and eval commands. Leave it off unless you alone own the bot.
+  env_variable: UNSAFE_MODE
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: API password
+  description: A password for Bastion's web API on the server's port. Leave it empty to turn the API off.
+  env_variable: BASTION_API_AUTH
+  rules: nullable|string|max:128
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/bastion
+  license: MIT
+  credits:
+  - Based on the Bastion egg in https://github.com/pterodactyl/application-eggs (MIT).
+  - Based on the Bastion egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: Bastion''s logo, from https://github.com/TheBastionBot (GPL-3.0)'
+  certified: true
+  test:
+    tier: manual
+    reason: 'Bastion needs a real Discord bot token and a MongoDB database to start; with a fake token it exits after Discord refuses it. Tested by hand: it installs, builds, and reaches Discord''s login on arm64.'
+    memory_mib: 1024
+    done_timeout: 10m

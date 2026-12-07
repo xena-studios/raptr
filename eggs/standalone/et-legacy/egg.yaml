@@ -1,0 +1,88 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'ET: Legacy'
+author: support@raptr.dev
+description: 'ET: Legacy, the open-source server for Wolfenstein: Enemy Territory, with the original game''s files and Omni-bot. Settings are in etmain/etl_server.cfg.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./etlded +set fs_homepath /home/container/.etlegacy +set net_port {{SERVER_PORT}} +exec {{CONFIG_FILE}} +map {{MAP}}
+config:
+  files:
+    etmain/etl_server.cfg:
+      parser: file
+      find:
+        'set sv_hostname ': set sv_hostname "{{server.build.env.SERVER_NAME}}"
+        'set sv_maxclients ': set sv_maxclients "{{server.build.env.MAX_PLAYERS}}"
+        'set g_password ': set g_password "{{server.build.env.SERVER_PASSWORD}}"
+        'set rconpassword ': set rconpassword "{{server.build.env.RCON_PASSWORD}}"
+    etmain/legacy.cfg:
+      parser: file
+      find:
+        'set omnibot_enable ': set omnibot_enable "{{server.build.env.OMNIBOT}}"
+  startup:
+    done: Game Initialization completed
+  stop: quit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: 'The ET: Legacy release to install, such as 2.86.2, or latest.'
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?[0-9][0-9.]*)$/
+- name: Server name
+  description: The name in the server browser, up to 26 characters without colour codes.
+  env_variable: SERVER_NAME
+  default_value: 'ET: Legacy'
+  rules: required|string|max:64|regex:/^[^"\\;]*$/
+- name: Max players
+  description: The player slots, private slots included.
+  env_variable: MAX_PLAYERS
+  default_value: '24'
+  rules: required|integer|between:1,64
+- name: Map
+  description: The map the server starts on.
+  env_variable: MAP
+  default_value: oasis
+  rules: required|string|max:32|regex:/^[A-Za-z0-9_-]+$/
+- name: Server password
+  description: A password players need to join. Empty lets anyone join.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\;]*$/
+- name: RCON password
+  description: The remote console password. Empty turns the remote console off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\;]*$/
+- name: Omni-bot
+  description: Fill empty slots with Omni-bot's bots.
+  env_variable: OMNIBOT
+  default_value: '0'
+  rules: required|boolean
+- name: Config file
+  description: The server config in etmain that runs at start.
+  env_variable: CONFIG_FILE
+  default_value: etl_server.cfg
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]+\.cfg$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/et-legacy
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the ET Legacy egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: ET: Legacy''s logo, from https://github.com/etlegacy'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    command: status
+    expect: 'map\s+: oasis'

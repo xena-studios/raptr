@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Apprise API
+author: support@raptr.dev
+description: A web service and API that sends notifications to over 100 services, such as Discord, Telegram, email and Slack, from saved configurations or one-off requests. It needs a login.
+docker_images:
+  Python 3.13: ghcr.io/xena-studios/raptr-yolks:python_3.13
+  Python 3.12: ghcr.io/xena-studios/raptr-yolks:python_3.12
+startup: h=$( (python3 --version; cat .apprise-version app/requirements.txt) | sha256sum | cut -d" " -f1); if [ "$h" != "$(cat .venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing Apprise API's Python packages"; rm -rf .venv; python3 -m venv .venv && .venv/bin/pip install -q --no-cache-dir --disable-pip-version-check -r app/requirements.txt whitenoise polib && (cd app && ../.venv/bin/python apprise_translations.py >/dev/null) && echo "$h" > .venv/.raptr-installed || exit 1; fi; pw="{{APPRISE_PASSWORD}}"; if [ -z "$pw" ]; then [ -s admin-password.txt ] || (umask 077; head -c 18 /dev/urandom | base64 | tr -d "\n/+=" > admin-password.txt); pw=$(cat admin-password.txt); echo "Admin password is empty, so the account {{APPRISE_USER}} has the password in admin-password.txt."; fi; export SECRET_KEY="$(cat .secret-key)" APPRISE_PASSWORD="$pw" APPRISE_AUTH_REQUIRED=yes DEBUG=no ALLOWED_HOSTS="*" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 APPRISE_CONFIG_DIR=/home/container/config APPRISE_STORAGE_DIR=/home/container/config/store APPRISE_ATTACH_DIR=/home/container/attach APPRISE_PLUGIN_PATHS=/home/container/plugin; cd app && exec ../.venv/bin/gunicorn -c gunicorn.conf.py --pythonpath /home/container/app --bind 0.0.0.0:{{SERVER_PORT}} --workers {{APPRISE_WORKER_COUNT}} --worker-tmp-dir /tmp --log-level info raptr_wsgi:application
+config:
+  startup:
+    done:
+    - 'Listening at: http'
+  stop: ^SIGTERM
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Apprise API version to install, such as 2.1.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:20|regex:/^(latest|v?\d+\.\d+\.\d+)$/
+- name: Admin username
+  description: The username for the web interface and API.
+  env_variable: APPRISE_USER
+  default_value: admin
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._@-]+$/
+- name: Admin password
+  description: The password for the web interface and API. Leave it empty to use a random one, saved in admin-password.txt.
+  env_variable: APPRISE_PASSWORD
+  rules: nullable|string|min:8|max:100|regex:/^\S+$/
+- name: Workers
+  description: How many web worker processes to run.
+  env_variable: APPRISE_WORKER_COUNT
+  default_value: '2'
+  rules: required|integer|between:1,16
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/apprise-api
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Apprise API's own documentation and Docker setup (https://github.com/caronc/apprise-api, MIT)
+  - 'Icon: the Apprise logo, from https://github.com/caronc/apprise-api (MIT)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 10m
+    variables:
+      APPRISE_PASSWORD: raptr-test-pw

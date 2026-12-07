@@ -1,0 +1,150 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: The Front
+author: support@raptr.dev
+description: The open-world survival shooter where you fight a tyrannical empire, build and craft. Installs the dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./ProjectWar/Binaries/Linux/TheFrontServer "ProjectWar_Start?DedicatedServer" -server -game -log -Port={{SERVER_PORT}} -BeaconPort={{BEACON_PORT}} -QueryPort={{QUERY_PORT}} -ShutDownServicePort={{SHUTDOWN_PORT}} -OutIPAddress={{SERVER_IP}} -UseSteamSocket={{STEAMSOCKET}} -ConfigServerName="{{CFG_NAME}}" -UserDir="/home/container/TheFrontManager/{{CFG_NAME}}/" -ServerName="{{SRV_NAME}}" -ServerTags="{{SRV_TAGS}}" -EnableParallelCharacterMovementTickFunction -EnableParallelCharacterTickFunction -UseDynamicPhysicsScene -Game.PhysicsVehicle=false -ansimalloc -Game.MaxFrameRate=35 -MaxQueueSize=50 -QueueValidTime=120 -QueueThreshold={{MAX_PLAYERS}} -ServerFightModeType={{GAMEMODE}} -IsCanSelfDamage={{SELFDMG}} -IsCanFriendDamage={{DMGALLIES}} -SaveWorldInterval={{SRV_SAVETIME}} -GMOverlapRatio=2 -GreenHand={{GREENHAND}} -SensitiveWords={{SENSITIVE_WORDS}} -UseACE={{ANTI_CHEAT}} -ServerAdminAccounts="{{SRV_ADMIN}}" -IsShowGmTitle={{ADMIN_LABEL}} -ServerPassword="{{SRV_PW}}"
+config:
+  startup:
+    done: regex:Took [0-9.]+ seconds to LoadMap\(/Game/Root/Map/OpenWorld
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SRV_NAME
+  default_value: A The Front server
+  rules: required|string|max:50|regex:/^[^"\\]*$/
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: SRV_PW
+  rules: nullable|string|max:32|regex:/^[A-Za-z0-9]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '10'
+  rules: required|integer|between:1,150
+- name: Save name
+  description: The folder in TheFrontManager the world and its settings are kept in.
+  env_variable: CFG_NAME
+  default_value: new
+  rules: required|string|max:20|regex:/^[A-Za-z0-9_-]+$/
+- name: PvE
+  description: On makes the server player-versus-environment; off, player-versus-player.
+  env_variable: GAMEMODE
+  default_value: '0'
+  rules: required|boolean
+- name: Self damage
+  description: true lets players damage themselves.
+  env_variable: SELFDMG
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Friendly fire
+  description: true lets squadmates damage each other.
+  env_variable: DMGALLIES
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Newcomer protection
+  description: true protects new characters for a while.
+  env_variable: GREENHAND
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Save interval
+  description: How often the world is saved, in seconds.
+  env_variable: SRV_SAVETIME
+  default_value: '300'
+  rules: required|integer|between:150,600
+- name: Admins
+  description: The 17-digit Steam IDs of the server's admins, separated by semicolons.
+  env_variable: SRV_ADMIN
+  rules: nullable|string|max:512|regex:/^[0-9;]*$/
+- name: Admin badge
+  description: true shows a badge next to admins' names.
+  env_variable: ADMIN_LABEL
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Server tags
+  description: 'Up to 5 tags, separated by commas: 0 PvP, 1 PvE, 2 XP multiplier, 3 gathering rate, 4 keep inventory, 5 to 8 wipes every 45, 15, 30 or 60 days.'
+  env_variable: SRV_TAGS
+  rules: nullable|string|max:32|regex:/^[0-9,]*$/
+- name: Anti-cheat
+  description: true turns on the game's anti-cheat.
+  env_variable: ANTI_CHEAT
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Chat filter
+  description: true filters offensive words in chat.
+  env_variable: SENSITIVE_WORDS
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Steam networking
+  description: Relay connections through Steam, for a server without a public address.
+  env_variable: STEAMSOCKET
+  default_value: '0'
+  rules: required|boolean
+- name: Beacon port
+  description: The port players' clients first connect to; give it an allocation.
+  env_variable: BEACON_PORT
+  default_value: '27016'
+  rules: required|integer|between:1025,65535
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27017'
+  rules: required|integer|between:1025,65535
+- name: Shutdown port
+  description: The port the game's shutdown service listens on; give it an allocation.
+  env_variable: SHUTDOWN_PORT
+  default_value: '27018'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2334200'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2334200
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/the-front
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the The Front eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: The Front''s logo, from its Steam store page (Hongkong Zhengyou Network)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 8192
+    done_timeout: 45m

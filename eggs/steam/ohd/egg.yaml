@@ -1,0 +1,94 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Operation: Harsh Doorstop'
+author: support@raptr.dev
+description: The mod-friendly tactical shooter sandbox of combined-arms battles. Installs the Linux dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: v=; [ "{{VALIDATE}}" = 1 ] && v=validate; if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $v +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./HarshDoorstop/Binaries/Linux/HarshDoorstopServer-Linux-Shipping HarshDoorstop "{{MAP}}?MaxPlayers={{MAX_PLAYERS}}" -log -SteamServerName="{{SERVER_NAME}}" -Port={{SERVER_PORT}} -QueryPort={{QUERY_PORT}} -MULTIHOME=0.0.0.0 ${RCON_PASSWORD:+-EnableRCON -RCONPort={{RCON_PORT}} -RCONPassword="$RCON_PASSWORD"}
+config:
+  startup:
+    done: regex:\(Engine Initialization\) Total time
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: 'An Operation: Harsh Doorstop server'
+  rules: required|string|max:64|regex:/^[^"\\]*$/
+- name: Map
+  description: The map the server starts on, such as AAS-TestMap.
+  env_variable: MAP
+  default_value: AAS-TestMap
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_-]+$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '32'
+  rules: required|integer|between:1,128
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27005'
+  rules: required|integer|between:1025,65535
+- name: RCON port
+  description: The TCP port for remote admin tools, when RCON is on.
+  env_variable: RCON_PORT
+  default_value: '7779'
+  rules: required|integer|between:1025,65535
+- name: RCON password
+  description: The password for remote admin tools, or empty to turn RCON off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\ ]*$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '950900'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:950900
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/ohd
+  license: MIT
+  credits:
+  - 'Based on the Operation: Harsh Doorstop egg in https://github.com/pterodactyl/game-eggs (MIT).'
+  - 'Based on the Operation: Harsh Doorstop egg in https://github.com/pterodactyl/game-eggs (MIT)'
+  - 'Icon: Operation: Harsh Doorstop''s icon, from Steam (Team Harsh Doorstop)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 6144
+    done_timeout: 45m

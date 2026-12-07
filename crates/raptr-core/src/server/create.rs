@@ -4,7 +4,7 @@ use std::future::Future;
 use std::path::Path;
 
 use crate::catalog::recipe::Recipe;
-use crate::catalog::{eggs, providers};
+use crate::catalog::{egg as eggs, providers};
 use crate::model::BackendKind;
 use crate::storage::store;
 use crate::{Error, Event, GameVersion, NewServer, Result, ServerConfig, ServerState};
@@ -28,12 +28,35 @@ impl Core {
         self.inner.recipe(id)
     }
 
-    /// Imports a Pterodactyl egg (`.json`). It becomes a recipe that runs in Docker.
-    pub fn import_egg(&self, path: &Path) -> Result<Recipe> {
-        let json = std::fs::read_to_string(path).map_err(Error::io("read", path))?;
-        let recipe = eggs::convert(&json).map_err(Error::InvalidState)?;
-        let recipe = self.inner.add_recipe(recipe, &json, "json")?;
-        Ok(recipe)
+    /// Imports an egg: a Pterodactyl or Pelican egg file (JSON or YAML), or a Raptr
+    /// egg's folder. It's saved as `<data>/eggs/<id>/egg.yaml` and runs in Docker.
+    /// Returns the recipe and what changed on the way in.
+    pub fn import_egg(&self, path: &Path) -> Result<(Recipe, Vec<String>)> {
+        let imported = eggs::read_any(path).map_err(Error::InvalidState)?;
+        let recipe = eggs::compile(&imported.egg, imported.install.as_deref(), None)
+            .map_err(Error::InvalidState)?;
+        if crate::catalog::recipe::is_built_in(&recipe.id) {
+            return Err(Error::InvalidState(format!(
+                "A built-in server type is already called {}.",
+                recipe.id
+            )));
+        }
+        eggs::write_folder(
+            &self.inner.paths.eggs().join(&recipe.id),
+            &imported.egg,
+            imported.install.as_deref(),
+            eggs::SCHEMA_URL,
+        )?;
+        let mut notes = imported.notes;
+        if let Some(parts) = &recipe.egg
+            && !parts.skipped.is_empty()
+        {
+            notes.push(format!(
+                "These config file rules weren't imported: {}",
+                parts.skipped.join(", ")
+            ));
+        }
+        Ok((self.inner.register_recipe(recipe), notes))
     }
 
     // ---- The server library (see `catalog::library`) ----

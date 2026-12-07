@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Endstone'
+author: support@raptr.dev
+description: 'Endstone, Mojang''s own Minecraft: Bedrock Edition server with a plugin loader for Python and C++ plugins. Installs any Endstone release and the Bedrock server it supports, keeping worlds and settings when it updates.'
+docker_images:
+  Python 3.13: ghcr.io/xena-studios/raptr-yolks:python_3.13
+  Python 3.14: ghcr.io/xena-studios/raptr-yolks:python_3.14
+startup: v="$(cat .endstone-version) $(python3 --version)"; if [ "$v" != "$(cat .venv/.raptr-installed 2>/dev/null)" ]; then echo "Installing Endstone $(cat .endstone-version)"; { python3 -m venv --clear .venv && .venv/bin/pip install -q --no-cache-dir --disable-pip-version-check "endstone==$(cat .endstone-version)" && echo "$v" > .venv/.raptr-installed; } || exit 1; fi; h=$(echo .venv/lib/python3*/site-packages/endstone/crashpad_handler*); h=${h%.off}; if [ "{{CRASH_REPORTS}}" = true ]; then [ -e "$h" ] || mv -f "$h.off" "$h"; elif [ -e "$h" ]; then mv -f "$h" "$h.off"; fi; mkdir -p plugins/bstats; b=plugins/bstats/config.toml; touch $b; if ! grep -q "^server-uuid" $b; then read -r u < /proc/sys/kernel/random/uuid; echo "server-uuid = \"$u\"" >> $b; fi; if grep -q "^enabled" $b; then sed -i "s/^enabled.*/enabled = {{BSTATS}}/" $b; else echo "enabled = {{BSTATS}}" >> $b; fi; exec .venv/bin/python -m endstone -s . -y
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        server-port: '{{server.build.default.port}}'
+        server-udp-ports: '{{server.build.default.port}}'
+        server-name: '{{server.build.env.SERVERNAME}}'
+        gamemode: '{{server.build.env.GAMEMODE}}'
+        difficulty: '{{server.build.env.DIFFICULTY}}'
+        allow-cheats: '{{server.build.env.CHEATS}}'
+  startup:
+    done: Server started.
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Endstone release, such as 0.11.15, or latest for the newest one. Each release runs one Bedrock version. Reinstall the server after changing it.
+  env_variable: ENDSTONE_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|[0-9]+(\.[0-9]+){1,2}([a-z]+[0-9]*)?)$/
+- name: Server name
+  description: The name players see in their server list.
+  env_variable: SERVERNAME
+  default_value: Endstone Server
+  rules: required|string|max:50
+- name: Game mode
+  description: 'The game mode new players start in: survival, creative or adventure.'
+  env_variable: GAMEMODE
+  default_value: survival
+  rules: required|string|in:survival,creative,adventure
+- name: Difficulty
+  description: 'The world''s difficulty: peaceful, easy, normal or hard.'
+  env_variable: DIFFICULTY
+  default_value: easy
+  rules: required|string|in:peaceful,easy,normal,hard
+- name: Cheats
+  description: 'Whether commands such as /gamemode and /give work for operators: true or false.'
+  env_variable: CHEATS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Usage statistics
+  description: Send anonymous statistics about the server to bStats.org, where its developers see them (true or false).
+  env_variable: BSTATS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Crash reports
+  description: Send each start and any crash report to Endstone's developers (true or false).
+  env_variable: CRASH_REPORTS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/endstone
+  license: MIT
+  credits:
+  - Written from scratch for Raptr.
+  - Written for Raptr from Endstone's documentation, https://endstone.dev
+  - 'Icon: Endstone''s logo, from https://github.com/EndstoneMC'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 10m
+    command: list
+    expect: There are 0/\d+ players online

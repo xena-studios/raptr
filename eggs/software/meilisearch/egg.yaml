@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Meilisearch
+author: support@raptr.dev
+description: Meilisearch is a fast, typo-tolerant search engine with a simple HTTP API. Downloads the official release and keeps its database between updates.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./meilisearch --http-addr 0.0.0.0:{{SERVER_PORT}} --db-path data.ms --dump-dir dumps --snapshot-dir snapshots $([ "{{SERVER_MEMORY}}" -gt 0 ] 2>/dev/null && echo "--max-indexing-memory $(({{SERVER_MEMORY}} - {{SERVER_MEMORY}} / 3))MiB") $([ "{{NO_ANALYTICS}}" = 1 ] && echo --no-analytics)
+config:
+  startup:
+    done:
+    - actix-web-service-
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Meilisearch version to install, such as 1.56.2, or latest. Moving to a new minor version may need a dump and import of your data.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/|max:30
+- name: Master key
+  description: The key that protects the API, at least 16 characters. Required in production.
+  env_variable: MEILI_MASTER_KEY
+  rules: nullable|string|min:16|max:128
+- name: Environment
+  description: production requires a master key and hides the search preview; development is for testing.
+  env_variable: MEILI_ENV
+  default_value: production
+  rules: required|string|in:development,production
+- name: Log level
+  description: How much Meilisearch writes to the console.
+  env_variable: MEILI_LOG_LEVEL
+  default_value: INFO
+  rules: required|string|in:ERROR,WARN,INFO,DEBUG,TRACE,OFF
+- name: Indexing threads
+  description: The most CPU threads indexing may use.
+  env_variable: MEILI_MAX_INDEXING_THREADS
+  default_value: '2'
+  rules: required|integer|min:1|max:256
+- name: Turn off analytics
+  description: Stop sending anonymous usage data to Meilisearch.
+  env_variable: NO_ANALYTICS
+  default_value: '1'
+  rules: required|boolean
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/meilisearch
+  license: MIT
+  credits:
+  - Based on the Meilisearch egg in https://github.com/pterodactyl/application-eggs (MIT).
+  - Based on the Meilisearch egg in https://github.com/pterodactyl/application-eggs (MIT)
+  - 'Icon: the Meilisearch logo, from https://github.com/meilisearch (Meili SAS)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    variables:
+      MEILI_MASTER_KEY: raptr-conformance-test-key

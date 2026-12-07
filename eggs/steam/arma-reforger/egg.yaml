@@ -1,0 +1,150 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Arma Reforger
+author: support@raptr.dev
+description: Bohemia's Cold War military sandbox, with Conflict and Game Master scenarios. Installs the dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: 'if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn''t update the game, so the server starts as it is."; fi; if jq --arg v "{{VISIBLE}}" --arg b "{{BATTLEYE}}" --arg t "{{DISABLE_THIRD}}" --arg c "{{CROSS_PLATFORM}}" --arg r "$RCON_PASSWORD" --arg rp "{{RCON_PORT}}" ''.game.visible = ($v == "true") | .game.gameProperties.battlEye = ($b == "true") | .game.gameProperties.disableThirdPerson = ($t == "true") | .game.crossPlatform = ($c == "true") | .game.supportedPlatforms = (if $c == "true" then ["PLATFORM_PC","PLATFORM_XBL","PLATFORM_PSN"] else ["PLATFORM_PC"] end) | if $r == "" then del(.rcon) else .rcon = ((.rcon // {}) + {address: "0.0.0.0", port: ($rp | tonumber), password: $r, permission: (.rcon.permission // "admin")}) end'' config.json > config.json.new; then mv -f config.json.new config.json; else rm -f config.json.new; echo "config.json isn''t valid JSON, so the server starts with it as it is."; fi; ./ArmaReforgerServer -config ./config.json -profile ./profile -addonTempDir ./tmp -backendlog -nothrow -maxFPS {{MAX_FPS}} $([ "{{LOG_INTERVAL}}" -gt 0 ] && echo -logStats $(({{LOG_INTERVAL}} * 1000))) $([ "{{CRASH_REPORTS}}" = true ] || echo -disableCrashReporter) 2>&1 | (trap '''' INT TERM; while IFS= read -r l; do printf ''%s\n'' "$l"; case "$l" in *''Replication finished.''*) (sleep 10; kill 0) & ;; esac; done)'
+config:
+  files:
+    config.json:
+      parser: json
+      find:
+        bindPort: '{{server.build.default.port}}'
+        publicPort: '{{server.build.default.port}}'
+        a2s.address: 0.0.0.0
+        a2s.port: '{{server.build.env.QUERY_PORT}}'
+        game.name: '{{server.build.env.SERVER_NAME}}'
+        game.password: '{{server.build.env.SERVER_PASS}}'
+        game.passwordAdmin: '{{server.build.env.ADMIN_PASS}}'
+        game.scenarioId: '{{server.build.env.SCENARIO_ID}}'
+        game.maxPlayers: '{{server.build.env.MAX_PLAYERS}}'
+  startup:
+    done: Entered online game state.
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: An Arma Reforger server
+  rules: required|string|max:100
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASS
+  rules: nullable|string|max:32
+- name: Admin password
+  description: The password that makes a player an admin in game (#login), with no spaces; empty for none.
+  env_variable: ADMIN_PASS
+  rules: nullable|string|max:32|regex:/^\S*$/
+- name: Scenario
+  description: The scenario's ID, such as {ECC61978EDCC2B5A}Missions/23_Campaign.conf (Conflict on Everon); the server lists the others when it starts.
+  env_variable: SCENARIO_ID
+  default_value: '{ECC61978EDCC2B5A}Missions/23_Campaign.conf'
+  rules: required|string|max:200
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '32'
+  rules: required|integer|between:1,128
+- name: Visible
+  description: List the server in the in-game server browser (true or false).
+  env_variable: VISIBLE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: BattlEye
+  description: Run the BattlEye anti-cheat, which every player then needs (true or false).
+  env_variable: BATTLEYE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Disable third person
+  description: Keep players in first person (true or false).
+  env_variable: DISABLE_THIRD
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Crossplay
+  description: Let Xbox and PlayStation players join as well (true or false); every mod must then be available on consoles.
+  env_variable: CROSS_PLATFORM
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '17777'
+  rules: required|integer|between:1025,65535
+- name: RCON port
+  description: The port for remote admin tools (BattlEye RCON); give it an allocation to use it.
+  env_variable: RCON_PORT
+  default_value: '19999'
+  rules: required|integer|between:1025,65535
+- name: RCON password
+  description: The password for remote admin tools, at least 3 characters without spaces; empty turns RCON off.
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|min:3|max:32|regex:/^\S*$/
+- name: Max FPS
+  description: The server's frame limit; Bohemia recommends 60 to 120, and higher uses more CPU.
+  env_variable: MAX_FPS
+  default_value: '60'
+  rules: required|integer|between:10,240
+- name: Stats interval
+  description: How often, in seconds, the server logs its FPS and player stats to the console; 0 turns it off.
+  env_variable: LOG_INTERVAL
+  default_value: '0'
+  rules: required|integer|between:0,3600
+- name: Crash reports
+  description: Send crash reports to Bohemia Interactive (true or false).
+  env_variable: CRASH_REPORTS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: nullable|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '1874900'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1874900
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/arma-reforger
+  license: MIT
+  credits:
+  - Based on the Arma Reforger egg in https://github.com/pelican-eggs/games-steamcmd (MIT).
+  - Based on the Arma Reforger eggs in https://github.com/pelican-eggs/games-steamcmd and https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Arma Reforger''s icon, from Steam (Bohemia Interactive)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 8192
+    done_timeout: 60m

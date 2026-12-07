@@ -1,0 +1,181 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: V Rising
+author: support@raptr.dev
+description: 'The vampire survival game: hunt for blood, avoid the sun and raise your castle. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated, with BepInEx for mods if you want it.'
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: if [ "{{MOD_LOADER}}" = bepinex ]; then if [ -f BepInEx/core/BepInEx.Unity.IL2CPP.dll ]; then export WINEDLLOVERRIDES="winhttp=n,b;$WINEDLLOVERRIDES"; else echo "BepInEx isn't installed, so the server starts without mods. Reinstall the server to install it."; fi; fi; wine ./VRisingServer.exe -persistentDataPath save-data -address 0.0.0.0 -gamePort {{SERVER_PORT}}
+config:
+  startup:
+    done: '[Server] Startup Completed'
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: VR_NAME
+  default_value: A V Rising server
+  rules: required|string|max:64
+- name: Description
+  description: Shown in the server list and in chat when players join.
+  env_variable: VR_DESCRIPTION
+  default_value: Welcome to the server!
+  rules: nullable|string|max:300
+- name: Password
+  description: The password players join with, or empty for none.
+  env_variable: VR_PASSWORD
+  rules: nullable|string|max:64
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: VR_MAX_USERS
+  default_value: '40'
+  rules: required|integer|between:1,128
+- name: Admin slots
+  description: Admins who can join even when the server is full.
+  env_variable: VR_MAX_ADMINS
+  default_value: '4'
+  rules: required|integer|between:0,40
+- name: Game settings preset
+  description: A preset of game settings, used when a new save is made; empty uses ServerGameSettings.json.
+  env_variable: VR_PRESET
+  rules: nullable|string|in:,DuoPvP,DuoPvP_DailySiege,DuoPvP_NoSiege,DuoPvP_WeekendSiege,HardcoreDuoPvP,HardcorePvP,HardcoreTrioPvP,Level30PvE,Level30PvP,Level40PvE,Level40PvP,Level50PvE,Level50PvP,Level60PvE,Level60PvP,Level70PvE,Level70PvP,Level80PvE,Level80PvP,Level90PvE,Level90PvP,SoloPvP,StandardPvE,StandardPvP,StandardPvP_DailySiege,StandardPvP_NoSiege,StandardPvP_WeekendSiege,TrioPvP,TrioPvP_DailySiege,TrioPvP_NoSiege,TrioPvP_WeekendSiege
+- name: Difficulty preset
+  description: The difficulty, used when a new save is made; empty uses ServerGameSettings.json.
+  env_variable: VR_DIFFICULTY_PRESET
+  default_value: Difficulty_Normal
+  rules: nullable|string|in:,Difficulty_Easy,Difficulty_Normal,Difficulty_Brutal
+- name: Save
+  description: The save to load, or create when there's none by that name.
+  env_variable: VR_SAVE_NAME
+  default_value: world1
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_-]+$/
+- name: Autosaves kept
+  description: How many autosaves to keep.
+  env_variable: VR_SAVE_COUNT
+  default_value: '20'
+  rules: required|integer|between:1,1000
+- name: Autosave interval
+  description: Seconds between autosaves.
+  env_variable: VR_SAVE_INTERVAL
+  default_value: '120'
+  rules: required|integer|min:30
+- name: Frame rate
+  description: The server's target frame rate.
+  env_variable: VR_FPS
+  default_value: '30'
+  rules: required|integer|between:10,120
+- name: Lower frame rate when empty
+  description: Run at a lower frame rate while no one is on.
+  env_variable: VR_LOWER_FPS_WHEN_EMPTY
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Empty frame rate
+  description: The frame rate while no one is on, if lowering it is on.
+  env_variable: VR_LOWER_FPS_WHEN_EMPTY_VALUE
+  default_value: '10'
+  rules: required|integer|between:1,60
+- name: Secure
+  description: 'Turn on Valve Anti-Cheat: VAC-banned players can''t join.'
+  env_variable: VR_SECURE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: List on Steam
+  description: List the server in Steam's server list, which the player count also needs.
+  env_variable: VR_LIST_ON_STEAM
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: List on Epic
+  description: List the server in Epic's server list, which the game shows by default.
+  env_variable: VR_LIST_ON_EOS
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Hide IP address
+  description: Hide the address in Epic's list; players connect through relays.
+  env_variable: VR_HIDEIPADDRESS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: RCON
+  description: Turn on remote admin over RCON.
+  env_variable: VR_RCON_ENABLED
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: RCON password
+  description: The password RCON clients sign in with.
+  env_variable: VR_RCON_PASSWORD
+  rules: nullable|string|max:64
+- name: RCON port
+  description: The TCP port for RCON; give it an allocation.
+  env_variable: VR_RCON_PORT
+  default_value: '25575'
+  rules: required|integer|between:1025,65535
+- name: Mod loader
+  description: vanilla, or bepinex to load mods from BepInEx/plugins. Reinstall after changing it.
+  env_variable: MOD_LOADER
+  default_value: vanilla
+  rules: required|string|in:vanilla,bepinex
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: VR_QUERY_PORT
+  default_value: '9877'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '1829350'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1829350
+- name: Windows build
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine logging
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: VR_QUERY_PORT
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/v-rising
+  license: MIT
+  credits:
+  - Based on the V Rising and V Rising BepInEx eggs in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the V Rising and V Rising BepInEx eggs in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: V Rising''s logo, from its Steam store page (Stunlock Studios)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 8192
+    variables:
+      VR_LIST_ON_STEAM: 'true'
+    done_timeout: 40m

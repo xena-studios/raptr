@@ -58,32 +58,51 @@ def read(path):
         return f.read()
 
 
-def egg_config_files(egg):
-    files = (egg.get("config") or {}).get("files")
-    if isinstance(files, str):
-        try:
-            files = json.loads(files)
-        except ValueError:
-            return {}
-    return files if isinstance(files, dict) else {}
+def egg_config_rules(yaml):
+    """(parser, "key=value\n" lines) for each config file in an egg.yaml, read by
+    indentation (config: / files: / <path>: / parser: and find:), so no YAML library
+    is needed."""
+    out, parser, in_files, in_find, lines = [], None, False, False, []
+
+    def flush():
+        if parser and lines:
+            out.append((parser, "".join(lines)))
+
+    for raw in yaml.splitlines():
+        indent = len(raw) - len(raw.lstrip(" "))
+        text = raw.strip()
+        if indent == 2 and text == "files:":
+            in_files = True
+            continue
+        if in_files and indent <= 2 and text:
+            break
+        if not in_files or not text:
+            continue
+        if indent == 4:
+            flush()
+            parser, in_find, lines = None, False, []
+        elif indent == 6 and text.startswith("parser:"):
+            parser = text.split(":", 1)[1].strip()
+        elif indent == 6:
+            in_find = text == "find:"
+        elif indent == 8 and in_find and ":" in text:
+            key, value = text.split(":", 1)
+            lines.append(f"{key.strip(chr(39))}={value.strip().strip(chr(39))}\n")
+    flush()
+    return out
 
 
 def main():
-    eggs = sorted(glob.glob(os.path.join(ROOT, "eggs", "**", "*.json"), recursive=True))
+    eggs = sorted(glob.glob(os.path.join(ROOT, "eggs", "*", "*", "egg.yaml")))
     rules = {fmt: set() for fmt in CONFIG_TARGETS}
     for path in eggs:
         text = read(path)
         put("egg", text)
-        yaml = os.path.join(os.path.dirname(path), "raptr.yaml")
-        if os.path.exists(yaml):
-            put("egg", text + "\0" + read(yaml))
-        for rule in egg_config_files(json.loads(text)).values():
-            if not isinstance(rule, dict):
-                continue
-            parser = rule.get("parser")
-            find = rule.get("find")
-            if parser in rules and isinstance(find, dict):
-                lines = "".join(f"{k}={v}\n" for k, v in find.items() if isinstance(v, str))
+        script = os.path.join(os.path.dirname(path), "install.sh")
+        if os.path.exists(script):
+            put("egg", text + "\0" + read(script))
+        for parser, lines in egg_config_rules(text):
+            if parser in rules:
                 rules[parser].add(lines)
 
     for path in sorted(glob.glob(os.path.join(ROOT, "recipes", "**", "*.toml"), recursive=True)):

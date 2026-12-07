@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Terraria: TShock'
+author: support@raptr.dev
+description: Terraria with TShock, the server mod with accounts, permissions and plugins. The world is created on first start.
+docker_images:
+  .NET 10: ghcr.io/xena-studios/raptr-yolks:dotnet_10
+  Mono: ghcr.io/pelican-eggs/yolks:mono_latest@sha256:f8668c475d4685253826cb7b81798f470d4b72476959a9a5da32c42bc05787e1
+startup: 'if [ -x ./TShock.Server ]; then DOTNET_ROLL_FORWARD=Major exec ./TShock.Server -ip 0.0.0.0 -port {{SERVER_PORT}} -maxplayers {{MAX_PLAYERS}} -world {{WORLD_NAME}}.wld -autocreate {{WORLD_SIZE}}; elif command -v mono >/dev/null; then exec mono TerrariaServer.exe -ip 0.0.0.0 -port {{SERVER_PORT}} -maxplayers {{MAX_PLAYERS}} -world {{WORLD_NAME}}.wld -autocreate {{WORLD_SIZE}}; else echo "TShock 4 runs with Mono: choose the Mono image in Startup, then start the server again."; exit 1; fi'
+config:
+  startup:
+    done:
+    - Type 'help' for a list of commands
+  stop: exit
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The TShock release, such as v6.2.1, or latest for the newest one. TShock 4 needs the Mono image. Reinstall the server after changing it.
+  env_variable: TSHOCK_VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?[0-9][0-9A-Za-z.\-]*)$/
+- name: World name
+  description: The world file to run, without .wld. It's created when it doesn't exist.
+  env_variable: WORLD_NAME
+  default_value: world
+  rules: required|string|regex:/^[A-Za-z0-9_-]{1,60}$/
+- name: World size
+  description: 'The size of a new world: 1 small, 2 medium, 3 large.'
+  env_variable: WORLD_SIZE
+  default_value: '1'
+  rules: required|integer|in:1,2,3
+- name: Max players
+  description: The most players that can be online at once.
+  env_variable: MAX_PLAYERS
+  default_value: '8'
+  rules: required|integer|between:1,255
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/tshock
+  license: MIT
+  credits:
+  - Based on the TShock eggs in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the tshock and tshock legacy eggs in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Pryaxis''s logo, from https://github.com/Pryaxis'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 10m
+    command: playing
+    expect: no players online

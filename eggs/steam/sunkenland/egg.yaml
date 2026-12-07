@@ -1,0 +1,91 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Sunkenland
+author: support@raptr.dev
+description: The flooded-world survival game of diving, building and raids. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated, with a starter world.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: wine ./Sunkenland-DedicatedServer.exe -nographics -batchmode -worldGuid {{WORLD_GUID}} -region {{REGION}} ${PASSWORD:+-password "$PASSWORD"} -maxPlayerCapacity {{MAX_PLAYER}} -publicIP {{SERVER_IP}} -publicPort {{SERVER_PORT}}
+config:
+  startup:
+    done: Server Start Complete, Ready for Clients to Join
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: World GUID
+  description: The GUID of the world to run, the part after ~ in its folder name; the default is the starter world.
+  env_variable: WORLD_GUID
+  default_value: 11223344-5566-7788-99aa-bbccddeeff00
+  rules: required|string|regex:/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+- name: Server password
+  description: The password players join with (up to 8 characters), or empty for none.
+  env_variable: PASSWORD
+  rules: nullable|string|max:8|regex:/^[\x21-\x7E]*$/
+- name: Max players
+  description: How many players can be on the server at once, from 3 to 15.
+  env_variable: MAX_PLAYER
+  default_value: '3'
+  rules: required|integer|between:3,15
+- name: Region
+  description: 'The region the server is listed in: asia, cn (mainland China), jp, eu, sa, kr, us (east) or usw (west).'
+  env_variable: REGION
+  default_value: eu
+  rules: required|string|in:asia,cn,jp,eu,sa,kr,us,usw
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '2667530'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:2667530
+raptr:
+  arch:
+  - amd64
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/sunkenland
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on the Sunkenland egg in https://github.com/pterodactyl/game-eggs (MIT), whose starter world it downloads
+  - 'Icon: Sunkenland''s logo, from its Steam store page (Vector3 Studio)'
+  certified: true
+  test:
+    tier: manual
+    reason: the dedicated server is about 16 GB, more than a standard runner has room for
+    memory_mib: 8192
+    done_timeout: 60m

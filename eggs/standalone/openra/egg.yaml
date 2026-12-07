@@ -1,0 +1,80 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: OpenRA
+author: support@raptr.dev
+description: OpenRA, the open-source remake of the classic Command & Conquer games. Runs a dedicated server for Red Alert, Tiberian Dawn or Dune 2000.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./squashfs-root/AppRun --server Server.Name="{{SERVER_NAME}}" Server.ListenPort={{SERVER_PORT}} Server.AdvertiseOnline={{PUBLIC}} Server.EnableSingleplayer={{SINGLEPLAYER}} Server.Password="{{PASSWORD}}" Server.RequireAuthentication={{AUTH}} Server.EnableGeoIP={{GEOIP}} Server.ShareAnonymizedIPs={{ANONYMOUS}}
+config:
+  startup:
+    done:
+    - Starting dedicated server for mod
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Mod
+  description: 'The game to host: ra (Red Alert), cnc (Tiberian Dawn) or d2k (Dune 2000). Reinstall the server after changing it.'
+  env_variable: MOD
+  default_value: ra
+  rules: required|string|in:ra,cnc,d2k
+- name: Version
+  description: The OpenRA release, such as release-20250330, or latest for the newest one. Players need the same version. Reinstall the server after changing it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|(release|playtest)-[0-9]+)$/
+- name: Server name
+  description: The name shown in the server browser.
+  env_variable: SERVER_NAME
+  default_value: OpenRA Server
+  rules: required|string|max:64|regex:/^[^"]*$/
+- name: Password
+  description: The password players need to join. Leave it empty for none.
+  env_variable: PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"]*$/
+- name: Public
+  description: List the server in the public server browser.
+  env_variable: PUBLIC
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Require accounts
+  description: Only let players with an OpenRA forum account join.
+  env_variable: AUTH
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Singleplayer
+  description: Let a game start with only one player.
+  env_variable: SINGLEPLAYER
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: GeoIP
+  description: Show each player's country in the lobby.
+  env_variable: GEOIP
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Anonymized IPs
+  description: Show players only part of each other's IP addresses.
+  env_variable: ANONYMOUS
+  default_value: 'true'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/openra
+  license: MIT
+  credits:
+  - Based on the OpenRA eggs in https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the OpenRA eggs in https://github.com/pterodactyl/game-eggs and https://github.com/pelican-eggs/games-standalone (MIT)
+  - 'Icon: OpenRA''s logo, from https://github.com/OpenRA'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 5m

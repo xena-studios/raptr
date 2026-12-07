@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: 'Minecraft: Nukkit'
+author: support@raptr.dev
+description: 'Nukkit, CloudburstMC''s Minecraft: Bedrock Edition server written in Java, with its own plugins. Installs any Nukkit build, checked against the repository''s checksums.'
+features:
+- java_version
+- pid_limit
+docker_images:
+  Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
+  Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
+  Java 17: ghcr.io/xena-studios/raptr-yolks:java_17
+  Java 11: ghcr.io/xena-studios/raptr-yolks:java_11
+  Java 8: ghcr.io/xena-studios/raptr-yolks:java_8
+startup: 'mkdir -p plugins/bStats; b=plugins/bStats/config.yml; touch $b; if ! grep -q "^serverUuid:" $b; then read -r u < /proc/sys/kernel/random/uuid; echo "serverUuid: \"$u\"" >> $b; fi; grep -q "^logFailedRequests:" $b || echo "logFailedRequests: false" >> $b; if grep -q "^enabled:" $b; then sed -i "s/^enabled:.*/enabled: {{BSTATS}}/" $b; else echo "enabled: {{BSTATS}}" >> $b; fi; read -r need 2>/dev/null < .raptr-java || need=8; java -version 2>&1 | awk -F''"'' -v need="$need" ''/version/ { split($2, v, "."); have = (v[1] == "1") ? v[2] : v[1]; if (have + 0 < need + 0) { printf "This server needs Java %s or newer, but Java %s is chosen. Choose Java %s or newer in Startup, then start the server again.\n", need, have, need; exit 1 } exit }'' && exec java -Xms128M -XX:MaxRAMPercentage=85.0 -XX:+IgnoreUnrecognizedVMOptions -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem -jar {{SERVER_JARFILE}} --language eng'
+config:
+  files:
+    server.properties:
+      parser: properties
+      find:
+        server-ip: 0.0.0.0
+        server-port: '{{server.build.default.port}}'
+  startup:
+    done: )! For help, type
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Nukkit build, such as 1253, or latest for the newest one. Reinstall the server after changing it.
+  env_variable: NUKKIT_VERSION
+  default_value: latest
+  rules: nullable|string|max:50
+- name: Jar file
+  description: The name of the server's jar file.
+  env_variable: SERVER_JARFILE
+  default_value: server.jar
+  rules: required|regex:/^([\w\d._-]+)(\.jar)$/
+- name: Usage statistics
+  description: Send anonymous statistics about the server and its plugins to bStats.org, where plugin authors see them (true or false).
+  env_variable: BSTATS
+  default_value: 'false'
+  rules: required|string|in:true,false
+raptr:
+  arch:
+  - amd64
+  - arm64
+  backup:
+    pre:
+    - save-all
+    post:
+    - save-all
+    wait_for: Saved the world
+    timeout: 2m
+  source:
+    repo: xena-studios/raptr
+    path: eggs/minecraft/nukkit
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs' Nukkit egg (MIT).
+  - Based on the Nukkit egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: CloudburstMC''s logo, from https://github.com/CloudburstMC'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 1024
+    done_timeout: 5m
+    command: list
+    expect: There are 0/\d+ players online

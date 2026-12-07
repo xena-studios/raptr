@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Veloren
+author: support@raptr.dev
+description: The open source multiplayer voxel RPG. Installs the server from Veloren's own download server, on the weekly or nightly channel, for x86-64 and ARM nodes; worlds, settings and the admin list are kept.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: ./veloren-server-cli
+config:
+  files:
+    userdata/server/server_config/settings.ron:
+      parser: file
+      find:
+        '            address: "0.0.0.0:': '            address: "0.0.0.0:{{server.build.default.port}}",'
+        '    server_name: ': '    server_name: "{{server.build.env.SERVER_NAME}}",'
+        '    max_players: ': '    max_players: {{server.build.env.MAX_PLAYERS}},'
+  startup:
+    done: Server is ready to accept connections
+  stop: shutdown graceful 10
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: 'The channel to install: weekly, which most players are on, or nightly. Players need the same version as the server.'
+  env_variable: VERSION
+  default_value: weekly
+  rules: required|string|in:weekly,nightly
+- name: Server name
+  description: The name shown in the server list.
+  env_variable: SERVER_NAME
+  default_value: Veloren Server
+  rules: required|string|max:64|not_regex:/["\\]/
+- name: Max players
+  description: The most players that can be connected at once.
+  env_variable: MAX_PLAYERS
+  default_value: '100'
+  rules: required|integer|between:1,1000
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/veloren
+  license: MIT
+  credits:
+  - Based on the Veloren eggs in https://github.com/pelican-eggs/games-standalone and https://github.com/pterodactyl/game-eggs (MIT).
+  - Based on the Veloren eggs in https://github.com/pelican-eggs/games-standalone and https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Veloren''s logo, from https://github.com/veloren'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 3072
+    done_timeout: 10m
+    command: list-players
+    expect: 'Players: \[\]'

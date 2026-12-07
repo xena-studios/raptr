@@ -1,0 +1,79 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Syncthing
+author: support@raptr.dev
+description: Syncthing keeps folders in sync between devices, peer to peer. The egg runs Syncthing with its web interface on the server's port and a login you set, or a private relay or discovery server for your own devices.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: case "{{MODE}}" in relay) [ -x strelaysrv ] || { echo "Reinstall the server to download the relay server."; exit 1; }; mkdir -p relay; pools=""; if [ "{{RELAY_PUBLIC}}" = 1 ]; then pools=https://relays.syncthing.net/endpoint; fi; exec ./strelaysrv -listen=:{{SERVER_PORT}} -keys=relay -status-srv= -pools="$pools" ${RELAY_TOKEN:+-token="$RELAY_TOKEN"} ;; discovery) [ -x stdiscosrv ] || { echo "Reinstall the server to download the discovery server."; exit 1; }; mkdir -p discovery; exec ./stdiscosrv --listen=:{{SERVER_PORT}} --db-dir=discovery --cert=discovery/cert.pem --key=discovery/key.pem ;; *) [ -x syncthing ] || { echo "Reinstall the server to download Syncthing."; exit 1; }; if [ -z "${GUI_PASSWORD:-}" ]; then echo "Set GUI password in the server's settings, then start the server again."; exit 1; fi; ./syncthing generate --home=config --gui-user="{{GUI_USER}}" --gui-password="$GUI_PASSWORD" --no-port-probing > /dev/null 2>&1 || { echo "Syncthing couldn't write its configuration in the config folder."; exit 1; }; sed -i -e '/<listenAddress>/d' -e "s#^\( *\)<options>#&\n\1    <listenAddress>tcp://:{{SYNC_PORT}}</listenAddress>\n\1    <listenAddress>quic://:{{SYNC_PORT}}</listenAddress>#" config/config.xml; if [ "{{USAGE_REPORTING}}" != 1 ]; then sed -i -e 's#<urAccepted>[^<]*<#<urAccepted>-1<#' -e 's#<crashReportingEnabled>[^<]*<#<crashReportingEnabled>false<#' config/config.xml; fi; STNOUPGRADE=1 exec ./syncthing serve --home=config --no-browser --no-restart --gui-address=http://0.0.0.0:{{SERVER_PORT}} ;; esac
+config:
+  startup:
+    done:
+    - GUI and API listening
+    - 'URI: relay://'
+    - Loaded database
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Run
+  description: 'What to run: syncthing, relay (a relay server) or discovery (a discovery server). Reinstall after changing it.'
+  env_variable: MODE
+  default_value: syncthing
+  rules: required|string|in:syncthing,relay,discovery
+- name: Version
+  description: The Syncthing version to install, such as 2.1.7, or latest. The relay and discovery servers are only published for the newest releases. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$/
+- name: GUI username
+  description: The login name for Syncthing's web interface.
+  env_variable: GUI_USER
+  default_value: admin
+  rules: required|string|max:50|regex:/^[A-Za-z0-9._@-]+$/
+- name: GUI password
+  description: The password for Syncthing's web interface, at least 8 characters. Syncthing won't start without one.
+  env_variable: GUI_PASSWORD
+  rules: nullable|string|min:8|max:100
+- name: Sync port
+  description: The port devices connect to, over TCP and UDP (QUIC). Add it to the server's ports too.
+  env_variable: SYNC_PORT
+  default_value: '22000'
+  rules: required|integer|between:1024,65535
+- name: Usage reports
+  description: Off sends no usage statistics or crash reports to Syncthing's developers. On lets you choose in the web interface.
+  env_variable: USAGE_REPORTING
+  default_value: '0'
+  rules: required|boolean
+- name: Public relay
+  description: 'For the relay server: join Syncthing''s public relay pool, so anyone''s devices may use it. Off keeps it for devices you point at it.'
+  env_variable: RELAY_PUBLIC
+  default_value: '0'
+  rules: required|boolean
+- name: Relay token
+  description: 'For the relay server: a token devices must give to use it. Setting one keeps it out of the public pool.'
+  env_variable: RELAY_TOKEN
+  rules: nullable|string|max:100
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/syncthing
+  license: MIT
+  credits:
+  - Written for Raptr.
+  - Written for Raptr from Syncthing's documentation, https://docs.syncthing.net (MPL-2.0); no upstream egg
+  - 'Icon: the Syncthing logo, from https://github.com/syncthing/syncthing (assets/logo-256.png)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 512
+    done_timeout: 3m
+    variables:
+      GUI_PASSWORD: raptr-test-password

@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Jellyfin
+author: support@raptr.dev
+description: Jellyfin is a media server for your own films, shows, music and photos, streamed to its web app and apps for phones and TVs. The egg installs it with jellyfin-ffmpeg for transcoding on the CPU and finishes its setup on the first start with an admin account and a random password.
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: '[ -f .raptr-setup-done ] || bash .raptr-first-start.sh {{SERVER_PORT}} || exit 1; exec ./jellyfin/jellyfin --datadir data --configdir config --cachedir cache --logdir log --webdir jellyfin/jellyfin-web --ffmpeg jellyfin-ffmpeg/ffmpeg'
+config:
+  files:
+    config/network.xml:
+      parser: xml
+      find:
+        NetworkConfiguration.InternalHttpPort: '{{server.build.default.port}}'
+        NetworkConfiguration.AutoDiscovery: 'false'
+  startup:
+    done:
+    - Startup complete
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The Jellyfin version to install, such as 12.4, or latest.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|regex:/^(latest|v?\d+(\.\d+){1,2})$/
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/jellyfin
+  license: MIT
+  credits:
+  - Written from scratch.
+  - Written for Raptr from Jellyfin's own documentation (https://jellyfin.org/docs/)
+  - 'Icon: the Jellyfin logo, the jellyfin avatar from https://github.com/jellyfin'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 2048
+    done_timeout: 8m

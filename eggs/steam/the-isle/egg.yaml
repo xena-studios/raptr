@@ -1,0 +1,149 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: The Isle
+author: support@raptr.dev
+description: The open-world dinosaur survival game, Evrima. Installs the dedicated server with SteamCMD and keeps it updated.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ -z "{{EOS_CLIENT_ID}}" ] || [ -z "{{EOS_CLIENT_SECRET}}" ]; then echo "The Isle needs its dedicated server Epic Online Services client ID and secret (from the game's server hosting guide). Set them in Startup, then start the server again."; exit 1; fi; if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; exec ./TheIsle/Binaries/Linux/TheIsleServer-Linux-Shipping -Port={{SERVER_PORT}} -log "-ini:Engine:[EpicOnlineServices]:DedicatedServerClientId={{EOS_CLIENT_ID}}" "-ini:Engine:[EpicOnlineServices]:DedicatedServerClientSecret={{EOS_CLIENT_SECRET}}"
+config:
+  files:
+    TheIsle/Saved/Config/LinuxServer/Game.ini:
+      parser: file
+      find:
+        ServerName=: ServerName={{server.build.env.SERVER_NAME}}
+        MaxPlayerCount=: MaxPlayerCount={{server.build.env.PLAYER_COUNT}}
+        bEnableHumans=: bEnableHumans={{server.build.env.HUMANS}}
+        bQueueEnabled=: bQueueEnabled={{server.build.env.ENABLE_QUEUE}}
+        QueuePort=: QueuePort={{server.build.env.QUEUE_PORT}}
+        bServerPassword=: bServerPassword={{server.build.env.SERVER_PASSWORD_ENABLED}}
+        ServerPassword=: ServerPassword={{server.build.env.SERVER_PASSWORD}}
+        bRconEnabled=: bRconEnabled={{server.build.env.RCON}}
+        RconPassword=: RconPassword={{server.build.env.RCON_PASSWORD}}
+        RconPort=: RconPort={{server.build.env.RCON_PORT}}
+        bServerDynamicWeather=: bServerDynamicWeather={{server.build.env.DYNAMIC_WEATHER}}
+        bAllowReplay=: bAllowReplay={{server.build.env.ALLOW_REPLAY}}
+        Discord=: Discord={{server.build.env.DISCORD}}
+  startup:
+    done: Load map complete /Game/TheIsle/Maps/Game/
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: An Isle server
+  rules: required|string|max:70|regex:/^[^"\\\r\n]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: PLAYER_COUNT
+  default_value: '100'
+  rules: required|integer|between:1,300
+- name: Password on
+  description: true makes players join with the server password.
+  env_variable: SERVER_PASSWORD_ENABLED
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Server password
+  description: The password players join with when Password on is true.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^\s]*$/
+- name: Humans
+  description: true lets players play as humans.
+  env_variable: HUMANS
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Dynamic weather
+  description: true turns on changing weather.
+  env_variable: DYNAMIC_WEATHER
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Replay
+  description: true lets players replay as a new dinosaur after dying.
+  env_variable: ALLOW_REPLAY
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Discord
+  description: The invite code of your Discord server, shown to players, or empty for none.
+  env_variable: DISCORD
+  rules: nullable|string|max:32|regex:/^[A-Za-z0-9_-]*$/
+- name: Queue
+  description: true queues players when the server is full; give the queue port an allocation.
+  env_variable: ENABLE_QUEUE
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Queue port
+  description: The port the join queue uses; give it an allocation.
+  env_variable: QUEUE_PORT
+  default_value: '10000'
+  rules: required|integer|between:1025,65535
+- name: RCON
+  description: true turns on remote admin tools (RCON).
+  env_variable: RCON
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: RCON password
+  description: The password for remote admin tools (RCON).
+  env_variable: RCON_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^\s]*$/
+- name: RCON port
+  description: The port remote admin tools (RCON) connect to; give it an allocation.
+  env_variable: RCON_PORT
+  default_value: '8888'
+  rules: required|integer|between:1025,65535
+- name: EOS client ID
+  description: The dedicated server's Epic Online Services client ID, from The Isle's server hosting guide. The server won't start without it.
+  env_variable: EOS_CLIENT_ID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9]*$/
+- name: EOS client secret
+  description: The dedicated server's Epic Online Services client secret, from The Isle's server hosting guide. The server won't start without it.
+  env_variable: EOS_CLIENT_SECRET
+  rules: nullable|string|max:128|regex:/^[A-Za-z0-9+\/=_-]*$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: 'The Steam branch to install: evrima, the current game. Reinstall after changing it.'
+  env_variable: SRCDS_BETAID
+  default_value: evrima
+  rules: required|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '412680'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:412680
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/the-isle
+  license: MIT
+  credits:
+  - Based on pterodactyl/game-eggs (MIT).
+  - Based on The Isle egg in https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: The Isle''s logo, from its Steam store page (Afterthought)'
+  certified: true
+  test:
+    tier: manual
+    reason: 'The server only starts with The Isle''s Epic Online Services client ID and secret, which the egg can''t ship and CI doesn''t have. Tested by hand: it opens its port once the Gateway map loads.'
+    memory_mib: 6144
+    done_timeout: 30m

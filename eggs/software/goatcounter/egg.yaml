@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: GoatCounter
+author: support@raptr.dev
+description: 'GoatCounter is simple, privacy-friendly web analytics without tracking cookies. The egg runs it with SQLite: open its address once to create your site and the admin account.'
+docker_images:
+  Debian: ghcr.io/xena-studios/raptr-yolks:debian
+startup: exec ./goatcounter serve -listen :{{SERVER_PORT}} -tls http -automigrate -db sqlite+goatcounter-data/db.sqlite3 {{EXTRA_FLAGS}}
+config:
+  startup:
+    done:
+    - GoatCounter ready
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Version
+  description: The GoatCounter version to install, a 2.x release such as 2.7.0, or latest. Reinstall to change it.
+  env_variable: VERSION
+  default_value: latest
+  rules: required|string|max:30|regex:/^(latest|v?2\.\d+\.\d+)$/
+- name: Extra flags
+  description: More flags for goatcounter serve, such as -smtp smtp://user:pass@host:587 to send emails.
+  env_variable: EXTRA_FLAGS
+  rules: nullable|string|max:500
+raptr:
+  arch:
+  - amd64
+  - arm64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/software/goatcounter
+  license: MIT
+  credits:
+  - Written for Raptr from GoatCounter's documentation; no upstream egg.
+  - Written for Raptr from GoatCounter's documentation, https://github.com/arp242/goatcounter (EUPL-1.2); no upstream egg
+  - 'Icon: the GoatCounter logo, from https://github.com/arp242/goatcounter (public/logo.png)'
+  certified: true
+  test:
+    tier: fast
+    memory_mib: 256
+    done_timeout: 2m

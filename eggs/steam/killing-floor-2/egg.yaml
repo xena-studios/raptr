@@ -1,0 +1,144 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Killing Floor 2
+author: support@raptr.dev
+description: The co-op shooter of waves of Zeds, for up to six players. Installs the dedicated server with SteamCMD and keeps it updated, with its web admin if you want it.
+docker_images:
+  SteamCMD: ghcr.io/xena-studios/raptr-steamcmd:debian
+startup: if [ "{{AUTO_UPDATE}}" = 1 ]; then ./steamcmd/steamcmd.sh +force_install_dir /home/container +login anonymous +app_update {{SRCDS_APPID}} ${SRCDS_BETAID:+-beta "$SRCDS_BETAID"} ${SRCDS_BETAPASS:+-betapassword "$SRCDS_BETAPASS"} $([ "{{VALIDATE}}" = 1 ] && echo validate) +quit || echo "Steam couldn't update the game, so the server starts as it is."; fi; export LD_LIBRARY_PATH="/home/container/Binaries/Win64/lib64:$LD_LIBRARY_PATH"; exec ./Binaries/Win64/KFGameSteamServer.bin.x86_64 "{{MAP_NAME}}?Game=KFGameContent.KFGameInfo_{{GAME_MODE}}?Difficulty={{DIFFICULTY}}?GameLength={{GAME_LENGTH}}?MaxPlayers={{MAX_PLAYERS}}?Port={{SERVER_PORT}}?QueryPort={{QUERY_PORT}}${ADMIN_PASS:+?AdminPassword=$ADMIN_PASS}${GAME_PASSWORD:+?GamePassword=$GAME_PASSWORD}" {{EXTRA_FLAGS}}
+config:
+  files:
+    KFGame/Config/LinuxServer-KFGame.ini:
+      parser: ini
+      find:
+        '[Engine.GameReplicationInfo].ServerName': '{{server.build.env.SERVER_NAME}}'
+    KFGame/Config/KFWeb.ini:
+      parser: ini
+      find:
+        '[IpDrv.WebServer].bEnabled': '{{server.build.env.WEB_ADMIN}}'
+        '[IpDrv.WebServer].ListenPort': '{{server.build.env.WEB_ADMIN_PORT}}'
+    KFGame/Config/LinuxServer-KFEngine.ini:
+      parser: ini
+      find:
+        '[Engine.GameEngine].bUsedForTakeover': '{{server.build.env.TAKEOVER}}'
+  startup:
+    done: Playfab server registered with lobby ID
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server browser.
+  env_variable: SERVER_NAME
+  default_value: A Killing Floor 2 server
+  rules: required|string|max:64|regex:/^[^\r\n]*$/
+- name: Map
+  description: The map the server starts on, such as KF-BioticsLab or KF-BurningParis.
+  env_variable: MAP_NAME
+  default_value: KF-BioticsLab
+  rules: required|string|max:64|regex:/^[A-Za-z0-9_.-]+$/
+- name: Game mode
+  description: Survival, VersusSurvival (players as Zeds), WeeklySurvival (the weekly outbreak) or Endless.
+  env_variable: GAME_MODE
+  default_value: Survival
+  rules: required|string|in:Survival,VersusSurvival,WeeklySurvival,Endless
+- name: Difficulty
+  description: 0 Normal, 1 Hard, 2 Suicidal or 3 Hell on Earth.
+  env_variable: DIFFICULTY
+  default_value: '0'
+  rules: required|integer|in:0,1,2,3
+- name: Game length
+  description: 0 short (4 waves), 1 medium (7 waves) or 2 long (10 waves).
+  env_variable: GAME_LENGTH
+  default_value: '1'
+  rules: required|integer|in:0,1,2
+- name: Max players
+  description: How many players can be on the server at once; the game is made for 6.
+  env_variable: MAX_PLAYERS
+  default_value: '6'
+  rules: required|integer|between:1,12
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: GAME_PASSWORD
+  rules: nullable|string|max:32|regex:/^[^"\\?\s]*$/
+- name: Admin password
+  description: The password for admin commands and the web admin, or empty for none.
+  env_variable: ADMIN_PASS
+  rules: nullable|string|max:32|regex:/^[^"\\?\s]*$/
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27015'
+  rules: required|integer|between:1025,65535
+- name: Web admin
+  description: Run the web admin page on Web admin port (true or false); it needs an admin password.
+  env_variable: WEB_ADMIN
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Web admin port
+  description: The port of the web admin page; give it an allocation to use it.
+  env_variable: WEB_ADMIN_PORT
+  default_value: '8080'
+  rules: required|integer|between:1025,65535
+- name: Server takeover
+  description: Let the game's matchmaking use the server for other players' matches while it's empty (true or false).
+  env_variable: TAKEOVER
+  default_value: 'false'
+  rules: required|string|in:true,false
+- name: Extra options
+  description: More command-line options for the server, such as -multihome=1.2.3.4.
+  env_variable: EXTRA_FLAGS
+  rules: nullable|string|max:256|regex:/^[A-Za-z0-9 =:,._-]*$/
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Validate files
+  description: Check every game file against Steam when installing or updating, which repairs damaged files but takes longer.
+  env_variable: VALIDATE
+  default_value: '0'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '232130'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:232130
+raptr:
+  arch:
+  - amd64
+  players:
+    query: source
+    port: QUERY_PORT
+  install:
+    timeout: 4h
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/killing-floor-2
+  license: MIT
+  credits:
+  - Based on the Killing Floor 2 egg in https://github.com/pelican-eggs/games-steamcmd (MIT).
+  - Based on the Killing Floor 2 eggs in https://github.com/pelican-eggs/games-steamcmd and https://github.com/pterodactyl/game-eggs (MIT)
+  - 'Icon: Killing Floor 2''s logo, from its Steam store page (Tripwire Interactive)'
+  certified: true
+  test:
+    tier: manual
+    reason: the server is about 32 GB, more than standard CI runners have room for
+    memory_mib: 4096
+    variables:
+      ADMIN_PASS: conformance
+    done_timeout: 60m

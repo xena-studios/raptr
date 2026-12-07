@@ -1,0 +1,191 @@
+# yaml-language-server: $schema=../../egg.schema.json
+meta:
+  version: RPTR_v2
+name: Subsistence
+author: support@raptr.dev
+description: The wilderness survival and base-building game. Installs the Windows dedicated server with SteamCMD, runs it under Wine and keeps it updated.
+docker_images:
+  Wine: ghcr.io/pelican-eggs/yolks:wine_latest@sha256:1d4cc591785abceb9faae159dcf6ce686d5327d4abfa4ba40db74937aa9a3b7b
+startup: rm -f UDKGame/Logs/Launch.log; export SteamAppId=418030; (exec tail -n +1 -F UDKGame/Logs/Launch.log 2>/dev/null) & wine ./Binaries/Win64/UDK.exe server "coldmap1?steamsockets" -log -FORCELOGFLUSH -Port={{SERVER_PORT}} -ini:UDKEngine:OnlineSubsystemSteamworks.OnlineSubsystemSteamworks.QueryPort={{QUERY_PORT}}; r=$?; sleep 1; exit $r
+config:
+  files:
+    UDKGame/Config/UDKDedServerSettings.ini:
+      parser: ini
+      find:
+        ColdGame.ColdDedServerSettings.ProfileId: '{{server.build.env.PROFILE_ID}}'
+        ColdGame.ColdDedServerSettings.ServerName: '{{server.build.env.SERVER_NAME}}'
+        ColdGame.ColdDedServerSettings.ServerDescription: '{{server.build.env.SERVER_DESCRIPTION}}'
+        ColdGame.ColdDedServerSettings.HostedByName: '{{server.build.env.HOSTED_BY}}'
+        ColdGame.ColdDedServerSettings.Password: '{{server.build.env.SERVER_PASSWORD}}'
+        ColdGame.ColdDedServerSettings.AdminPassword: '{{server.build.env.ADMIN_PASSWORD}}'
+        ColdGame.ColdDedServerSettings.MaxPlayers: '{{server.build.env.MAX_PLAYERS}}'
+        ColdGame.ColdDedServerSettings.Difficulty: '{{server.build.env.DIFFICULTY}}'
+        ColdGame.ColdDedServerSettings.HuntersEnabled: '{{server.build.env.HUNTERS_ENABLED}}'
+        ColdGame.ColdDedServerSettings.HunterAttacks: '{{server.build.env.HUNTER_ATTACKS}}'
+        ColdGame.ColdDedServerSettings.DaysPerYear: '{{server.build.env.DAYS_PER_YEAR}}'
+        ColdGame.ColdDedServerSettings.MonthOverride: '{{server.build.env.MONTH_OVERRIDE}}'
+        ColdGame.ColdDedServerSettings.PvPDamage: '{{server.build.env.PVP_DAMAGE}}'
+        ColdGame.ColdDedServerSettings.PlayersCanDamagePlayerBases: '{{server.build.env.PVP_BASE_DAMAGE}}'
+        ColdGame.ColdDedServerSettings.OfflineBaseProtection: '{{server.build.env.OFFLINE_BASE_PROTECTION}}'
+        ColdGame.ColdDedServerSettings.PlayersCanAccessEnemyPlayerBaseItems: '{{server.build.env.ENEMY_BASE_ACCESS}}'
+        ColdGame.ColdDedServerSettings.NumPlayerOfflineHoursBeforeBaseDecay: '{{server.build.env.BASE_DECAY_HOURS}}'
+        ColdGame.ColdDedServerSettings.Mods: '{{server.build.env.MODS}}'
+  startup:
+    done: Steam game server UID
+  stop: ^C
+scripts:
+  installation:
+    script: install.sh
+    container: ghcr.io/xena-studios/raptr-installers:debian
+    entrypoint: bash
+variables:
+- name: Server name
+  description: The name players see in the server list.
+  env_variable: SERVER_NAME
+  default_value: A Subsistence server
+  rules: required|string|max:64|regex:/^[^"\\\r\n]*$/
+- name: Description
+  description: The description players see when they pick the server in the list.
+  env_variable: SERVER_DESCRIPTION
+  default_value: A Subsistence server
+  rules: nullable|string|max:256|regex:/^[^\r\n]*$/
+- name: Hosted by
+  description: Who hosts the server, shown in the server list.
+  env_variable: HOSTED_BY
+  rules: nullable|string|max:64|regex:/^[^\r\n]*$/
+- name: Server password
+  description: The password players join with, or empty for none.
+  env_variable: SERVER_PASSWORD
+  rules: nullable|string|max:64|regex:/^[^"\\\s]*$/
+- name: Admin password
+  description: The password players log in as admin with (join with ?password= and this).
+  env_variable: ADMIN_PASSWORD
+  rules: required|string|max:64|regex:/^[^"\\\s]*$/
+- name: Max players
+  description: How many players can be on the server at once.
+  env_variable: MAX_PLAYERS
+  default_value: '32'
+  rules: required|integer|between:1,32
+- name: Save slot
+  description: Which of the server's five save slots it uses.
+  env_variable: PROFILE_ID
+  default_value: '1'
+  rules: required|integer|between:1,5
+- name: Difficulty
+  description: easy, normal or hardcore.
+  env_variable: DIFFICULTY
+  default_value: normal
+  rules: required|string|in:easy,normal,hardcore
+- name: Hunters
+  description: true makes AI hunters spawn.
+  env_variable: HUNTERS_ENABLED
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Hunter attacks
+  description: 0 hunters attack, 1 only in revenge, 2 never.
+  env_variable: HUNTER_ATTACKS
+  default_value: '0'
+  rules: required|integer|in:0,1,2
+- name: Days per year
+  description: 'How many in-game days a year has: 12, 24, 36, 48, 60, 90, 120, 200 or 365.'
+  env_variable: DAYS_PER_YEAR
+  default_value: '36'
+  rules: required|integer|in:12,24,36,48,60,90,120,200,365
+- name: Month
+  description: The month to start in, 0 (January) to 11, or -1 to keep the save's.
+  env_variable: MONTH_OVERRIDE
+  default_value: '-1'
+  rules: required|integer|between:-1,11
+- name: PvP damage
+  description: true lets players hurt each other.
+  env_variable: PVP_DAMAGE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Base damage
+  description: true lets players damage other players' buildings.
+  env_variable: PVP_BASE_DAMAGE
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Offline protection
+  description: true protects a team's base while all its members are offline.
+  env_variable: OFFLINE_BASE_PROTECTION
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Enemy base items
+  description: true lets players open enemy chests and machines.
+  env_variable: ENEMY_BASE_ACCESS
+  default_value: 'true'
+  rules: required|string|in:true,false
+- name: Base decay hours
+  description: Hours a team must be offline before its base starts decaying, or 0 for never.
+  env_variable: BASE_DECAY_HOURS
+  default_value: '0'
+  rules: required|integer|min:0
+- name: Mods
+  description: Workshop IDs or local mod IDs to load, separated by commas.
+  env_variable: MODS
+  rules: nullable|string|max:512|regex:/^[A-Za-z0-9,-]*$/
+- name: Query port
+  description: The port Steam's server queries use; give it an allocation.
+  env_variable: QUERY_PORT
+  default_value: '27016'
+  rules: required|integer|between:1025,65535
+- name: Auto update
+  description: Update the game from Steam every time the server starts.
+  env_variable: AUTO_UPDATE
+  default_value: '1'
+  rules: required|boolean
+- name: Beta branch
+  description: The Steam beta branch to install, or empty for the normal release. Reinstall after changing it.
+  env_variable: SRCDS_BETAID
+  rules: nullable|string|max:64|regex:/^[A-Za-z0-9._-]*$/
+- name: Beta password
+  description: The password of a private beta branch, if it has one.
+  env_variable: SRCDS_BETAPASS
+  rules: nullable|string|max:64
+- name: Windows install
+  description: Install the Windows version of the server, which runs under Wine.
+  env_variable: WINDOWS_INSTALL
+  default_value: '1'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1
+- name: Wine debug
+  description: What Wine logs; -all keeps its messages out of the console.
+  env_variable: WINEDEBUG
+  default_value: -all
+  user_viewable: false
+  user_editable: false
+  rules: required|string|max:64
+- name: Wine packages
+  description: The Windows runtimes the image installs into Wine on the first start.
+  env_variable: WINETRICKS_RUN
+  default_value: vcrun2010 vcrun2019 d3dx9
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:vcrun2010 vcrun2019 d3dx9
+- name: Steam app ID
+  description: The dedicated server's Steam app ID, which SteamCMD installs.
+  env_variable: SRCDS_APPID
+  default_value: '1362640'
+  user_viewable: false
+  user_editable: false
+  rules: required|string|in:1362640
+raptr:
+  arch:
+  - amd64
+  source:
+    repo: xena-studios/raptr
+    path: eggs/steam/subsistence
+  license: MIT
+  credits:
+  - Based on pelican-eggs/games-steamcmd (MIT).
+  - Based on the Subsistence egg in https://github.com/pelican-eggs/games-steamcmd (MIT)
+  - 'Icon: Subsistence''s logo, from its Steam store page (Alder Games)'
+  certified: true
+  test:
+    tier: slow
+    memory_mib: 4096
+    variables:
+      ADMIN_PASSWORD: conformance
+    done_timeout: 30m
