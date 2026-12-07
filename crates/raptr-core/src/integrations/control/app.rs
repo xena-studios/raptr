@@ -1,0 +1,278 @@
+//! The app-wide methods: settings, the tools on this computer, AI tools, container
+//! engines, the doctor and the playit.gg account.
+
+use serde_json::{Value, json};
+
+use crate::Core;
+use crate::integrations::playit::Account;
+use crate::integrations::{ai_tools, tools};
+use crate::protocol as p;
+use crate::server::doctor::Status;
+use crate::storage::settings::{self, AppSettings};
+
+use super::methods::{parse, reply};
+use super::{RpcError, RpcResult};
+
+pub const METHODS: &[&str] = &[
+    "settings_set",
+    "tools_list",
+    "ai_tools_list",
+    "ai_tool_setup",
+    "container_engines",
+    "doctor",
+    "playit_account",
+    "playit_link",
+    "playit_cancel_link",
+    "playit_unlink",
+];
+
+pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
+    match method {
+        "settings_set" => {
+            let q: p::SettingsSet = parse(params)?;
+            let new = apply(core.settings(), q)?;
+            core.set_settings(&new)?;
+            reply(settings_view(core))
+        }
+        "tools_list" => {
+            parse::<p::NoParams>(params)?;
+            let found = tokio::task::spawn_blocking(tools::redetect)
+                .await
+                .map_err(|e| RpcError::new(RpcError::FAILED, e.to_string()))?;
+            let listed = |known: Vec<(&str, &str)>, installed: &[tools::Found]| {
+                known
+                    .into_iter()
+                    .map(|(id, name)| p::Tool {
+                        id: id.into(),
+                        name: name.into(),
+                        installed: installed.iter().any(|f| f.id == id),
+                    })
+                    .collect::<Vec<_>>()
+            };
+            reply(p::Tools {
+                editors: listed(tools::known_editors().collect(), &found.editors),
+                terminals: listed(tools::known_terminals().collect(), &found.terminals),
+                assistants: tools::ASSISTANTS
+                    .iter()
+                    .map(|a| p::Tool {
+                        id: a.id.into(),
+                        name: a.name.into(),
+                        installed: found.assistants.iter().any(|f| f.id == a.id),
+                    })
+                    .collect(),
+                file_manager: tools::file_manager_name().into(),
+            })
+        }
+        "ai_tools_list" => {
+            parse::<p::NoParams>(params)?;
+            let list = tokio::task::spawn_blocking(|| {
+                ai_tools::statuses(&tools::detected(), &ai_tools::raptr_binary())
+            })
+            .await
+            .map_err(|e| RpcError::new(RpcError::FAILED, e.to_string()))?;
+            reply(
+                list.into_iter()
+                    .map(|t| p::AiToolView {
+                        id: t.id.into(),
+                        name: t.name.into(),
+                        installed: t.installed,
+                        registered: t.registered,
+                        config: t.config.map(|c| c.display().to_string()),
+                        snippet: t.snippet,
+                        can_set_up: t.can_set_up,
+                        note: t.note.map(str::to_string),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "ai_tool_setup" => {
+            let q: p::AiToolId = parse(params)?;
+            let message = tokio::task::spawn_blocking(move || -> Result<String, RpcError> {
+                let found = tools::detected();
+                let app = ai_tools::raptr_binary();
+                let tool = ai_tools::statuses(&found, &app)
+                    .into_iter()
+                    .find(|t| t.id == q.tool)
+                    .ok_or_else(|| {
+                        RpcError::params(format!("no AI tool {:?}; call ai_tools_list", q.tool))
+                    })?;
+                Ok(ai_tools::set_up(&tool, &found, &app)?)
+            })
+            .await
+            .map_err(|e| RpcError::new(RpcError::FAILED, e.to_string()))??;
+            reply(p::Done { message })
+        }
+        "container_engines" => {
+            parse::<p::NoParams>(params)?;
+            let engines = core.container_engines().await;
+            let chosen = core.settings().container_engine;
+            let problem = if engines.is_empty() {
+                core.docker_status().await.problem()
+            } else {
+                None
+            };
+            let in_use = chosen
+                .as_deref()
+                .filter(|id| engines.iter().any(|e| e.kind.id() == *id))
+                .or_else(|| engines.first().map(|e| e.kind.id()))
+                .map(str::to_string);
+            reply(p::Engines {
+                engines: engines
+                    .iter()
+                    .map(|e| p::EngineView {
+                        id: e.kind.id().into(),
+                        name: e.kind.name().into(),
+                        version: e.version.clone(),
+                        in_use: in_use.as_deref() == Some(e.kind.id()),
+                    })
+                    .collect(),
+                problem,
+            })
+        }
+        "doctor" => {
+            parse::<p::NoParams>(params)?;
+            reply(
+                core.doctor()
+                    .await
+                    .into_iter()
+                    .map(|c| p::DoctorCheck {
+                        title: c.title,
+                        status: match c.status {
+                            Status::Ok => "ok",
+                            Status::Warn => "warn",
+                            Status::Fail => "fail",
+                        }
+                        .into(),
+                        detail: c.detail,
+                        fix: c.fix,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "playit_account" => {
+            parse::<p::NoParams>(params)?;
+            reply(account(core))
+        }
+        "playit_link" => {
+            parse::<p::NoParams>(params)?;
+            core.playit_link()?;
+            reply(account(core))
+        }
+        "playit_cancel_link" => {
+            parse::<p::NoParams>(params)?;
+            core.playit_cancel_link();
+            reply(account(core))
+        }
+        "playit_unlink" => {
+            parse::<p::NoParams>(params)?;
+            core.playit_unlink()?;
+            reply(account(core))
+        }
+        _ => Err(RpcError::new(
+            RpcError::NO_METHOD,
+            format!("no method {method:?}"),
+        )),
+    }
+}
+
+fn account(core: &Core) -> p::PlayitAccount {
+    let status = core.playit_account();
+    let (state, url) = match status.account {
+        Account::NotLinked => ("not_linked", None),
+        Account::Linking { url } => ("linking", Some(url)),
+        Account::Linked => ("linked", None),
+    };
+    p::PlayitAccount {
+        state: state.into(),
+        url,
+        error: status.error,
+    }
+}
+
+/// The app settings as settings_get shows them (the webhook's address hidden).
+pub(super) fn settings_view(core: &Core) -> p::SettingsView {
+    let mut settings = serde_json::to_value(core.settings()).unwrap_or(Value::Null);
+    if let Some(hook) = settings.get_mut("webhook_url")
+        && !hook.is_null()
+    {
+        *hook = json!("(set)");
+    }
+    p::SettingsView {
+        data_dir: core.paths().root().display().to_string(),
+        settings,
+    }
+}
+
+/// A word ("dark", "high-contrast") as one of the settings' enums.
+fn word<T: serde::de::DeserializeOwned>(field: &str, value: &str) -> Result<T, RpcError> {
+    serde_json::from_value(json!(value))
+        .map_err(|_| RpcError::params(format!("\"{field}\": {value:?} isn't one of its values")))
+}
+
+fn some_text(value: String) -> Option<String> {
+    let value = value.trim().to_string();
+    (!value.is_empty()).then_some(value)
+}
+
+fn apply(mut s: AppSettings, q: p::SettingsSet) -> Result<AppSettings, RpcError> {
+    if let Some(v) = q.theme {
+        s.theme = word("theme", &v)?;
+    }
+    if let Some(v) = q.theme_style {
+        s.theme_style = word("theme_style", &v)?;
+    }
+    if let Some(v) = q.update_channel {
+        s.update_channel = word("update_channel", &v)?;
+    }
+    if let Some(v) = q.text_size {
+        if !(settings::MIN_TEXT_SIZE..=settings::MAX_TEXT_SIZE).contains(&v) {
+            return Err(RpcError::params(format!(
+                "\"text_size\" must be {} to {}",
+                settings::MIN_TEXT_SIZE,
+                settings::MAX_TEXT_SIZE
+            )));
+        }
+        s.text_size = v;
+    }
+    if let Some(v) = q.webhook_url {
+        let v = some_text(v);
+        if let Some(url) = &v
+            && !url.starts_with("https://")
+        {
+            return Err(RpcError::params("\"webhook_url\" must start with https://"));
+        }
+        s.webhook_url = v;
+    }
+    if let Some(v) = q.container_engine {
+        let v = some_text(v);
+        if let Some(id) = &v
+            && crate::runtime::docker::engine::EngineKind::from_id(id).is_none()
+        {
+            return Err(RpcError::params(format!("no container engine {id:?}")));
+        }
+        s.container_engine = v;
+    }
+    macro_rules! set {
+        ($($field:ident),*) => { $( if let Some(v) = q.$field { s.$field = v; } )* };
+    }
+    set!(
+        check_for_updates,
+        open_at_login,
+        keep_running_in_menu_bar,
+        notifications,
+        webhook_power_events,
+        prefer_containers,
+        keep_awake,
+        collapsed_groups
+    );
+    if let Some(v) = q.preferred_editor {
+        s.preferred_editor = some_text(v);
+    }
+    if let Some(v) = q.preferred_terminal {
+        s.preferred_terminal = some_text(v);
+    }
+    if let Some(v) = q.preferred_assistant {
+        s.preferred_assistant = some_text(v);
+    }
+    Ok(s)
+}

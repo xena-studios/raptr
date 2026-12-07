@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::catalog::recipe::AddonKind;
 use crate::minecraft::modrinth;
@@ -60,7 +60,11 @@ pub(super) fn confirm(confirmed: bool, what: &str) -> Result<(), RpcError> {
 }
 
 /// The add-on kind to use: the one asked for, or the server's only one.
-fn addon_kind(core: &Core, id: &str, wanted: Option<AddonKind>) -> Result<AddonKind, RpcError> {
+pub(super) fn addon_kind(
+    core: &Core,
+    id: &str,
+    wanted: Option<AddonKind>,
+) -> Result<AddonKind, RpcError> {
     let kinds = core.addon_kinds(id);
     let names: Vec<&str> = kinds.iter().map(|k| k.singular()).collect();
     match wanted {
@@ -402,16 +406,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         }
         "settings_get" => {
             parse::<p::NoParams>(params)?;
-            let mut settings = serde_json::to_value(core.settings()).unwrap_or(Value::Null);
-            if let Some(hook) = settings.get_mut("webhook_url")
-                && !hook.is_null()
-            {
-                *hook = json!("(set)");
-            }
-            reply(p::SettingsView {
-                data_dir: core.paths().root().display().to_string(),
-                settings,
-            })
+            reply(super::app::settings_view(core))
         }
         "subscribe" => Err(RpcError::new(
             RpcError::FAILED,
@@ -420,6 +415,8 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         )),
         m if super::game::METHODS.contains(&m) => super::game::dispatch(core, m, params).await,
         m if super::eggs::METHODS.contains(&m) => super::eggs::dispatch(core, m, params).await,
+        m if super::manage::METHODS.contains(&m) => super::manage::dispatch(core, m, params).await,
+        m if super::app::METHODS.contains(&m) => super::app::dispatch(core, m, params).await,
         _ => Err(RpcError::new(
             RpcError::NO_METHOD,
             format!(

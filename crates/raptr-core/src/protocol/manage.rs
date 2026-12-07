@@ -1,0 +1,569 @@
+//! The parameters and results of the methods that manage a server beyond starting and
+//! stopping it: its settings, files, backups, add-ons, schedules, activity, fixes and
+//! network.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::{Runtime, Setting};
+use crate::catalog::recipe::AddonKind;
+
+// Server settings --------------------------------------------------------------------
+
+/// One of the server's settings (a variable of its egg) and its value now.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SettingValue {
+    #[serde(flatten)]
+    pub setting: Setting,
+    /// The value it has now.
+    pub value: String,
+    /// "text", "number" or "port".
+    pub kind: String,
+    /// Shown under Advanced: most people never change it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub advanced: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<i64>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ServerSettings {
+    pub id: String,
+    pub name: String,
+    /// The egg's settings (memory, ports, game options…) with their values.
+    pub values: Vec<SettingValue>,
+    /// Start it whenever Raptr opens.
+    pub autostart: bool,
+    /// Restart it when it crashes (up to 3 times in 10 minutes).
+    pub auto_restart: bool,
+    /// Forward its ports on the router (UPnP) while it runs.
+    pub upnp: bool,
+    /// Stop it after this many minutes with nobody playing; null is off.
+    pub stop_when_empty_minutes: Option<u32>,
+    /// Whether Raptr can count its players (needed for stop_when_empty_minutes).
+    pub counts_players: bool,
+    /// Install new builds of its version nightly, safely.
+    pub auto_update: bool,
+    /// Back up automatically every N hours; null is off.
+    pub backup_every_hours: Option<u32>,
+    /// How many automatic backups to keep.
+    pub backups_keep: u32,
+    pub group: Option<String>,
+    pub runtime: Runtime,
+    /// The ways this server's egg can run here.
+    pub runtimes: Vec<Runtime>,
+    /// The Java version it runs on (Java servers only).
+    pub java: Option<u32>,
+    /// Java versions to pick from (Java servers only).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub java_choices: Vec<u32>,
+    /// The message in the server list (Minecraft only).
+    pub motd: Option<String>,
+    /// The game version.
+    pub version: String,
+    /// Whether the version can change (the egg lists versions).
+    pub has_versions: bool,
+}
+
+/// Change any of a server's settings; leave out what stays.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSettingsSet {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// A new name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Egg settings by key (from server_settings). The server must be stopped; they apply
+    /// on the next start.
+    #[serde(default)]
+    pub values: Option<BTreeMap<String, String>>,
+    /// Start it whenever Raptr opens.
+    #[serde(default)]
+    pub autostart: Option<bool>,
+    /// Restart it when it crashes.
+    #[serde(default)]
+    pub auto_restart: Option<bool>,
+    /// Forward its ports on the router (UPnP) while it runs.
+    #[serde(default)]
+    pub upnp: Option<bool>,
+    /// Minutes with nobody playing before it stops; 0 turns it off.
+    #[serde(default)]
+    pub stop_when_empty_minutes: Option<u32>,
+    /// Install new builds of its version nightly, safely.
+    #[serde(default)]
+    pub auto_update: Option<bool>,
+    /// Hours between automatic backups; 0 turns them off.
+    #[serde(default)]
+    pub backup_every_hours: Option<u32>,
+    /// How many automatic backups to keep.
+    #[serde(default)]
+    pub backups_keep: Option<u32>,
+    /// A sidebar group; "" takes it out of its group.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// The Java version to run on (Java servers only; from java_choices).
+    #[serde(default)]
+    pub java: Option<u32>,
+    /// The message in the server list (Minecraft only).
+    #[serde(default)]
+    pub motd: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeVersion {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The version to move to, from versions. The server must be stopped; it's backed up
+    /// first.
+    pub version: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Done {
+    /// What happened, in a sentence.
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DiskUsage {
+    /// Bytes the server's folder takes.
+    pub used: u64,
+    /// Bytes free on its disk.
+    pub free: u64,
+}
+
+// Files ------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileCreate {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The folder to make it in ("" for the server's folder).
+    #[serde(default)]
+    pub dir: String,
+    /// The new file's or folder's name.
+    pub name: String,
+    /// Make a folder instead of an empty file.
+    #[serde(default)]
+    pub folder: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileRename {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The file or folder.
+    pub path: String,
+    /// Its new name (a name, not a path).
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilesMove {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The files or folders to move.
+    pub paths: Vec<String>,
+    /// The folder to move them into ("" for the server's folder).
+    pub to: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilePath {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// A file or folder, relative to the server's folder.
+    pub path: String,
+}
+
+/// An archive's format.
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Archive {
+    #[default]
+    Zip,
+    TarGz,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilesCompress {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The folder they're in.
+    #[serde(default)]
+    pub dir: String,
+    /// Names in that folder.
+    pub names: Vec<String>,
+    /// zip (default) or tar_gz.
+    #[serde(default)]
+    pub format: Archive,
+    /// The archive's name, without its extension.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilesImport {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The folder to copy them into.
+    #[serde(default)]
+    pub dir: String,
+    /// Files or folders on this computer (absolute paths).
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PathResult {
+    /// The path it has now, relative to the server's folder.
+    pub path: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PathsResult {
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Count {
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TrashItem {
+    /// Pass it to trash_restore or trash_purge.
+    pub entry: String,
+    /// Where it was.
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub deleted: String,
+    /// "goes in 5 days".
+    pub expires: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrashEntryParams {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// From trash_list.
+    pub entry: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrashPurge {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// From trash_list.
+    pub entry: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+/// What opens a server's folder or file.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenWith {
+    /// The preferred code editor.
+    Editor,
+    /// A terminal in the folder.
+    Terminal,
+    /// The system's file manager.
+    Reveal,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpenPath {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// A file or folder in it; "" is the server's folder.
+    #[serde(default)]
+    pub path: String,
+    pub with: OpenWith,
+}
+
+// Backups and add-ons ------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupDelete {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The backup's name, from backups_list.
+    pub name: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddonFile {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// plugin, mod or datapack; needed only when the server takes several.
+    #[serde(default)]
+    pub kind: Option<AddonKind>,
+    /// The add-on's file, from addons_list.
+    pub file: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddonToggle {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// plugin, mod or datapack; needed only when the server takes several.
+    #[serde(default)]
+    pub kind: Option<AddonKind>,
+    /// The add-on's file, from addons_list.
+    pub file: String,
+    /// On or off.
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddonRemove {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// plugin, mod or datapack; needed only when the server takes several.
+    #[serde(default)]
+    pub kind: Option<AddonKind>,
+    /// The add-on's file, from addons_list.
+    pub file: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+// Schedules ---------------------------------------------------------------------------
+
+/// A day of the week.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Day {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+/// When a schedule runs, in this computer's time.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ScheduleWhen {
+    /// At a time ("HH:MM", 24-hour) on some days.
+    Daily { time: String, days: Vec<Day> },
+    /// Every so many minutes (5 to 1440), counted from midnight.
+    Every { minutes: u32 },
+}
+
+/// One thing a schedule does, in order.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ScheduleStep {
+    /// Type a command into the console.
+    Command {
+        text: String,
+    },
+    Wait {
+        seconds: u32,
+    },
+    Backup,
+    Restart,
+    Stop,
+    Start,
+    /// Install the newest build of its version, safely.
+    UpdateServer,
+}
+
+/// A schedule as written: pass one to schedule_save.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleSpec {
+    /// Leave out to add a new one; pass an existing id to change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// What it's called ("Nightly restart").
+    pub name: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Skip a run while the server isn't running (unless a step starts it).
+    #[serde(default = "yes")]
+    pub only_when_running: bool,
+    /// When it runs.
+    pub when: ScheduleWhen,
+    /// What it does, in order.
+    pub steps: Vec<ScheduleStep>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScheduleView {
+    #[serde(flatten)]
+    pub spec: ScheduleSpec,
+    /// "Every day at 4:00 AM · next at 4:00 AM".
+    pub status: String,
+    /// The steps in one line: "say … → wait 4m → backup → restart".
+    pub summary: String,
+    /// When it runs next, if it does.
+    pub next_run: Option<String>,
+    pub last_run: Option<String>,
+    /// Running right now.
+    pub running: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleSave {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The schedule; with an id it replaces that one.
+    pub schedule: ScheduleSpec,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleRef {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The schedule's id, from schedules_list.
+    pub schedule: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleToggle {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The schedule's id, from schedules_list.
+    pub schedule: String,
+    /// On or off.
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleDelete {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The schedule's id, from schedules_list.
+    pub schedule: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+// Activity ----------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityQuery {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// At most this many, newest first (default 200).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ActivityEntry {
+    pub time: String,
+    /// power, crash, install, settings, backup, files, addons or schedule.
+    pub kind: String,
+    pub text: String,
+}
+
+// Fixes and Ask AI -------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AskAi {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// What to ask; without it, the server's last problem is explained with its log.
+    #[serde(default)]
+    pub question: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Opened {
+    /// What was opened ("Claude Code in Terminal").
+    pub opened: String,
+}
+
+// Network ------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PortInfo {
+    pub key: String,
+    pub label: String,
+    pub port: u16,
+    /// tcp, udp or both.
+    pub protocol: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NetworkInfo {
+    /// The address people on the same network join with.
+    pub lan_address: Option<String>,
+    /// This computer's address on the network.
+    pub lan_ip: Option<String>,
+    pub ports: Vec<PortInfo>,
+    /// Ports are forwarded on the router (UPnP) while it runs.
+    pub upnp: bool,
+    pub playit: PlayitShare,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlayitShare {
+    /// off, waiting, connecting, online or problem.
+    pub phase: String,
+    /// The address players anywhere use, once there is one.
+    pub address: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Reachable {
+    pub reachable: bool,
+    /// The public address that was tested.
+    pub address: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RouterView {
+    /// The internet address the router says it has.
+    pub public_ip: String,
+    /// The internet provider shares one address between customers (CGNAT), so port
+    /// forwarding can't reach this computer; use playit.gg instead.
+    pub behind_cgnat: bool,
+}

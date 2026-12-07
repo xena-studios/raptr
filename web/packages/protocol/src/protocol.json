@@ -3087,6 +3087,3387 @@
         },
         "type": "object"
       }
+    },
+    "server_settings": {
+      "description": "A server's settings: name, its egg's settings (memory, ports, game options) with their values, autostart, restart after a crash, UPnP, stop when empty, automatic updates and backups, Java version and MOTD (Minecraft).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "values",
+          "autostart",
+          "auto_restart",
+          "upnp",
+          "stop_when_empty_minutes",
+          "counts_players",
+          "auto_update",
+          "backup_every_hours",
+          "backups_keep",
+          "group",
+          "runtime",
+          "runtimes",
+          "java",
+          "motd",
+          "version",
+          "has_versions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "values": {
+            "description": "The egg's settings (memory, ports, game options…) with their values.",
+            "type": "array",
+            "items": {
+              "description": "One of the server's settings (a variable of its egg) and its value now.",
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "default": {
+                  "type": "string"
+                },
+                "help": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "options": {
+                  "description": "The values it takes, when it's a choice.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "The value it has now.",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "\"text\", \"number\" or \"port\".",
+                  "type": "string"
+                },
+                "advanced": {
+                  "description": "Shown under Advanced: most people never change it.",
+                  "type": "boolean"
+                },
+                "min": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "max": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "default",
+                "help",
+                "value",
+                "kind"
+              ]
+            }
+          },
+          "autostart": {
+            "description": "Start it whenever Raptr opens.",
+            "type": "boolean"
+          },
+          "auto_restart": {
+            "description": "Restart it when it crashes (up to 3 times in 10 minutes).",
+            "type": "boolean"
+          },
+          "upnp": {
+            "description": "Forward its ports on the router (UPnP) while it runs.",
+            "type": "boolean"
+          },
+          "stop_when_empty_minutes": {
+            "description": "Stop it after this many minutes with nobody playing; null is off.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "counts_players": {
+            "description": "Whether Raptr can count its players (needed for stop_when_empty_minutes).",
+            "type": "boolean"
+          },
+          "auto_update": {
+            "description": "Install new builds of its version nightly, safely.",
+            "type": "boolean"
+          },
+          "backup_every_hours": {
+            "description": "Back up automatically every N hours; null is off.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "backups_keep": {
+            "description": "How many automatic backups to keep.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runtime": {
+            "description": "Where a server runs.",
+            "oneOf": [
+              {
+                "description": "On this computer, as a normal program.",
+                "type": "string",
+                "const": "native"
+              },
+              {
+                "description": "In a container (Docker, Podman, …).",
+                "type": "string",
+                "const": "container"
+              }
+            ]
+          },
+          "runtimes": {
+            "description": "The ways this server's egg can run here.",
+            "type": "array",
+            "items": {
+              "description": "Where a server runs.",
+              "oneOf": [
+                {
+                  "description": "On this computer, as a normal program.",
+                  "type": "string",
+                  "const": "native"
+                },
+                {
+                  "description": "In a container (Docker, Podman, …).",
+                  "type": "string",
+                  "const": "container"
+                }
+              ]
+            }
+          },
+          "java": {
+            "description": "The Java version it runs on (Java servers only).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "java_choices": {
+            "description": "Java versions to pick from (Java servers only).",
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "motd": {
+            "description": "The message in the server list (Minecraft only).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The game version.",
+            "type": "string"
+          },
+          "has_versions": {
+            "description": "Whether the version can change (the egg lists versions).",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "server_settings_set": {
+      "description": "Change a server's settings: pass only what changes. Egg settings (values) need the server stopped and apply on its next start; the toggles apply at once.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "description": "Change any of a server's settings; leave out what stays.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "A new name.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "values": {
+            "description": "Egg settings by key (from server_settings). The server must be stopped; they apply\non the next start.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": null
+          },
+          "autostart": {
+            "description": "Start it whenever Raptr opens.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "auto_restart": {
+            "description": "Restart it when it crashes.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "upnp": {
+            "description": "Forward its ports on the router (UPnP) while it runs.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "stop_when_empty_minutes": {
+            "description": "Minutes with nobody playing before it stops; 0 turns it off.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "auto_update": {
+            "description": "Install new builds of its version nightly, safely.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "backup_every_hours": {
+            "description": "Hours between automatic backups; 0 turns them off.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "backups_keep": {
+            "description": "How many automatic backups to keep.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "group": {
+            "description": "A sidebar group; \"\" takes it out of its group.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "java": {
+            "description": "The Java version to run on (Java servers only; from java_choices).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "motd": {
+            "description": "The message in the server list (Minecraft only).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "values",
+          "autostart",
+          "auto_restart",
+          "upnp",
+          "stop_when_empty_minutes",
+          "counts_players",
+          "auto_update",
+          "backup_every_hours",
+          "backups_keep",
+          "group",
+          "runtime",
+          "runtimes",
+          "java",
+          "motd",
+          "version",
+          "has_versions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "values": {
+            "description": "The egg's settings (memory, ports, game options…) with their values.",
+            "type": "array",
+            "items": {
+              "description": "One of the server's settings (a variable of its egg) and its value now.",
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "default": {
+                  "type": "string"
+                },
+                "help": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "options": {
+                  "description": "The values it takes, when it's a choice.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "The value it has now.",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "\"text\", \"number\" or \"port\".",
+                  "type": "string"
+                },
+                "advanced": {
+                  "description": "Shown under Advanced: most people never change it.",
+                  "type": "boolean"
+                },
+                "min": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "max": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "default",
+                "help",
+                "value",
+                "kind"
+              ]
+            }
+          },
+          "autostart": {
+            "description": "Start it whenever Raptr opens.",
+            "type": "boolean"
+          },
+          "auto_restart": {
+            "description": "Restart it when it crashes (up to 3 times in 10 minutes).",
+            "type": "boolean"
+          },
+          "upnp": {
+            "description": "Forward its ports on the router (UPnP) while it runs.",
+            "type": "boolean"
+          },
+          "stop_when_empty_minutes": {
+            "description": "Stop it after this many minutes with nobody playing; null is off.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "counts_players": {
+            "description": "Whether Raptr can count its players (needed for stop_when_empty_minutes).",
+            "type": "boolean"
+          },
+          "auto_update": {
+            "description": "Install new builds of its version nightly, safely.",
+            "type": "boolean"
+          },
+          "backup_every_hours": {
+            "description": "Back up automatically every N hours; null is off.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "backups_keep": {
+            "description": "How many automatic backups to keep.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runtime": {
+            "description": "Where a server runs.",
+            "oneOf": [
+              {
+                "description": "On this computer, as a normal program.",
+                "type": "string",
+                "const": "native"
+              },
+              {
+                "description": "In a container (Docker, Podman, …).",
+                "type": "string",
+                "const": "container"
+              }
+            ]
+          },
+          "runtimes": {
+            "description": "The ways this server's egg can run here.",
+            "type": "array",
+            "items": {
+              "description": "Where a server runs.",
+              "oneOf": [
+                {
+                  "description": "On this computer, as a normal program.",
+                  "type": "string",
+                  "const": "native"
+                },
+                {
+                  "description": "In a container (Docker, Podman, …).",
+                  "type": "string",
+                  "const": "container"
+                }
+              ]
+            }
+          },
+          "java": {
+            "description": "The Java version it runs on (Java servers only).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "java_choices": {
+            "description": "Java versions to pick from (Java servers only).",
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "motd": {
+            "description": "The message in the server list (Minecraft only).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The game version.",
+            "type": "string"
+          },
+          "has_versions": {
+            "description": "Whether the version can change (the egg lists versions).",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "change_version": {
+      "description": "Move a stopped server to another game version (from versions): it's backed up first, then reinstalled. Going back to an older version can break worlds; tell the user.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version to move to, from versions. The server must be stopped; it's backed up\nfirst.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "reinstall": {
+      "description": "Run a stopped server's install again (downloads its files again; worlds and settings stay).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "disk_usage": {
+      "description": "How much space a server's folder takes and how much is free on its disk, in bytes.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "used",
+          "free"
+        ],
+        "properties": {
+          "used": {
+            "description": "Bytes the server's folder takes.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "free": {
+            "description": "Bytes free on its disk.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "file_create": {
+      "description": "Make an empty file, or a folder, in a server's files.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "dir": {
+            "description": "The folder to make it in (\"\" for the server's folder).",
+            "type": "string",
+            "default": ""
+          },
+          "name": {
+            "description": "The new file's or folder's name.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "Make a folder instead of an empty file.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "description": "The path it has now, relative to the server's folder.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "file_rename": {
+      "description": "Rename a file or folder in a server's files.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "path",
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file or folder.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its new name (a name, not a path).",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "description": "The path it has now, relative to the server's folder.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "files_move": {
+      "description": "Move files or folders into another folder of the same server.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "paths",
+          "to"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "paths": {
+            "description": "The files or folders to move.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "to": {
+            "description": "The folder to move them into (\"\" for the server's folder).",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "file_duplicate": {
+      "description": "Copy a file or folder beside itself (\"name copy.ext\").",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "path"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "path": {
+            "description": "A file or folder, relative to the server's folder.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "description": "The path it has now, relative to the server's folder.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "files_compress": {
+      "description": "Pack files or folders of one folder into a .zip or .tar.gz beside them.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "names"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "dir": {
+            "description": "The folder they're in.",
+            "type": "string",
+            "default": ""
+          },
+          "names": {
+            "description": "Names in that folder.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "format": {
+            "description": "zip (default) or tar_gz.",
+            "type": "string",
+            "enum": [
+              "zip",
+              "tar_gz"
+            ]
+          },
+          "name": {
+            "description": "The archive's name, without its extension.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "description": "The path it has now, relative to the server's folder.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "file_extract": {
+      "description": "Unpack a .zip, .tar.gz or .tar in its folder. Returns how many entries came out.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "path"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "path": {
+            "description": "A file or folder, relative to the server's folder.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "files_import": {
+      "description": "Copy files or folders from this computer (absolute paths) into a server's folder.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "sources"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "dir": {
+            "description": "The folder to copy them into.",
+            "type": "string",
+            "default": ""
+          },
+          "sources": {
+            "description": "Files or folders on this computer (absolute paths).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      }
+    },
+    "trash_list": {
+      "description": "What's in a server's trash (deleted files, kept 7 days).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "entry": {
+              "description": "Pass it to trash_restore or trash_purge.",
+              "type": "string"
+            },
+            "path": {
+              "description": "Where it was.",
+              "type": "string"
+            },
+            "is_dir": {
+              "type": "boolean"
+            },
+            "size": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "deleted": {
+              "type": "string"
+            },
+            "expires": {
+              "description": "\"goes in 5 days\".",
+              "type": "string"
+            }
+          },
+          "required": [
+            "entry",
+            "path",
+            "is_dir",
+            "size",
+            "deleted",
+            "expires"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "trash_restore": {
+      "description": "Put something from a server's trash back where it was.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "entry"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "entry": {
+            "description": "From trash_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "description": "The path it has now, relative to the server's folder.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "trash_purge": {
+      "description": "Delete something from a server's trash for good. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "entry"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "entry": {
+            "description": "From trash_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "trash_empty": {
+      "description": "Delete everything in a server's trash for good. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "open_path": {
+      "description": "Open a server's folder or file in the preferred editor, a terminal there, or the file manager.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "with"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "path": {
+            "description": "A file or folder in it; \"\" is the server's folder.",
+            "type": "string",
+            "default": ""
+          },
+          "with": {
+            "description": "What opens a server's folder or file.",
+            "oneOf": [
+              {
+                "description": "The preferred code editor.",
+                "type": "string",
+                "const": "editor"
+              },
+              {
+                "description": "A terminal in the folder.",
+                "type": "string",
+                "const": "terminal"
+              },
+              {
+                "description": "The system's file manager.",
+                "type": "string",
+                "const": "reveal"
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "opened"
+        ],
+        "properties": {
+          "opened": {
+            "description": "What was opened (\"Claude Code in Terminal\").",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "backup_delete": {
+      "description": "Delete one of a server's backups. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The backup's name, from backups_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "addon_update": {
+      "description": "Update an installed add-on to its newest version for the server's game version.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "file"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "plugin, mod or datapack; needed only when the server takes several.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plugin",
+              "mod",
+              "datapack",
+              null
+            ],
+            "default": null
+          },
+          "file": {
+            "description": "The add-on's file, from addons_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "addon_set_enabled": {
+      "description": "Turn an installed add-on on or off (it stays installed). Applies at the next start.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "file",
+          "enabled"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "plugin, mod or datapack; needed only when the server takes several.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plugin",
+              "mod",
+              "datapack",
+              null
+            ],
+            "default": null
+          },
+          "file": {
+            "description": "The add-on's file, from addons_list.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "On or off.",
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "addon_remove": {
+      "description": "Remove an installed add-on. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "file"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "plugin, mod or datapack; needed only when the server takes several.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plugin",
+              "mod",
+              "datapack",
+              null
+            ],
+            "default": null
+          },
+          "file": {
+            "description": "The add-on's file, from addons_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "schedules_list": {
+      "description": "A server's schedules: when each runs, its steps (command, wait, backup, restart, stop, start, update), whether it's on and when it runs next.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A schedule as written: pass one to schedule_save.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Leave out to add a new one; pass an existing id to change it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "What it's called (\"Nightly restart\").",
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "only_when_running": {
+              "description": "Skip a run while the server isn't running (unless a step starts it).",
+              "type": "boolean",
+              "default": true
+            },
+            "when": {
+              "description": "When it runs.",
+              "oneOf": [
+                {
+                  "description": "At a time (\"HH:MM\", 24-hour) on some days.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "daily"
+                    },
+                    "time": {
+                      "type": "string"
+                    },
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "description": "A day of the week.",
+                        "type": "string",
+                        "enum": [
+                          "mon",
+                          "tue",
+                          "wed",
+                          "thu",
+                          "fri",
+                          "sat",
+                          "sun"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "time",
+                    "days"
+                  ]
+                },
+                {
+                  "description": "Every so many minutes (5 to 1440), counted from midnight.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "every"
+                    },
+                    "minutes": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "minutes"
+                  ]
+                }
+              ]
+            },
+            "steps": {
+              "description": "What it does, in order.",
+              "type": "array",
+              "items": {
+                "description": "One thing a schedule does, in order.",
+                "oneOf": [
+                  {
+                    "description": "Type a command into the console.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "command"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "text"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "wait"
+                      },
+                      "seconds": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "seconds"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "backup"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "restart"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "stop"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "start"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "description": "Install the newest build of its version, safely.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "update_server"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  }
+                ]
+              }
+            },
+            "status": {
+              "description": "\"Every day at 4:00 AM · next at 4:00 AM\".",
+              "type": "string"
+            },
+            "summary": {
+              "description": "The steps in one line: \"say … → wait 4m → backup → restart\".",
+              "type": "string"
+            },
+            "next_run": {
+              "description": "When it runs next, if it does.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "last_run": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running": {
+              "description": "Running right now.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "enabled",
+            "only_when_running",
+            "when",
+            "steps",
+            "status",
+            "summary",
+            "next_run",
+            "last_run",
+            "running"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "schedule_templates": {
+      "description": "Ready-made schedules for a server (nightly restart with a warning, backups every few hours, nightly updates) to pass to schedule_save.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A schedule as written: pass one to schedule_save.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Leave out to add a new one; pass an existing id to change it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "What it's called (\"Nightly restart\").",
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "only_when_running": {
+              "description": "Skip a run while the server isn't running (unless a step starts it).",
+              "type": "boolean",
+              "default": true
+            },
+            "when": {
+              "description": "When it runs.",
+              "oneOf": [
+                {
+                  "description": "At a time (\"HH:MM\", 24-hour) on some days.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "daily"
+                    },
+                    "time": {
+                      "type": "string"
+                    },
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "description": "A day of the week.",
+                        "type": "string",
+                        "enum": [
+                          "mon",
+                          "tue",
+                          "wed",
+                          "thu",
+                          "fri",
+                          "sat",
+                          "sun"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "time",
+                    "days"
+                  ]
+                },
+                {
+                  "description": "Every so many minutes (5 to 1440), counted from midnight.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "every"
+                    },
+                    "minutes": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "minutes"
+                  ]
+                }
+              ]
+            },
+            "steps": {
+              "description": "What it does, in order.",
+              "type": "array",
+              "items": {
+                "description": "One thing a schedule does, in order.",
+                "oneOf": [
+                  {
+                    "description": "Type a command into the console.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "command"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "text"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "wait"
+                      },
+                      "seconds": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "seconds"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "backup"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "restart"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "stop"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "start"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "description": "Install the newest build of its version, safely.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "update_server"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "enabled",
+            "only_when_running",
+            "when",
+            "steps"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "schedule_save": {
+      "description": "Add a schedule to a server, or change one (pass its id).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "schedule"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "The schedule; with an id it replaces that one.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "Leave out to add a new one; pass an existing id to change it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "What it's called (\"Nightly restart\").",
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              },
+              "only_when_running": {
+                "description": "Skip a run while the server isn't running (unless a step starts it).",
+                "type": "boolean",
+                "default": true
+              },
+              "when": {
+                "description": "When it runs.",
+                "oneOf": [
+                  {
+                    "description": "At a time (\"HH:MM\", 24-hour) on some days.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "daily"
+                      },
+                      "time": {
+                        "type": "string"
+                      },
+                      "days": {
+                        "type": "array",
+                        "items": {
+                          "description": "A day of the week.",
+                          "type": "string",
+                          "enum": [
+                            "mon",
+                            "tue",
+                            "wed",
+                            "thu",
+                            "fri",
+                            "sat",
+                            "sun"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "time",
+                      "days"
+                    ]
+                  },
+                  {
+                    "description": "Every so many minutes (5 to 1440), counted from midnight.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "every"
+                      },
+                      "minutes": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "minutes"
+                    ]
+                  }
+                ]
+              },
+              "steps": {
+                "description": "What it does, in order.",
+                "type": "array",
+                "items": {
+                  "description": "One thing a schedule does, in order.",
+                  "oneOf": [
+                    {
+                      "description": "Type a command into the console.",
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "command"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "text"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "wait"
+                        },
+                        "seconds": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "seconds"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "backup"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "restart"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "stop"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "start"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    {
+                      "description": "Install the newest build of its version, safely.",
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "update_server"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "when",
+              "steps"
+            ]
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "name",
+          "enabled",
+          "only_when_running",
+          "when",
+          "steps",
+          "status",
+          "summary",
+          "next_run",
+          "last_run",
+          "running"
+        ],
+        "properties": {
+          "id": {
+            "description": "Leave out to add a new one; pass an existing id to change it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "What it's called (\"Nightly restart\").",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "only_when_running": {
+            "description": "Skip a run while the server isn't running (unless a step starts it).",
+            "type": "boolean",
+            "default": true
+          },
+          "when": {
+            "description": "When it runs.",
+            "oneOf": [
+              {
+                "description": "At a time (\"HH:MM\", 24-hour) on some days.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "daily"
+                  },
+                  "time": {
+                    "type": "string"
+                  },
+                  "days": {
+                    "type": "array",
+                    "items": {
+                      "description": "A day of the week.",
+                      "type": "string",
+                      "enum": [
+                        "mon",
+                        "tue",
+                        "wed",
+                        "thu",
+                        "fri",
+                        "sat",
+                        "sun"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "time",
+                  "days"
+                ]
+              },
+              {
+                "description": "Every so many minutes (5 to 1440), counted from midnight.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "every"
+                  },
+                  "minutes": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "type",
+                  "minutes"
+                ]
+              }
+            ]
+          },
+          "steps": {
+            "description": "What it does, in order.",
+            "type": "array",
+            "items": {
+              "description": "One thing a schedule does, in order.",
+              "oneOf": [
+                {
+                  "description": "Type a command into the console.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "command"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "wait"
+                    },
+                    "seconds": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "seconds"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "backup"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "restart"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "stop"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "start"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                {
+                  "description": "Install the newest build of its version, safely.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "update_server"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              ]
+            }
+          },
+          "status": {
+            "description": "\"Every day at 4:00 AM · next at 4:00 AM\".",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The steps in one line: \"say … → wait 4m → backup → restart\".",
+            "type": "string"
+          },
+          "next_run": {
+            "description": "When it runs next, if it does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_run": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "running": {
+            "description": "Running right now.",
+            "type": "boolean"
+          }
+        },
+        "description": "A schedule as written: pass one to schedule_save.",
+        "type": "object"
+      }
+    },
+    "schedule_set_enabled": {
+      "description": "Turn a schedule on or off.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "schedule",
+          "enabled"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "The schedule's id, from schedules_list.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "On or off.",
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "schedule_delete": {
+      "description": "Delete a schedule. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "schedule"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "The schedule's id, from schedules_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "schedule_run": {
+      "description": "Run a schedule's steps now.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "schedule"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "The schedule's id, from schedules_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "activity_list": {
+      "description": "What happened to a server, newest first: starts, stops, crashes, installs, settings, backups, file and add-on changes, schedule runs.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "At most this many, newest first (default 200).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "power, crash, install, settings, backup, files, addons or schedule.",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "time",
+            "kind",
+            "text"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "apply_fix": {
+      "description": "Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). Start the server afterwards.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "ask_ai": {
+      "description": "Open the preferred AI assistant (Claude Code, Codex, Gemini CLI…) in a terminal in the server's folder, asking about its last problem or a question.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "question": {
+            "description": "What to ask; without it, the server's last problem is explained with its log.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "opened"
+        ],
+        "properties": {
+          "opened": {
+            "description": "What was opened (\"Claude Code in Terminal\").",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "network_info": {
+      "description": "How people reach a server: its address on this network, its ports, whether UPnP forwards them, and its playit.gg address.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "lan_address",
+          "lan_ip",
+          "ports",
+          "upnp",
+          "playit"
+        ],
+        "properties": {
+          "lan_address": {
+            "description": "The address people on the same network join with.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lan_ip": {
+            "description": "This computer's address on the network.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                "protocol": {
+                  "description": "tcp, udp or both.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "port",
+                "protocol"
+              ]
+            }
+          },
+          "upnp": {
+            "description": "Ports are forwarded on the router (UPnP) while it runs.",
+            "type": "boolean"
+          },
+          "playit": {
+            "type": "object",
+            "properties": {
+              "phase": {
+                "description": "off, waiting, connecting, online or problem.",
+                "type": "string"
+              },
+              "address": {
+                "description": "The address players anywhere use, once there is one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "phase",
+              "address",
+              "message"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "connection_test": {
+      "description": "Test whether a running server can be reached from the internet at this network's public address.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "reachable",
+          "address",
+          "detail"
+        ],
+        "properties": {
+          "reachable": {
+            "type": "boolean"
+          },
+          "address": {
+            "description": "The public address that was tested.",
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "router_info": {
+      "description": "The router's internet address (via UPnP), and whether the provider shares it (CGNAT), which stops port forwarding.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "public_ip",
+          "behind_cgnat"
+        ],
+        "properties": {
+          "public_ip": {
+            "description": "The internet address the router says it has.",
+            "type": "string"
+          },
+          "behind_cgnat": {
+            "description": "The internet provider shares one address between customers (CGNAT), so port\nforwarding can't reach this computer; use playit.gg instead.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "playit_share": {
+      "description": "Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "playit_unshare": {
+      "description": "Stop sharing a server through playit.gg.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "playit_account": {
+      "description": "Whether a playit.gg account is linked to Raptr.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "state",
+          "url",
+          "error"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, linking or linked.",
+            "type": "string"
+          },
+          "url": {
+            "description": "While linking: the page where the person approves this computer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "playit_link": {
+      "description": "Start linking a playit.gg account: returns the page where the person approves this computer.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "state",
+          "url",
+          "error"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, linking or linked.",
+            "type": "string"
+          },
+          "url": {
+            "description": "While linking: the page where the person approves this computer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "playit_cancel_link": {
+      "description": "Stop waiting for a playit.gg link.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "state",
+          "url",
+          "error"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, linking or linked.",
+            "type": "string"
+          },
+          "url": {
+            "description": "While linking: the page where the person approves this computer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "playit_unlink": {
+      "description": "Unlink the playit.gg account.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "state",
+          "url",
+          "error"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, linking or linked.",
+            "type": "string"
+          },
+          "url": {
+            "description": "While linking: the page where the person approves this computer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "settings_set": {
+      "description": "Change Raptr's app settings: pass only what changes.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "theme": {
+            "description": "system, light or dark.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "theme_style": {
+            "description": "standard, high-contrast or calm.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "check_for_updates": {
+            "description": "Look for new versions of Raptr.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "update_channel": {
+            "description": "stable or beta.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "open_at_login": {
+            "description": "Open Raptr when the person logs in.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "keep_running_in_menu_bar": {
+            "description": "Closing the window leaves Raptr and its servers running in the menu bar or tray.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "notifications": {
+            "description": "System notifications for crashes, failed installs and servers becoming ready.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "text_size": {
+            "description": "12 to 24.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "webhook_url": {
+            "description": "A Discord or Slack webhook for alerts; \"\" removes it.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "webhook_power_events": {
+            "description": "Also tell the webhook when servers start and stop.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "preferred_editor": {
+            "description": "An editor id from tools_list; \"\" picks one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "preferred_terminal": {
+            "description": "A terminal id from tools_list; \"\" picks one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "preferred_assistant": {
+            "description": "An AI assistant id from tools_list; \"\" picks the first installed.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "prefer_containers": {
+            "description": "Run servers in a container when they can run either way.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "container_engine": {
+            "description": "A container engine id from container_engines; \"\" uses the first that answers.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "keep_awake": {
+            "description": "Keep the computer awake while a server runs.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "collapsed_groups": {
+            "description": "Sidebar groups that are folded shut.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          }
+        },
+        "description": "Change app settings: pass only what changes. Same names as settings_get's.",
+        "type": "object"
+      },
+      "result": {
+        "required": [
+          "data_dir",
+          "settings"
+        ],
+        "properties": {
+          "data_dir": {
+            "type": "string"
+          },
+          "settings": {
+            "description": "The app's settings (the webhook address is hidden)."
+          }
+        },
+        "type": "object"
+      }
+    },
+    "tools_list": {
+      "description": "The editors, terminals and AI assistants Raptr knows, and which are installed.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "editors",
+          "terminals",
+          "assistants",
+          "file_manager"
+        ],
+        "properties": {
+          "editors": {
+            "type": "array",
+            "items": {
+              "description": "A tool Raptr can open.",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "installed": {
+                  "description": "Installed on this computer.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "installed"
+              ]
+            }
+          },
+          "terminals": {
+            "type": "array",
+            "items": {
+              "description": "A tool Raptr can open.",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "installed": {
+                  "description": "Installed on this computer.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "installed"
+              ]
+            }
+          },
+          "assistants": {
+            "description": "AI assistants with a terminal CLI (Claude Code, Codex, Gemini CLI…).",
+            "type": "array",
+            "items": {
+              "description": "A tool Raptr can open.",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "installed": {
+                  "description": "Installed on this computer.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "installed"
+              ]
+            }
+          },
+          "file_manager": {
+            "description": "\"Finder\", \"File Explorer\", \"Files\".",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "ai_tools_list": {
+      "description": "AI tools Raptr can connect to (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed…), whether each is installed and set up.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "registered": {
+              "description": "Raptr is in its MCP config already.",
+              "type": "boolean"
+            },
+            "config": {
+              "description": "The file that would change, if it's set up through one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "snippet": {
+              "description": "What to paste to do it by hand.",
+              "type": "string"
+            },
+            "can_set_up": {
+              "description": "ai_tool_setup can do it.",
+              "type": "boolean"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "installed",
+            "registered",
+            "config",
+            "snippet",
+            "can_set_up",
+            "note"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "ai_tool_setup": {
+      "description": "Add Raptr's MCP server to an AI tool.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "tool"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "tool": {
+            "description": "From ai_tools_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "container_engines": {
+      "description": "The container engines on this computer that answer (Docker, Podman, OrbStack, Colima, Rancher Desktop…) and which one Raptr uses.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "engines",
+          "problem"
+        ],
+        "properties": {
+          "engines": {
+            "description": "Engines that answer.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "Pass it as container_engine to settings_set.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "in_use": {
+                  "description": "Used for containers now.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "version",
+                "in_use"
+              ]
+            }
+          },
+          "problem": {
+            "description": "What's wrong, when none answers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "doctor": {
+      "description": "Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "description": "ok, warn or fail.",
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "fix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "title",
+            "status",
+            "detail",
+            "fix"
+          ]
+        },
+        "type": "array"
+      }
     }
   },
   "event": {

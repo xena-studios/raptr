@@ -347,7 +347,12 @@ mod tests {
     #[test]
     fn tools_come_from_the_protocol() {
         let list = tools();
-        assert_eq!(list.len(), 34);
+        let expected = raptr_core::protocol::METHODS
+            .iter()
+            .filter(|m| m.tool)
+            .count();
+        assert_eq!(list.len(), expected);
+        assert!(list.len() > 60, "{}", list.len());
         for tool in &list {
             let name = tool["name"].as_str().unwrap();
             assert!(is_tool(name), "{name}");
