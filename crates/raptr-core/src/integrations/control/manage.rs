@@ -55,6 +55,8 @@ pub const METHODS: &[&str] = &[
     "playit_unshare",
 ];
 
+static CONFIG_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The Java versions a Java server can be switched to.
 const JAVA_CHOICES: [u32; 5] = [8, 11, 17, 21, 25];
 
@@ -78,6 +80,8 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         }
         "server_settings_set" => {
             let q: p::ServerSettingsSet = parse(params)?;
+            // One change at a time: each part reads the config, changes it and saves it.
+            let _one_at_a_time = CONFIG_WRITE.lock().unwrap_or_else(|e| e.into_inner());
             let s = server(core, &q.id)?;
             set_server_settings(core, &s, q)?;
             reply(server_settings(core, &server(core, &s.config.id)?))

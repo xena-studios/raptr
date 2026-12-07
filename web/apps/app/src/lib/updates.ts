@@ -21,12 +21,16 @@ export async function checkForUpdate(): Promise<AppUpdate | null> {
   return invoke<AppUpdate | null>("app_update_check");
 }
 
-/** Downloads, stops the servers, installs and restarts. Doesn't return on success. */
-export async function installUpdate(onProgress: (p: Progress) => void): Promise<void> {
+/** Installs `version` (the one the person confirmed), stopping the servers, and
+ *  restarts. Doesn't return on success. */
+export async function installUpdate(
+  version: string,
+  onProgress: (p: Progress) => void,
+): Promise<void> {
   const { Channel, invoke } = await import("@tauri-apps/api/core");
   const channel = new Channel<Progress>();
   channel.onmessage = onProgress;
-  await invoke("app_update_install", { progress: channel });
+  await invoke("app_update_install", { version, progress: channel });
 }
 
 /** The update on offer, checked at start and twice a day while checks are on. */

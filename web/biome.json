@@ -7,7 +7,9 @@
       "packages/protocol/**",
       "!**/dist",
       "!**/src/gen",
-      "!**/src/protocol.json"
+      "!**/src/protocol.json",
+      "!**/test-results",
+      "!**/playwright-report"
     ]
   },
   "formatter": {

@@ -163,7 +163,8 @@ Before the protocol, because its types (server types, "run in", create) depend o
 Bulk egg import from a repository folder (Pelican's egg repositories and the like);
 `raptr egg test` (run an egg's `test:` section for real); moving a server between
 running natively and in a container; installing Modrinth modpacks from the app (the
-engine can, the protocol doesn't yet).
+engine can, the protocol doesn't yet); the file editor refusing to save over a file that
+changed on disk while it was open.
 
 ## Release 2: remote servers and teams
 Per-device tokens, roles and per-server grants checked in the engine

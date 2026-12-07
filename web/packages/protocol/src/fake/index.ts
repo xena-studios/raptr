@@ -895,6 +895,10 @@ export class FakeEngine implements Transport {
       },
     ],
     schedule_save: ({ id, schedule }) => {
+      // Like the engine: a schedule takes only its own fields.
+      const allowed = ["id", "name", "enabled", "only_when_running", "when", "steps"];
+      const extra = Object.keys(schedule).find((k) => !allowed.includes(k));
+      if (extra) throw new RpcError(ErrorCode.InvalidParams, `"schedule.${extra}": unknown field`);
       const s = this.server(id);
       const sid = schedule.id ?? `s${Date.now().toString(36)}`;
       const view = {

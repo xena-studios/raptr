@@ -184,6 +184,12 @@ function Form({ server, s }: { server: ServerDetails; s: Settings }) {
 function General({ server, s, stopped }: { server: ServerDetails; s: Settings; stopped: boolean }) {
   const change = useChange(server.id);
   const [name, setName] = useState(s.name);
+  // Renamed elsewhere (an AI tool, the CLI) while the field is untouched: follow it.
+  const [shownName, setShownName] = useState(s.name);
+  if (s.name !== shownName) {
+    setShownName(s.name);
+    if (name === shownName) setName(s.name);
+  }
   const [values, setValues] = useState<Record<string, string>>({});
   const [advanced, setAdvanced] = useState(false);
   const changed = name.trim() !== s.name || Object.keys(values).length > 0;

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
-import { onConsole } from "@/lib/live";
+import { onConsole, onLagged } from "@/lib/live";
 import { raptr } from "@/lib/raptr";
 import type { ConsoleLine } from "@/lib/types";
 
@@ -117,8 +117,22 @@ export default function Console({
         setProblem(message(e));
       });
 
+    // Events were dropped: fetch what this console missed.
+    const stopLag = onLagged(() => {
+      if (pending || last < 0) return;
+      void raptr
+        .call("console_tail", { id, since: last, lines: HISTORY_LINES })
+        .then((tail) => {
+          if (gone) return;
+          if (tail.missed) t.writeln(`\x1b[90m… ${tail.missed} lines were skipped\x1b[0m`);
+          for (const line of tail.lines) write(line);
+        })
+        .catch(() => {});
+    });
+
     return () => {
       gone = true;
+      stopLag();
       stop();
       resize.disconnect();
       t.dispose();

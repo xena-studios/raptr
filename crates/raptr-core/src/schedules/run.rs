@@ -150,8 +150,10 @@ pub(super) async fn run_claimed(
     schedule: Schedule,
     guard: RunGuard,
 ) {
-    let _guard = guard;
     run(&inner, &id, &schedule).await;
+    // The run is over: release it, then say so, so a list fetched now shows it idle.
+    drop(guard);
+    inner.emit(crate::Event::ServersChanged);
 }
 
 /// Runs the steps in order. A failed step ends the run, and the activity log says why.

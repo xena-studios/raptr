@@ -385,12 +385,13 @@ function Editor({ id, path, onClose }: { id: string; path: string; onClose: () =
   const { confirm } = useConfirm();
 
   const save = useAction({
-    run: () => raptr.call("write_file", { id, path, content: text ?? "" }),
+    run: (content: string) => raptr.call("write_file", { id, path, content }),
     done: `Saved ${path.split("/").at(-1)}`,
     failed: "Couldn't save it",
-    onDone: () => {
-      queryClient.setQueryData(q.file(id, path).queryKey, { path, content: text ?? "" });
-      setText(null);
+    // What was saved, not what's in the editor now: typing during the save stays unsaved.
+    onDone: (_, content) => {
+      queryClient.setQueryData(q.file(id, path).queryKey, { path, content });
+      setText((now) => (now === content ? null : now));
       refresh(id);
     },
   });
@@ -422,7 +423,11 @@ function Editor({ id, path, onClose }: { id: string; path: string; onClose: () =
           <Button variant="outline" size="sm" onClick={() => void openWith(id, path, "editor")}>
             <Pencil data-icon="inline-start" /> Open in your editor
           </Button>
-          <Button size="sm" onClick={() => save.mutate()} disabled={!dirty || save.isPending}>
+          <Button
+            size="sm"
+            onClick={() => save.mutate(text ?? "")}
+            disabled={!dirty || save.isPending}
+          >
             <Save data-icon="inline-start" /> Save
           </Button>
         </div>
@@ -441,7 +446,7 @@ function Editor({ id, path, onClose }: { id: string; path: string; onClose: () =
               path={path}
               value={file.data.content}
               onChange={setText}
-              onSave={() => dirty && save.mutate()}
+              onSave={() => dirty && save.mutate(text ?? "")}
             />
           </Suspense>
         </div>
