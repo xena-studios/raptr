@@ -29,7 +29,8 @@ function patchServer(id: string, patch: Partial<ServerSummary & ServerDetails>) 
   queryClient.setQueryData<ServerDetails>(["server", id], (s) => (s ? { ...s, ...patch } : s));
 }
 
-function onEvent(event: Event) {
+/** Applies one engine event to the cache and the stores (exported for tests). */
+export function onEvent(event: Event) {
   switch (event.type) {
     case "servers_changed":
       // A server's config changed (settings, schedules, a rename) or one came or went.

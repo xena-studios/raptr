@@ -140,7 +140,7 @@ Before the protocol, because its types (server types, "run in", create) depend o
       signing and notarisation when secrets exist (Windows through
       `.github/scripts/sign-windows.ps1`). The Tauri updater key replaces
       `scripts/update-key.sh` and the engine's minisign manifest.
-- [ ] Playwright flows on the fake engine; axe checks; Vitest for the data layer.
+- [x] Playwright flows on the fake engine; axe checks; Vitest for the data layer.
 - [ ] Budgets from [0007](decisions/0007-stack.md#budgets-checked-before-10)
       measured and written to `docs/PERFORMANCE.md`.
 - [ ] Review pass, polish pass, real Windows and Linux runs.

@@ -44,11 +44,11 @@
   --color-brand-strong: var(--raptr-accent-strong);
   --color-brand-wash: var(--raptr-accent-wash);
   --color-ok: var(--raptr-ok);
-  --color-ok-wash: color-mix(in oklab, var(--raptr-ok) 16%, var(--raptr-bg));
+  --color-ok-wash: color-mix(in oklab, var(--raptr-ok) 9%, var(--raptr-bg));
   --color-warn: var(--raptr-warn);
-  --color-warn-wash: color-mix(in oklab, var(--raptr-warn) 16%, var(--raptr-bg));
+  --color-warn-wash: color-mix(in oklab, var(--raptr-warn) 9%, var(--raptr-bg));
   --color-danger: var(--raptr-danger);
-  --color-danger-wash: color-mix(in oklab, var(--raptr-danger) 16%, var(--raptr-bg));
+  --color-danger-wash: color-mix(in oklab, var(--raptr-danger) 9%, var(--raptr-bg));
   --color-terminal: var(--raptr-terminal);
   --color-terminal-text: var(--raptr-terminal-text);
   --color-terminal-dim: var(--raptr-terminal-dim);

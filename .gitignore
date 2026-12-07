@@ -11,3 +11,7 @@ web/**/.astro/
 /.claude/worktrees
 # Tauri's generated capability schemas
 /crates/raptr-desktop/gen/
+
+# Playwright
+web/apps/app/test-results/
+web/apps/app/playwright-report/

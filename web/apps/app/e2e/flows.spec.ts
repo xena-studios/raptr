@@ -1,0 +1,114 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+
+/** Every console error on the page, so a flow fails on one. */
+function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  return errors;
+}
+
+test("the overview lists the servers", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/");
+  await expect(page.getByRole("heading", { name: "Your servers" })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Servers" }).getByText("Survival SMP"),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("make a server from the library", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/new");
+  await page.getByRole("button", { name: /^Paper/ }).click();
+  await page.getByLabel("Name").fill("Weekend");
+  const make = page.getByRole("button", { name: "Make the server" });
+  await expect(make).toBeDisabled();
+  await page.getByRole("checkbox").last().click();
+  await make.click();
+  await page.waitForURL(/servers\/weekend\/console/);
+  await expect(page.getByRole("heading", { name: "Weekend" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("start and stop from the server page", async ({ page }) => {
+  await page.goto("/#/servers/valheim/console");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByText("Stopped", { exact: true })).toBeVisible({ timeout: 10_000 });
+});
+
+test("a crash explains itself", async ({ page }) => {
+  await page.goto("/#/servers/kuma/console");
+  await expect(page.getByRole("alert")).toContainText("The port is already in use");
+  await expect(page.getByRole("button", { name: "Ask AI" })).toBeVisible();
+});
+
+test("save a schedule", async ({ page }) => {
+  await page.goto("/#/servers/smp/schedules");
+  await page.getByRole("button", { name: /New schedule/ }).click();
+  await page.getByRole("menuitem", { name: "From scratch" }).click();
+  await page.getByLabel("Name").fill("Hourly backup");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Hourly backup" })).toBeVisible();
+});
+
+test("edit and save a file", async ({ page }) => {
+  await page.goto("/#/servers/smp/files");
+  await page.getByRole("button", { name: "server.properties", exact: true }).click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("# edited\n");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved server.properties")).toBeVisible();
+});
+
+test("change the theme", async ({ page }) => {
+  await page.goto("/#/settings/appearance");
+  await page.getByRole("button", { name: /Daylight/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: /High contrast/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-style", "high-contrast");
+});
+
+const SCREENS = [
+  "/#/",
+  "/#/new",
+  "/#/servers/smp/console",
+  "/#/servers/smp/files",
+  "/#/servers/smp/players",
+  "/#/servers/smp/backups",
+  "/#/servers/smp/schedules",
+  "/#/servers/smp/network",
+  "/#/servers/smp/settings",
+  "/#/servers/kuma/console",
+  "/#/settings/general",
+  "/#/settings/ai",
+];
+
+for (const scheme of ["dark", "light"] as const) {
+  for (const url of SCREENS) {
+    test(`no accessibility violations: ${url} (${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(url);
+      await page.waitForLoadState("networkidle");
+      // Let fonts, the theme and transitions settle before measuring contrast.
+      await page.waitForTimeout(1200);
+      const results = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+        // xterm's hidden helper textarea and its measure element aren't for people.
+        .exclude(".xterm-helper-textarea")
+        .exclude(".xterm-accessibility")
+        .analyze();
+      expect(
+        results.violations.map(
+          (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+        ),
+      ).toEqual([]);
+    });
+  }
+}
