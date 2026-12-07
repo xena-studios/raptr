@@ -2,6 +2,7 @@
 // or from anywhere through playit.gg without touching the router.
 import { useQuery } from "@tanstack/react-query";
 import { Copy, ExternalLink, Globe, House, Radar, Router } from "lucide-react";
+import { useConfirm } from "@/components/confirm";
 import { Failed, Loading } from "@/components/empty";
 import { Rows, SwitchRow } from "@/components/form";
 import { Section } from "@/components/page";
@@ -63,6 +64,12 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
     done: (r) => r.message,
     refresh,
   });
+  const { confirm } = useConfirm();
+  const unlinkNow = useAction({
+    run: () => raptr.call("playit_unlink"),
+    done: "Unlinked playit.gg",
+    refresh: [["playit"], ["network", id]],
+  });
   const link = useAction({
     run: () => raptr.call("playit_link"),
     onDone: (r) => {
@@ -70,6 +77,16 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
     },
     refresh: [["playit"]],
   });
+
+  async function unlink() {
+    const ok = await confirm({
+      title: "Unlink playit.gg?",
+      description: "Shared servers stop being reachable through playit.gg until you link again.",
+      confirm: "Unlink",
+      destructive: true,
+    });
+    if (ok) unlinkNow.mutate();
+  }
 
   if (net.isPending)
     return (
@@ -91,7 +108,7 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-8 p-6">
       <Section
-        title="On this network"
+        title="On your network"
         description="People on the same Wi-Fi or network join with this."
       >
         <div className="flex items-start gap-3 rounded-lg border bg-card p-4">
@@ -118,19 +135,24 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
       </Section>
 
       <Section
-        title="From anywhere, with playit.gg"
-        description="A free tunnel: friends anywhere join without you changing your router. Works behind any router, CGNAT included."
+        title="Share online (playit.gg)"
+        description="Friends anywhere join without you changing your router, through a free playit.gg tunnel. Works behind any router, CGNAT included."
       >
         <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
           <div className="flex items-center gap-3">
             <Globe className="size-4 text-muted-foreground" />
             <span className="flex-1 text-sm">
               {account.data?.state === "linked"
-                ? "Your playit.gg account is linked."
+                ? "Linked to playit.gg. Turn on sharing below."
                 : account.data?.state === "linking"
                   ? "Waiting for you to approve this computer on playit.gg…"
                   : "Link a free playit.gg account to share servers."}
             </span>
+            {account.data?.state === "linked" && (
+              <Button size="sm" variant="ghost" onClick={() => void unlink()}>
+                Unlink
+              </Button>
+            )}
             {account.data?.state === "not_linked" && (
               <Button size="sm" onClick={() => link.mutate()} disabled={link.isPending}>
                 Link playit.gg <ExternalLink data-icon="inline-end" />
@@ -148,32 +170,36 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
           </div>
           {account.data?.error && <p className="text-xs text-danger">{account.data.error}</p>}
           {account.data?.state === "linked" && (
-            <div className="flex flex-wrap items-center gap-3 border-t pt-3">
-              <span
-                className={cn(
-                  "font-mono text-[0.7rem] tracking-wider uppercase",
-                  playit.phase === "online"
-                    ? "text-ok"
-                    : playit.phase === "problem"
-                      ? "text-danger"
-                      : "text-muted-foreground",
-                )}
-              >
-                {playit.phase}
-              </span>
-              {playit.address && <Address value={playit.address} />}
-              {playit.message && (
-                <span className="text-sm text-muted-foreground">{playit.message}</span>
-              )}
-              <Button
-                size="sm"
-                variant={playit.phase === "off" ? "default" : "outline"}
-                className="ml-auto"
-                onClick={() => share.mutate(playit.phase === "off")}
+            <div className="flex flex-col gap-2 border-t pt-1">
+              <SwitchRow
+                label="Share this server online"
+                help={playit.message ?? "It gets its public address while it runs."}
+                checked={playit.phase !== "off"}
+                onChange={(on) => share.mutate(on)}
                 disabled={share.isPending}
-              >
-                {playit.phase === "off" ? "Share this server" : "Stop sharing"}
-              </Button>
+              />
+              {playit.phase !== "off" && (
+                <div className="flex flex-wrap items-center gap-3 pb-2">
+                  <span className="text-sm">Public address</span>
+                  {playit.address ? (
+                    <Address value={playit.address} />
+                  ) : (
+                    <span className="text-sm text-muted-foreground">Not yet</span>
+                  )}
+                  <span
+                    className={cn(
+                      "ml-auto font-mono text-[0.7rem] tracking-wider uppercase",
+                      playit.phase === "online"
+                        ? "text-ok"
+                        : playit.phase === "problem"
+                          ? "text-danger"
+                          : "text-muted-foreground",
+                    )}
+                  >
+                    {playit.phase}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
