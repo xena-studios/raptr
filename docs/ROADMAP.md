@@ -77,13 +77,13 @@ Before the protocol, because its types (server types, "run in", create) depend o
        site's game list from `egg.yaml`.
 
 ### Phase 1: the protocol as a contract
-- [ ] A `protocol` module in `raptr-core`: typed params and results for every method
-      (today they're `serde_json::Value`), shared by the control socket, MCP and the app.
+- [x] A `protocol` module in `raptr-core`: typed params and results for every method,
+      shared by the control socket, MCP and the app; protocol version in `hello`.
 - [ ] `subscribe`: the core's events as a stream on the control socket, with the existing
-      back-pressure rules; protocol version in `hello`.
-- [ ] ts-rs export into `@raptr/protocol` (`pnpm gen:protocol`), checked in CI so the
-      generated file can't drift.
-- [ ] `raptr mcp` builds its tools from the same types (JSON Schema via schemars), so
+      back-pressure rules.
+- [ ] TypeScript types generated into `@raptr/protocol` from the protocol's JSON Schema
+      (`protocol.json`), checked so they can't drift.
+- [x] `raptr mcp` builds its tools from the same types (JSON Schema via schemars), so
       the app, the CLI and AI tools can't disagree.
 - [ ] `@raptr/protocol`: the typed client (`raptr.call("start", { id })`), the `tauri`
       transport and the `fake` engine.

@@ -46,6 +46,7 @@ zstd.workspace = true
 serde_norway.workspace = true
 indexmap.workspace = true
 schemars.workspace = true
+serde_path_to_error.workspace = true
 quick-xml.workspace = true
 regex.workspace = true
 minisign-verify.workspace = true

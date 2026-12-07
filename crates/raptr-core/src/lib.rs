@@ -14,6 +14,7 @@ pub mod fuzzing;
 pub mod integrations;
 pub mod minecraft;
 pub mod model;
+pub mod protocol;
 pub mod runtime;
 pub mod schedules;
 pub mod server;

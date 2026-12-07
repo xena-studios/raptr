@@ -41,7 +41,7 @@ use methods::dispatch;
 
 pub use client::{Client, Tail, TailLine};
 pub use game::call as call_game;
-pub use methods::{METHODS, server_json, state_word};
+pub use methods::{details, method_names, server_json, state_word, summary};
 
 /// The socket's file name in the data folder (Unix).
 pub const SOCKET_FILE: &str = "control.sock";
@@ -462,6 +462,11 @@ async fn handle_line(line: &[u8], ctx: &Ctx, authed: &mut bool) -> Value {
                 "say hello with the token first",
             )),
         );
+    }
+    // The token is the connection's, not the method's.
+    let mut params = params;
+    if let Some(fields) = params.as_object_mut() {
+        fields.remove("token");
     }
     reply(id, dispatch(ctx, method, &params).await)
 }

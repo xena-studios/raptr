@@ -19,7 +19,7 @@ use raptr_core::integrations::control::{Client, ControlError};
 use raptr_core::storage::paths::Paths;
 use serde_json::{Value, json};
 
-use tools::{TOOLS, read_only, summarize, tools};
+use tools::{is_tool, read_only, summarize, tools};
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -261,7 +261,7 @@ fn call_tool(
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return tool_error("missing tool name");
     };
-    if !TOOLS.iter().any(|t| t.name == name) {
+    if !is_tool(name) {
         return tool_error(&format!("no tool called {name}"));
     }
     let args = match params.get("arguments") {
@@ -345,14 +345,21 @@ mod tests {
     use raptr_core::integrations::control::Server;
 
     #[test]
-    fn every_tool_is_a_control_method() {
-        for tool in TOOLS {
-            assert!(
-                raptr_core::integrations::control::METHODS.contains(&tool.name),
-                "{}",
-                tool.name
-            );
+    fn tools_come_from_the_protocol() {
+        let list = tools();
+        assert_eq!(list.len(), 34);
+        for tool in &list {
+            let name = tool["name"].as_str().unwrap();
+            assert!(is_tool(name), "{name}");
+            assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
         }
+        let delete = list.iter().find(|t| t["name"] == "delete_server").unwrap();
+        assert_eq!(delete["annotations"]["destructiveHint"], true);
+        assert_eq!(
+            delete["inputSchema"]["properties"]["confirm"]["const"],
+            true
+        );
+        assert!(!is_tool("hello"));
     }
 
     /// A call the owner received but never answered is retried only if it changes
@@ -444,7 +451,7 @@ mod tests {
         assert!(tools.iter().any(|t| t["name"] == "console_tail"));
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         let listed = &replies[2]["result"];
-        assert_eq!(listed["isError"], false);
+        assert_eq!(listed["isError"], false, "{listed:#}");
         assert!(
             listed["content"][0]["text"]
                 .as_str()

@@ -2,67 +2,79 @@
 //! imported, with how it runs here and its settings), `versions` (of an egg that runs on
 //! this computer), `egg_import` and `egg_export`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::Core;
 use crate::catalog::egg::{self, ptdl};
 use crate::catalog::library::Category;
 use crate::model::BackendKind;
+use crate::protocol as p;
 
-use super::methods::{opt_bool, opt_str, opt_u64, req_str, variables_json};
+use super::methods::{parse, reply, settings_of};
 use super::{RpcError, RpcResult};
 
 pub const METHODS: &[&str] = &["eggs_search", "versions", "egg_import", "egg_export"];
 
-pub(super) async fn dispatch(core: &Core, method: &str, p: &Value) -> RpcResult {
+pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
     match method {
-        "eggs_search" => search(
-            core,
-            opt_str(p, "query")?.unwrap_or_default(),
-            opt_str(p, "category")?,
-            opt_u64(p, "limit")?.unwrap_or(20).clamp(1, 400) as usize,
-        ),
+        "eggs_search" => {
+            let q: p::EggsSearch = parse(params)?;
+            reply(search(
+                core,
+                q.query.as_deref().unwrap_or_default(),
+                q.category,
+                q.limit.unwrap_or(20).clamp(1, 400) as usize,
+            ))
+        }
         "versions" => {
-            let egg = req_str(p, "egg")?;
+            let q: p::VersionsQuery = parse(params)?;
             let recipe = core
-                .egg_recipe(egg, Some(BackendKind::Native))
+                .egg_recipe(&q.egg, Some(BackendKind::Native))
                 .map_err(|e| RpcError::params(e.to_string()))?;
-            let all = opt_bool(p, "include_unstable")?;
-            let limit = opt_u64(p, "limit")?.unwrap_or(50).clamp(1, 1000) as usize;
-            let versions: Vec<Value> = core
-                .versions(&recipe.id)
-                .await?
-                .into_iter()
-                .filter(|v| all || v.stable)
-                .take(limit)
-                .map(|v| json!({ "id": v.id, "stable": v.stable }))
-                .collect();
-            Ok(Value::Array(versions))
+            let limit = q.limit.unwrap_or(50).clamp(1, 1000) as usize;
+            reply(
+                core.versions(&recipe.id)
+                    .await?
+                    .into_iter()
+                    .filter(|v| q.include_unstable || v.stable)
+                    .take(limit)
+                    .map(|v| p::GameVersion {
+                        id: v.id,
+                        stable: v.stable,
+                    })
+                    .collect::<Vec<_>>(),
+            )
         }
         "egg_import" => {
-            let (recipe, notes) = match (opt_str(p, "path")?, opt_str(p, "url")?) {
-                (Some(path), None) => core.import_egg(std::path::Path::new(path))?,
-                (None, Some(url)) => core.import_egg_from_url(url).await?,
+            let q: p::EggImport = parse(params)?;
+            let (recipe, notes) = match (q.path, q.url) {
+                (Some(path), None) => core.import_egg(std::path::Path::new(&path))?,
+                (None, Some(url)) => core.import_egg_from_url(&url).await?,
                 _ => return Err(RpcError::params("pass \"path\" or \"url\"")),
             };
-            let id = recipe
-                .id
-                .strip_suffix("-native")
-                .unwrap_or(&recipe.id)
-                .to_string();
-            Ok(json!({ "egg": id, "name": recipe.name, "notes": notes }))
+            reply(p::EggImported {
+                egg: recipe
+                    .id
+                    .strip_suffix("-native")
+                    .unwrap_or(&recipe.id)
+                    .to_string(),
+                name: recipe.name,
+                notes,
+            })
         }
         "egg_export" => {
-            let id = req_str(p, "egg")?;
-            let plain = opt_bool(p, "plain")?;
-            let (found, install) = find(core, id)?;
-            Ok(json!({
-                "name": found.name,
-                "format": "PTDL_v2",
-                "json": ptdl::export(&found, install.as_deref(), plain),
-            }))
+            let q: p::EggExport = parse(params)?;
+            let (found, install) = find(core, &q.egg)?;
+            reply(p::EggExported {
+                json: ptdl::export(&found, install.as_deref(), q.plain),
+                name: found.name,
+                format: "PTDL_v2".into(),
+            })
         }
-        _ => Err(RpcError::new(RpcError::FAILED, "no such method")),
+        _ => Err(RpcError::new(
+            RpcError::NO_METHOD,
+            format!("no method {method:?}"),
+        )),
     }
 }
 
@@ -79,68 +91,67 @@ fn find(core: &Core, id: &str) -> Result<(egg::Egg, Option<String>), RpcError> {
     Err(RpcError::params(format!("no egg {id:?}; call eggs_search")))
 }
 
+fn category(c: Category) -> p::EggCategory {
+    match c {
+        Category::Minecraft => p::EggCategory::Minecraft,
+        Category::Games => p::EggCategory::Games,
+        Category::Voice => p::EggCategory::Voice,
+        Category::Apps => p::EggCategory::Apps,
+        Category::Other => p::EggCategory::Other,
+    }
+}
+
 /// The eggs whose name, description or category has every word of `query`: the
 /// library's (ones that run on this computer first), then imported ones, plus matching
 /// presets.
-fn search(core: &Core, query: &str, category: Option<&str>, limit: usize) -> RpcResult {
-    let category = match category {
-        None | Some("") => None,
-        Some(word) => Some(
-            Category::ALL
-                .into_iter()
-                .find(|c| c.label().eq_ignore_ascii_case(word))
-                .ok_or_else(|| {
-                    RpcError::params("\"category\" is one of minecraft, games, voice, apps, other")
-                })?,
-        ),
+fn search(core: &Core, query: &str, wanted: Option<p::EggCategory>, limit: usize) -> p::EggsFound {
+    let entry = |egg: &str, name: &str, description: &str, category, runs: Vec<p::Runtime>| {
+        let recipe = core.egg_recipe(egg, None).ok();
+        p::EggEntry {
+            egg: egg.to_string(),
+            name: name.to_string(),
+            description: description.to_string(),
+            category,
+            runs,
+            can_run: None,
+            note: None,
+            has_versions: recipe.as_ref().is_some_and(|r| r.provider.has_versions()),
+            eula: recipe.as_ref().and_then(|r| r.eula).map(|e| p::Eula {
+                title: e.title().into(),
+                url: e.url().into(),
+            }),
+            variables: recipe.as_ref().map(settings_of).unwrap_or_default(),
+            imported: false,
+        }
     };
-    let describe = |id: &str, name: &str, description: &str, category: &str, runs: Vec<&str>| {
-        let recipe = core.egg_recipe(id, None).ok();
-        json!({
-            "egg": id,
-            "name": name,
-            "description": description,
-            "category": category,
-            "runs": runs,
-            "has_versions": recipe.as_ref().is_some_and(|r| r.provider.has_versions()),
-            "eula": recipe.as_ref().and_then(|r| r.eula).map(|e| json!({ "title": e.title(), "url": e.url() })),
-            "variables": recipe.as_ref().map(variables_json).unwrap_or_default(),
-        })
-    };
-    let mut entries: Vec<Value> = Vec::new();
+    let mut entries = Vec::new();
     let mut total = 0;
     for e in core
         .library()
         .iter()
-        .filter(|e| category.is_none_or(|c| e.category == c) && e.matches(query))
+        .filter(|e| wanted.is_none_or(|c| category(e.category) == c) && e.matches(query))
     {
         total += 1;
         if entries.len() < limit {
-            let runs = [
-                e.native.as_ref().map(|_| "native"),
-                e.container.then_some("container"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            let mut v = describe(
-                &e.id,
-                &e.name,
-                &e.description,
-                &e.category.label().to_lowercase(),
-                runs,
-            );
-            v["can_run"] = json!(e.arch_fit().can_run());
-            v["note"] = json!(e.arch_fit().note());
-            entries.push(v);
+            let mut runs = Vec::new();
+            if e.native.is_some() {
+                runs.push(p::Runtime::Native);
+            }
+            if e.container {
+                runs.push(p::Runtime::Container);
+            }
+            let mut found = entry(&e.id, &e.name, &e.description, category(e.category), runs);
+            found.can_run = Some(e.arch_fit().can_run());
+            found.note = e.arch_fit().note().map(str::to_string);
+            entries.push(found);
         }
     }
-    if category.is_none() {
-        for (id, found) in core.imported_eggs() {
+    if wanted.is_none_or(|c| c == p::EggCategory::Imported) {
+        for (id, imported) in core.imported_eggs() {
             let text = format!(
                 "{} {}",
-                found.name,
-                found.description.as_deref().unwrap_or_default()
+                imported.name,
+                imported.description.as_deref().unwrap_or_default()
             )
             .to_lowercase();
             if !query
@@ -152,34 +163,45 @@ fn search(core: &Core, query: &str, category: Option<&str>, limit: usize) -> Rpc
             total += 1;
             if entries.len() < limit {
                 let mut runs = Vec::new();
-                if found.native.is_some() {
-                    runs.push("native");
+                if imported.native.is_some() {
+                    runs.push(p::Runtime::Native);
                 }
-                if !found.docker_images.is_empty() {
-                    runs.push("container");
+                if !imported.docker_images.is_empty() {
+                    runs.push(p::Runtime::Container);
                 }
-                let description =
-                    egg::native::first_sentence(found.description.as_deref().unwrap_or_default());
-                let mut v = describe(&id, &found.name, &description, "imported", runs);
-                v["imported"] = json!(true);
-                entries.push(v);
+                let description = egg::native::first_sentence(
+                    imported.description.as_deref().unwrap_or_default(),
+                );
+                let mut found = entry(
+                    &id,
+                    &imported.name,
+                    &description,
+                    p::EggCategory::Imported,
+                    runs,
+                );
+                found.imported = true;
+                entries.push(found);
             }
         }
     }
     // Presets: one-click starting points, made with create_server's "preset".
-    let presets: Vec<Value> = core
+    let presets = core
         .presets()
         .into_iter()
-        .filter(|preset| category.is_none_or(|c| c == Category::Minecraft) && preset.matches(query))
-        .map(|preset| {
-            json!({
-                "preset": preset.id,
-                "name": preset.name,
-                "description": preset.description,
-                "egg": preset.egg,
-                "addons": preset.addons.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
-            })
+        .filter(|preset| {
+            wanted.is_none_or(|c| c == p::EggCategory::Minecraft) && preset.matches(query)
+        })
+        .map(|preset| p::PresetEntry {
+            addons: preset.addons.iter().map(|a| a.name.clone()).collect(),
+            preset: preset.id,
+            name: preset.name,
+            description: preset.description,
+            egg: preset.egg,
         })
         .collect();
-    Ok(json!({ "total": total, "entries": entries, "presets": presets }))
+    p::EggsFound {
+        total,
+        entries,
+        presets,
+    }
 }

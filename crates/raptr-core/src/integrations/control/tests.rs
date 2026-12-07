@@ -10,15 +10,15 @@ fn console_ring_pages_and_counts_misses() {
     let dir = std::env::temp_dir();
     let paths = Paths::at(dir);
     let all = c.tail(&paths, "s", 5, None);
-    assert_eq!(all["lines"].as_array().unwrap().len(), 5);
-    assert_eq!(all["cursor"], (CONSOLE_KEEP + 10) as u64);
+    assert_eq!(all.lines.len(), 5);
+    assert_eq!(all.cursor, (CONSOLE_KEEP + 10) as u64);
     let newer = c.tail(&paths, "s", 3, Some(5));
-    assert_eq!(newer["missed"], 5);
-    assert_eq!(newer["more"], true);
-    assert_eq!(newer["lines"][0]["seq"], 11);
+    assert_eq!(newer.missed, Some(5));
+    assert!(newer.more);
+    assert_eq!(newer.lines[0].seq, 11);
     let none = c.tail(&paths, "s", 3, Some((CONSOLE_KEEP + 10) as u64));
-    assert!(none["lines"].as_array().unwrap().is_empty());
-    assert_eq!(none["cursor"], (CONSOLE_KEEP + 10) as u64);
+    assert!(none.lines.is_empty());
+    assert_eq!(none.cursor, (CONSOLE_KEEP + 10) as u64);
 }
 
 #[test]

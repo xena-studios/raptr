@@ -158,7 +158,7 @@ pub(crate) fn remote_create(mut client: Client, args: &[String], json_out: bool)
             "version": flag(args, "--version"),
             "values": set_values(args)?,
             "accept_eula": args.iter().any(|a| a == "--accept-eula"),
-            "backend": flag(args, "--backend"),
+            "runtime": flag(args, "--backend"),
             "preset": flag(args, "--preset"),
         }),
     )?;

@@ -5,13 +5,12 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Value, json};
-
 use crate::storage::paths::Paths;
 use crate::{Event, LineSource, ServerState};
 
 use super::methods::state_word;
 use super::{CONSOLE_KEEP, MAX_CONSOLE_LINE};
+use crate::protocol::{ConsoleLine, ConsoleLines};
 
 /// Recent console lines per server, numbered so a client can ask for what's new.
 #[derive(Default)]
@@ -52,12 +51,22 @@ impl Consoles {
         servers.get(id).map_or(0, |r| r.next.saturating_sub(1))
     }
 
-    pub(super) fn tail(&self, paths: &Paths, id: &str, limit: usize, since: Option<u64>) -> Value {
+    pub(super) fn tail(
+        &self,
+        paths: &Paths,
+        id: &str,
+        limit: usize,
+        since: Option<u64>,
+    ) -> ConsoleLines {
         let servers = self.servers.lock().unwrap();
         let empty = Ring::default();
         let ring = servers.get(id).unwrap_or(&empty);
         let cursor = ring.next.saturating_sub(1);
-        let line = |(seq, source, text): &(u64, &'static str, String)| json!({ "seq": seq, "source": source, "text": text });
+        let line = |(seq, source, text): &(u64, &'static str, String)| ConsoleLine {
+            seq: *seq,
+            source: (*source).to_string(),
+            text: text.clone(),
+        };
         match since {
             Some(since) => {
                 let newer: Vec<&(u64, &'static str, String)> =
@@ -67,28 +76,45 @@ impl Consoles {
                     .front()
                     .map_or(0, |first| first.0.saturating_sub(since + 1));
                 let more = newer.len() > limit;
-                let page: Vec<Value> = newer.into_iter().take(limit).map(line).collect();
-                let next = page
-                    .last()
-                    .and_then(|l| l["seq"].as_u64())
-                    .unwrap_or(since.min(cursor));
-                json!({ "lines": page, "cursor": next, "more": more, "missed": missed })
+                let page: Vec<ConsoleLine> = newer.into_iter().take(limit).map(line).collect();
+                let next = page.last().map_or(since.min(cursor), |l| l.seq);
+                ConsoleLines {
+                    lines: page,
+                    cursor: next,
+                    more,
+                    missed: Some(missed),
+                    from: None,
+                }
             }
             None => {
                 if ring.lines.is_empty() {
                     // Nothing seen since Raptr opened: show the game's own log.
                     let log = log_tail(&paths.server(id), limit);
                     if !log.is_empty() {
-                        let lines: Vec<Value> = log
-                            .into_iter()
-                            .map(|text| json!({ "seq": 0, "source": "log", "text": text }))
-                            .collect();
-                        return json!({ "lines": lines, "cursor": cursor, "more": false, "from": "logs/latest.log" });
+                        return ConsoleLines {
+                            lines: log
+                                .into_iter()
+                                .map(|text| ConsoleLine {
+                                    seq: 0,
+                                    source: "log".into(),
+                                    text,
+                                })
+                                .collect(),
+                            cursor,
+                            more: false,
+                            missed: None,
+                            from: Some("logs/latest.log".into()),
+                        };
                     }
                 }
                 let skip = ring.lines.len().saturating_sub(limit);
-                let page: Vec<Value> = ring.lines.iter().skip(skip).map(line).collect();
-                json!({ "lines": page, "cursor": cursor, "more": false })
+                ConsoleLines {
+                    lines: ring.lines.iter().skip(skip).map(line).collect(),
+                    cursor,
+                    more: false,
+                    missed: None,
+                    from: None,
+                }
             }
         }
     }

@@ -107,7 +107,7 @@ fn control_round_trip() {
 
     // Bad input is an error, never a crash.
     let err = client.call("start", json!({})).unwrap_err();
-    assert!(err.to_string().contains("missing \"id\""), "{err}");
+    assert!(err.to_string().contains("missing field `id`"), "{err}");
     let err = client.call("no_such_method", json!({})).unwrap_err();
     assert!(matches!(err, ControlError::Remote { code: -32601, .. }));
 
