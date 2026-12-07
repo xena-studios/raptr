@@ -147,7 +147,9 @@ Forgot? `git commit --amend -s`, or `git rebase --signoff main` for a branch.
 
 ## Commits
 
-Small, one change each, every commit building. Messages follow
+Work happens on a branch per piece of work (`feat/eggs-yaml`, `docs/…`) with a pull
+request into `main`, squash-merged, so its title becomes the commit: write it as a
+Conventional Commit. Small, one change each, every commit building. Messages follow
 [Conventional Commits](https://www.conventionalcommits.org): a type, an optional scope
 (`core`, `cli`, `desktop`, `app`, `protocol`, `site`, `library`, …), and what changed:
 
