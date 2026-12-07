@@ -1239,6 +1239,1530 @@ export interface WorldSeedResult {
   note: string;
 }
 
+/** A server's settings: name, its egg's settings (memory, ports, game options) with their values, autostart, restart after a crash, UPnP, stop when empty, automatic updates and backups, Java version and MOTD (Minecraft). */
+export interface ServerSettingsParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface ServerSettingsResult {
+  id: string;
+  name: string;
+  /**
+   * The egg's settings (memory, ports, game options…) with their values.
+   *
+   * Items: One of the server's settings (a variable of its egg) and its value now.
+   */
+  values: {
+    key: string;
+    label: string;
+    default: string;
+    help: string | null;
+    /**
+     * The values it takes, when it's a choice.
+     */
+    options?: string[];
+    required?: boolean;
+    /**
+     * The value it has now.
+     */
+    value: string;
+    /**
+     * "text", "number" or "port".
+     */
+    kind: string;
+    /**
+     * Shown under Advanced: most people never change it.
+     */
+    advanced?: boolean;
+    min?: number | null;
+    max?: number | null;
+  }[];
+  /**
+   * Start it whenever Raptr opens.
+   */
+  autostart: boolean;
+  /**
+   * Restart it when it crashes (up to 3 times in 10 minutes).
+   */
+  auto_restart: boolean;
+  /**
+   * Forward its ports on the router (UPnP) while it runs.
+   */
+  upnp: boolean;
+  /**
+   * Stop it after this many minutes with nobody playing; null is off.
+   */
+  stop_when_empty_minutes: number | null;
+  /**
+   * Whether Raptr can count its players (needed for stop_when_empty_minutes).
+   */
+  counts_players: boolean;
+  /**
+   * Install new builds of its version nightly, safely.
+   */
+  auto_update: boolean;
+  /**
+   * Back up automatically every N hours; null is off.
+   */
+  backup_every_hours: number | null;
+  /**
+   * How many automatic backups to keep.
+   */
+  backups_keep: number;
+  group: string | null;
+  /**
+   * Where a server runs.
+   */
+  runtime: "native" | "container";
+  /**
+   * The ways this server's egg can run here.
+   *
+   * Items: Where a server runs.
+   */
+  runtimes: ("native" | "container")[];
+  /**
+   * The Java version it runs on (Java servers only).
+   */
+  java: number | null;
+  /**
+   * Java versions to pick from (Java servers only).
+   */
+  java_choices?: number[];
+  /**
+   * The message in the server list (Minecraft only).
+   */
+  motd: string | null;
+  /**
+   * The game version.
+   */
+  version: string;
+  /**
+   * Whether the version can change (the egg lists versions).
+   */
+  has_versions: boolean;
+}
+
+/** Change a server's settings: pass only what changes. Egg settings (values) need the server stopped and apply on its next start; the toggles apply at once. */
+/**
+ * Change any of a server's settings; leave out what stays.
+ */
+export interface ServerSettingsSetParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * A new name.
+   */
+  name?: string | null;
+  /**
+   * Egg settings by key (from server_settings). The server must be stopped; they apply
+   * on the next start.
+   */
+  values?: {
+    [k: string]: string | undefined;
+  } | null;
+  /**
+   * Start it whenever Raptr opens.
+   */
+  autostart?: boolean | null;
+  /**
+   * Restart it when it crashes.
+   */
+  auto_restart?: boolean | null;
+  /**
+   * Forward its ports on the router (UPnP) while it runs.
+   */
+  upnp?: boolean | null;
+  /**
+   * Minutes with nobody playing before it stops; 0 turns it off.
+   */
+  stop_when_empty_minutes?: number | null;
+  /**
+   * Install new builds of its version nightly, safely.
+   */
+  auto_update?: boolean | null;
+  /**
+   * Hours between automatic backups; 0 turns them off.
+   */
+  backup_every_hours?: number | null;
+  /**
+   * How many automatic backups to keep.
+   */
+  backups_keep?: number | null;
+  /**
+   * A sidebar group; "" takes it out of its group.
+   */
+  group?: string | null;
+  /**
+   * The Java version to run on (Java servers only; from java_choices).
+   */
+  java?: number | null;
+  /**
+   * The message in the server list (Minecraft only).
+   */
+  motd?: string | null;
+}
+
+export interface ServerSettingsSetResult {
+  id: string;
+  name: string;
+  /**
+   * The egg's settings (memory, ports, game options…) with their values.
+   *
+   * Items: One of the server's settings (a variable of its egg) and its value now.
+   */
+  values: {
+    key: string;
+    label: string;
+    default: string;
+    help: string | null;
+    /**
+     * The values it takes, when it's a choice.
+     */
+    options?: string[];
+    required?: boolean;
+    /**
+     * The value it has now.
+     */
+    value: string;
+    /**
+     * "text", "number" or "port".
+     */
+    kind: string;
+    /**
+     * Shown under Advanced: most people never change it.
+     */
+    advanced?: boolean;
+    min?: number | null;
+    max?: number | null;
+  }[];
+  /**
+   * Start it whenever Raptr opens.
+   */
+  autostart: boolean;
+  /**
+   * Restart it when it crashes (up to 3 times in 10 minutes).
+   */
+  auto_restart: boolean;
+  /**
+   * Forward its ports on the router (UPnP) while it runs.
+   */
+  upnp: boolean;
+  /**
+   * Stop it after this many minutes with nobody playing; null is off.
+   */
+  stop_when_empty_minutes: number | null;
+  /**
+   * Whether Raptr can count its players (needed for stop_when_empty_minutes).
+   */
+  counts_players: boolean;
+  /**
+   * Install new builds of its version nightly, safely.
+   */
+  auto_update: boolean;
+  /**
+   * Back up automatically every N hours; null is off.
+   */
+  backup_every_hours: number | null;
+  /**
+   * How many automatic backups to keep.
+   */
+  backups_keep: number;
+  group: string | null;
+  /**
+   * Where a server runs.
+   */
+  runtime: "native" | "container";
+  /**
+   * The ways this server's egg can run here.
+   *
+   * Items: Where a server runs.
+   */
+  runtimes: ("native" | "container")[];
+  /**
+   * The Java version it runs on (Java servers only).
+   */
+  java: number | null;
+  /**
+   * Java versions to pick from (Java servers only).
+   */
+  java_choices?: number[];
+  /**
+   * The message in the server list (Minecraft only).
+   */
+  motd: string | null;
+  /**
+   * The game version.
+   */
+  version: string;
+  /**
+   * Whether the version can change (the egg lists versions).
+   */
+  has_versions: boolean;
+}
+
+/** Move a stopped server to another game version (from versions): it's backed up first, then reinstalled. Going back to an older version can break worlds; tell the user. */
+export interface ChangeVersionParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The version to move to, from versions. The server must be stopped; it's backed up
+   * first.
+   */
+  version: string;
+}
+
+export interface ChangeVersionResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Run a stopped server's install again (downloads its files again; worlds and settings stay). */
+export interface ReinstallParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface ReinstallResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** How much space a server's folder takes and how much is free on its disk, in bytes. */
+export interface DiskUsageParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface DiskUsageResult {
+  /**
+   * Bytes the server's folder takes.
+   */
+  used: number;
+  /**
+   * Bytes free on its disk.
+   */
+  free: number;
+}
+
+/** Make an empty file, or a folder, in a server's files. */
+export interface FileCreateParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The folder to make it in ("" for the server's folder).
+   */
+  dir?: string;
+  /**
+   * The new file's or folder's name.
+   */
+  name: string;
+  /**
+   * Make a folder instead of an empty file.
+   */
+  folder?: boolean;
+}
+
+export interface FileCreateResult {
+  /**
+   * The path it has now, relative to the server's folder.
+   */
+  path: string;
+}
+
+/** Rename a file or folder in a server's files. */
+export interface FileRenameParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The file or folder.
+   */
+  path: string;
+  /**
+   * Its new name (a name, not a path).
+   */
+  name: string;
+}
+
+export interface FileRenameResult {
+  /**
+   * The path it has now, relative to the server's folder.
+   */
+  path: string;
+}
+
+/** Move files or folders into another folder of the same server. */
+export interface FilesMoveParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The files or folders to move.
+   */
+  paths: string[];
+  /**
+   * The folder to move them into ("" for the server's folder).
+   */
+  to: string;
+}
+
+export interface FilesMoveResult {
+  count: number;
+}
+
+/** Copy a file or folder beside itself ("name copy.ext"). */
+export interface FileDuplicateParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * A file or folder, relative to the server's folder.
+   */
+  path: string;
+}
+
+export interface FileDuplicateResult {
+  /**
+   * The path it has now, relative to the server's folder.
+   */
+  path: string;
+}
+
+/** Pack files or folders of one folder into a .zip or .tar.gz beside them. */
+export interface FilesCompressParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The folder they're in.
+   */
+  dir?: string;
+  /**
+   * Names in that folder.
+   */
+  names: string[];
+  /**
+   * zip (default) or tar_gz.
+   */
+  format?: "zip" | "tar_gz";
+  /**
+   * The archive's name, without its extension.
+   */
+  name?: string | null;
+}
+
+export interface FilesCompressResult {
+  /**
+   * The path it has now, relative to the server's folder.
+   */
+  path: string;
+}
+
+/** Unpack a .zip, .tar.gz or .tar in its folder. Returns how many entries came out. */
+export interface FileExtractParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * A file or folder, relative to the server's folder.
+   */
+  path: string;
+}
+
+export interface FileExtractResult {
+  count: number;
+}
+
+/** Copy files or folders from this computer (absolute paths) into a server's folder. */
+export interface FilesImportParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The folder to copy them into.
+   */
+  dir?: string;
+  /**
+   * Files or folders on this computer (absolute paths).
+   */
+  sources: string[];
+}
+
+export interface FilesImportResult {
+  paths: string[];
+}
+
+/** What's in a server's trash (deleted files, kept 7 days). */
+export interface TrashListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export type TrashListResult = {
+  /**
+   * Pass it to trash_restore or trash_purge.
+   */
+  entry: string;
+  /**
+   * Where it was.
+   */
+  path: string;
+  is_dir: boolean;
+  size: number;
+  deleted: string;
+  /**
+   * "goes in 5 days".
+   */
+  expires: string;
+}[];
+
+/** Put something from a server's trash back where it was. */
+export interface TrashRestoreParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * From trash_list.
+   */
+  entry: string;
+}
+
+export interface TrashRestoreResult {
+  /**
+   * The path it has now, relative to the server's folder.
+   */
+  path: string;
+}
+
+/** Delete something from a server's trash for good. Destructive: ask the user first. */
+export interface TrashPurgeParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * From trash_list.
+   */
+  entry: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface TrashPurgeResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Delete everything in a server's trash for good. Destructive: ask the user first. */
+export interface TrashEmptyParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface TrashEmptyResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Open a server's folder or file in the preferred editor, a terminal there, or the file manager. */
+export interface OpenPathParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * A file or folder in it; "" is the server's folder.
+   */
+  path?: string;
+  /**
+   * What opens a server's folder or file.
+   */
+  with: "editor" | "terminal" | "reveal";
+}
+
+export interface OpenPathResult {
+  /**
+   * What was opened ("Claude Code in Terminal").
+   */
+  opened: string;
+}
+
+/** Delete one of a server's backups. Destructive: ask the user first. */
+export interface BackupDeleteParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The backup's name, from backups_list.
+   */
+  name: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface BackupDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Update an installed add-on to its newest version for the server's game version. */
+export interface AddonUpdateParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * plugin, mod or datapack; needed only when the server takes several.
+   */
+  kind?: "plugin" | "mod" | "datapack" | null;
+  /**
+   * The add-on's file, from addons_list.
+   */
+  file: string;
+}
+
+export interface AddonUpdateResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Turn an installed add-on on or off (it stays installed). Applies at the next start. */
+export interface AddonSetEnabledParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * plugin, mod or datapack; needed only when the server takes several.
+   */
+  kind?: "plugin" | "mod" | "datapack" | null;
+  /**
+   * The add-on's file, from addons_list.
+   */
+  file: string;
+  /**
+   * On or off.
+   */
+  enabled: boolean;
+}
+
+export interface AddonSetEnabledResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Remove an installed add-on. Destructive: ask the user first. */
+export interface AddonRemoveParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * plugin, mod or datapack; needed only when the server takes several.
+   */
+  kind?: "plugin" | "mod" | "datapack" | null;
+  /**
+   * The add-on's file, from addons_list.
+   */
+  file: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface AddonRemoveResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A server's schedules: when each runs, its steps (command, wait, backup, restart, stop, start, update), whether it's on and when it runs next. */
+export interface SchedulesListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+/**
+ * Items: A schedule as written: pass one to schedule_save.
+ */
+export type SchedulesListResult = {
+  /**
+   * Leave out to add a new one; pass an existing id to change it.
+   */
+  id?: string | null;
+  /**
+   * What it's called ("Nightly restart").
+   */
+  name: string;
+  enabled: boolean;
+  /**
+   * Skip a run while the server isn't running (unless a step starts it).
+   */
+  only_when_running: boolean;
+  /**
+   * When it runs.
+   */
+  when:
+    | {
+        type: "daily";
+        time: string;
+        /**
+         * Items: A day of the week.
+         */
+        days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+      }
+    | {
+        type: "every";
+        minutes: number;
+      };
+  /**
+   * What it does, in order.
+   *
+   * Items: One thing a schedule does, in order.
+   */
+  steps: (
+    | {
+        type: "command";
+        text: string;
+      }
+    | {
+        type: "wait";
+        seconds: number;
+      }
+    | {
+        type: "backup";
+      }
+    | {
+        type: "restart";
+      }
+    | {
+        type: "stop";
+      }
+    | {
+        type: "start";
+      }
+    | {
+        type: "update_server";
+      }
+  )[];
+  /**
+   * "Every day at 4:00 AM · next at 4:00 AM".
+   */
+  status: string;
+  /**
+   * The steps in one line: "say … → wait 4m → backup → restart".
+   */
+  summary: string;
+  /**
+   * When it runs next, if it does.
+   */
+  next_run: string | null;
+  last_run: string | null;
+  /**
+   * Running right now.
+   */
+  running: boolean;
+}[];
+
+/** Ready-made schedules for a server (nightly restart with a warning, backups every few hours, nightly updates) to pass to schedule_save. */
+export interface ScheduleTemplatesParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+/**
+ * Items: A schedule as written: pass one to schedule_save.
+ */
+export type ScheduleTemplatesResult = {
+  /**
+   * Leave out to add a new one; pass an existing id to change it.
+   */
+  id?: string | null;
+  /**
+   * What it's called ("Nightly restart").
+   */
+  name: string;
+  enabled: boolean;
+  /**
+   * Skip a run while the server isn't running (unless a step starts it).
+   */
+  only_when_running: boolean;
+  /**
+   * When it runs.
+   */
+  when:
+    | {
+        type: "daily";
+        time: string;
+        /**
+         * Items: A day of the week.
+         */
+        days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+      }
+    | {
+        type: "every";
+        minutes: number;
+      };
+  /**
+   * What it does, in order.
+   *
+   * Items: One thing a schedule does, in order.
+   */
+  steps: (
+    | {
+        type: "command";
+        text: string;
+      }
+    | {
+        type: "wait";
+        seconds: number;
+      }
+    | {
+        type: "backup";
+      }
+    | {
+        type: "restart";
+      }
+    | {
+        type: "stop";
+      }
+    | {
+        type: "start";
+      }
+    | {
+        type: "update_server";
+      }
+  )[];
+}[];
+
+/** Add a schedule to a server, or change one (pass its id). */
+export interface ScheduleSaveParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The schedule; with an id it replaces that one.
+   */
+  schedule: {
+    /**
+     * Leave out to add a new one; pass an existing id to change it.
+     */
+    id?: string | null;
+    /**
+     * What it's called ("Nightly restart").
+     */
+    name: string;
+    enabled?: boolean;
+    /**
+     * Skip a run while the server isn't running (unless a step starts it).
+     */
+    only_when_running?: boolean;
+    /**
+     * When it runs.
+     */
+    when:
+      | {
+          type: "daily";
+          time: string;
+          /**
+           * Items: A day of the week.
+           */
+          days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+        }
+      | {
+          type: "every";
+          minutes: number;
+        };
+    /**
+     * What it does, in order.
+     *
+     * Items: One thing a schedule does, in order.
+     */
+    steps: (
+      | {
+          type: "command";
+          text: string;
+        }
+      | {
+          type: "wait";
+          seconds: number;
+        }
+      | {
+          type: "backup";
+        }
+      | {
+          type: "restart";
+        }
+      | {
+          type: "stop";
+        }
+      | {
+          type: "start";
+        }
+      | {
+          type: "update_server";
+        }
+    )[];
+  };
+}
+
+/**
+ * A schedule as written: pass one to schedule_save.
+ */
+export interface ScheduleSaveResult {
+  /**
+   * Leave out to add a new one; pass an existing id to change it.
+   */
+  id?: string | null;
+  /**
+   * What it's called ("Nightly restart").
+   */
+  name: string;
+  enabled: boolean;
+  /**
+   * Skip a run while the server isn't running (unless a step starts it).
+   */
+  only_when_running: boolean;
+  /**
+   * When it runs.
+   */
+  when:
+    | {
+        type: "daily";
+        time: string;
+        /**
+         * Items: A day of the week.
+         */
+        days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+      }
+    | {
+        type: "every";
+        minutes: number;
+      };
+  /**
+   * What it does, in order.
+   *
+   * Items: One thing a schedule does, in order.
+   */
+  steps: (
+    | {
+        type: "command";
+        text: string;
+      }
+    | {
+        type: "wait";
+        seconds: number;
+      }
+    | {
+        type: "backup";
+      }
+    | {
+        type: "restart";
+      }
+    | {
+        type: "stop";
+      }
+    | {
+        type: "start";
+      }
+    | {
+        type: "update_server";
+      }
+  )[];
+  /**
+   * "Every day at 4:00 AM · next at 4:00 AM".
+   */
+  status: string;
+  /**
+   * The steps in one line: "say … → wait 4m → backup → restart".
+   */
+  summary: string;
+  /**
+   * When it runs next, if it does.
+   */
+  next_run: string | null;
+  last_run: string | null;
+  /**
+   * Running right now.
+   */
+  running: boolean;
+}
+
+/** Turn a schedule on or off. */
+export interface ScheduleSetEnabledParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The schedule's id, from schedules_list.
+   */
+  schedule: string;
+  /**
+   * On or off.
+   */
+  enabled: boolean;
+}
+
+export interface ScheduleSetEnabledResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Delete a schedule. Destructive: ask the user first. */
+export interface ScheduleDeleteParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The schedule's id, from schedules_list.
+   */
+  schedule: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface ScheduleDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Run a schedule's steps now. */
+export interface ScheduleRunParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The schedule's id, from schedules_list.
+   */
+  schedule: string;
+}
+
+export interface ScheduleRunResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** What happened to a server, newest first: starts, stops, crashes, installs, settings, backups, file and add-on changes, schedule runs. */
+export interface ActivityListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * At most this many, newest first (default 200).
+   */
+  limit?: number | null;
+}
+
+export type ActivityListResult = {
+  time: string;
+  /**
+   * power, crash, install, settings, backup, files, addons or schedule.
+   */
+  kind: string;
+  text: string;
+}[];
+
+/** Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). Start the server afterwards. */
+export interface ApplyFixParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface ApplyFixResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Open the preferred AI assistant (Claude Code, Codex, Gemini CLI…) in a terminal in the server's folder, asking about its last problem or a question. */
+export interface AskAiParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * What to ask; without it, the server's last problem is explained with its log.
+   */
+  question?: string | null;
+}
+
+export interface AskAiResult {
+  /**
+   * What was opened ("Claude Code in Terminal").
+   */
+  opened: string;
+}
+
+/** How people reach a server: its address on this network, its ports, whether UPnP forwards them, and its playit.gg address. */
+export interface NetworkInfoParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface NetworkInfoResult {
+  /**
+   * The address people on the same network join with.
+   */
+  lan_address: string | null;
+  /**
+   * This computer's address on the network.
+   */
+  lan_ip: string | null;
+  ports: {
+    key: string;
+    label: string;
+    port: number;
+    /**
+     * tcp, udp or both.
+     */
+    protocol: string;
+  }[];
+  /**
+   * Ports are forwarded on the router (UPnP) while it runs.
+   */
+  upnp: boolean;
+  playit: {
+    /**
+     * off, waiting, connecting, online or problem.
+     */
+    phase: string;
+    /**
+     * The address players anywhere use, once there is one.
+     */
+    address: string | null;
+    message: string | null;
+  };
+}
+
+/** Test whether a running server can be reached from the internet at this network's public address. */
+export interface ConnectionTestParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface ConnectionTestResult {
+  reachable: boolean;
+  /**
+   * The public address that was tested.
+   */
+  address: string;
+  detail: string;
+}
+
+/** The router's internet address (via UPnP), and whether the provider shares it (CGNAT), which stops port forwarding. */
+/**
+ * No parameters.
+ */
+export interface RouterInfoParams {}
+
+export interface RouterInfoResult {
+  /**
+   * The internet address the router says it has.
+   */
+  public_ip: string;
+  /**
+   * The internet provider shares one address between customers (CGNAT), so port
+   * forwarding can't reach this computer; use playit.gg instead.
+   */
+  behind_cgnat: boolean;
+}
+
+/** Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account. */
+export interface PlayitShareParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface PlayitShareResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Stop sharing a server through playit.gg. */
+export interface PlayitUnshareParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface PlayitUnshareResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Whether a playit.gg account is linked to Raptr. */
+/**
+ * No parameters.
+ */
+export interface PlayitAccountParams {}
+
+export interface PlayitAccountResult {
+  /**
+   * not_linked, linking or linked.
+   */
+  state: string;
+  /**
+   * While linking: the page where the person approves this computer.
+   */
+  url: string | null;
+  error: string | null;
+}
+
+/** Start linking a playit.gg account: returns the page where the person approves this computer. */
+/**
+ * No parameters.
+ */
+export interface PlayitLinkParams {}
+
+export interface PlayitLinkResult {
+  /**
+   * not_linked, linking or linked.
+   */
+  state: string;
+  /**
+   * While linking: the page where the person approves this computer.
+   */
+  url: string | null;
+  error: string | null;
+}
+
+/** Stop waiting for a playit.gg link. */
+/**
+ * No parameters.
+ */
+export interface PlayitCancelLinkParams {}
+
+export interface PlayitCancelLinkResult {
+  /**
+   * not_linked, linking or linked.
+   */
+  state: string;
+  /**
+   * While linking: the page where the person approves this computer.
+   */
+  url: string | null;
+  error: string | null;
+}
+
+/** Unlink the playit.gg account. */
+/**
+ * No parameters.
+ */
+export interface PlayitUnlinkParams {}
+
+export interface PlayitUnlinkResult {
+  /**
+   * not_linked, linking or linked.
+   */
+  state: string;
+  /**
+   * While linking: the page where the person approves this computer.
+   */
+  url: string | null;
+  error: string | null;
+}
+
+/** Change Raptr's app settings: pass only what changes. */
+/**
+ * Change app settings: pass only what changes. Same names as settings_get's.
+ */
+export interface SettingsSetParams {
+  /**
+   * system, light or dark.
+   */
+  theme?: string | null;
+  /**
+   * standard, high-contrast or calm.
+   */
+  theme_style?: string | null;
+  /**
+   * Look for new versions of Raptr.
+   */
+  check_for_updates?: boolean | null;
+  /**
+   * stable or beta.
+   */
+  update_channel?: string | null;
+  /**
+   * Open Raptr when the person logs in.
+   */
+  open_at_login?: boolean | null;
+  /**
+   * Closing the window leaves Raptr and its servers running in the menu bar or tray.
+   */
+  keep_running_in_menu_bar?: boolean | null;
+  /**
+   * System notifications for crashes, failed installs and servers becoming ready.
+   */
+  notifications?: boolean | null;
+  /**
+   * 12 to 24.
+   */
+  text_size?: number | null;
+  /**
+   * A Discord or Slack webhook for alerts; "" removes it.
+   */
+  webhook_url?: string | null;
+  /**
+   * Also tell the webhook when servers start and stop.
+   */
+  webhook_power_events?: boolean | null;
+  /**
+   * An editor id from tools_list; "" picks one.
+   */
+  preferred_editor?: string | null;
+  /**
+   * A terminal id from tools_list; "" picks one.
+   */
+  preferred_terminal?: string | null;
+  /**
+   * An AI assistant id from tools_list; "" picks the first installed.
+   */
+  preferred_assistant?: string | null;
+  /**
+   * Run servers in a container when they can run either way.
+   */
+  prefer_containers?: boolean | null;
+  /**
+   * A container engine id from container_engines; "" uses the first that answers.
+   */
+  container_engine?: string | null;
+  /**
+   * Keep the computer awake while a server runs.
+   */
+  keep_awake?: boolean | null;
+  /**
+   * Sidebar groups that are folded shut.
+   */
+  collapsed_groups?: string[] | null;
+}
+
+export interface SettingsSetResult {
+  data_dir: string;
+  /**
+   * The app's settings (the webhook address is hidden).
+   */
+  settings: {
+    [k: string]: unknown | undefined;
+  };
+}
+
+/** The editors, terminals and AI assistants Raptr knows, and which are installed. */
+/**
+ * No parameters.
+ */
+export interface ToolsListParams {}
+
+export interface ToolsListResult {
+  /**
+   * Items: A tool Raptr can open.
+   */
+  editors: {
+    id: string;
+    name: string;
+    /**
+     * Installed on this computer.
+     */
+    installed: boolean;
+  }[];
+  /**
+   * Items: A tool Raptr can open.
+   */
+  terminals: {
+    id: string;
+    name: string;
+    /**
+     * Installed on this computer.
+     */
+    installed: boolean;
+  }[];
+  /**
+   * AI assistants with a terminal CLI (Claude Code, Codex, Gemini CLI…).
+   *
+   * Items: A tool Raptr can open.
+   */
+  assistants: {
+    id: string;
+    name: string;
+    /**
+     * Installed on this computer.
+     */
+    installed: boolean;
+  }[];
+  /**
+   * "Finder", "File Explorer", "Files".
+   */
+  file_manager: string;
+}
+
+/** AI tools Raptr can connect to (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed…), whether each is installed and set up. */
+/**
+ * No parameters.
+ */
+export interface AiToolsListParams {}
+
+export type AiToolsListResult = {
+  id: string;
+  name: string;
+  installed: boolean;
+  /**
+   * Raptr is in its MCP config already.
+   */
+  registered: boolean;
+  /**
+   * The file that would change, if it's set up through one.
+   */
+  config: string | null;
+  /**
+   * What to paste to do it by hand.
+   */
+  snippet: string;
+  /**
+   * ai_tool_setup can do it.
+   */
+  can_set_up: boolean;
+  note: string | null;
+}[];
+
+/** Add Raptr's MCP server to an AI tool. */
+export interface AiToolSetupParams {
+  /**
+   * From ai_tools_list.
+   */
+  tool: string;
+}
+
+export interface AiToolSetupResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** The container engines on this computer that answer (Docker, Podman, OrbStack, Colima, Rancher Desktop…) and which one Raptr uses. */
+/**
+ * No parameters.
+ */
+export interface ContainerEnginesParams {}
+
+export interface ContainerEnginesResult {
+  /**
+   * Engines that answer.
+   */
+  engines: {
+    /**
+     * Pass it as container_engine to settings_set.
+     */
+    id: string;
+    name: string;
+    version: string;
+    /**
+     * Used for containers now.
+     */
+    in_use: boolean;
+  }[];
+  /**
+   * What's wrong, when none answers.
+   */
+  problem: string | null;
+}
+
+/** Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes. */
+/**
+ * No parameters.
+ */
+export interface DoctorParams {}
+
+export type DoctorResult = {
+  title: string;
+  /**
+   * ok, warn or fail.
+   */
+  status: string;
+  detail: string;
+  fix: string | null;
+}[];
+
 /** Something that happened in the engine, pushed to subscribers. */
 /**
  * Something that happened in the engine, pushed to subscribers.
@@ -1418,8 +2942,53 @@ export interface Methods {
   world_reset: { params: WorldResetParams; result: WorldResetResult; readOnly: false; destructive: true };
   subscribe: { params: SubscribeParams; result: SubscribeResult; readOnly: true; destructive: false };
   world_seed: { params: WorldSeedParams; result: WorldSeedResult; readOnly: false; destructive: false };
+  server_settings: { params: ServerSettingsParams; result: ServerSettingsResult; readOnly: true; destructive: false };
+  server_settings_set: { params: ServerSettingsSetParams; result: ServerSettingsSetResult; readOnly: false; destructive: false };
+  change_version: { params: ChangeVersionParams; result: ChangeVersionResult; readOnly: false; destructive: false };
+  reinstall: { params: ReinstallParams; result: ReinstallResult; readOnly: false; destructive: false };
+  disk_usage: { params: DiskUsageParams; result: DiskUsageResult; readOnly: true; destructive: false };
+  file_create: { params: FileCreateParams; result: FileCreateResult; readOnly: false; destructive: false };
+  file_rename: { params: FileRenameParams; result: FileRenameResult; readOnly: false; destructive: false };
+  files_move: { params: FilesMoveParams; result: FilesMoveResult; readOnly: false; destructive: false };
+  file_duplicate: { params: FileDuplicateParams; result: FileDuplicateResult; readOnly: false; destructive: false };
+  files_compress: { params: FilesCompressParams; result: FilesCompressResult; readOnly: false; destructive: false };
+  file_extract: { params: FileExtractParams; result: FileExtractResult; readOnly: false; destructive: false };
+  files_import: { params: FilesImportParams; result: FilesImportResult; readOnly: false; destructive: false };
+  trash_list: { params: TrashListParams; result: TrashListResult; readOnly: true; destructive: false };
+  trash_restore: { params: TrashRestoreParams; result: TrashRestoreResult; readOnly: false; destructive: false };
+  trash_purge: { params: TrashPurgeParams; result: TrashPurgeResult; readOnly: false; destructive: true };
+  trash_empty: { params: TrashEmptyParams; result: TrashEmptyResult; readOnly: false; destructive: true };
+  open_path: { params: OpenPathParams; result: OpenPathResult; readOnly: false; destructive: false };
+  backup_delete: { params: BackupDeleteParams; result: BackupDeleteResult; readOnly: false; destructive: true };
+  addon_update: { params: AddonUpdateParams; result: AddonUpdateResult; readOnly: false; destructive: false };
+  addon_set_enabled: { params: AddonSetEnabledParams; result: AddonSetEnabledResult; readOnly: false; destructive: false };
+  addon_remove: { params: AddonRemoveParams; result: AddonRemoveResult; readOnly: false; destructive: true };
+  schedules_list: { params: SchedulesListParams; result: SchedulesListResult; readOnly: true; destructive: false };
+  schedule_templates: { params: ScheduleTemplatesParams; result: ScheduleTemplatesResult; readOnly: true; destructive: false };
+  schedule_save: { params: ScheduleSaveParams; result: ScheduleSaveResult; readOnly: false; destructive: false };
+  schedule_set_enabled: { params: ScheduleSetEnabledParams; result: ScheduleSetEnabledResult; readOnly: false; destructive: false };
+  schedule_delete: { params: ScheduleDeleteParams; result: ScheduleDeleteResult; readOnly: false; destructive: true };
+  schedule_run: { params: ScheduleRunParams; result: ScheduleRunResult; readOnly: false; destructive: false };
+  activity_list: { params: ActivityListParams; result: ActivityListResult; readOnly: true; destructive: false };
+  apply_fix: { params: ApplyFixParams; result: ApplyFixResult; readOnly: false; destructive: false };
+  ask_ai: { params: AskAiParams; result: AskAiResult; readOnly: false; destructive: false };
+  network_info: { params: NetworkInfoParams; result: NetworkInfoResult; readOnly: true; destructive: false };
+  connection_test: { params: ConnectionTestParams; result: ConnectionTestResult; readOnly: true; destructive: false };
+  router_info: { params: RouterInfoParams; result: RouterInfoResult; readOnly: true; destructive: false };
+  playit_share: { params: PlayitShareParams; result: PlayitShareResult; readOnly: false; destructive: false };
+  playit_unshare: { params: PlayitUnshareParams; result: PlayitUnshareResult; readOnly: false; destructive: false };
+  playit_account: { params: PlayitAccountParams; result: PlayitAccountResult; readOnly: true; destructive: false };
+  playit_link: { params: PlayitLinkParams; result: PlayitLinkResult; readOnly: false; destructive: false };
+  playit_cancel_link: { params: PlayitCancelLinkParams; result: PlayitCancelLinkResult; readOnly: false; destructive: false };
+  playit_unlink: { params: PlayitUnlinkParams; result: PlayitUnlinkResult; readOnly: false; destructive: false };
+  settings_set: { params: SettingsSetParams; result: SettingsSetResult; readOnly: false; destructive: false };
+  tools_list: { params: ToolsListParams; result: ToolsListResult; readOnly: true; destructive: false };
+  ai_tools_list: { params: AiToolsListParams; result: AiToolsListResult; readOnly: true; destructive: false };
+  ai_tool_setup: { params: AiToolSetupParams; result: AiToolSetupResult; readOnly: false; destructive: false };
+  container_engines: { params: ContainerEnginesParams; result: ContainerEnginesResult; readOnly: true; destructive: false };
+  doctor: { params: DoctorParams; result: DoctorResult; readOnly: true; destructive: false };
 }
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor"] as const satisfies readonly MethodName[];

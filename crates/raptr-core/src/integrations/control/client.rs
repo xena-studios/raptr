@@ -71,7 +71,7 @@ impl Client {
         let timeout = if matches!(
             method,
             "create_server"
-                | "library_search"
+                | "eggs_search"
                 | "delete_server"
                 | "backup_create"
                 | "backup_restore"
@@ -79,6 +79,14 @@ impl Client {
                 | "addons_search"
                 | "addons_list"
                 | "versions"
+                | "change_version"
+                | "files_compress"
+                | "file_extract"
+                | "files_import"
+                | "backup_delete"
+                | "addon_update"
+                | "connection_test"
+                | "doctor"
         ) {
             Duration::from_secs(15 * 60)
         } else {

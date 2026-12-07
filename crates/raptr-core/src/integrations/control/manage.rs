@@ -1,0 +1,784 @@
+//! The methods that manage a server beyond power: settings, files, backups, add-ons,
+//! schedules, activity, fixes, Ask AI and the network.
+
+use std::path::PathBuf;
+
+use chrono::{Local, Weekday};
+use serde_json::Value;
+
+use crate::catalog::recipe::{Protocol, RuntimeKind, VariableKind};
+use crate::integrations::{network, tools};
+use crate::model::BackupSettings;
+use crate::protocol as p;
+use crate::schedules::{Schedule, Step, When};
+use crate::storage::files::ArchiveFormat;
+use crate::{Core, ServerInfo};
+
+use super::methods::{confirm, parse, reply, server, settings_of};
+use super::{RpcError, RpcResult};
+
+pub const METHODS: &[&str] = &[
+    "server_settings",
+    "server_settings_set",
+    "change_version",
+    "reinstall",
+    "disk_usage",
+    "file_create",
+    "file_rename",
+    "files_move",
+    "file_duplicate",
+    "files_compress",
+    "file_extract",
+    "files_import",
+    "trash_list",
+    "trash_restore",
+    "trash_purge",
+    "trash_empty",
+    "open_path",
+    "backup_delete",
+    "addon_update",
+    "addon_set_enabled",
+    "addon_remove",
+    "schedules_list",
+    "schedule_templates",
+    "schedule_save",
+    "schedule_set_enabled",
+    "schedule_delete",
+    "schedule_run",
+    "activity_list",
+    "apply_fix",
+    "ask_ai",
+    "network_info",
+    "connection_test",
+    "router_info",
+    "playit_share",
+    "playit_unshare",
+];
+
+/// The Java versions a Java server can be switched to.
+const JAVA_CHOICES: [u32; 5] = [8, 11, 17, 21, 25];
+
+fn done(message: impl Into<String>) -> RpcResult {
+    reply(p::Done {
+        message: message.into(),
+    })
+}
+
+fn failed(message: impl Into<String>) -> RpcError {
+    RpcError::new(RpcError::FAILED, message)
+}
+
+pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
+    match method {
+        // Settings ---------------------------------------------------------------------
+        "server_settings" => {
+            let q: p::ServerId = parse(params)?;
+            let s = server(core, &q.id)?;
+            reply(server_settings(core, &s))
+        }
+        "server_settings_set" => {
+            let q: p::ServerSettingsSet = parse(params)?;
+            let s = server(core, &q.id)?;
+            set_server_settings(core, &s, q)?;
+            reply(server_settings(core, &server(core, &s.config.id)?))
+        }
+        "change_version" => {
+            let q: p::ChangeVersion = parse(params)?;
+            let s = server(core, &q.id)?;
+            core.change_version(&q.id, &s.config.recipe, &q.version)
+                .await?;
+            done(format!(
+                "It's moving to {} now: backed up first, then reinstalled.",
+                q.version
+            ))
+        }
+        "reinstall" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            core.reinstall(&q.id)?;
+            done("It's reinstalling now; worlds and settings stay.")
+        }
+        "disk_usage" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            let (used, free) = core.disk_usage(&q.id).await?;
+            reply(p::DiskUsage { used, free })
+        }
+
+        // Files ------------------------------------------------------------------------
+        "file_create" => {
+            let q: p::FileCreate = parse(params)?;
+            server(core, &q.id)?;
+            let path = if q.folder {
+                core.create_folder(&q.id, &q.dir, &q.name)?
+            } else {
+                core.create_file(&q.id, &q.dir, &q.name)?
+            };
+            reply(p::PathResult { path })
+        }
+        "file_rename" => {
+            let q: p::FileRename = parse(params)?;
+            server(core, &q.id)?;
+            reply(p::PathResult {
+                path: core.rename_file(&q.id, &q.path, &q.name)?,
+            })
+        }
+        "files_move" => {
+            let q: p::FilesMove = parse(params)?;
+            server(core, &q.id)?;
+            reply(p::Count {
+                count: core.move_files(&q.id, &q.paths, &q.to)?,
+            })
+        }
+        "file_duplicate" => {
+            let q: p::FilePath = parse(params)?;
+            server(core, &q.id)?;
+            reply(p::PathResult {
+                path: core.duplicate_file(&q.id, &q.path).await?,
+            })
+        }
+        "files_compress" => {
+            let q: p::FilesCompress = parse(params)?;
+            server(core, &q.id)?;
+            if q.names.is_empty() {
+                return Err(RpcError::params("pick something to pack"));
+            }
+            let format = match q.format {
+                p::Archive::Zip => ArchiveFormat::Zip,
+                p::Archive::TarGz => ArchiveFormat::TarGz,
+            };
+            reply(p::PathResult {
+                path: core
+                    .compress_files(&q.id, &q.dir, q.names, format, q.name)
+                    .await?,
+            })
+        }
+        "file_extract" => {
+            let q: p::FilePath = parse(params)?;
+            server(core, &q.id)?;
+            reply(p::Count {
+                count: core.extract_file(&q.id, &q.path).await?,
+            })
+        }
+        "files_import" => {
+            let q: p::FilesImport = parse(params)?;
+            server(core, &q.id)?;
+            let sources: Vec<PathBuf> = q.sources.iter().map(PathBuf::from).collect();
+            if let Some(relative) = sources.iter().find(|s| !s.is_absolute()) {
+                return Err(RpcError::params(format!(
+                    "{} isn't an absolute path",
+                    relative.display()
+                )));
+            }
+            reply(p::PathsResult {
+                paths: core.import_files(&q.id, &q.dir, sources).await?,
+            })
+        }
+        "trash_list" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(
+                core.trash(&q.id)
+                    .into_iter()
+                    .map(|t| p::TrashItem {
+                        expires: t.expires_in(),
+                        entry: t.id,
+                        path: t.path,
+                        is_dir: t.is_dir,
+                        size: t.size,
+                        deleted: t.deleted_at.to_rfc3339(),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "trash_restore" => {
+            let q: p::TrashEntryParams = parse(params)?;
+            server(core, &q.id)?;
+            reply(p::PathResult {
+                path: core.restore_from_trash(&q.id, &q.entry)?,
+            })
+        }
+        "trash_purge" => {
+            let q: p::TrashPurge = parse(params)?;
+            server(core, &q.id)?;
+            confirm(q.confirm, "This deletes it for good.")?;
+            core.purge_from_trash(&q.id, &q.entry)?;
+            done("Deleted for good.")
+        }
+        "trash_empty" => {
+            let q: p::Confirmed = parse(params)?;
+            server(core, &q.id)?;
+            confirm(q.confirm, "This deletes everything in the trash for good.")?;
+            core.empty_trash(&q.id)?;
+            done("The trash is empty.")
+        }
+        "open_path" => {
+            let q: p::OpenPath = parse(params)?;
+            server(core, &q.id)?;
+            open_path(core, q).await
+        }
+
+        // Backups and add-ons ----------------------------------------------------------
+        "backup_delete" => {
+            let q: p::BackupDelete = parse(params)?;
+            server(core, &q.id)?;
+            if !core.backups(&q.id).iter().any(|b| b.name == q.name) {
+                return Err(RpcError::params(format!(
+                    "no backup {:?}; call backups_list",
+                    q.name
+                )));
+            }
+            confirm(q.confirm, &format!("This deletes the backup {}.", q.name))?;
+            core.delete_backup(&q.id, &q.name).await?;
+            done(format!("Deleted the backup {}.", q.name))
+        }
+        "addon_update" => {
+            let q: p::AddonFile = parse(params)?;
+            server(core, &q.id)?;
+            let kind = super::methods::addon_kind(core, &q.id, q.kind)?;
+            let file = core.update_addon(&q.id, kind, &q.file).await?;
+            done(format!("Updated to {file}. It loads at the next start."))
+        }
+        "addon_set_enabled" => {
+            let q: p::AddonToggle = parse(params)?;
+            server(core, &q.id)?;
+            let kind = super::methods::addon_kind(core, &q.id, q.kind)?;
+            let on = q.enabled;
+            core.set_addon_enabled(&q.id, kind, &q.file, on)?;
+            done(if on {
+                "Turned on; it loads at the next start."
+            } else {
+                "Turned off from the next start."
+            })
+        }
+        "addon_remove" => {
+            let q: p::AddonRemove = parse(params)?;
+            server(core, &q.id)?;
+            let kind = super::methods::addon_kind(core, &q.id, q.kind)?;
+            confirm(q.confirm, &format!("This removes {}.", q.file))?;
+            core.remove_addon(&q.id, kind, &q.file)?;
+            done(format!("Moved {} to the trash.", q.file))
+        }
+
+        // Schedules --------------------------------------------------------------------
+        "schedules_list" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(
+                core.schedules(&q.id)?
+                    .iter()
+                    .map(|s| schedule_view(core, &q.id, s))
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "schedule_templates" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(
+                core.schedule_templates(&q.id)
+                    .iter()
+                    .map(|s| {
+                        let mut spec = spec_of(s);
+                        spec.id = None;
+                        spec
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "schedule_save" => {
+            let q: p::ScheduleSave = parse(params)?;
+            server(core, &q.id)?;
+            let existing = q.schedule.id.clone();
+            let schedule = schedule_of(q.schedule)?;
+            if let Some(problem) = schedule.problem() {
+                return Err(RpcError::params(problem));
+            }
+            let saved = match existing {
+                Some(sid) => {
+                    let before = core
+                        .schedules(&q.id)?
+                        .into_iter()
+                        .find(|s| s.id == sid)
+                        .ok_or_else(|| RpcError::params(format!("no schedule {sid:?}")))?;
+                    let schedule = Schedule {
+                        id: sid,
+                        last_run: before.last_run,
+                        ..schedule
+                    };
+                    core.update_schedule(&q.id, schedule.clone())?;
+                    schedule
+                }
+                None => core.add_schedule(&q.id, schedule)?,
+            };
+            reply(schedule_view(core, &q.id, &saved))
+        }
+        "schedule_set_enabled" => {
+            let q: p::ScheduleToggle = parse(params)?;
+            server(core, &q.id)?;
+            let on = q.enabled;
+            core.set_schedule_enabled(&q.id, &q.schedule, on)?;
+            done(if on { "It's on." } else { "It's off." })
+        }
+        "schedule_delete" => {
+            let q: p::ScheduleDelete = parse(params)?;
+            server(core, &q.id)?;
+            confirm(q.confirm, "This deletes the schedule.")?;
+            core.delete_schedule(&q.id, &q.schedule)?;
+            done("Deleted the schedule.")
+        }
+        "schedule_run" => {
+            let q: p::ScheduleRef = parse(params)?;
+            server(core, &q.id)?;
+            core.run_schedule_now(&q.id, &q.schedule)?;
+            done("It's running now; the console shows its steps.")
+        }
+
+        // Activity, fixes and Ask AI ------------------------------------------------------
+        "activity_list" => {
+            let q: p::ActivityQuery = parse(params)?;
+            server(core, &q.id)?;
+            let limit = q.limit.unwrap_or(200).clamp(1, 5000);
+            reply(
+                core.activity(&q.id, limit)
+                    .into_iter()
+                    .map(|e| p::ActivityEntry {
+                        time: e.time.to_rfc3339(),
+                        kind: serde_json::to_value(e.kind)
+                            .ok()
+                            .and_then(|v| v.as_str().map(str::to_string))
+                            .unwrap_or_default(),
+                        text: e.text,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "apply_fix" => {
+            let q: p::ServerId = parse(params)?;
+            let s = server(core, &q.id)?;
+            let fix = s
+                .diagnosis
+                .as_ref()
+                .and_then(|d| d.fix.clone())
+                .ok_or_else(|| failed("there's no fix to apply; call server_status"))?;
+            done(core.apply_fix(&q.id, &fix).await?)
+        }
+        "ask_ai" => {
+            let q: p::AskAi = parse(params)?;
+            let s = server(core, &q.id)?;
+            ask_ai(core, &s, q.question).await
+        }
+
+        // Network ------------------------------------------------------------------------
+        "network_info" => {
+            let q: p::ServerId = parse(params)?;
+            let s = server(core, &q.id)?;
+            reply(network_info(core, &s))
+        }
+        "connection_test" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            let r = core.connection_test(&q.id).await?;
+            reply(p::Reachable {
+                reachable: r.reachable,
+                address: r.address,
+                detail: r.detail,
+            })
+        }
+        "router_info" => {
+            parse::<p::NoParams>(params)?;
+            let r = core.router_info().await?;
+            reply(p::RouterView {
+                public_ip: r.external_ip.to_string(),
+                behind_cgnat: r.behind_cgnat,
+            })
+        }
+        "playit_share" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            core.playit_share(&q.id)?;
+            done("Shared: it gets its playit.gg address when it runs.")
+        }
+        "playit_unshare" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            core.playit_unshare(&q.id)?;
+            done("It's no longer shared through playit.gg.")
+        }
+        _ => Err(RpcError::new(
+            RpcError::NO_METHOD,
+            format!("no method {method:?}"),
+        )),
+    }
+}
+
+// Settings -------------------------------------------------------------------------------
+
+pub(super) fn server_settings(core: &Core, s: &ServerInfo) -> p::ServerSettings {
+    let c = &s.config;
+    let recipe = core.recipe(&c.recipe);
+    let values = recipe
+        .as_ref()
+        .map(|r| {
+            let shown = settings_of(r);
+            shown
+                .into_iter()
+                .filter_map(|setting| {
+                    let v = r.variables.iter().find(|v| v.key == setting.key)?;
+                    Some(p::SettingValue {
+                        value: c
+                            .values
+                            .get(&setting.key)
+                            .cloned()
+                            .unwrap_or_else(|| setting.default.clone()),
+                        kind: match v.kind {
+                            VariableKind::String => "text",
+                            VariableKind::Int => "number",
+                            VariableKind::Port => "port",
+                        }
+                        .into(),
+                        advanced: v.advanced,
+                        min: v.min,
+                        max: v.max,
+                        setting,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let java = recipe
+        .as_ref()
+        .is_some_and(|r| r.runtime == RuntimeKind::Java);
+    let minecraft = recipe
+        .as_ref()
+        .is_some_and(crate::server::tools::is_minecraft);
+    p::ServerSettings {
+        id: c.id.clone(),
+        name: c.name.clone(),
+        values,
+        autostart: c.autostart,
+        auto_restart: c.auto_restart,
+        upnp: c.upnp,
+        stop_when_empty_minutes: c.stop_when_empty_minutes,
+        counts_players: core.reports_players(&c.id),
+        auto_update: core.auto_update(&c.id),
+        backup_every_hours: c.backups.every_hours,
+        backups_keep: c.backups.keep,
+        group: c.group.clone(),
+        runtime: c.backend.into(),
+        runtimes: recipe
+            .as_ref()
+            .map(|r| r.backends.iter().map(|b| (*b).into()).collect())
+            .unwrap_or_else(|| vec![c.backend.into()]),
+        java: if java {
+            c.installed.as_ref().and_then(|i| i.java_major)
+        } else {
+            None
+        },
+        java_choices: if java {
+            JAVA_CHOICES.to_vec()
+        } else {
+            Vec::new()
+        },
+        motd: if minecraft {
+            core.motd(&c.id).ok()
+        } else {
+            None
+        },
+        version: c.version.clone(),
+        has_versions: recipe.as_ref().is_some_and(|r| r.provider.has_versions()),
+    }
+}
+
+fn set_server_settings(
+    core: &Core,
+    s: &ServerInfo,
+    q: p::ServerSettingsSet,
+) -> Result<(), RpcError> {
+    let id = &s.config.id;
+    if let Some(values) = q.values {
+        if s.state.can_stop() {
+            return Err(failed("stop the server before changing its settings"));
+        }
+        let mut merged = s.config.values.clone();
+        merged.extend(values);
+        let name = q.name.clone().unwrap_or_else(|| s.config.name.clone());
+        core.update_settings(id, &name, &merged)?;
+    } else if let Some(name) = &q.name {
+        core.rename(id, name)?;
+    }
+    if let Some(on) = q.autostart {
+        core.set_autostart(id, on)?;
+    }
+    if let Some(on) = q.auto_restart {
+        core.set_auto_restart(id, on)?;
+    }
+    if let Some(on) = q.upnp {
+        core.set_upnp(id, on)?;
+    }
+    if let Some(minutes) = q.stop_when_empty_minutes {
+        core.set_stop_when_empty(id, Some(minutes).filter(|m| *m > 0))?;
+    }
+    if let Some(on) = q.auto_update {
+        core.set_auto_update(id, on)?;
+    }
+    if q.backup_every_hours.is_some() || q.backups_keep.is_some() {
+        let now = server(core, id)?.config.backups;
+        core.set_backup_settings(
+            id,
+            BackupSettings {
+                every_hours: match q.backup_every_hours {
+                    Some(0) => None,
+                    Some(h) => Some(h),
+                    None => now.every_hours,
+                },
+                keep: q.backups_keep.unwrap_or(now.keep),
+            },
+        )?;
+    }
+    if let Some(group) = &q.group {
+        core.set_group(id, Some(group.as_str()).filter(|g| !g.trim().is_empty()))?;
+    }
+    if let Some(major) = q.java {
+        core.set_java_version(id, major)?;
+    }
+    if let Some(motd) = &q.motd {
+        core.set_motd(id, motd)?;
+    }
+    Ok(())
+}
+
+// Files ------------------------------------------------------------------------------------
+
+async fn open_path(core: &Core, q: p::OpenPath) -> RpcResult {
+    let path = if q.path.is_empty() {
+        core.paths().server(&q.id)
+    } else {
+        core.file_path(&q.id, &q.path)?
+    };
+    let settings = core.settings();
+    let opened = tokio::task::spawn_blocking(move || -> crate::Result<String> {
+        let found = tools::detected();
+        match q.with {
+            p::OpenWith::Editor => {
+                let name = found
+                    .editor(settings.preferred_editor.as_deref())
+                    .map_or("your editor", |e| e.name)
+                    .to_string();
+                tools::open_in_editor(
+                    &found,
+                    settings.preferred_editor.as_deref(),
+                    settings.preferred_terminal.as_deref(),
+                    &path,
+                    None,
+                )?;
+                Ok(name)
+            }
+            p::OpenWith::Terminal => {
+                let dir = if path.is_dir() {
+                    path.clone()
+                } else {
+                    path.parent().map(PathBuf::from).unwrap_or(path.clone())
+                };
+                let name = found
+                    .terminal(settings.preferred_terminal.as_deref())
+                    .map_or("a terminal", |t| t.name)
+                    .to_string();
+                tools::open_terminal(&found, settings.preferred_terminal.as_deref(), &dir, None)?;
+                Ok(name)
+            }
+            p::OpenWith::Reveal => {
+                tools::reveal(&path)?;
+                Ok(tools::file_manager_name().to_string())
+            }
+        }
+    })
+    .await
+    .map_err(|e| failed(format!("couldn't open it: {e}")))??;
+    reply(p::Opened { opened })
+}
+
+// Schedules --------------------------------------------------------------------------------
+
+fn day(d: Weekday) -> p::Day {
+    match d {
+        Weekday::Mon => p::Day::Mon,
+        Weekday::Tue => p::Day::Tue,
+        Weekday::Wed => p::Day::Wed,
+        Weekday::Thu => p::Day::Thu,
+        Weekday::Fri => p::Day::Fri,
+        Weekday::Sat => p::Day::Sat,
+        Weekday::Sun => p::Day::Sun,
+    }
+}
+
+fn weekday(d: p::Day) -> Weekday {
+    match d {
+        p::Day::Mon => Weekday::Mon,
+        p::Day::Tue => Weekday::Tue,
+        p::Day::Wed => Weekday::Wed,
+        p::Day::Thu => Weekday::Thu,
+        p::Day::Fri => Weekday::Fri,
+        p::Day::Sat => Weekday::Sat,
+        p::Day::Sun => Weekday::Sun,
+    }
+}
+
+pub(super) fn spec_of(s: &Schedule) -> p::ScheduleSpec {
+    p::ScheduleSpec {
+        id: Some(s.id.clone()),
+        name: s.name.clone(),
+        enabled: s.enabled,
+        only_when_running: s.only_when_running,
+        when: match &s.when {
+            When::Daily { time, days } => p::ScheduleWhen::Daily {
+                time: time.clone(),
+                days: days.iter().copied().map(day).collect(),
+            },
+            When::Every { minutes } => p::ScheduleWhen::Every { minutes: *minutes },
+        },
+        steps: s
+            .steps
+            .iter()
+            .map(|step| match step {
+                Step::Command { text } => p::ScheduleStep::Command { text: text.clone() },
+                Step::Wait { seconds } => p::ScheduleStep::Wait { seconds: *seconds },
+                Step::Backup => p::ScheduleStep::Backup,
+                Step::Restart => p::ScheduleStep::Restart,
+                Step::Stop => p::ScheduleStep::Stop,
+                Step::Start => p::ScheduleStep::Start,
+                Step::UpdateServer => p::ScheduleStep::UpdateServer,
+            })
+            .collect(),
+    }
+}
+
+fn schedule_of(spec: p::ScheduleSpec) -> Result<Schedule, RpcError> {
+    Ok(Schedule {
+        id: spec.id.unwrap_or_default(),
+        name: spec.name,
+        enabled: spec.enabled,
+        only_when_running: spec.only_when_running,
+        when: match spec.when {
+            p::ScheduleWhen::Daily { time, days } => When::Daily {
+                time,
+                days: days.into_iter().map(weekday).collect(),
+            },
+            p::ScheduleWhen::Every { minutes } => When::Every { minutes },
+        },
+        steps: spec
+            .steps
+            .into_iter()
+            .map(|step| match step {
+                p::ScheduleStep::Command { text } => Step::Command { text },
+                p::ScheduleStep::Wait { seconds } => Step::Wait { seconds },
+                p::ScheduleStep::Backup => Step::Backup,
+                p::ScheduleStep::Restart => Step::Restart,
+                p::ScheduleStep::Stop => Step::Stop,
+                p::ScheduleStep::Start => Step::Start,
+                p::ScheduleStep::UpdateServer => Step::UpdateServer,
+            })
+            .collect(),
+        last_run: None,
+    })
+}
+
+fn schedule_view(core: &Core, id: &str, s: &Schedule) -> p::ScheduleView {
+    let now = Local::now();
+    p::ScheduleView {
+        spec: spec_of(s),
+        status: s.status(),
+        summary: s.summary(),
+        next_run: if s.enabled {
+            s.next_run(now.naive_local())
+                .and_then(|t| t.and_local_timezone(Local).single())
+                .map(|t| t.to_rfc3339())
+        } else {
+            None
+        },
+        last_run: s.last_run.map(|t| t.to_rfc3339()),
+        running: core.schedule_running(id, &s.id),
+    }
+}
+
+// Ask AI -----------------------------------------------------------------------------------
+
+async fn ask_ai(core: &Core, s: &ServerInfo, question: Option<String>) -> RpcResult {
+    let name = s.config.name.clone();
+    let prompt = match (question, &s.diagnosis) {
+        (Some(q), _) if !q.trim().is_empty() => format!(
+            "{q}\n\n(This is the folder of my game server \"{name}\", run by Raptr. Its logs are in logs/.)"
+        ),
+        (_, Some(d)) => d.ai_prompt(&name),
+        _ => format!(
+            "This is the folder of my game server \"{name}\", run by Raptr. Look at its \
+             settings and logs (logs/latest.log) and tell me if anything looks wrong."
+        ),
+    };
+    let dir = core.paths().server(&s.config.id);
+    let settings = core.settings();
+    let opened = tokio::task::spawn_blocking(move || -> crate::Result<String> {
+        let found = tools::detected();
+        let assistant = found
+            .assistant(settings.preferred_assistant.as_deref())
+            .map(|a| a.name.to_string());
+        tools::ask_assistant(
+            &found,
+            settings.preferred_assistant.as_deref(),
+            settings.preferred_terminal.as_deref(),
+            &dir,
+            &prompt,
+        )?;
+        Ok(assistant.unwrap_or_else(|| "your AI assistant".into()))
+    })
+    .await
+    .map_err(|e| failed(format!("couldn't open it: {e}")))??;
+    reply(p::Opened { opened })
+}
+
+// Network ----------------------------------------------------------------------------------
+
+fn network_info(core: &Core, s: &ServerInfo) -> p::NetworkInfo {
+    let c = &s.config;
+    let lan_ip = network::lan_ip();
+    let ports: Vec<p::PortInfo> = core
+        .recipe(&c.recipe)
+        .map(|r| {
+            r.variables
+                .iter()
+                .filter(|v| v.kind == VariableKind::Port)
+                .filter_map(|v| {
+                    let value = c.values.get(&v.key).unwrap_or(&v.default);
+                    Some(p::PortInfo {
+                        key: v.key.clone(),
+                        label: v.label.clone(),
+                        port: value.trim().parse().ok()?,
+                        protocol: match v.protocol {
+                            Protocol::Tcp => "tcp",
+                            Protocol::Udp => "udp",
+                            Protocol::Both => "both",
+                        }
+                        .into(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let share = core.playit_status(&c.id);
+    p::NetworkInfo {
+        lan_address: ports.first().map(|port| {
+            format!(
+                "{}:{}",
+                lan_ip.map_or("127.0.0.1".into(), |ip| ip.to_string()),
+                port.port
+            )
+        }),
+        lan_ip: lan_ip.map(|ip| ip.to_string()),
+        ports,
+        upnp: c.upnp,
+        playit: p::PlayitShare {
+            phase: share.phase.label().to_lowercase(),
+            address: share.address,
+            message: share.message,
+        },
+    }
+}

@@ -64,8 +64,8 @@ Nothing goes over the internet: your AI tool talks to Raptr on your computer.
 
 ## Asking before anything destructive
 
-Deleting a server, restoring a backup, deleting a file and resetting a world need an
-explicit confirmation. Raptr refuses the first request and tells the AI tool to ask you, so you
+Deleting a server, a backup, a schedule, an add-on or a file, restoring a backup, emptying the
+trash and resetting a world need an explicit confirmation. Raptr refuses the first request and tells the AI tool to ask you, so you
 always get to say yes or no first.
 
 ## The tools
@@ -85,12 +85,26 @@ always get to say yes or no first.
 | `console_tail` | Read recent console output, and only what's new since last time |
 | `list_files`, `read_file`, `write_file` | Work with the server's files |
 | `delete_file` | Delete a file (asks you first) |
+| `file_create`, `file_rename`, `files_move`, `file_duplicate`, `files_compress`, `file_extract` | Organise the server's files |
+| `trash_list`, `trash_restore` | See and restore deleted files (kept 7 days) |
+| `trash_purge`, `trash_empty` | Delete from the trash for good (asks you first) |
 | `addons_search`, `addons_list`, `addons_install` | Plugins, mods and datapacks from Modrinth |
+| `addon_update`, `addon_set_enabled` | Update an add-on, or turn it on or off |
+| `addon_remove` | Remove an add-on (asks you first) |
 | `backups_list`, `backup_create` | See and make backups |
-| `backup_restore` | Restore a backup (asks you first) |
+| `backup_restore`, `backup_delete` | Restore or delete a backup (asks you first) |
+| `schedules_list`, `schedule_templates`, `schedule_save`, `schedule_set_enabled`, `schedule_run` | [Schedules](/docs/running/schedules/): restarts, backups, commands and updates on a timer |
+| `schedule_delete` | Delete a schedule (asks you first) |
+| `activity_list` | What happened to a server, newest first |
+| `apply_fix` | Apply the fix a crash's diagnosis suggests |
+| `network_info`, `connection_test`, `router_info` | How people reach a server, and whether the internet can |
+| `playit_account`, `playit_share`, `playit_unshare` | Share a server through playit.gg without port forwarding |
+| `container_engines`, `doctor` | The container engines found, and Raptr's checks for common problems |
 | `update_check` | Whether a newer build of the server's version is out |
 | `update_server` | [Update to it safely](/docs/running/updates/): back up, update, start, roll back by itself if it doesn't run (no confirmation needed, since nothing is lost) |
-| `settings_get` | A server's settings |
+| `settings_get` | Raptr's app settings |
+| `server_settings`, `server_settings_set` | A server's settings (memory, ports, game options, autostart, restart after a crash, stop when empty, automatic backups and updates, Java, MOTD), and changing them |
+| `change_version`, `reinstall`, `disk_usage` | Move to another game version (backed up first), install again, and how much space it takes |
 | `players_list` | A Minecraft server's players online, whitelist, operators and bans |
 | `player_action` | Kick, ban, unban, op, deop, add to or remove from the whitelist, or turn it on or off |
 | `worlds_list` | A Minecraft server's worlds, which one it plays, and the seed for new ones |

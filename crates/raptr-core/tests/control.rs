@@ -298,3 +298,159 @@ fn subscribers_get_events() {
     assert_eq!(status["state"], "running");
     core.stop(&id).unwrap();
 }
+
+/// The methods behind the app's server screens: settings, files, schedules, activity,
+/// and destructive ones refusing without confirm.
+#[test]
+fn managing_a_server() {
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+
+    // Settings: rename and a toggle, read back.
+    let set = client
+        .call(
+            "server_settings_set",
+            json!({ "id": id, "name": "Renamed", "autostart": true, "backup_every_hours": 0 }),
+        )
+        .unwrap();
+    assert_eq!(set["name"], "Renamed");
+    assert_eq!(set["autostart"], true);
+    assert_eq!(set["backup_every_hours"], Value::Null);
+    let got = client.call("server_settings", json!({ "id": id })).unwrap();
+    assert_eq!(got["name"], "Renamed");
+    let err = client
+        .call("server_settings_set", json!({ "id": id, "nope": 1 }))
+        .unwrap_err();
+    assert!(err.to_string().contains("nope"), "{err}");
+
+    // Files: make, rename, duplicate, trash and restore.
+    client
+        .call("file_create", json!({ "id": id, "name": "notes.txt" }))
+        .unwrap();
+    let renamed = client
+        .call(
+            "file_rename",
+            json!({ "id": id, "path": "notes.txt", "name": "readme.txt" }),
+        )
+        .unwrap();
+    assert_eq!(renamed["path"], "readme.txt");
+    client
+        .call("file_duplicate", json!({ "id": id, "path": "readme.txt" }))
+        .unwrap();
+    client
+        .call(
+            "delete_file",
+            json!({ "id": id, "path": "readme.txt", "confirm": true }),
+        )
+        .unwrap();
+    let trash = client.call("trash_list", json!({ "id": id })).unwrap();
+    let entry = trash[0]["entry"].as_str().unwrap().to_string();
+    assert!(
+        client
+            .call("trash_purge", json!({ "id": id, "entry": entry }))
+            .unwrap_err()
+            .to_string()
+            .contains("confirm")
+    );
+    let back = client
+        .call("trash_restore", json!({ "id": id, "entry": entry }))
+        .unwrap();
+    assert_eq!(back["path"], "readme.txt");
+
+    // Schedules: add, list, change, delete (with confirm).
+    let saved = client
+        .call(
+            "schedule_save",
+            json!({ "id": id, "schedule": {
+                "name": "Backups",
+                "when": { "type": "every", "minutes": 360 },
+                "steps": [{ "type": "backup" }],
+            }}),
+        )
+        .unwrap();
+    let sid = saved["id"].as_str().unwrap().to_string();
+    assert!(
+        saved["status"].as_str().unwrap().contains("6 hours"),
+        "{saved}"
+    );
+    let list = client.call("schedules_list", json!({ "id": id })).unwrap();
+    assert!(list.as_array().unwrap().iter().any(|s| s["id"] == sid));
+    client
+        .call(
+            "schedule_set_enabled",
+            json!({ "id": id, "schedule": sid, "enabled": false }),
+        )
+        .unwrap();
+    assert!(
+        client
+            .call("schedule_delete", json!({ "id": id, "schedule": sid }))
+            .unwrap_err()
+            .to_string()
+            .contains("confirm")
+    );
+    client
+        .call(
+            "schedule_delete",
+            json!({ "id": id, "schedule": sid, "confirm": true }),
+        )
+        .unwrap();
+    let list = client.call("schedules_list", json!({ "id": id })).unwrap();
+    assert!(!list.as_array().unwrap().iter().any(|s| s["id"] == sid));
+    let bad = client
+        .call(
+            "schedule_save",
+            json!({ "id": id, "schedule": { "name": "", "when": { "type": "every", "minutes": 360 }, "steps": [] } }),
+        )
+        .unwrap_err();
+    assert!(bad.to_string().contains("name"), "{bad}");
+
+    // Activity has what happened, newest first.
+    let activity = client
+        .call("activity_list", json!({ "id": id, "limit": 50 }))
+        .unwrap();
+    let texts: Vec<&str> = activity
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    assert!(texts.iter().any(|t| t.contains("Renamed")), "{texts:?}");
+
+    // Network: the port the fake egg uses.
+    let net = client.call("network_info", json!({ "id": id })).unwrap();
+    assert_eq!(net["playit"]["phase"], "off");
+}
+
+#[test]
+fn app_settings_round_trip() {
+    let (dir, core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    let set = client
+        .call(
+            "settings_set",
+            json!({ "theme": "dark", "theme_style": "high-contrast", "text_size": 18, "webhook_url": "https://example.com/hook" }),
+        )
+        .unwrap();
+    assert_eq!(set["settings"]["theme"], "dark");
+    assert_eq!(set["settings"]["theme_style"], "high-contrast");
+    assert_eq!(set["settings"]["text_size"], 18);
+    // The webhook's address never comes back.
+    assert_eq!(set["settings"]["webhook_url"], "(set)");
+    assert_eq!(core.settings().text_size, 18);
+    for bad in [
+        json!({ "theme": "purple" }),
+        json!({ "text_size": 40 }),
+        json!({ "webhook_url": "http://insecure" }),
+        json!({ "container_engine": "nope" }),
+    ] {
+        assert!(client.call("settings_set", bad.clone()).is_err(), "{bad}");
+    }
+    let cleared = client
+        .call("settings_set", json!({ "webhook_url": "" }))
+        .unwrap();
+    assert_eq!(cleared["settings"]["webhook_url"], Value::Null);
+}

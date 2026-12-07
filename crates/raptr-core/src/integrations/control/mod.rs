@@ -17,10 +17,12 @@
 //!
 //! [`Client`] is a small blocking client for it.
 
+mod app;
 mod client;
 mod console;
 mod eggs;
 mod game;
+mod manage;
 mod methods;
 
 use std::path::PathBuf;

@@ -31,7 +31,34 @@ interface FakeServer {
   error: string | null;
   diagnosis: Result<"server_status">["diagnosis"];
   busy: string | null;
+  settings: Omit<Result<"server_settings">, "id" | "name" | "runtime" | "version">;
+  schedules: Result<"schedules_list">;
+  activity: Result<"activity_list">;
+  trash: Result<"trash_list">;
+  shared: boolean;
 }
+
+const APP_SETTINGS = {
+  theme: "system",
+  theme_style: "standard",
+  check_for_updates: true,
+  update_channel: "stable",
+  open_at_login: false,
+  collapsed_groups: [] as string[],
+  keep_running_in_menu_bar: true,
+  notifications: true,
+  text_size: 16,
+  webhook_url: null as string | null,
+  webhook_power_events: false,
+  preferred_editor: null as string | null,
+  preferred_terminal: null as string | null,
+  preferred_assistant: null as string | null,
+  prefer_containers: false,
+  container_engine: null as string | null,
+  keep_awake: true,
+};
+
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
 const CHAT = [
   "[Server thread/INFO]: Steve joined the game",
@@ -134,9 +161,129 @@ export class FakeEngine implements Transport {
       error: null,
       diagnosis: null,
       busy: null,
+      settings: {
+        values: [
+          {
+            key: "MEMORY",
+            label: "Memory (MB)",
+            default: "2048",
+            help: "How much memory the server may use.",
+            value: "2048",
+            kind: "number",
+            min: 512,
+            max: 32768,
+          },
+          {
+            key: "SERVER_PORT",
+            label: "Port",
+            default: String(port),
+            help: "The port players connect to.",
+            value: String(port),
+            kind: "port",
+          },
+          {
+            key: "MAX_PLAYERS",
+            label: "Max players",
+            default: "20",
+            help: null,
+            value: "20",
+            kind: "number",
+          },
+          {
+            key: "DIFFICULTY",
+            label: "Difficulty",
+            default: "normal",
+            help: null,
+            options: ["peaceful", "easy", "normal", "hard"],
+            value: "normal",
+            kind: "text",
+          },
+          {
+            key: "JVM_FLAGS",
+            label: "Extra Java flags",
+            default: "",
+            help: "Added to the java command line.",
+            value: "",
+            kind: "text",
+            advanced: true,
+          },
+        ],
+        autostart: false,
+        auto_restart: true,
+        upnp: false,
+        stop_when_empty_minutes: null,
+        counts_players: true,
+        auto_update: false,
+        backup_every_hours: 6,
+        backups_keep: 10,
+        group: null,
+        runtimes: [runtime],
+        java: runtime === "native" ? 21 : null,
+        java_choices: runtime === "native" ? [8, 11, 17, 21, 25] : [],
+        motd: egg.startsWith("minecraft") ? name : null,
+        has_versions: Boolean(version),
+      },
+      schedules: [
+        {
+          id: "nightly",
+          name: "Nightly restart",
+          enabled: true,
+          only_when_running: true,
+          when: {
+            type: "daily",
+            time: "04:00",
+            days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+          },
+          steps: [
+            { type: "command", text: "say Restarting in 5 minutes" },
+            { type: "wait", seconds: 300 },
+            { type: "backup" },
+            { type: "restart" },
+          ],
+          status: "Every day at 4:00 AM · next at 4:00 AM",
+          summary: "say Restarting in 5 minutes → wait 5m → backup → restart",
+          next_run: new Date(Date.now() + 6 * 3_600_000).toISOString(),
+          last_run: minutesAgo(20 * 60),
+          running: false,
+        },
+      ],
+      activity: [
+        { time: minutesAgo(3), kind: "power", text: "Started" },
+        { time: minutesAgo(90), kind: "backup", text: "Backed up automatically" },
+        { time: minutesAgo(60 * 20), kind: "schedule", text: "Ran Nightly restart" },
+        { time: minutesAgo(60 * 26), kind: "settings", text: "Changed settings" },
+        { time: minutesAgo(60 * 50), kind: "install", text: `Installed ${game} ${version}`.trim() },
+      ],
+      trash: [
+        {
+          entry: "t1",
+          path: "plugins/OldPlugin.jar",
+          is_dir: false,
+          size: 182_000,
+          deleted: minutesAgo(60 * 30),
+          expires: "goes in 6 days",
+        },
+      ],
+      shared: false,
     };
     this.servers.set(id, server);
     return server;
+  }
+
+  private appSettings: Record<string, unknown> = { ...APP_SETTINGS };
+  private playit: Result<"playit_account"> = { state: "not_linked", url: null, error: null };
+
+  private record(id: string, kind: string, text: string): void {
+    this.server(id).activity.unshift({ time: new Date().toISOString(), kind, text });
+    this.emit({ type: "activity", id });
+  }
+
+  private serverSettings(s: FakeServer): Result<"server_settings"> {
+    return { id: s.id, name: s.name, runtime: s.runtime, version: s.version, ...s.settings };
+  }
+
+  private needsConfirm(confirm: boolean | undefined, what: string): void {
+    if (!confirm) throw new RpcError(ErrorCode.NeedsConfirm, what);
   }
 
   private server(id: string): FakeServer {
@@ -513,10 +660,7 @@ export class FakeEngine implements Transport {
       next: "",
     }),
     update_server: ({ id }) => ({ id, updating: true, from: "build 130", to: "build 132" }),
-    settings_get: () => ({
-      data_dir: "/fake",
-      settings: { keep_awake: true, prefer_containers: false },
-    }),
+    settings_get: () => ({ data_dir: "/fake/Raptr", settings: { ...this.appSettings } }),
     players_list: ({ id }) => {
       const s = this.server(id);
       return {
@@ -560,5 +704,371 @@ export class FakeEngine implements Transport {
     },
     subscribe: () => ({ subscribed: true, method: "event" }),
     world_seed: ({ seed }) => ({ seed, note: "The seed only affects worlds made from now on." }),
+
+    // Server settings
+    server_settings: ({ id }) => this.serverSettings(this.server(id)),
+    server_settings_set: ({ id, name, values, ...rest }) => {
+      const s = this.server(id);
+      if (name) s.name = name.trim();
+      if (values) {
+        if (s.state === "running" || s.state === "starting")
+          throw new RpcError(ErrorCode.Failed, "stop the server before changing its settings");
+        for (const v of s.settings.values)
+          if (values[v.key] !== undefined) v.value = values[v.key] ?? "";
+      }
+      const set = s.settings as Record<string, unknown>;
+      for (const [key, value] of Object.entries(rest)) {
+        if (value === undefined || value === null) continue;
+        if ((key === "stop_when_empty_minutes" || key === "backup_every_hours") && value === 0)
+          set[key] = null;
+        else set[key] = value;
+      }
+      this.record(id, "settings", "Changed settings");
+      this.emit({ type: "servers_changed" });
+      return this.serverSettings(s);
+    },
+    change_version: ({ id, version }) => {
+      const s = this.server(id);
+      s.version = version;
+      this.record(id, "install", `Moved to ${version}`);
+      this.emit({ type: "servers_changed" });
+      return { message: `It's moving to ${version} now: backed up first, then reinstalled.` };
+    },
+    reinstall: ({ id }) => {
+      this.record(id, "install", "Reinstalled");
+      return { message: "It's reinstalling now; worlds and settings stay." };
+    },
+    disk_usage: () => ({ used: 1_240_000_000, free: 182_000_000_000 }),
+
+    // Files
+    file_create: ({ id, dir, name, folder }) => {
+      const path = [dir, name].filter(Boolean).join("/");
+      this.server(id).files.set(folder ? `${path}/.keep` : path, "");
+      return { path };
+    },
+    file_rename: ({ id, path, name }) => {
+      const s = this.server(id);
+      const to = [...path.split("/").slice(0, -1), name].join("/");
+      for (const [file, text] of [...s.files]) {
+        if (file === path || file.startsWith(`${path}/`)) {
+          s.files.delete(file);
+          s.files.set(to + file.slice(path.length), text);
+        }
+      }
+      return { path: to };
+    },
+    files_move: ({ id, paths, to }) => {
+      const s = this.server(id);
+      for (const path of paths) {
+        const name = path.split("/").at(-1) ?? path;
+        for (const [file, text] of [...s.files]) {
+          if (file === path || file.startsWith(`${path}/`)) {
+            s.files.delete(file);
+            s.files.set([to, name].filter(Boolean).join("/") + file.slice(path.length), text);
+          }
+        }
+      }
+      return { count: paths.length };
+    },
+    file_duplicate: ({ id, path }) => {
+      const s = this.server(id);
+      const dot = path.lastIndexOf(".");
+      const copy =
+        dot > path.lastIndexOf("/")
+          ? `${path.slice(0, dot)} copy${path.slice(dot)}`
+          : `${path} copy`;
+      s.files.set(copy, s.files.get(path) ?? "");
+      return { path: copy };
+    },
+    files_compress: ({ id, dir, names, format, name }) => {
+      const ext = format === "tar_gz" ? ".tar.gz" : ".zip";
+      const path = [dir, `${name ?? names[0] ?? "archive"}${ext}`].filter(Boolean).join("/");
+      this.server(id).files.set(path, "PK");
+      return { path };
+    },
+    file_extract: () => ({ count: 3 }),
+    files_import: ({ id, dir, sources }) => {
+      const s = this.server(id);
+      const paths = sources.map((src) =>
+        [dir, src.split(/[\\/]/).at(-1)].filter(Boolean).join("/"),
+      );
+      for (const p of paths) s.files.set(p, "");
+      return { paths };
+    },
+    trash_list: ({ id }) => this.server(id).trash,
+    trash_restore: ({ id, entry }) => {
+      const s = this.server(id);
+      const item = s.trash.find((t) => t.entry === entry);
+      if (!item) throw new RpcError(ErrorCode.Failed, "It isn't in the trash any more.");
+      s.trash = s.trash.filter((t) => t !== item);
+      s.files.set(item.path, "");
+      return { path: item.path };
+    },
+    trash_purge: ({ id, entry, confirm }) => {
+      this.needsConfirm(confirm, "This deletes it for good.");
+      const s = this.server(id);
+      s.trash = s.trash.filter((t) => t.entry !== entry);
+      return { message: "Deleted for good." };
+    },
+    trash_empty: ({ id, confirm }) => {
+      this.needsConfirm(confirm, "This deletes everything in the trash for good.");
+      this.server(id).trash = [];
+      return { message: "The trash is empty." };
+    },
+    open_path: ({ with: w }) => ({
+      opened: w === "editor" ? "Visual Studio Code" : w === "terminal" ? "Terminal" : "Finder",
+    }),
+
+    // Backups and add-ons
+    backup_delete: ({ id, name, confirm }) => {
+      this.needsConfirm(confirm, `This deletes the backup ${name}.`);
+      const s = this.server(id);
+      s.backups = s.backups.filter((b) => b.name !== name);
+      this.emit({ type: "backups_changed", id });
+      return { message: `Deleted the backup ${name}.` };
+    },
+    addon_update: ({ file }) => ({ message: `Updated ${file}. It loads at the next start.` }),
+    addon_set_enabled: ({ enabled }) => ({
+      message: enabled
+        ? "Turned on; it loads at the next start."
+        : "Turned off from the next start.",
+    }),
+    addon_remove: ({ file, confirm }) => {
+      this.needsConfirm(confirm, `This removes ${file}.`);
+      return { message: `Moved ${file} to the trash.` };
+    },
+
+    // Schedules
+    schedules_list: ({ id }) => this.server(id).schedules,
+    schedule_templates: () => [
+      {
+        name: "Nightly restart",
+        enabled: true,
+        only_when_running: true,
+        when: {
+          type: "daily",
+          time: "04:00",
+          days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        },
+        steps: [
+          { type: "command", text: "say Restarting in 5 minutes" },
+          { type: "wait", seconds: 300 },
+          { type: "restart" },
+        ],
+      },
+      {
+        name: "Backup every 6 hours",
+        enabled: true,
+        only_when_running: false,
+        when: { type: "every", minutes: 360 },
+        steps: [{ type: "backup" }],
+      },
+      {
+        name: "Automatic update",
+        enabled: true,
+        only_when_running: false,
+        when: {
+          type: "daily",
+          time: "05:00",
+          days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        },
+        steps: [{ type: "update_server" }],
+      },
+    ],
+    schedule_save: ({ id, schedule }) => {
+      const s = this.server(id);
+      const sid = schedule.id ?? `s${Date.now().toString(36)}`;
+      const view = {
+        ...schedule,
+        id: sid,
+        enabled: schedule.enabled ?? true,
+        only_when_running: schedule.only_when_running ?? true,
+        status:
+          schedule.when.type === "daily"
+            ? `Daily at ${schedule.when.time}`
+            : `Every ${schedule.when.minutes} minutes`,
+        summary: schedule.steps.map((st) => st.type.replace("_", " ")).join(" → "),
+        next_run: new Date(Date.now() + 3_600_000).toISOString(),
+        last_run: null,
+        running: false,
+      };
+      s.schedules = [...s.schedules.filter((x) => x.id !== sid), view];
+      this.record(id, "schedule", `Saved the schedule ${schedule.name}`);
+      return view;
+    },
+    schedule_set_enabled: ({ id, schedule, enabled }) => {
+      const found = this.server(id).schedules.find((x) => x.id === schedule);
+      if (found) found.enabled = enabled;
+      return { message: enabled ? "It's on." : "It's off." };
+    },
+    schedule_delete: ({ id, schedule, confirm }) => {
+      this.needsConfirm(confirm, "This deletes the schedule.");
+      const s = this.server(id);
+      s.schedules = s.schedules.filter((x) => x.id !== schedule);
+      return { message: "Deleted the schedule." };
+    },
+    schedule_run: ({ id, schedule }) => {
+      const found = this.server(id).schedules.find((x) => x.id === schedule);
+      this.say(id, `[raptr] running the schedule ${found?.name ?? schedule}`, "raptr");
+      return { message: "It's running now; the console shows its steps." };
+    },
+
+    // Activity, fixes and Ask AI
+    activity_list: ({ id, limit }) => this.server(id).activity.slice(0, limit ?? 200),
+    apply_fix: ({ id }) => {
+      const s = this.server(id);
+      if (!s.diagnosis?.fix) throw new RpcError(ErrorCode.Failed, "there's no fix to apply");
+      s.diagnosis = null;
+      this.emit({ type: "diagnosis", id, diagnosis: null });
+      return { message: "Done. Start the server to try again." };
+    },
+    ask_ai: () => ({ opened: "Claude Code" }),
+
+    // Network
+    network_info: ({ id }) => {
+      const s = this.server(id);
+      return {
+        lan_address: `192.168.1.24:${s.port}`,
+        lan_ip: "192.168.1.24",
+        ports: [{ key: "SERVER_PORT", label: "Port", port: s.port, protocol: "tcp" }],
+        upnp: Boolean(s.settings.upnp),
+        playit: s.shared
+          ? {
+              phase: s.state === "running" ? "online" : "waiting",
+              address: s.state === "running" ? "lucky-fox.joinmc.link" : null,
+              message: s.state === "running" ? null : "It goes online when the server starts.",
+            }
+          : { phase: "off", address: null, message: null },
+      };
+    },
+    connection_test: ({ id }) => ({
+      reachable: false,
+      address: `203.0.113.9:${this.server(id).port}`,
+      detail:
+        "Nothing answered from the internet. Forward the port on your router, or use playit.gg.",
+    }),
+    router_info: () => ({ public_ip: "203.0.113.9", behind_cgnat: false }),
+    playit_share: ({ id }) => {
+      if (this.playit.state !== "linked")
+        throw new RpcError(ErrorCode.Failed, "Link a playit.gg account first.");
+      this.server(id).shared = true;
+      return { message: "Shared: it gets its playit.gg address when it runs." };
+    },
+    playit_unshare: ({ id }) => {
+      this.server(id).shared = false;
+      return { message: "It's no longer shared through playit.gg." };
+    },
+    playit_account: () => this.playit,
+    playit_link: () => {
+      this.playit = { state: "linking", url: "https://playit.gg/claim/abc123", error: null };
+      this.later(4000, () => {
+        this.playit = { state: "linked", url: null, error: null };
+      });
+      return this.playit;
+    },
+    playit_cancel_link: () => {
+      this.playit = { state: "not_linked", url: null, error: null };
+      return this.playit;
+    },
+    playit_unlink: () => {
+      this.playit = { state: "not_linked", url: null, error: null };
+      return this.playit;
+    },
+
+    // App
+    settings_set: (changes) => {
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === undefined) continue;
+        this.appSettings[key] = value === "" ? null : value;
+      }
+      return { data_dir: "/fake/Raptr", settings: { ...this.appSettings } };
+    },
+    tools_list: () => ({
+      editors: [
+        { id: "vscode", name: "Visual Studio Code", installed: true },
+        { id: "zed", name: "Zed", installed: true },
+        { id: "cursor", name: "Cursor", installed: false },
+        { id: "sublime", name: "Sublime Text", installed: false },
+      ],
+      terminals: [
+        { id: "terminal", name: "Terminal", installed: true },
+        { id: "ghostty", name: "Ghostty", installed: true },
+        { id: "iterm", name: "iTerm2", installed: false },
+      ],
+      assistants: [
+        { id: "claude", name: "Claude Code", installed: true },
+        { id: "codex", name: "Codex", installed: true },
+        { id: "gemini", name: "Gemini CLI", installed: false },
+      ],
+      file_manager: "Finder",
+    }),
+    ai_tools_list: () => [
+      {
+        id: "claude-code",
+        name: "Claude Code",
+        installed: true,
+        registered: true,
+        config: null,
+        snippet: "claude mcp add raptr -- raptr mcp",
+        can_set_up: true,
+        note: null,
+      },
+      {
+        id: "codex",
+        name: "Codex",
+        installed: true,
+        registered: false,
+        config: "~/.codex/config.toml",
+        snippet: '[mcp_servers.raptr]\ncommand = "raptr"\nargs = ["mcp"]',
+        can_set_up: true,
+        note: null,
+      },
+      {
+        id: "gemini",
+        name: "Gemini CLI",
+        installed: false,
+        registered: false,
+        config: "~/.gemini/settings.json",
+        snippet: '{ "mcpServers": { "raptr": { "command": "raptr", "args": ["mcp"] } } }',
+        can_set_up: false,
+        note: null,
+      },
+      {
+        id: "cursor",
+        name: "Cursor",
+        installed: false,
+        registered: false,
+        config: "~/.cursor/mcp.json",
+        snippet: '{ "mcpServers": { "raptr": { "command": "raptr", "args": ["mcp"] } } }',
+        can_set_up: false,
+        note: null,
+      },
+    ],
+    ai_tool_setup: ({ tool }) => ({
+      message: `Done. Start a new ${tool} session and ask it about your servers.`,
+    }),
+    container_engines: () => ({
+      engines: [
+        { id: "orbstack", name: "OrbStack", version: "28.5.1", in_use: true },
+        { id: "podman", name: "Podman", version: "5.6.0", in_use: false },
+      ],
+      problem: null,
+    }),
+    doctor: () => [
+      { title: "Containers", status: "ok", detail: "OrbStack 28.5.1 answers.", fix: null },
+      {
+        title: "Java",
+        status: "ok",
+        detail: "Raptr downloads the Java each server needs.",
+        fix: null,
+      },
+      {
+        title: "Router",
+        status: "warn",
+        detail: "The router doesn't do UPnP, so ports can't be forwarded automatically.",
+        fix: "Forward the ports by hand in the router's settings, or use playit.gg.",
+      },
+      { title: "Disk space", status: "ok", detail: "182 GB free.", fix: null },
+    ],
   };
 }

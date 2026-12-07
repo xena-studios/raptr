@@ -7,12 +7,16 @@
 //! JSON-RPC 2.0, one object per line. Bump [`VERSION`] when a change would break a
 //! client that knows the old shape.
 
+mod app;
+mod manage;
 mod types;
 
 use schemars::JsonSchema;
 use schemars::generate::{Contract, SchemaSettings};
 use serde_json::Value;
 
+pub use app::*;
+pub use manage::*;
 pub use types::*;
 
 /// The protocol's version, in `hello`. Clients that know an older one are told to update.
@@ -268,6 +272,202 @@ pub static METHODS: &[Method] = &[
         "world_seed",
         "Set the seed (level-seed) for worlds made from now on; existing worlds don't change. Empty for random.",
     ),
+    // Server settings
+    method::<ServerId, ServerSettings>(
+        "server_settings",
+        "A server's settings: name, its egg's settings (memory, ports, game options) with their values, autostart, restart after a crash, UPnP, stop when empty, automatic updates and backups, Java version and MOTD (Minecraft).",
+    )
+    .read_only(),
+    method::<ServerSettingsSet, ServerSettings>(
+        "server_settings_set",
+        "Change a server's settings: pass only what changes. Egg settings (values) need the server stopped and apply on its next start; the toggles apply at once.",
+    ),
+    method::<ChangeVersion, Done>(
+        "change_version",
+        "Move a stopped server to another game version (from versions): it's backed up first, then reinstalled. Going back to an older version can break worlds; tell the user.",
+    ),
+    method::<ServerId, Done>(
+        "reinstall",
+        "Run a stopped server's install again (downloads its files again; worlds and settings stay).",
+    ),
+    method::<ServerId, DiskUsage>(
+        "disk_usage",
+        "How much space a server's folder takes and how much is free on its disk, in bytes.",
+    )
+    .read_only(),
+    // Files
+    method::<FileCreate, PathResult>(
+        "file_create",
+        "Make an empty file, or a folder, in a server's files.",
+    ),
+    method::<FileRename, PathResult>("file_rename", "Rename a file or folder in a server's files."),
+    method::<FilesMove, Count>(
+        "files_move",
+        "Move files or folders into another folder of the same server.",
+    ),
+    method::<FilePath, PathResult>(
+        "file_duplicate",
+        "Copy a file or folder beside itself (\"name copy.ext\").",
+    ),
+    method::<FilesCompress, PathResult>(
+        "files_compress",
+        "Pack files or folders of one folder into a .zip or .tar.gz beside them.",
+    ),
+    method::<FilePath, Count>(
+        "file_extract",
+        "Unpack a .zip, .tar.gz or .tar in its folder. Returns how many entries came out.",
+    ),
+    method::<FilesImport, PathsResult>(
+        "files_import",
+        "Copy files or folders from this computer (absolute paths) into a server's folder.",
+    )
+    .not_a_tool(),
+    method::<ServerId, Vec<TrashItem>>(
+        "trash_list",
+        "What's in a server's trash (deleted files, kept 7 days).",
+    )
+    .read_only(),
+    method::<TrashEntryParams, PathResult>(
+        "trash_restore",
+        "Put something from a server's trash back where it was.",
+    ),
+    method::<TrashPurge, Done>(
+        "trash_purge",
+        "Delete something from a server's trash for good. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<Confirmed, Done>(
+        "trash_empty",
+        "Delete everything in a server's trash for good. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<OpenPath, Opened>(
+        "open_path",
+        "Open a server's folder or file in the preferred editor, a terminal there, or the file manager.",
+    )
+    .not_a_tool(),
+    // Backups and add-ons
+    method::<BackupDelete, Done>(
+        "backup_delete",
+        "Delete one of a server's backups. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<AddonFile, Done>(
+        "addon_update",
+        "Update an installed add-on to its newest version for the server's game version.",
+    ),
+    method::<AddonToggle, Done>(
+        "addon_set_enabled",
+        "Turn an installed add-on on or off (it stays installed). Applies at the next start.",
+    ),
+    method::<AddonRemove, Done>(
+        "addon_remove",
+        "Remove an installed add-on. Destructive: ask the user first.",
+    )
+    .destructive(),
+    // Schedules
+    method::<ServerId, Vec<ScheduleView>>(
+        "schedules_list",
+        "A server's schedules: when each runs, its steps (command, wait, backup, restart, stop, start, update), whether it's on and when it runs next.",
+    )
+    .read_only(),
+    method::<ServerId, Vec<ScheduleSpec>>(
+        "schedule_templates",
+        "Ready-made schedules for a server (nightly restart with a warning, backups every few hours, nightly updates) to pass to schedule_save.",
+    )
+    .read_only(),
+    method::<ScheduleSave, ScheduleView>(
+        "schedule_save",
+        "Add a schedule to a server, or change one (pass its id).",
+    ),
+    method::<ScheduleToggle, Done>(
+        "schedule_set_enabled",
+        "Turn a schedule on or off.",
+    ),
+    method::<ScheduleDelete, Done>(
+        "schedule_delete",
+        "Delete a schedule. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<ScheduleRef, Done>("schedule_run", "Run a schedule's steps now."),
+    // Activity, fixes and help
+    method::<ActivityQuery, Vec<ActivityEntry>>(
+        "activity_list",
+        "What happened to a server, newest first: starts, stops, crashes, installs, settings, backups, file and add-on changes, schedule runs.",
+    )
+    .read_only(),
+    method::<ServerId, Done>(
+        "apply_fix",
+        "Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). Start the server afterwards.",
+    ),
+    method::<AskAi, Opened>(
+        "ask_ai",
+        "Open the preferred AI assistant (Claude Code, Codex, Gemini CLI…) in a terminal in the server's folder, asking about its last problem or a question.",
+    )
+    .not_a_tool(),
+    // Network
+    method::<ServerId, NetworkInfo>(
+        "network_info",
+        "How people reach a server: its address on this network, its ports, whether UPnP forwards them, and its playit.gg address.",
+    )
+    .read_only(),
+    method::<ServerId, Reachable>(
+        "connection_test",
+        "Test whether a running server can be reached from the internet at this network's public address.",
+    )
+    .read_only(),
+    method::<NoParams, RouterView>(
+        "router_info",
+        "The router's internet address (via UPnP), and whether the provider shares it (CGNAT), which stops port forwarding.",
+    )
+    .read_only(),
+    method::<ServerId, Done>(
+        "playit_share",
+        "Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account.",
+    ),
+    method::<ServerId, Done>("playit_unshare", "Stop sharing a server through playit.gg."),
+    method::<NoParams, PlayitAccount>(
+        "playit_account",
+        "Whether a playit.gg account is linked to Raptr.",
+    )
+    .read_only(),
+    method::<NoParams, PlayitAccount>(
+        "playit_link",
+        "Start linking a playit.gg account: returns the page where the person approves this computer.",
+    )
+    .not_a_tool(),
+    method::<NoParams, PlayitAccount>("playit_cancel_link", "Stop waiting for a playit.gg link.")
+        .not_a_tool(),
+    method::<NoParams, PlayitAccount>("playit_unlink", "Unlink the playit.gg account.").not_a_tool(),
+    // App
+    method::<SettingsSet, SettingsView>(
+        "settings_set",
+        "Change Raptr's app settings: pass only what changes.",
+    )
+    .not_a_tool(),
+    method::<NoParams, Tools>(
+        "tools_list",
+        "The editors, terminals and AI assistants Raptr knows, and which are installed.",
+    )
+    .read_only()
+    .not_a_tool(),
+    method::<NoParams, Vec<AiToolView>>(
+        "ai_tools_list",
+        "AI tools Raptr can connect to (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed…), whether each is installed and set up.",
+    )
+    .read_only()
+    .not_a_tool(),
+    method::<AiToolId, Done>("ai_tool_setup", "Add Raptr's MCP server to an AI tool.").not_a_tool(),
+    method::<NoParams, Engines>(
+        "container_engines",
+        "The container engines on this computer that answer (Docker, Podman, OrbStack, Colima, Rancher Desktop…) and which one Raptr uses.",
+    )
+    .read_only(),
+    method::<NoParams, Vec<DoctorCheck>>(
+        "doctor",
+        "Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes.",
+    )
+    .read_only(),
 ];
 
 /// A method by name.

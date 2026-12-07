@@ -1,0 +1,140 @@
+//! The parameters and results of the app-wide methods: settings, the tools on this
+//! computer, AI tools, container engines, the doctor and the playit.gg account.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// Change app settings: pass only what changes. Same names as settings_get's.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsSet {
+    /// system, light or dark.
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// standard, high-contrast or calm.
+    #[serde(default)]
+    pub theme_style: Option<String>,
+    /// Look for new versions of Raptr.
+    #[serde(default)]
+    pub check_for_updates: Option<bool>,
+    /// stable or beta.
+    #[serde(default)]
+    pub update_channel: Option<String>,
+    /// Open Raptr when the person logs in.
+    #[serde(default)]
+    pub open_at_login: Option<bool>,
+    /// Closing the window leaves Raptr and its servers running in the menu bar or tray.
+    #[serde(default)]
+    pub keep_running_in_menu_bar: Option<bool>,
+    /// System notifications for crashes, failed installs and servers becoming ready.
+    #[serde(default)]
+    pub notifications: Option<bool>,
+    /// 12 to 24.
+    #[serde(default)]
+    pub text_size: Option<u32>,
+    /// A Discord or Slack webhook for alerts; "" removes it.
+    #[serde(default)]
+    pub webhook_url: Option<String>,
+    /// Also tell the webhook when servers start and stop.
+    #[serde(default)]
+    pub webhook_power_events: Option<bool>,
+    /// An editor id from tools_list; "" picks one.
+    #[serde(default)]
+    pub preferred_editor: Option<String>,
+    /// A terminal id from tools_list; "" picks one.
+    #[serde(default)]
+    pub preferred_terminal: Option<String>,
+    /// An AI assistant id from tools_list; "" picks the first installed.
+    #[serde(default)]
+    pub preferred_assistant: Option<String>,
+    /// Run servers in a container when they can run either way.
+    #[serde(default)]
+    pub prefer_containers: Option<bool>,
+    /// A container engine id from container_engines; "" uses the first that answers.
+    #[serde(default)]
+    pub container_engine: Option<String>,
+    /// Keep the computer awake while a server runs.
+    #[serde(default)]
+    pub keep_awake: Option<bool>,
+    /// Sidebar groups that are folded shut.
+    #[serde(default)]
+    pub collapsed_groups: Option<Vec<String>>,
+}
+
+/// A tool Raptr can open.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Tool {
+    pub id: String,
+    pub name: String,
+    /// Installed on this computer.
+    pub installed: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Tools {
+    pub editors: Vec<Tool>,
+    pub terminals: Vec<Tool>,
+    /// AI assistants with a terminal CLI (Claude Code, Codex, Gemini CLI…).
+    pub assistants: Vec<Tool>,
+    /// "Finder", "File Explorer", "Files".
+    pub file_manager: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AiToolView {
+    pub id: String,
+    pub name: String,
+    pub installed: bool,
+    /// Raptr is in its MCP config already.
+    pub registered: bool,
+    /// The file that would change, if it's set up through one.
+    pub config: Option<String>,
+    /// What to paste to do it by hand.
+    pub snippet: String,
+    /// ai_tool_setup can do it.
+    pub can_set_up: bool,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AiToolId {
+    /// From ai_tools_list.
+    pub tool: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct EngineView {
+    /// Pass it as container_engine to settings_set.
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// Used for containers now.
+    pub in_use: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Engines {
+    /// Engines that answer.
+    pub engines: Vec<EngineView>,
+    /// What's wrong, when none answers.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DoctorCheck {
+    pub title: String,
+    /// ok, warn or fail.
+    pub status: String,
+    pub detail: String,
+    pub fix: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlayitAccount {
+    /// not_linked, linking or linked.
+    pub state: String,
+    /// While linking: the page where the person approves this computer.
+    pub url: Option<String>,
+    pub error: Option<String>,
+}
