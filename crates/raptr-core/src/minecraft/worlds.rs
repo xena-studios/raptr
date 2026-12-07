@@ -9,6 +9,7 @@ use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, Local};
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::players::Edition;
@@ -22,7 +23,7 @@ pub const DIMENSIONS: [&str; 2] = ["_nether", "_the_end"];
 /// Uploads bigger than this unpacked are refused (a broken or hostile zip).
 const MAX_UNPACKED: u64 = 64 * 1024 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct World {
     pub name: String,
     /// Its folders, relative to the server folder (the world first).

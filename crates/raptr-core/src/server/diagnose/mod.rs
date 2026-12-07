@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::catalog::recipe::{AddonKind, RuntimeKind, VariableKind};
@@ -59,7 +60,7 @@ pub struct Diagnosis {
 }
 
 /// A fix Raptr can apply ([`Core::apply_fix`]).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Fix {
     /// Set `MEMORY` to `mb` (`more_mb` more than now).

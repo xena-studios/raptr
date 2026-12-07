@@ -6,6 +6,7 @@ use std::path::Path;
 
 use chrono::{DateTime, Local};
 use md5::Digest as _;
+use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -16,7 +17,7 @@ use crate::{Error, Result};
 /// Where names are looked up when the server checks accounts (`online-mode=true`).
 pub const MOJANG_PROFILE_URL: &str = "https://api.mojang.com/users/profiles/minecraft/";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Edition {
     Java,
@@ -64,7 +65,7 @@ pub const OPS_FILE: &str = "ops.json";
 pub const BANS_FILE: &str = "banned-players.json";
 
 /// One entry in the whitelist, ops or bans.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Player {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -78,7 +79,7 @@ pub struct Player {
 }
 
 /// Who's on and who's on each list, as `players_list` returns it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct PlayerLists {
     pub edition: Edition,
     pub running: bool,
@@ -423,7 +424,7 @@ impl Action {
 }
 
 /// What came of a command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
     Done,
@@ -434,7 +435,7 @@ pub enum Outcome {
     Sent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Reply {
     pub outcome: Outcome,
     /// What the server said, or what Raptr did, in words.

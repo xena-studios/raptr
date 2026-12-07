@@ -1,0 +1,817 @@
+//! The parameters and results of every method. Field docs are what AI tools read, so
+//! they say what to pass in plain words.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+use crate::catalog::recipe::AddonKind;
+use crate::server::diagnose::Fix;
+
+// Shared ---------------------------------------------------------------------------
+
+/// No parameters.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoParams {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServerId {
+    /// The server's id, from list_servers.
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Confirmed {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+/// A server's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Installing,
+    InstallFailed,
+    /// Installed and not running.
+    Stopped,
+    Starting,
+    Running,
+    Stopping,
+    Crashed,
+}
+
+impl From<crate::ServerState> for State {
+    fn from(state: crate::ServerState) -> Self {
+        use crate::ServerState as S;
+        match state {
+            S::Installing => State::Installing,
+            S::InstallFailed => State::InstallFailed,
+            S::Offline => State::Stopped,
+            S::Starting => State::Starting,
+            S::Running => State::Running,
+            S::Stopping => State::Stopping,
+            S::Crashed => State::Crashed,
+        }
+    }
+}
+
+/// Where a server runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Runtime {
+    /// On this computer, as a normal program.
+    Native,
+    /// In a container (Docker, Podman, …).
+    #[serde(alias = "docker")]
+    Container,
+}
+
+impl From<Runtime> for crate::BackendKind {
+    fn from(runtime: Runtime) -> Self {
+        match runtime {
+            Runtime::Native => crate::BackendKind::Native,
+            Runtime::Container => crate::BackendKind::Docker,
+        }
+    }
+}
+
+impl From<crate::BackendKind> for Runtime {
+    fn from(backend: crate::BackendKind) -> Self {
+        match backend {
+            crate::BackendKind::Native => Runtime::Native,
+            crate::BackendKind::Docker => Runtime::Container,
+        }
+    }
+}
+
+/// Settings by key; numbers and true/false are taken as text.
+fn text_values<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, String>, D::Error> {
+    let raw: Option<BTreeMap<String, Value>> = Option::deserialize(d)?;
+    raw.unwrap_or_default()
+        .into_iter()
+        .map(|(key, value)| {
+            let text = match value {
+                Value::String(s) => s,
+                Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                _ => {
+                    return Err(serde::de::Error::custom(format!(
+                        "value {key:?} must be text"
+                    )));
+                }
+            };
+            Ok((key, text))
+        })
+        .collect()
+}
+
+// Hello ----------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Hello {
+    /// Always `raptr`.
+    pub app: String,
+    /// Raptr's version.
+    pub version: String,
+    /// The protocol's version ([`crate::protocol::VERSION`]).
+    pub protocol: u32,
+    /// The desktop app answers (it has a window); `raptr serve` doesn't.
+    pub window: bool,
+    pub pid: u32,
+    pub data_dir: String,
+    pub methods: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Shown {
+    pub shown: bool,
+}
+
+// Servers ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PlayerCount {
+    pub online: u32,
+    pub max: u32,
+    /// Who's on (in server_status), when the server shares it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
+}
+
+/// A server, briefly.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ServerSummary {
+    pub id: String,
+    pub name: String,
+    /// `Minecraft: Java Edition`, `Valheim`, …
+    pub game: Option<String>,
+    /// The server type it's made from.
+    pub recipe: String,
+    pub version: String,
+    pub state: State,
+    /// The port players join on.
+    pub port: Option<u16>,
+    pub players: Option<PlayerCount>,
+}
+
+/// A crash or failed install, explained.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DiagnosisView {
+    /// Short: "It ran out of memory".
+    pub title: String,
+    /// What happened and what to do, in plain words.
+    pub explanation: String,
+    /// What Raptr can do about it with one press.
+    pub fix: Option<Fix>,
+    /// The fix as a button would say it.
+    pub fix_label: Option<String>,
+    /// The log lines that gave it away.
+    pub details: Vec<String>,
+}
+
+/// A server in detail.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ServerDetails {
+    #[serde(flatten)]
+    pub summary: ServerSummary,
+    /// The server type's name: `Paper`, `Valheim`.
+    pub recipe_name: Option<String>,
+    pub runtime: Runtime,
+    /// What went wrong last.
+    pub last_error: Option<String>,
+    /// A job running on it (an install, a backup, an update), in words.
+    pub busy: Option<String>,
+    /// Where players on this network join.
+    pub address: Option<String>,
+    pub memory_mb: Option<u64>,
+    pub cpu_percent: Option<f64>,
+    pub folder: String,
+    pub auto_restart: bool,
+    pub autostart: bool,
+    /// The add-on kinds it takes.
+    pub addon_kinds: Vec<AddonKind>,
+    /// The Java version it needs, when it's missing.
+    pub java_needed: Option<u32>,
+    pub diagnosis: Option<DiagnosisView>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateServer {
+    /// A name for the server.
+    pub name: String,
+    /// The egg, from eggs_search (e.g. minecraft/paper, steam/valheim, software/redis).
+    #[serde(default)]
+    pub egg: Option<String>,
+    /// A preset id, from eggs_search's presets (e.g. survival-with-friends): its egg,
+    /// settings, add-ons and backups.
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// The game version, for eggs that run on this computer; defaults to the newest
+    /// stable one.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Settings by key, from eggs_search's variables (e.g. {"MEMORY": "4096", "PORT":
+    /// "25565"}); missing ones get defaults.
+    #[serde(default, deserialize_with = "text_values")]
+    pub values: BTreeMap<String, String>,
+    /// The user read and accepted the EULA.
+    #[serde(default)]
+    pub accept_eula: bool,
+    /// native (on this computer) or container. Leave it out to let Raptr pick: native
+    /// when the egg runs that way here.
+    #[serde(default, alias = "backend")]
+    pub runtime: Option<Runtime>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Created {
+    pub id: String,
+    pub version: String,
+    pub state: State,
+    /// What to do next.
+    pub next: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportServer {
+    /// A server folder on this computer, or a .zip/.tar.gz of one.
+    pub path: String,
+    /// A name; defaults to the folder's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The game version, when Raptr can't tell.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The user read and accepted the EULA.
+    #[serde(default)]
+    pub accept_eula: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ImportStarted {
+    pub id: String,
+    /// What Raptr found, in words.
+    pub detected: String,
+    pub recipe: String,
+    pub notes: Vec<String>,
+    pub state: State,
+    pub next: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Deleted {
+    pub deleted: String,
+}
+
+// The console ------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SendCommand {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// One console command, without a leading slash.
+    pub command: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Sent {
+    pub sent: String,
+    /// Pass it to console_tail as since to read the reply.
+    pub cursor: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConsoleTail {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// How many lines (default 100, max 2000).
+    #[serde(default)]
+    pub lines: Option<u64>,
+    /// Only lines after this cursor.
+    #[serde(default)]
+    pub since: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ConsoleLine {
+    /// Its number; 0 for lines read from the game's own log.
+    pub seq: u64,
+    /// `server` (the game), `raptr` (Raptr's own notes) or `log` (from logs/latest.log).
+    pub source: String,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ConsoleLines {
+    pub lines: Vec<ConsoleLine>,
+    /// Pass it as since next time for only newer lines.
+    pub cursor: u64,
+    /// More newer lines than were returned.
+    pub more: bool,
+    /// Lines that scrolled away before they could be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missed: Option<u64>,
+    /// Where the lines came from, when not the live console.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+// Files ------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListFiles {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The folder ("" or omitted for the top).
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FileEntry {
+    pub name: String,
+    /// Relative to the server's folder.
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    /// RFC 3339.
+    pub modified: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadFile {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The file, relative to the server's folder.
+    pub path: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FileText {
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WriteFile {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The file, relative to the server's folder.
+    pub path: String,
+    /// The whole new text.
+    pub content: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Written {
+    pub path: String,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteFile {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The file or folder.
+    pub path: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Trashed {
+    pub trashed: String,
+}
+
+// Add-ons ----------------------------------------------------------------------------
+
+/// How add-on search results are ordered.
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AddonSort {
+    #[default]
+    Relevance,
+    Downloads,
+    Updated,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddonsSearch {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// plugin, mod or datapack. Optional when the server takes only one kind.
+    #[serde(default)]
+    pub kind: Option<AddonKind>,
+    /// Search words.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// relevance (default), downloads or updated.
+    #[serde(default)]
+    pub sort: AddonSort,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonHit {
+    /// Pass it to addons_install as project.
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub author: String,
+    pub downloads: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddonsInstall {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// plugin, mod or datapack. Optional when the server takes only one kind.
+    #[serde(default)]
+    pub kind: Option<AddonKind>,
+    /// The Modrinth project id or slug, from addons_search.
+    pub project: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonsInstalled {
+    /// The files added.
+    pub installed: Vec<String>,
+    pub note: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddonsList {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// plugin, mod or datapack. Optional when the server takes only one kind.
+    #[serde(default)]
+    pub kind: Option<AddonKind>,
+    /// Also ask Modrinth for updates (slower).
+    #[serde(default)]
+    pub check_updates: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct InstalledAddon {
+    pub file: String,
+    pub name: String,
+    pub enabled: bool,
+    /// Set when Modrinth knows the file.
+    pub project_id: Option<String>,
+    pub version: Option<String>,
+    /// A newer version for this server.
+    pub update: Option<String>,
+}
+
+// Backups ----------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Backup {
+    /// Pass it to backup_restore.
+    pub name: String,
+    /// RFC 3339.
+    pub created: String,
+    pub size: u64,
+    pub automatic: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupRestore {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The backup's name, from backups_list.
+    pub name: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Restored {
+    pub restored: String,
+}
+
+// Updates and settings -----------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateCheck {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// Ask the provider now instead of using the last answer.
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UpdateCheckResult {
+    pub id: String,
+    /// The installed build, when the server has builds.
+    pub build: Option<String>,
+    /// A newer build of the same game version (update_server installs it).
+    pub new_build: Option<String>,
+    /// A newer game version: the user's call, never installed by update_server.
+    pub new_version: Option<String>,
+    pub next: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UpdateStarted {
+    pub id: String,
+    pub updating: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SettingsView {
+    pub data_dir: String,
+    /// The app's settings (the webhook address is hidden).
+    pub settings: Value,
+}
+
+// Minecraft players and worlds ---------------------------------------------------------
+
+/// What to do to a player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerActionKind {
+    Kick,
+    Ban,
+    Unban,
+    Op,
+    Deop,
+    WhitelistAdd,
+    WhitelistRemove,
+    WhitelistOn,
+    WhitelistOff,
+}
+
+impl From<PlayerActionKind> for crate::minecraft::players::Action {
+    fn from(kind: PlayerActionKind) -> Self {
+        use crate::minecraft::players::Action as A;
+        match kind {
+            PlayerActionKind::Kick => A::Kick,
+            PlayerActionKind::Ban => A::Ban,
+            PlayerActionKind::Unban => A::Unban,
+            PlayerActionKind::Op => A::Op,
+            PlayerActionKind::Deop => A::Deop,
+            PlayerActionKind::WhitelistAdd => A::WhitelistAdd,
+            PlayerActionKind::WhitelistRemove => A::WhitelistRemove,
+            PlayerActionKind::WhitelistOn => A::WhitelistOn,
+            PlayerActionKind::WhitelistOff => A::WhitelistOff,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerAction {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// kick, ban, unban, op, deop, whitelist_add, whitelist_remove, whitelist_on or
+    /// whitelist_off.
+    pub action: PlayerActionKind,
+    /// The player's name (not needed for whitelist_on/off).
+    #[serde(default)]
+    pub player: Option<String>,
+    /// For kick and ban.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorldSwitch {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The world's name, from worlds_list.
+    pub world: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WorldSwitched {
+    pub active: String,
+    pub note: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorldReset {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The world's name; defaults to the active one.
+    #[serde(default)]
+    pub world: Option<String>,
+    /// A seed for the new world (empty for random).
+    #[serde(default)]
+    pub seed: Option<String>,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WorldWasReset {
+    /// The world that was deleted.
+    pub reset: String,
+    pub note: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorldSeed {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The seed.
+    pub seed: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SeedSet {
+    pub seed: String,
+    pub note: String,
+}
+
+// Eggs -------------------------------------------------------------------------------
+
+/// A part of the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EggCategory {
+    Minecraft,
+    Games,
+    Voice,
+    Apps,
+    Other,
+    /// Eggs the user imported.
+    Imported,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EggsSearch {
+    /// Words to look for in names and descriptions; empty lists everything.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// minecraft, games, voice, apps or other.
+    #[serde(default)]
+    pub category: Option<EggCategory>,
+    /// At most this many (default 20).
+    #[serde(default)]
+    pub limit: Option<u64>,
+}
+
+/// A licence to accept before making the server.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Eula {
+    pub title: String,
+    pub url: String,
+}
+
+/// One setting a server takes.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Setting {
+    pub key: String,
+    pub label: String,
+    pub default: String,
+    pub help: Option<String>,
+    /// The values it takes, when it's a choice.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct EggEntry {
+    /// Pass it to create_server as egg.
+    pub egg: String,
+    pub name: String,
+    pub description: String,
+    pub category: EggCategory,
+    /// How it runs here: native (on this computer), container, or both.
+    pub runs: Vec<Runtime>,
+    /// This computer's CPU can run it (natively or under emulation).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_run: Option<bool>,
+    /// Why not, or that it runs under emulation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// It has versions to pick (see versions).
+    pub has_versions: bool,
+    pub eula: Option<Eula>,
+    /// Its settings, for create_server's values (the way it runs by default).
+    pub variables: Vec<Setting>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PresetEntry {
+    /// Pass it to create_server as preset.
+    pub preset: String,
+    pub name: String,
+    pub description: String,
+    pub egg: String,
+    /// The add-ons it installs.
+    pub addons: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct EggsFound {
+    /// How many matched (entries may be fewer: see limit).
+    pub total: usize,
+    pub entries: Vec<EggEntry>,
+    pub presets: Vec<PresetEntry>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VersionsQuery {
+    /// The egg, from eggs_search (e.g. minecraft/paper).
+    pub egg: String,
+    /// Include snapshots and pre-releases.
+    #[serde(default)]
+    pub include_unstable: bool,
+    /// At most this many (default 50).
+    #[serde(default)]
+    pub limit: Option<u64>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GameVersion {
+    pub id: String,
+    /// A full release, not a snapshot or pre-release.
+    pub stable: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EggImport {
+    /// A file or egg folder on this computer.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// An https address of an egg file.
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct EggImported {
+    /// Pass it to create_server as egg.
+    pub egg: String,
+    pub name: String,
+    /// What couldn't be translated, in words.
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EggExport {
+    /// The egg, from eggs_search.
+    pub egg: String,
+    /// Leave Raptr's x-raptr key out.
+    #[serde(default)]
+    pub plain: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct EggExported {
+    pub name: String,
+    /// `PTDL_v2`.
+    pub format: String,
+    /// The egg as Pterodactyl JSON.
+    pub json: String,
+}

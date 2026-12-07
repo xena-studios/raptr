@@ -1,57 +1,55 @@
-//! The API's methods: parameter helpers, `dispatch`, and the JSON shapes they return.
+//! The API's methods: each reads its parameters as the type in [`crate::protocol`] and
+//! returns that method's result type, so the wire always matches the contract.
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::catalog::recipe::AddonKind;
 use crate::minecraft::modrinth;
+use crate::protocol as p;
 use crate::{Core, NewServer, ServerInfo, ServerState};
 
 use super::{CONSOLE_KEEP, Ctx, MAX_READ, RpcError, RpcResult};
 
-pub(super) fn opt_str<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>, RpcError> {
-    match p.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s.as_str())),
-        Some(_) => Err(RpcError::params(format!("\"{key}\" must be a string"))),
-    }
+/// Every method's name, for `hello`.
+pub fn method_names() -> Vec<String> {
+    p::METHODS.iter().map(|m| m.name.to_string()).collect()
 }
 
-pub(super) fn req_str<'a>(p: &'a Value, key: &str) -> Result<&'a str, RpcError> {
-    opt_str(p, key)?.ok_or_else(|| RpcError::params(format!("missing \"{key}\"")))
+/// The parameters as `P`; missing parameters read as `{}`.
+pub(super) fn parse<P: DeserializeOwned>(params: &Value) -> Result<P, RpcError> {
+    let params = if params.is_null() {
+        Value::Object(Default::default())
+    } else {
+        params.clone()
+    };
+    serde_path_to_error::deserialize(params).map_err(|e| {
+        let path = e.path().to_string();
+        RpcError::params(if path == "." {
+            e.into_inner().to_string()
+        } else {
+            format!("\"{path}\": {}", e.into_inner())
+        })
+    })
 }
 
-pub(super) fn opt_u64(p: &Value, key: &str) -> Result<Option<u64>, RpcError> {
-    match p.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .as_u64()
-            .map(Some)
-            .ok_or_else(|| RpcError::params(format!("\"{key}\" must be a whole number"))),
-    }
+pub(super) fn reply<R: Serialize>(result: R) -> RpcResult {
+    Ok(serde_json::to_value(result).expect("results serialize"))
 }
 
-pub(super) fn opt_bool(p: &Value, key: &str) -> Result<bool, RpcError> {
-    match p.get(key) {
-        None | Some(Value::Null) => Ok(false),
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(_) => Err(RpcError::params(format!("\"{key}\" must be true or false"))),
-    }
-}
-
-/// The server id, checked to exist.
-fn server_id<'a>(ctx: &Ctx, p: &'a Value) -> Result<&'a str, RpcError> {
-    let id = req_str(p, "id")?;
-    if ctx.core.server(id).is_none() {
-        return Err(RpcError::new(
+/// The server, checked to exist.
+pub(super) fn server(core: &Core, id: &str) -> Result<ServerInfo, RpcError> {
+    core.server(id).ok_or_else(|| {
+        RpcError::new(
             RpcError::FAILED,
             format!("no server with id {id:?}; call list_servers to see them"),
-        ));
-    }
-    Ok(id)
+        )
+    })
 }
 
-pub(super) fn confirm(p: &Value, what: &str) -> Result<(), RpcError> {
-    if p.get("confirm") == Some(&Value::Bool(true)) {
+pub(super) fn confirm(confirmed: bool, what: &str) -> Result<(), RpcError> {
+    if confirmed {
         Ok(())
     } else {
         Err(RpcError::new(
@@ -61,21 +59,17 @@ pub(super) fn confirm(p: &Value, what: &str) -> Result<(), RpcError> {
     }
 }
 
-fn addon_kind(ctx: &Ctx, id: &str, p: &Value) -> Result<AddonKind, RpcError> {
-    let kinds = ctx.core.addon_kinds(id);
+/// The add-on kind to use: the one asked for, or the server's only one.
+fn addon_kind(core: &Core, id: &str, wanted: Option<AddonKind>) -> Result<AddonKind, RpcError> {
+    let kinds = core.addon_kinds(id);
     let names: Vec<&str> = kinds.iter().map(|k| k.singular()).collect();
-    match opt_str(p, "kind")? {
-        Some(word) => kinds
-            .iter()
-            .copied()
-            .find(|k| k.singular() == word.trim_end_matches('s'))
-            .ok_or_else(|| {
-                RpcError::params(if names.is_empty() {
-                    "this server doesn't take add-ons".to_string()
-                } else {
-                    format!("this server takes: {}", names.join(", "))
-                })
-            }),
+    match wanted {
+        Some(kind) if kinds.contains(&kind) => Ok(kind),
+        Some(_) => Err(RpcError::params(if names.is_empty() {
+            "this server doesn't take add-ons".to_string()
+        } else {
+            format!("this server takes: {}", names.join(", "))
+        })),
         None => match kinds.as_slice() {
             [one] => Ok(*one),
             [] => Err(RpcError::params("this server doesn't take add-ons")),
@@ -87,448 +81,460 @@ fn addon_kind(ctx: &Ctx, id: &str, p: &Value) -> Result<AddonKind, RpcError> {
     }
 }
 
-// Methods ------------------------------------------------------------------------
-
-/// Every method, for `hello` and the docs.
-pub const METHODS: &[&str] = &[
-    "hello",
-    "show_window",
-    "list_servers",
-    "server_status",
-    // Eggs (eggs.rs).
-    "eggs_search",
-    "versions",
-    "egg_import",
-    "egg_export",
-    "create_server",
-    "import_server",
-    "delete_server",
-    "start",
-    "stop",
-    "restart",
-    "kill",
-    "send_command",
-    "console_tail",
-    "list_files",
-    "read_file",
-    "write_file",
-    "delete_file",
-    "addons_search",
-    "addons_install",
-    "addons_list",
-    "backups_list",
-    "backup_create",
-    "backup_restore",
-    "update_check",
-    "update_server",
-    "settings_get",
-    // Minecraft players and worlds (game.rs).
-    "players_list",
-    "player_action",
-    "worlds_list",
-    "world_switch",
-    "world_reset",
-    "world_seed",
-];
-
-pub(super) async fn dispatch(ctx: &Ctx, method: &str, p: &Value) -> RpcResult {
+pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResult {
     let core = &ctx.core;
     match method {
-        "hello" => Ok(json!({
-            "app": "raptr",
-            // The desktop app has a window; `raptr serve` and `raptr run` don't.
-            "window": ctx.on_show.is_some(),
-            "version": env!("CARGO_PKG_VERSION"),
-            "pid": std::process::id(),
-            "data_dir": core.paths().root(),
-            "methods": METHODS,
-        })),
-        "show_window" => match &ctx.on_show {
-            Some(show) => {
-                show();
-                Ok(json!({ "shown": true }))
-            }
-            None => Err(RpcError::new(
-                RpcError::FAILED,
-                "this Raptr has no window (it's `raptr serve` or `raptr run`)",
-            )),
-        },
-        "list_servers" => Ok(Value::Array(
-            core.servers()
-                .iter()
-                .map(|s| server_json(core, s, false))
-                .collect(),
-        )),
-        "server_status" => {
-            let id = server_id(ctx, p)?;
-            let info = core.server(id).ok_or_else(|| RpcError::params("gone"))?;
-            Ok(server_json(core, &info, true))
+        "hello" => {
+            parse::<p::NoParams>(params)?;
+            reply(p::Hello {
+                app: "raptr".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                protocol: p::VERSION,
+                // The desktop app has a window; `raptr serve` and `raptr run` don't.
+                window: ctx.on_show.is_some(),
+                pid: std::process::id(),
+                data_dir: core.paths().root().display().to_string(),
+                methods: method_names(),
+            })
         }
-        "create_server" => create_server(ctx, p).await,
+        "show_window" => {
+            parse::<p::NoParams>(params)?;
+            match &ctx.on_show {
+                Some(show) => {
+                    show();
+                    reply(p::Shown { shown: true })
+                }
+                None => Err(RpcError::new(
+                    RpcError::FAILED,
+                    "this Raptr has no window (it's `raptr serve` or `raptr run`)",
+                )),
+            }
+        }
+        "list_servers" => {
+            parse::<p::NoParams>(params)?;
+            reply(
+                core.servers()
+                    .iter()
+                    .map(|s| summary(core, s))
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "server_status" => {
+            let q: p::ServerId = parse(params)?;
+            reply(details(core, &server(core, &q.id)?))
+        }
+        "create_server" => create_server(core, parse(params)?).await,
         "import_server" => {
-            let path = std::path::PathBuf::from(req_str(p, "path")?);
-            let name = opt_str(p, "name")?.map(str::to_string);
-            let version = opt_str(p, "version")?.map(str::to_string);
+            let q: p::ImportServer = parse(params)?;
             let (id, plan) = core
-                .import_path(&path, name, version, opt_bool(p, "accept_eula")?)
+                .import_path(
+                    std::path::Path::new(&q.path),
+                    q.name,
+                    q.version,
+                    q.accept_eula,
+                )
                 .await?;
-            Ok(json!({
-                "id": id,
-                "detected": if plan.raptr_export { "a server exported from Raptr".to_string() } else { plan.summary() },
-                "recipe": plan.new.recipe,
-                "notes": plan.detected.notes,
-                "state": "installing",
-                "next": "Its files are being copied in (the original is left alone), then it installs. Poll server_status until state is \"stopped\", then call start.",
-            }))
+            reply(p::ImportStarted {
+                id,
+                detected: if plan.raptr_export {
+                    "a server exported from Raptr".to_string()
+                } else {
+                    plan.summary()
+                },
+                recipe: plan.new.recipe,
+                notes: plan.detected.notes,
+                state: p::State::Installing,
+                next: "Its files are being copied in (the original is left alone), then it \
+                       installs. Poll server_status until state is \"stopped\", then call start."
+                    .into(),
+            })
         }
         "delete_server" => {
-            let id = server_id(ctx, p)?;
+            let q: p::Confirmed = parse(params)?;
+            server(core, &q.id)?;
             confirm(
-                p,
+                q.confirm,
                 &format!(
-                    "This deletes the server {id} and its whole folder, worlds included (backups stay)."
+                    "This deletes the server {} and its whole folder, worlds included (backups \
+                     stay).",
+                    q.id
                 ),
             )?;
-            core.delete(id).await?;
-            Ok(json!({ "deleted": id }))
+            core.delete(&q.id).await?;
+            reply(p::Deleted { deleted: q.id })
         }
         "start" | "stop" | "restart" | "kill" => {
-            let id = server_id(ctx, p)?;
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
             match method {
-                "start" => core.start(id)?,
-                "stop" => core.stop(id)?,
-                "restart" => core.restart(id)?,
-                _ => core.kill(id)?,
+                "start" => core.start(&q.id)?,
+                "stop" => core.stop(&q.id)?,
+                "restart" => core.restart(&q.id)?,
+                _ => core.kill(&q.id)?,
             }
-            let info = core.server(id).ok_or_else(|| RpcError::params("gone"))?;
-            Ok(server_json(core, &info, false))
+            reply(summary(core, &server(core, &q.id)?))
         }
         "send_command" => {
-            let id = server_id(ctx, p)?;
-            let command = req_str(p, "command")?;
-            if command.contains('\n') {
+            let q: p::SendCommand = parse(params)?;
+            server(core, &q.id)?;
+            if q.command.contains('\n') {
                 return Err(RpcError::params("send one command at a time (no newlines)"));
             }
             // Read first, so the reply's lines (and the echo) all come after it.
-            let cursor = ctx.consoles.cursor(id);
-            core.send_command(id, command)?;
-            Ok(json!({ "sent": command, "cursor": cursor }))
+            let cursor = ctx.consoles.cursor(&q.id);
+            core.send_command(&q.id, &q.command)?;
+            reply(p::Sent {
+                sent: q.command,
+                cursor,
+            })
         }
         "console_tail" => {
-            let id = server_id(ctx, p)?;
-            let lines = opt_u64(p, "lines")?
-                .unwrap_or(100)
-                .clamp(1, CONSOLE_KEEP as u64) as usize;
-            let since = opt_u64(p, "since")?;
-            Ok(ctx.consoles.tail(core.paths(), id, lines, since))
+            let q: p::ConsoleTail = parse(params)?;
+            server(core, &q.id)?;
+            let lines = q.lines.unwrap_or(100).clamp(1, CONSOLE_KEEP as u64) as usize;
+            reply(ctx.consoles.tail(core.paths(), &q.id, lines, q.since))
         }
         "list_files" => {
-            let id = server_id(ctx, p)?;
-            let path = opt_str(p, "path")?.unwrap_or("");
-            let entries = core.list_files(id, path)?;
-            Ok(Value::Array(
+            let q: p::ListFiles = parse(params)?;
+            server(core, &q.id)?;
+            let entries = core.list_files(&q.id, q.path.as_deref().unwrap_or(""))?;
+            reply(
                 entries
                     .into_iter()
-                    .map(|e| {
-                        json!({
-                            "name": e.name,
-                            "path": e.path,
-                            "is_dir": e.is_dir,
-                            "size": e.size,
-                            "modified": e.modified.map(|m| m.to_rfc3339()),
-                        })
+                    .map(|e| p::FileEntry {
+                        name: e.name,
+                        path: e.path,
+                        is_dir: e.is_dir,
+                        size: e.size,
+                        modified: e.modified.map(|m| m.to_rfc3339()),
                     })
-                    .collect(),
-            ))
+                    .collect::<Vec<_>>(),
+            )
         }
         "read_file" => {
-            let id = server_id(ctx, p)?;
-            let path = req_str(p, "path")?;
-            let full = core.file_path(id, path)?;
+            let q: p::ReadFile = parse(params)?;
+            server(core, &q.id)?;
+            let full = core.file_path(&q.id, &q.path)?;
             if let Ok(meta) = std::fs::metadata(&full)
                 && meta.len() > MAX_READ
             {
                 return Err(RpcError::new(
                     RpcError::FAILED,
                     format!(
-                        "{path} is {} KB; read_file returns text files up to {} KB",
+                        "{} is {} KB; read_file returns text files up to {} KB",
+                        q.path,
                         meta.len() / 1024,
                         MAX_READ / 1024
                     ),
                 ));
             }
-            let content = core.read_file(id, path)?;
-            Ok(json!({ "path": path, "content": content }))
+            let content = core.read_file(&q.id, &q.path)?;
+            reply(p::FileText {
+                path: q.path,
+                content,
+            })
         }
         "write_file" => {
-            let id = server_id(ctx, p)?;
-            let path = req_str(p, "path")?;
-            let content = req_str(p, "content")?;
-            core.write_file(id, path, content)?;
-            Ok(json!({ "path": path, "bytes": content.len() }))
+            let q: p::WriteFile = parse(params)?;
+            server(core, &q.id)?;
+            core.write_file(&q.id, &q.path, &q.content)?;
+            reply(p::Written {
+                bytes: q.content.len(),
+                path: q.path,
+            })
         }
         "delete_file" => {
-            let id = server_id(ctx, p)?;
-            let path = req_str(p, "path")?;
-            if path.trim_matches(['/', '.', ' ']).is_empty() {
+            let q: p::DeleteFile = parse(params)?;
+            server(core, &q.id)?;
+            if q.path.trim_matches(['/', '.', ' ']).is_empty() {
                 return Err(RpcError::params("say which file or folder"));
             }
             confirm(
-                p,
-                &format!("This moves {path} to the server's trash (restorable for 7 days)."),
+                q.confirm,
+                &format!(
+                    "This moves {} to the server's trash (restorable for 7 days).",
+                    q.path
+                ),
             )?;
-            core.trash_files(id, &[path.to_string()])?;
-            Ok(json!({ "trashed": path }))
+            core.trash_files(&q.id, std::slice::from_ref(&q.path))?;
+            reply(p::Trashed { trashed: q.path })
         }
         "addons_search" => {
-            let id = server_id(ctx, p)?;
-            let kind = addon_kind(ctx, id, p)?;
-            let query = opt_str(p, "query")?.unwrap_or("");
-            let sort = match opt_str(p, "sort")? {
-                None | Some("relevance") => modrinth::Sort::Relevance,
-                Some("downloads") => modrinth::Sort::Downloads,
-                Some("updated") => modrinth::Sort::Updated,
-                Some(other) => {
-                    return Err(RpcError::params(format!(
-                        "\"sort\" is relevance, downloads or updated, not {other:?}"
-                    )));
-                }
+            let q: p::AddonsSearch = parse(params)?;
+            server(core, &q.id)?;
+            let kind = addon_kind(core, &q.id, q.kind)?;
+            let sort = match q.sort {
+                p::AddonSort::Relevance => modrinth::Sort::Relevance,
+                p::AddonSort::Downloads => modrinth::Sort::Downloads,
+                p::AddonSort::Updated => modrinth::Sort::Updated,
             };
-            let hits = core.search_addons(id, kind, query, sort).await?;
-            Ok(Value::Array(
+            let hits = core
+                .search_addons(&q.id, kind, q.query.as_deref().unwrap_or(""), sort)
+                .await?;
+            reply(
                 hits.into_iter()
-                    .map(|h| {
-                        json!({
-                            "project_id": h.project_id,
-                            "slug": h.slug,
-                            "title": h.title,
-                            "description": h.description,
-                            "author": h.author,
-                            "downloads": h.downloads,
-                        })
+                    .map(|h| p::AddonHit {
+                        project_id: h.project_id,
+                        slug: h.slug,
+                        title: h.title,
+                        description: h.description,
+                        author: h.author,
+                        downloads: h.downloads,
                     })
-                    .collect(),
-            ))
-        }
-        "addons_install" => {
-            let id = server_id(ctx, p)?;
-            let kind = addon_kind(ctx, id, p)?;
-            let project = req_str(p, "project")?;
-            let files = core.install_addon(id, kind, project).await?;
-            Ok(
-                json!({ "installed": files, "note": "Add-ons load the next time the server starts." }),
+                    .collect::<Vec<_>>(),
             )
         }
+        "addons_install" => {
+            let q: p::AddonsInstall = parse(params)?;
+            server(core, &q.id)?;
+            let kind = addon_kind(core, &q.id, q.kind)?;
+            let files = core.install_addon(&q.id, kind, &q.project).await?;
+            reply(p::AddonsInstalled {
+                installed: files,
+                note: "Add-ons load the next time the server starts.".into(),
+            })
+        }
         "addons_list" => {
-            let id = server_id(ctx, p)?;
-            let kind = addon_kind(ctx, id, p)?;
-            let check = opt_bool(p, "check_updates")?;
-            let items = core.installed_addons(id, kind, check).await?;
-            Ok(Value::Array(
+            let q: p::AddonsList = parse(params)?;
+            server(core, &q.id)?;
+            let kind = addon_kind(core, &q.id, q.kind)?;
+            let items = core.installed_addons(&q.id, kind, q.check_updates).await?;
+            reply(
                 items
                     .into_iter()
-                    .map(|i| {
-                        json!({
-                            "file": i.file,
-                            "name": i.name(),
-                            "enabled": i.enabled,
-                            "project_id": i.project_id,
-                            "version": i.version,
-                            "update": i.update,
-                        })
+                    .map(|i| p::InstalledAddon {
+                        name: i.name().to_string(),
+                        file: i.file,
+                        enabled: i.enabled,
+                        project_id: i.project_id,
+                        version: i.version,
+                        update: i.update,
                     })
-                    .collect(),
-            ))
+                    .collect::<Vec<_>>(),
+            )
         }
         "backups_list" => {
-            let id = server_id(ctx, p)?;
-            Ok(Value::Array(
-                core.backups(id).iter().map(backup_json).collect(),
-            ))
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(core.backups(&q.id).iter().map(backup).collect::<Vec<_>>())
         }
         "backup_create" => {
-            let id = server_id(ctx, p)?;
-            let info = core.create_backup(id).await?;
-            Ok(backup_json(&info))
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(backup(&core.create_backup(&q.id).await?))
         }
         "backup_restore" => {
-            let id = server_id(ctx, p)?;
-            let name = req_str(p, "name")?;
-            if !core.backups(id).iter().any(|b| b.name == name) {
+            let q: p::BackupRestore = parse(params)?;
+            server(core, &q.id)?;
+            if !core.backups(&q.id).iter().any(|b| b.name == q.name) {
                 return Err(RpcError::params(format!(
-                    "no backup {name:?}; call backups_list"
+                    "no backup {:?}; call backups_list",
+                    q.name
                 )));
             }
             confirm(
-                p,
+                q.confirm,
                 &format!(
-                    "This replaces all of {id}'s files with the backup {name} (the current files are backed up first; the server must be stopped)."
+                    "This replaces all of {}'s files with the backup {} (the current files are \
+                     backed up first; the server must be stopped).",
+                    q.id, q.name
                 ),
             )?;
-            core.restore_backup(id, name).await?;
-            Ok(json!({ "restored": name }))
+            core.restore_backup(&q.id, &q.name).await?;
+            reply(p::Restored { restored: q.name })
         }
         "update_check" => {
-            let id = server_id(ctx, p)?;
-            let update = core.check_server_update(id, opt_bool(p, "force")?).await?;
-            Ok(json!({
-                "id": id,
-                "build": update.build,
-                "new_build": update.new_build,
-                "new_version": update.new_version,
-                "next": if update.new_build.is_some() {
-                    "Call update_server to install the new build safely (it backs up first and rolls back if it doesn't run). A newer game version is never installed by update_server."
-                } else {
-                    "No newer build of this version. A newer game version, if listed, is a version change the user makes in Settings."
-                },
-            }))
+            let q: p::UpdateCheck = parse(params)?;
+            server(core, &q.id)?;
+            let update = core.check_server_update(&q.id, q.force).await?;
+            let next = if update.new_build.is_some() {
+                "Call update_server to install the new build safely (it backs up first and \
+                 rolls back if it doesn't run). A newer game version is never installed by \
+                 update_server."
+            } else {
+                "No newer build of this version. A newer game version, if listed, is a version \
+                 change the user makes in Settings."
+            };
+            reply(p::UpdateCheckResult {
+                id: q.id,
+                build: update.build,
+                new_build: update.new_build,
+                new_version: update.new_version,
+                next: next.into(),
+            })
         }
         // Not destructive: it backs up first and rolls back by itself, so no confirm.
         "update_server" => {
-            let id = server_id(ctx, p)?;
-            let update = core.check_server_update(id, false).await?;
+            let q: p::ServerId = parse(params)?;
+            let info = server(core, &q.id)?;
+            let update = core.check_server_update(&q.id, false).await?;
             let Some(to) = update.new_build.clone() else {
-                return Ok(json!({ "id": id, "updating": false, "message": "It's up to date." }));
+                return reply(p::UpdateStarted {
+                    id: q.id,
+                    updating: false,
+                    from: None,
+                    to: None,
+                    message: Some("It's up to date.".into()),
+                    next: None,
+                });
             };
-            if let Some(busy) = core.server(id).and_then(|s| s.busy) {
+            if let Some(busy) = info.busy {
                 return Err(RpcError::new(
                     RpcError::FAILED,
                     format!("wait until it's done: {busy}"),
                 ));
             }
-            drop(core.safe_update(id));
-            Ok(json!({
-                "id": id,
-                "updating": true,
-                "from": update.build,
-                "to": to,
-                "next": "It's updating now: it stops the server (warning players), backs up, installs, starts it and watches it for a minute, rolling back if it fails. Read console_tail for progress; it's done when server_status shows no busy job.",
-            }))
+            drop(core.safe_update(&q.id));
+            reply(p::UpdateStarted {
+                id: q.id,
+                updating: true,
+                from: update.build,
+                to: Some(to),
+                message: None,
+                next: Some(
+                    "It's updating now: it stops the server (warning players), backs up, \
+                     installs, starts it and watches it for a minute, rolling back if it fails. \
+                     Read console_tail for progress; it's done when server_status shows no busy \
+                     job."
+                        .into(),
+                ),
+            })
         }
         "settings_get" => {
+            parse::<p::NoParams>(params)?;
             let mut settings = serde_json::to_value(core.settings()).unwrap_or(Value::Null);
             if let Some(hook) = settings.get_mut("webhook_url")
                 && !hook.is_null()
             {
                 *hook = json!("(set)");
             }
-            Ok(json!({ "data_dir": core.paths().root(), "settings": settings }))
+            reply(p::SettingsView {
+                data_dir: core.paths().root().display().to_string(),
+                settings,
+            })
         }
-        m if super::game::METHODS.contains(&m) => super::game::dispatch(core, m, p).await,
-        m if super::eggs::METHODS.contains(&m) => super::eggs::dispatch(core, m, p).await,
+        m if super::game::METHODS.contains(&m) => super::game::dispatch(core, m, params).await,
+        m if super::eggs::METHODS.contains(&m) => super::eggs::dispatch(core, m, params).await,
         _ => Err(RpcError::new(
             RpcError::NO_METHOD,
-            format!("no method {method:?}; methods: {}", METHODS.join(", ")),
+            format!(
+                "no method {method:?}; methods: {}",
+                method_names().join(", ")
+            ),
         )),
     }
 }
 
 /// The state as a lowercase word: `running`, `stopped`, `install_failed`…
 pub fn state_word(state: ServerState) -> &'static str {
-    match state {
-        ServerState::Installing => "installing",
-        ServerState::InstallFailed => "install_failed",
-        ServerState::Offline => "stopped",
-        ServerState::Starting => "starting",
-        ServerState::Running => "running",
-        ServerState::Stopping => "stopping",
-        ServerState::Crashed => "crashed",
+    match p::State::from(state) {
+        p::State::Installing => "installing",
+        p::State::InstallFailed => "install_failed",
+        p::State::Stopped => "stopped",
+        p::State::Starting => "starting",
+        p::State::Running => "running",
+        p::State::Stopping => "stopping",
+        p::State::Crashed => "crashed",
     }
 }
 
-/// A server as the control API describes it (`detailed` adds address, stats, errors…).
-pub fn server_json(core: &Core, s: &ServerInfo, detailed: bool) -> Value {
+/// A server, briefly.
+pub fn summary(core: &Core, s: &ServerInfo) -> p::ServerSummary {
     let recipe = core.recipe(&s.config.recipe);
-    let port = recipe.as_ref().and_then(|r| r.main_port(&s.config.values));
-    let mut v = json!({
-        "id": s.config.id,
-        "name": s.config.name,
-        "game": recipe.as_ref().map(|r| r.game.clone()),
-        "recipe": s.config.recipe,
-        "version": s.config.version,
-        "state": state_word(s.state),
-        "port": port,
-        "players": s.players.as_ref().map(|p| json!({ "online": p.online, "max": p.max })),
+    p::ServerSummary {
+        id: s.config.id.clone(),
+        name: s.config.name.clone(),
+        game: recipe.as_ref().map(|r| r.game.clone()),
+        recipe: s.config.recipe.clone(),
+        version: s.config.version.clone(),
+        state: s.state.into(),
+        port: recipe.as_ref().and_then(|r| r.main_port(&s.config.values)),
+        players: s.players.as_ref().map(|pl| p::PlayerCount {
+            online: pl.online,
+            max: pl.max,
+            names: None,
+        }),
+    }
+}
+
+/// A server in detail: address, stats, errors and the diagnosis.
+pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
+    let recipe = core.recipe(&s.config.recipe);
+    let mut summary = summary(core, s);
+    summary.players = s.players.as_ref().map(|pl| p::PlayerCount {
+        online: pl.online,
+        max: pl.max,
+        names: Some(pl.names.clone()),
     });
-    if detailed {
-        let address = port.map(|port| match crate::integrations::network::lan_ip() {
+    let address = summary
+        .port
+        .map(|port| match crate::integrations::network::lan_ip() {
             Some(ip) => format!("{ip}:{port}"),
             None => format!("127.0.0.1:{port}"),
         });
-        let extra = json!({
-            "recipe_name": recipe.as_ref().map(|r| r.name.clone()),
-            "backend": match s.config.backend {
-                crate::BackendKind::Native => "native",
-                crate::BackendKind::Docker => "docker",
-            },
-            "last_error": s.last_error,
-            "busy": s.busy,
-            "address": address,
-            "players": s.players.as_ref().map(|p| json!({
-                "online": p.online, "max": p.max, "names": p.names,
-            })),
-            "memory_mb": s.stats.map(|st| st.memory_bytes / (1024 * 1024)),
-            "cpu_percent": s.stats.map(|st| (st.cpu_percent * 10.0).round() / 10.0),
-            "folder": core.paths().server(&s.config.id),
-            "auto_restart": s.config.auto_restart,
-            "autostart": s.config.autostart,
-            "addon_kinds": core.addon_kinds(&s.config.id).iter().map(|k| k.singular()).collect::<Vec<_>>(),
-            "java_needed": s.java_hint,
-            "diagnosis": s.diagnosis.as_deref().map(|d| {
-                let mut v = json!(d);
-                v["fix_label"] = json!(d.fix.as_ref().map(|f| f.label()));
-                v
-            }),
-        });
-        if let (Value::Object(v), Value::Object(extra)) = (&mut v, extra) {
-            v.extend(extra);
-        }
+    p::ServerDetails {
+        summary,
+        recipe_name: recipe.as_ref().map(|r| r.name.clone()),
+        runtime: s.config.backend.into(),
+        last_error: s.last_error.clone(),
+        busy: s.busy.clone(),
+        address,
+        memory_mb: s.stats.map(|st| st.memory_bytes / (1024 * 1024)),
+        cpu_percent: s
+            .stats
+            .map(|st| (f64::from(st.cpu_percent) * 10.0).round() / 10.0),
+        folder: core.paths().server(&s.config.id).display().to_string(),
+        auto_restart: s.config.auto_restart,
+        autostart: s.config.autostart,
+        addon_kinds: core.addon_kinds(&s.config.id),
+        java_needed: s.java_hint,
+        diagnosis: s.diagnosis.as_deref().map(|d| p::DiagnosisView {
+            title: d.title.clone(),
+            explanation: d.explanation.clone(),
+            fix_label: d.fix.as_ref().map(|f| f.label()),
+            fix: d.fix.clone(),
+            details: d.details.clone(),
+        }),
     }
-    v
+}
+
+/// A server as JSON, for the CLI's `--json` output.
+pub fn server_json(core: &Core, s: &ServerInfo, detailed: bool) -> Value {
+    if detailed {
+        serde_json::to_value(details(core, s))
+    } else {
+        serde_json::to_value(summary(core, s))
+    }
+    .expect("servers serialize")
 }
 
 /// A recipe's settings, as the control API shows them.
-pub(super) fn variables_json(r: &crate::Recipe) -> Vec<Value> {
+pub(super) fn settings_of(r: &crate::Recipe) -> Vec<p::Setting> {
     r.variables
         .iter()
         .filter(|v| !v.hidden)
-        .map(|v| {
-            let mut var =
-                json!({ "key": v.key, "label": v.label, "default": v.default, "help": v.help });
-            if !v.options.is_empty() {
-                var["options"] = json!(v.options);
-            }
-            if v.required {
-                var["required"] = json!(true);
-            }
-            var
+        .map(|v| p::Setting {
+            key: v.key.clone(),
+            label: v.label.clone(),
+            default: v.default.clone(),
+            help: v.help.clone(),
+            options: v.options.clone(),
+            required: v.required,
         })
         .collect()
 }
 
-pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
-    let core = &ctx.core;
-    let name = req_str(p, "name")?;
-    // Where it runs: on this computer or in a container; unset picks.
-    let backend = match opt_str(p, "backend")? {
-        None => None,
-        Some("native") => Some(crate::BackendKind::Native),
-        Some("docker" | "container") => Some(crate::BackendKind::Docker),
-        Some(other) => {
-            return Err(RpcError::params(format!(
-                "\"backend\" is native or container, not {other:?}"
-            )));
-        }
-    };
+async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
+    let runtime = q.runtime.map(crate::BackendKind::from);
     // An egg (from eggs_search), or a preset (its egg, run on this computer).
-    let preset = match opt_str(p, "preset")? {
+    let preset = match &q.preset {
         Some(id) => Some(crate::catalog::presets::get(id).ok_or_else(|| {
             RpcError::params(format!("no preset {id:?}; see eggs_search's \"presets\""))
         })?),
         None => None,
     };
-    let egg = match (opt_str(p, "egg")?, &preset) {
-        (Some(egg), _) => egg.to_string(),
+    let egg = match (&q.egg, &preset) {
+        (Some(egg), _) => egg.clone(),
         (None, Some(preset)) => preset.egg.clone(),
         (None, None) => return Err(RpcError::params("pass \"egg\" or \"preset\"")),
     };
@@ -537,14 +543,13 @@ pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
             RpcError::params(format!("{} doesn't run on this computer", preset.name))
         })?,
         None => core
-            .egg_recipe(&egg, backend)
+            .egg_recipe(&egg, runtime)
             .map_err(|e| RpcError::params(format!("{e} (call eggs_search)")))?,
     };
-    let recipe_id = recipe.id.as_str();
-    let version = match opt_str(p, "version")? {
-        Some(v) => v.to_string(),
+    let version = match q.version {
+        Some(v) => v,
         None if recipe.provider.has_versions() => core
-            .versions(recipe_id)
+            .versions(&recipe.id)
             .await?
             .into_iter()
             .find(|v| v.stable)
@@ -557,29 +562,13 @@ pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
             })?,
         None => String::new(),
     };
-    let mut values = std::collections::BTreeMap::new();
-    match p.get("values") {
-        None | Some(Value::Null) => {}
-        Some(Value::Object(map)) => {
-            for (k, v) in map {
-                let v = match v {
-                    Value::String(s) => s.clone(),
-                    Value::Number(n) => n.to_string(),
-                    Value::Bool(b) => b.to_string(),
-                    _ => return Err(RpcError::params(format!("value {k:?} must be a string"))),
-                };
-                values.insert(k.clone(), v);
-            }
-        }
-        Some(_) => return Err(RpcError::params("\"values\" must be an object of strings")),
-    }
     let new = NewServer {
-        name: name.to_string(),
-        recipe: recipe_id.to_string(),
+        name: q.name,
+        recipe: recipe.id.clone(),
         version: version.clone(),
-        values,
-        eula_accepted: opt_bool(p, "accept_eula")?,
-        backend,
+        values: q.values,
+        eula_accepted: q.accept_eula,
+        backend: runtime,
         modpack: None,
         loader_version: None,
     };
@@ -587,19 +576,21 @@ pub(super) async fn create_server(ctx: &Ctx, p: &Value) -> RpcResult {
         Some(preset) => core.create_from_preset(&preset.id, new)?,
         None => core.create_from_egg(&egg, new)?,
     };
-    Ok(json!({
-        "id": id,
-        "version": version,
-        "state": "installing",
-        "next": "It's installing now. Poll server_status until state is \"stopped\" (installed) or \"install_failed\", and read console_tail for progress; then call start.",
-    }))
+    reply(p::Created {
+        id,
+        version,
+        state: p::State::Installing,
+        next: "It's installing now. Poll server_status until state is \"stopped\" (installed) or \
+               \"install_failed\", and read console_tail for progress; then call start."
+            .into(),
+    })
 }
 
-fn backup_json(b: &crate::BackupInfo) -> Value {
-    json!({
-        "name": b.name,
-        "created": b.created.to_rfc3339(),
-        "size": b.size,
-        "automatic": b.automatic,
-    })
+fn backup(b: &crate::BackupInfo) -> p::Backup {
+    p::Backup {
+        name: b.name.clone(),
+        created: b.created.to_rfc3339(),
+        size: b.size,
+        automatic: b.automatic,
+    }
 }

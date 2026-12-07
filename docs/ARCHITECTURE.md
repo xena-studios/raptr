@@ -66,7 +66,7 @@ the `raptr` command, and Windows and macOS file names ignore case.
 |---|---|
 | `crates/raptr-desktop` | `main.rs` (startup, the `Core`, plugins), the `rpc` command and the `subscribe` channel, the tray, window lifecycle (closing destroys the web view), `tauri.conf.json`, `capabilities/` (what the web view may call). No app logic. |
 | `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). |
-| `web/packages/protocol` | `gen/` (types generated from Rust by ts-rs; never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine for UI work and tests), later `websocket`. |
+| `web/packages/protocol` | `protocol.json` (every method's JSON Schema, written by the engine's tests) and the TypeScript generated from it (never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine for UI work and tests), later `websocket`. |
 | `web/packages/tokens` | The design tokens, shared with the site. |
 
 ## The core handle, its runtime, and events
@@ -184,10 +184,14 @@ control.sock | control.json
 - **A server tab.** A folder in `web/apps/app/src/features/` and a route in
   `src/routes/`. It reads and writes through `@raptr/protocol`; if it needs something
   the protocol lacks, add a method first (below), then use it.
-- **A protocol method** (for the app, the CLI and MCP). A method in `integrations/control/methods.rs` (`dispatch` and
-  `METHODS`), then a `Tool` entry in `crates/raptr-cli/src/mcp/tools.rs` (and a line in
-  `summarize` if the reply needs one). The CLI can call the same method; its commands
-  are in `crates/raptr-cli/src/commands/`.
+- **A protocol method** (for the app, the CLI and MCP). Its parameter and result types in
+  `crates/raptr-core/src/protocol/types.rs` (field docs are what AI tools read), an entry
+  in `protocol::METHODS` (its description, read-only or destructive), and its handler in
+  `integrations/control/methods.rs` (or `eggs.rs`, `game.rs`). `raptr mcp` offers it as a
+  tool by itself; add a line to `summarize` in `crates/raptr-cli/src/mcp/tools.rs` if the
+  reply needs one. Then `RAPTR_WRITE_PROTOCOL=1 cargo test -p raptr-core protocol`
+  refreshes `web/packages/protocol/src/protocol.json`, which the TypeScript client is
+  generated from.
 - **A core feature.** Put the logic in the module that owns the data, and the public
   call on `Core` in the matching `server/*.rs` file.
 

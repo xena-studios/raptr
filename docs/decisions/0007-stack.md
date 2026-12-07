@@ -27,9 +27,11 @@ the last few megabytes, as long as the desktop stays light.
     and screenshots without Rust.
   - `websocket` (release 2): the same calls through Raptr Cloud, for web and phone.
 - **Typed end to end, from one source.** The types live in Rust (`raptr-core`'s `protocol`
-  module), exported to TypeScript with **ts-rs** (`@raptr/protocol`), and each method's
-  JSON Schema (schemars) builds `raptr mcp`'s tool list. Adding a method is one Rust
-  change; the TypeScript types and the MCP tool follow.
+  module) with one derive, schemars: each method's JSON Schema builds `raptr mcp`'s tool
+  list, and the same schemas (`web/packages/protocol/src/protocol.json`) generate the
+  TypeScript types of `@raptr/protocol`. Adding a method is one Rust change; the
+  TypeScript types and the MCP tool follow. (Chosen over ts-rs: one derive instead of
+  two, and the schema MCP needs anyway is the single source.)
 - `subscribe` streams the engine's events (state, console, stats, players, activity,
   busy). Console lines and stats may drop under load; state changes never do.
 - A protocol version in `hello` ("please update" for old clients); contract tests run the

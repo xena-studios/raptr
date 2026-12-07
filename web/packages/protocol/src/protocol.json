@@ -1,0 +1,3009 @@
+{
+  "version": 1,
+  "methods": {
+    "hello": {
+      "description": "Who's answering: Raptr's version, the protocol version, whether it has a window, and every method.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "app",
+          "version",
+          "protocol",
+          "window",
+          "pid",
+          "data_dir",
+          "methods"
+        ],
+        "properties": {
+          "app": {
+            "description": "Always `raptr`.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Raptr's version.",
+            "type": "string"
+          },
+          "protocol": {
+            "description": "The protocol's version ([`crate::protocol::VERSION`]).",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "window": {
+            "description": "The desktop app answers (it has a window); `raptr serve` doesn't.",
+            "type": "boolean"
+          },
+          "pid": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "data_dir": {
+            "type": "string"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      }
+    },
+    "show_window": {
+      "description": "Bring the Raptr window forward.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "shown"
+        ],
+        "properties": {
+          "shown": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "list_servers": {
+      "description": "List the game servers in Raptr: id, game, version, state (running, stopped, starting, crashed, installing…), port and players.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "items": {
+          "description": "A server, briefly.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "game": {
+              "description": "`Minecraft: Java Edition`, `Valheim`, …",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "recipe": {
+              "description": "The server type it's made from.",
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "state": {
+              "description": "A server's state.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "installing",
+                    "install_failed",
+                    "starting",
+                    "running",
+                    "stopping",
+                    "crashed"
+                  ]
+                },
+                {
+                  "description": "Installed and not running.",
+                  "type": "string",
+                  "const": "stopped"
+                }
+              ]
+            },
+            "port": {
+              "description": "The port players join on.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint16",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "players": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "online": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "names": {
+                  "description": "Who's on (in server_status), when the server shares it.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "online",
+                "max"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "recipe",
+            "version",
+            "state"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "server_status": {
+      "description": "One server in detail: state, last error and (after a crash or failed install) a diagnosis in plain words with a suggested fix, players (with names), port and the address to join, memory and CPU, folder, and which add-on kinds it takes.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "recipe",
+          "version",
+          "state",
+          "runtime",
+          "folder",
+          "auto_restart",
+          "autostart",
+          "addon_kinds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "description": "`Minecraft: Java Edition`, `Valheim`, …",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipe": {
+            "description": "The server type it's made from.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "port": {
+            "description": "The port players join on.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "players": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "online": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "names": {
+                "description": "Who's on (in server_status), when the server shares it.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "online",
+              "max"
+            ]
+          },
+          "recipe_name": {
+            "description": "The server type's name: `Paper`, `Valheim`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runtime": {
+            "description": "Where a server runs.",
+            "oneOf": [
+              {
+                "description": "On this computer, as a normal program.",
+                "type": "string",
+                "const": "native"
+              },
+              {
+                "description": "In a container (Docker, Podman, …).",
+                "type": "string",
+                "const": "container"
+              }
+            ]
+          },
+          "last_error": {
+            "description": "What went wrong last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "busy": {
+            "description": "A job running on it (an install, a backup, an update), in words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "description": "Where players on this network join.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "cpu_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "auto_restart": {
+            "type": "boolean"
+          },
+          "autostart": {
+            "type": "boolean"
+          },
+          "addon_kinds": {
+            "description": "The add-on kinds it takes.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "plugin",
+                "mod",
+                "datapack"
+              ]
+            }
+          },
+          "java_needed": {
+            "description": "The Java version it needs, when it's missing.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "diagnosis": {
+            "description": "A crash or failed install, explained.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "title": {
+                "description": "Short: \"It ran out of memory\".",
+                "type": "string"
+              },
+              "explanation": {
+                "description": "What happened and what to do, in plain words.",
+                "type": "string"
+              },
+              "fix": {
+                "description": "What Raptr can do about it with one press.",
+                "anyOf": [
+                  {
+                    "description": "A fix Raptr can apply ([`Core::apply_fix`]).",
+                    "oneOf": [
+                      {
+                        "description": "Set `MEMORY` to `mb` (`more_mb` more than now).",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "raise_memory"
+                          },
+                          "mb": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
+                          "more_mb": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "mb",
+                          "more_mb"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "use_java"
+                          },
+                          "major": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "major"
+                        ]
+                      },
+                      {
+                        "description": "Install a Modrinth project (`project` is its slug, or its id once resolved).",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "install_addon"
+                          },
+                          "addon_kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "mod",
+                              "datapack"
+                            ]
+                          },
+                          "project": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "addon_kind",
+                          "project",
+                          "name"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "disable_addon"
+                          },
+                          "addon_kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "mod",
+                              "datapack"
+                            ]
+                          },
+                          "file": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "addon_kind",
+                          "file"
+                        ]
+                      },
+                      {
+                        "description": "Move the server off `port` to a free one.",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "pick_free_port"
+                          },
+                          "port": {
+                            "type": "integer",
+                            "format": "uint16",
+                            "minimum": 0,
+                            "maximum": 65535
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "port"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "accept_eula"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "restore_backup"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fix_label": {
+                "description": "The fix as a button would say it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "details": {
+                "description": "The log lines that gave it away.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "title",
+              "explanation",
+              "details"
+            ]
+          }
+        },
+        "description": "A server in detail.",
+        "type": "object"
+      }
+    },
+    "eggs_search": {
+      "description": "Search every kind of server Raptr can make: the egg library (games and apps, e.g. \"paper\", \"valheim\", \"redis\", \"teamspeak\", \"minecraft proxy\") and eggs the user imported. Each entry has its egg id, category, how it runs here (\"runs\": native on this computer and/or container), whether this computer's CPU can run it, its EULA and its settings (variables), plus matching presets (ready-made Minecraft setups such as \"Survival with friends\"). Pass an entry's egg to create_server, or a preset's id as \"preset\".",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "Words to look for in names and descriptions; empty lists everything.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "category": {
+            "description": "minecraft, games, voice, apps or other.",
+            "anyOf": [
+              {
+                "description": "A part of the library.",
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "minecraft",
+                      "games",
+                      "voice",
+                      "apps",
+                      "other"
+                    ]
+                  },
+                  {
+                    "description": "Eggs the user imported.",
+                    "type": "string",
+                    "const": "imported"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "limit": {
+            "description": "At most this many (default 20).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "required": [
+          "total",
+          "entries",
+          "presets"
+        ],
+        "properties": {
+          "total": {
+            "description": "How many matched (entries may be fewer: see limit).",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "egg": {
+                  "description": "Pass it to create_server as egg.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "category": {
+                  "description": "A part of the library.",
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "minecraft",
+                        "games",
+                        "voice",
+                        "apps",
+                        "other"
+                      ]
+                    },
+                    {
+                      "description": "Eggs the user imported.",
+                      "type": "string",
+                      "const": "imported"
+                    }
+                  ]
+                },
+                "runs": {
+                  "description": "How it runs here: native (on this computer), container, or both.",
+                  "type": "array",
+                  "items": {
+                    "description": "Where a server runs.",
+                    "oneOf": [
+                      {
+                        "description": "On this computer, as a normal program.",
+                        "type": "string",
+                        "const": "native"
+                      },
+                      {
+                        "description": "In a container (Docker, Podman, …).",
+                        "type": "string",
+                        "const": "container"
+                      }
+                    ]
+                  }
+                },
+                "can_run": {
+                  "description": "This computer's CPU can run it (natively or under emulation).",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "note": {
+                  "description": "Why not, or that it runs under emulation.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "has_versions": {
+                  "description": "It has versions to pick (see versions).",
+                  "type": "boolean"
+                },
+                "eula": {
+                  "description": "A licence to accept before making the server.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "url"
+                  ]
+                },
+                "variables": {
+                  "description": "Its settings, for create_server's values (the way it runs by default).",
+                  "type": "array",
+                  "items": {
+                    "description": "One setting a server takes.",
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "default": {
+                        "type": "string"
+                      },
+                      "help": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "options": {
+                        "description": "The values it takes, when it's a choice.",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "required": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "label",
+                      "default",
+                      "options",
+                      "required"
+                    ]
+                  }
+                },
+                "imported": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "egg",
+                "name",
+                "description",
+                "category",
+                "runs",
+                "has_versions",
+                "variables",
+                "imported"
+              ]
+            }
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "preset": {
+                  "description": "Pass it to create_server as preset.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "egg": {
+                  "type": "string"
+                },
+                "addons": {
+                  "description": "The add-ons it installs.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "preset",
+                "name",
+                "description",
+                "egg",
+                "addons"
+              ]
+            }
+          }
+        },
+        "type": "object"
+      }
+    },
+    "versions": {
+      "description": "Game versions an egg that runs on this computer offers (Paper, Fabric, Forge, Vanilla, …), newest first; stable only unless include_unstable.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "egg"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "egg": {
+            "description": "The egg, from eggs_search (e.g. minecraft/paper).",
+            "type": "string"
+          },
+          "include_unstable": {
+            "description": "Include snapshots and pre-releases.",
+            "type": "boolean",
+            "default": false
+          },
+          "limit": {
+            "description": "At most this many (default 50).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "stable": {
+              "description": "A full release, not a snapshot or pre-release.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "stable"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "create_server": {
+      "description": "Make a new server from an egg (or a preset) and start installing it (downloads happen in the background). Returns its id. Poll server_status until it's \"stopped\" (installed) or \"install_failed\". If it has a EULA, show it to the user and only pass accept_eula when they agree.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "A name for the server.",
+            "type": "string"
+          },
+          "egg": {
+            "description": "The egg, from eggs_search (e.g. minecraft/paper, steam/valheim, software/redis).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "preset": {
+            "description": "A preset id, from eggs_search's presets (e.g. survival-with-friends): its egg,\nsettings, add-ons and backups.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "version": {
+            "description": "The game version, for eggs that run on this computer; defaults to the newest\nstable one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "values": {
+            "description": "Settings by key, from eggs_search's variables (e.g. {\"MEMORY\": \"4096\", \"PORT\":\n\"25565\"}); missing ones get defaults.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {}
+          },
+          "accept_eula": {
+            "description": "The user read and accepted the EULA.",
+            "type": "boolean",
+            "default": false
+          },
+          "runtime": {
+            "description": "native (on this computer) or container. Leave it out to let Raptr pick: native\nwhen the egg runs that way here.",
+            "anyOf": [
+              {
+                "description": "Where a server runs.",
+                "oneOf": [
+                  {
+                    "description": "On this computer, as a normal program.",
+                    "type": "string",
+                    "const": "native"
+                  },
+                  {
+                    "description": "In a container (Docker, Podman, …).",
+                    "type": "string",
+                    "const": "container"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "version",
+          "state",
+          "next"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "next": {
+            "description": "What to do next.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "import_server": {
+      "description": "Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "A server folder on this computer, or a .zip/.tar.gz of one.",
+            "type": "string"
+          },
+          "name": {
+            "description": "A name; defaults to the folder's.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "version": {
+            "description": "The game version, when Raptr can't tell.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "accept_eula": {
+            "description": "The user read and accepted the EULA.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "detected",
+          "recipe",
+          "notes",
+          "state",
+          "next"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "detected": {
+            "description": "What Raptr found, in words.",
+            "type": "string"
+          },
+          "recipe": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "egg_import": {
+      "description": "Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. Returns its egg id for create_server and anything that couldn't be translated.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "A file or egg folder on this computer.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "url": {
+            "description": "An https address of an egg file.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "required": [
+          "egg",
+          "name",
+          "notes"
+        ],
+        "properties": {
+          "egg": {
+            "description": "Pass it to create_server as egg.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "description": "What couldn't be translated, in words.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      }
+    },
+    "egg_export": {
+      "description": "An egg as Pterodactyl egg JSON (PTDL_v2), which imports into a Pterodactyl or Pelican panel. Raptr's own features ride along in an x-raptr key unless plain.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "egg"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "egg": {
+            "description": "The egg, from eggs_search.",
+            "type": "string"
+          },
+          "plain": {
+            "description": "Leave Raptr's x-raptr key out.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "name",
+          "format",
+          "json"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "format": {
+            "description": "`PTDL_v2`.",
+            "type": "string"
+          },
+          "json": {
+            "description": "The egg as Pterodactyl JSON.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "delete_server": {
+      "description": "Delete a stopped server and its whole folder, worlds included. Backups are kept. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "start": {
+      "description": "Start a server. It goes to \"starting\", then \"running\" when ready; poll server_status and read console_tail.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "recipe",
+          "version",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "description": "`Minecraft: Java Edition`, `Valheim`, …",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipe": {
+            "description": "The server type it's made from.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "port": {
+            "description": "The port players join on.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "players": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "online": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "names": {
+                "description": "Who's on (in server_status), when the server shares it.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "online",
+              "max"
+            ]
+          }
+        },
+        "description": "A server, briefly.",
+        "type": "object"
+      }
+    },
+    "stop": {
+      "description": "Stop a server gracefully (saves the world). It's killed if it hasn't exited in 30 seconds.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "recipe",
+          "version",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "description": "`Minecraft: Java Edition`, `Valheim`, …",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipe": {
+            "description": "The server type it's made from.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "port": {
+            "description": "The port players join on.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "players": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "online": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "names": {
+                "description": "Who's on (in server_status), when the server shares it.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "online",
+              "max"
+            ]
+          }
+        },
+        "description": "A server, briefly.",
+        "type": "object"
+      }
+    },
+    "restart": {
+      "description": "Stop a server gracefully, then start it again.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "recipe",
+          "version",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "description": "`Minecraft: Java Edition`, `Valheim`, …",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipe": {
+            "description": "The server type it's made from.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "port": {
+            "description": "The port players join on.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "players": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "online": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "names": {
+                "description": "Who's on (in server_status), when the server shares it.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "online",
+              "max"
+            ]
+          }
+        },
+        "description": "A server, briefly.",
+        "type": "object"
+      }
+    },
+    "kill": {
+      "description": "End a server's process right away. Unsaved changes are lost; use stop unless it's stuck.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "recipe",
+          "version",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "description": "`Minecraft: Java Edition`, `Valheim`, …",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipe": {
+            "description": "The server type it's made from.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "port": {
+            "description": "The port players join on.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "players": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "online": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "names": {
+                "description": "Who's on (in server_status), when the server shares it.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "online",
+              "max"
+            ]
+          }
+        },
+        "description": "A server, briefly.",
+        "type": "object"
+      }
+    },
+    "send_command": {
+      "description": "Type a command into a running server's console (e.g. \"say hi\", \"op Steve\", \"whitelist add Alex\"). Read the answer with console_tail, passing the returned cursor as since.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "command"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "command": {
+            "description": "One console command, without a leading slash.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "sent",
+          "cursor"
+        ],
+        "properties": {
+          "sent": {
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Pass it to console_tail as since to read the reply.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "console_tail": {
+      "description": "Recent console output of a server. Without since: the last N lines. With since (a cursor from an earlier call): only newer lines. Returns a cursor to pass next time.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "lines": {
+            "description": "How many lines (default 100, max 2000).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "since": {
+            "description": "Only lines after this cursor.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "lines",
+          "cursor",
+          "more"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "seq": {
+                  "description": "Its number; 0 for lines read from the game's own log.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "source": {
+                  "description": "`server` (the game), `raptr` (Raptr's own notes) or `log` (from logs/latest.log).",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "seq",
+                "source",
+                "text"
+              ]
+            }
+          },
+          "cursor": {
+            "description": "Pass it as since next time for only newer lines.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "more": {
+            "description": "More newer lines than were returned.",
+            "type": "boolean"
+          },
+          "missed": {
+            "description": "Lines that scrolled away before they could be read.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "from": {
+            "description": "Where the lines came from, when not the live console.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "list_files": {
+      "description": "List a folder in a server's files. Paths are relative to the server's folder.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The folder (\"\" or omitted for the top).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "description": "Relative to the server's folder.",
+              "type": "string"
+            },
+            "is_dir": {
+              "type": "boolean"
+            },
+            "size": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "modified": {
+              "description": "RFC 3339.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "path",
+            "is_dir",
+            "size"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "read_file": {
+      "description": "Read a text file in a server's folder (up to 1 MB), e.g. server.properties or logs/latest.log.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "path"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file, relative to the server's folder.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "path",
+          "content"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "write_file": {
+      "description": "Write a text file in a server's folder (replacing it). Config changes apply on the next start. Stop the server before editing world files.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "path",
+          "content"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file, relative to the server's folder.",
+            "type": "string"
+          },
+          "content": {
+            "description": "The whole new text.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "path",
+          "bytes"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "delete_file": {
+      "description": "Move a file or folder in a server's folder to its trash (restorable for 7 days). Ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "path"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file or folder.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "trashed"
+        ],
+        "properties": {
+          "trashed": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "addons_search": {
+      "description": "Search Modrinth for plugins, mods or datapacks that fit a server's game version and loader.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "plugin, mod or datapack. Optional when the server takes only one kind.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plugin",
+              "mod",
+              "datapack",
+              null
+            ],
+            "default": null
+          },
+          "query": {
+            "description": "Search words.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "sort": {
+            "description": "relevance (default), downloads or updated.",
+            "type": "string",
+            "enum": [
+              "relevance",
+              "downloads",
+              "updated"
+            ]
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "description": "Pass it to addons_install as project.",
+              "type": "string"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "downloads": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "project_id",
+            "slug",
+            "title",
+            "description",
+            "author",
+            "downloads"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "addons_install": {
+      "description": "Install an add-on from Modrinth (and what it requires) into a server. Loads on the next start.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "project"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "plugin, mod or datapack. Optional when the server takes only one kind.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plugin",
+              "mod",
+              "datapack",
+              null
+            ],
+            "default": null
+          },
+          "project": {
+            "description": "The Modrinth project id or slug, from addons_search.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "installed",
+          "note"
+        ],
+        "properties": {
+          "installed": {
+            "description": "The files added.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "addons_list": {
+      "description": "The add-ons installed in a server, as Modrinth knows them, optionally with available updates.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "plugin, mod or datapack. Optional when the server takes only one kind.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plugin",
+              "mod",
+              "datapack",
+              null
+            ],
+            "default": null
+          },
+          "check_updates": {
+            "description": "Also ask Modrinth for updates (slower).",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "project_id": {
+              "description": "Set when Modrinth knows the file.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "update": {
+              "description": "A newer version for this server.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "file",
+            "name",
+            "enabled"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "backups_list": {
+      "description": "A server's backups, newest first.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "description": "Pass it to backup_restore.",
+              "type": "string"
+            },
+            "created": {
+              "description": "RFC 3339.",
+              "type": "string"
+            },
+            "size": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "automatic": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "created",
+            "size",
+            "automatic"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "backup_create": {
+      "description": "Back a server up now. A running Minecraft server keeps running while it's copied.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "name",
+          "created",
+          "size",
+          "automatic"
+        ],
+        "properties": {
+          "name": {
+            "description": "Pass it to backup_restore.",
+            "type": "string"
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "automatic": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "backup_restore": {
+      "description": "Replace a stopped server's files with a backup (the current files are backed up first). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The backup's name, from backups_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "restored"
+        ],
+        "properties": {
+          "restored": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "update_check": {
+      "description": "Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "force": {
+            "description": "Ask the provider now instead of using the last answer.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "next"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "build": {
+            "description": "The installed build, when the server has builds.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_build": {
+            "description": "A newer build of the same game version (update_server installs it).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_version": {
+            "description": "A newer game version: the user's call, never installed by update_server.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "update_server": {
+      "description": "Safely update the server to the newest build of its game version: warns players and stops it, backs up, installs, starts it and watches it for a minute, rolling back to the backup automatically if it doesn't run. Not destructive, so no confirm. Returns at once; follow with console_tail and server_status.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "updating"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "updating": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "settings_get": {
+      "description": "Raptr's app settings and data folder.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "data_dir",
+          "settings"
+        ],
+        "properties": {
+          "data_dir": {
+            "type": "string"
+          },
+          "settings": {
+            "description": "The app's settings (the webhook address is hidden)."
+          }
+        },
+        "type": "object"
+      }
+    },
+    "players_list": {
+      "description": "A Minecraft server's players: who's online, whether the whitelist is on, and the whitelist, operators and bans (Bedrock: the allowlist).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "edition",
+          "running",
+          "online",
+          "online_count",
+          "max",
+          "whitelist_on",
+          "whitelist",
+          "ops",
+          "banned"
+        ],
+        "properties": {
+          "edition": {
+            "type": "string",
+            "enum": [
+              "java",
+              "bedrock"
+            ]
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "online": {
+            "description": "Who's on now (empty when stopped). May be partial when the server only shares\na sample; `online_count` is the real count.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "online_count": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "max": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "whitelist_on": {
+            "type": "boolean"
+          },
+          "whitelist": {
+            "type": "array",
+            "items": {
+              "description": "One entry in the whitelist, ops or bans.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "uuid": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "description": "Bans: why.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "level": {
+                  "description": "Ops: the permission level (1–4).",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "ops": {
+            "description": "Java only.",
+            "type": "array",
+            "items": {
+              "description": "One entry in the whitelist, ops or bans.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "uuid": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "description": "Bans: why.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "level": {
+                  "description": "Ops: the permission level (1–4).",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "banned": {
+            "description": "Java only.",
+            "type": "array",
+            "items": {
+              "description": "One entry in the whitelist, ops or bans.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "uuid": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "description": "Bans: why.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "level": {
+                  "description": "Ops: the permission level (1–4).",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          }
+        },
+        "description": "Who's on and who's on each list, as `players_list` returns it.",
+        "type": "object"
+      }
+    },
+    "player_action": {
+      "description": "Change a Minecraft player's access: kick, ban, unban, op, deop, whitelist_add, whitelist_remove, or whitelist_on/whitelist_off (no player). Uses console commands while the server runs and edits its files while it's stopped. Returns outcome (done, unchanged, failed, sent) and the server's message. Bedrock: allowlist and kick only.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "action"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "action": {
+            "description": "kick, ban, unban, op, deop, whitelist_add, whitelist_remove, whitelist_on or\nwhitelist_off.",
+            "type": "string",
+            "enum": [
+              "kick",
+              "ban",
+              "unban",
+              "op",
+              "deop",
+              "whitelist_add",
+              "whitelist_remove",
+              "whitelist_on",
+              "whitelist_off"
+            ]
+          },
+          "player": {
+            "description": "The player's name (not needed for whitelist_on/off).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "reason": {
+            "description": "For kick and ban.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "outcome",
+          "message"
+        ],
+        "properties": {
+          "outcome": {
+            "description": "What came of a command.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "done",
+                  "failed"
+                ]
+              },
+              {
+                "description": "It was already so (\"Nothing changed\").",
+                "type": "string",
+                "const": "unchanged"
+              },
+              {
+                "description": "Sent, but the server didn't say anything Raptr recognises.",
+                "type": "string",
+                "const": "sent"
+              }
+            ]
+          },
+          "message": {
+            "description": "What the server said, or what Raptr did, in words.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "worlds_list": {
+      "description": "A Minecraft server's worlds (folders with level.dat): name, folders, size, last played, which one is active, and the seed set for new worlds.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "edition",
+          "active",
+          "seed",
+          "running",
+          "worlds"
+        ],
+        "properties": {
+          "edition": {
+            "type": "string",
+            "enum": [
+              "java",
+              "bedrock"
+            ]
+          },
+          "active": {
+            "description": "The world the server plays (`level-name`), even before it exists.",
+            "type": "string"
+          },
+          "seed": {
+            "description": "`level-seed`: the seed the next new world is made with (empty: random).",
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "worlds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "folders": {
+                  "description": "Its folders, relative to the server folder (the world first).",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "active": {
+                  "description": "The world the server plays (`level-name`).",
+                  "type": "boolean"
+                },
+                "size": {
+                  "description": "All its folders, in bytes.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "last_played": {
+                  "description": "When it was last saved (`level.dat` changes at every save).",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "name",
+                "folders",
+                "active",
+                "size"
+              ]
+            }
+          }
+        },
+        "description": "The worlds in a server's folder, as `worlds_list` returns them.",
+        "type": "object"
+      }
+    },
+    "world_switch": {
+      "description": "Make another world the one a stopped Minecraft server plays (sets level-name). Takes effect at the next start.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "world"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "world": {
+            "description": "The world's name, from worlds_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "active",
+          "note"
+        ],
+        "properties": {
+          "active": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "world_reset": {
+      "description": "Back up a stopped Minecraft server, then delete a world so a new one is made at the next start. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "world": {
+            "description": "The world's name; defaults to the active one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "seed": {
+            "description": "A seed for the new world (empty for random).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "reset",
+          "note"
+        ],
+        "properties": {
+          "reset": {
+            "description": "The world that was deleted.",
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "world_seed": {
+      "description": "Set the seed (level-seed) for worlds made from now on; existing worlds don't change. Empty for random.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "seed"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "seed": {
+            "description": "The seed.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "seed",
+          "note"
+        ],
+        "properties": {
+          "seed": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    }
+  }
+}

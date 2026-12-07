@@ -6,6 +6,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::minecraft::players::Edition;
@@ -17,7 +18,7 @@ use crate::{Error, Result};
 use super::{Core, Inner, blocking};
 
 /// The worlds in a server's folder, as `worlds_list` returns them.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Worlds {
     pub edition: Edition,
     /// The world the server plays (`level-name`), even before it exists.

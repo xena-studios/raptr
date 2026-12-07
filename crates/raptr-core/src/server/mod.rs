@@ -17,7 +17,7 @@ mod presets;
 mod state;
 pub mod tools;
 pub mod update;
-mod worlds;
+pub mod worlds;
 
 pub use worlds::Worlds;
 
