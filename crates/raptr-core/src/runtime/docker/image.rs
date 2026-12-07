@@ -82,7 +82,13 @@ pub async fn ensure_image(
     // native one even when the wanted build is there too: then the pull below only
     // checks the registry, and when that fails (offline) the image here is used.
     let mut here = false;
-    if let Ok(local) = docker.inspect_image(image).await {
+    if let Ok(local) = docker
+        .inspect_image(
+            image,
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
+        .await
+    {
         let wanted = platform.and_then(|p| p.split('/').nth(1));
         let have = local.architecture.as_deref().map(normalize_arch);
         if wanted.is_none_or(|w| have.as_deref() == Some(w)) {

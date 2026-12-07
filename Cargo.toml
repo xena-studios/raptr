@@ -39,18 +39,18 @@ schemars = { version = "1", features = ["indexmap2"] }
 # float_roundtrip: config files' numbers read back exactly, so re-writing one at every
 # start never changes it (found by fuzz/config_json).
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
-sha1 = "0.10"
-sha2 = "0.10"
-md5 = { package = "md-5", version = "0.10" }
+sha1 = "0.11"
+sha2 = "0.11"
+md5 = { package = "md-5", version = "0.11" }
 libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Threading"] }
 tar = "0.4"
 sysinfo = { version = "0.37", default-features = false, features = ["system", "disk"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 walkdir = "2"
-auto-launch = "=0.6.0"
+auto-launch = "=0.6.1"
 semver = "1"
-bollard = "=0.21.1"
+bollard = "=0.22.0"
 igd-next = { version = "=0.18.0", default-features = false, features = ["aio_tokio"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 thiserror = "2"
@@ -61,7 +61,7 @@ toml_edit = "0.25"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
-zstd = "0.13"
+zstd = "0.14"
 # Egg config files (yaml, xml) and variable rules (regex).
 serde_norway = "0.9"
 quick-xml = "0.41"
@@ -70,7 +70,7 @@ tempfile = "3"
 # Checks the signature on Raptr's own update manifest (latest.json).
 minisign-verify = "0.2"
 # Tests only: makes a throwaway key pair to sign a test manifest.
-minisign = "0.7"
+minisign = "0.10"
 
 [profile.release]
 lto = "thin"

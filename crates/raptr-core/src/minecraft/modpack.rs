@@ -499,8 +499,15 @@ fn sha512_matches(path: &Path, expected: &str) -> bool {
         return false;
     };
     let mut hasher = sha2::Sha512::new();
-    std::io::copy(&mut file, &mut hasher).is_ok()
-        && hex::encode(hasher.finalize()).eq_ignore_ascii_case(expected)
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match std::io::Read::read(&mut file, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return false,
+        }
+    }
+    hex::encode(hasher.finalize()).eq_ignore_ascii_case(expected)
 }
 
 /// Downloads one pack file, trying each allowed mirror in turn.
