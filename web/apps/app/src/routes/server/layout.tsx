@@ -13,7 +13,9 @@ import { q } from "@/lib/queries";
 import { inDesktop } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { DiagnosisBanner } from "./diagnosis";
+import { OpenMenu } from "./open-menu";
 import { tabsFor } from "./tabs";
+import { UpdateBanner } from "./update-banner";
 
 export function ServerLayout() {
   const { id } = useParams({ from: "/servers/$id" });
@@ -53,12 +55,17 @@ export function ServerLayout() {
               )}
             </p>
           </div>
-          <PowerButtons id={s.id} state={s.state} />
+          <div className="flex items-center gap-1.5">
+            <OpenMenu id={s.id} />
+            <PowerButtons id={s.id} state={s.state} />
+          </div>
         </div>
         <Tabs server={s} />
       </header>
-      {s.diagnosis && (s.state === "crashed" || s.state === "install_failed") && (
+      {s.diagnosis && (s.state === "crashed" || s.state === "install_failed") ? (
         <DiagnosisBanner id={s.id} diagnosis={s.diagnosis} />
+      ) : (
+        <UpdateBanner server={s} />
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Outlet />

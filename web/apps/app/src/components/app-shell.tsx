@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { Sidebar } from "@/components/sidebar";
-import { q } from "@/lib/queries";
+import { q, queryClient } from "@/lib/queries";
+import { raptr } from "@/lib/raptr";
 import { type ThemeChoice, type ThemeStyle, useTheme } from "@/lib/theme";
 
 /** The window: the sidebar and the screen beside it. */
@@ -25,13 +26,39 @@ export function AppShell() {
   );
 }
 
-/** ⌘N new server, ⌘, settings, ⌘1–9 the servers in the sidebar's order. */
+/** ⌘N new server, ⌘, settings, ⌘1–9 the servers in the sidebar's order, ⌘+ ⌘− ⌘0
+ *  text size. */
 function useShortcuts() {
   const navigate = useNavigate();
   const servers = useQuery(q.servers()).data;
+  const settings = useQuery(q.settings()).data?.settings;
+  const size = Number(settings?.text_size ?? 16);
   useEffect(() => {
+    const setSize = (next: number) => {
+      const clamped = Math.min(24, Math.max(12, next));
+      if (clamped === size) return;
+      void raptr
+        .call("settings_set", { text_size: clamped })
+        .then((r) => queryClient.setQueryData(q.settings().queryKey, r));
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (e.key === "=" || e.key === "+") {
+        e.preventDefault();
+        setSize(size + 1);
+        return;
+      }
+      if (e.key === "-") {
+        e.preventDefault();
+        setSize(size - 1);
+        return;
+      }
+      if (e.key === "0") {
+        e.preventDefault();
+        setSize(16);
+        return;
+      }
+      if (e.shiftKey) return;
       if (e.key === "n") {
         e.preventDefault();
         void navigate({ to: "/new" });
@@ -47,5 +74,5 @@ function useShortcuts() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, servers]);
+  }, [navigate, servers, size]);
 }

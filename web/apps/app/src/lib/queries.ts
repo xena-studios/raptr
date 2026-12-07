@@ -71,6 +71,55 @@ export const q = {
     queryOptions({ queryKey: ["players", id], queryFn: () => raptr.call("players_list", { id }) }),
   worlds: (id: string) =>
     queryOptions({ queryKey: ["worlds", id], queryFn: () => raptr.call("worlds_list", { id }) }),
+  serverSettings: (id: string) =>
+    queryOptions({
+      queryKey: ["server-settings", id],
+      queryFn: () => raptr.call("server_settings", { id }),
+    }),
+  schedules: (id: string) =>
+    queryOptions({
+      queryKey: ["schedules", id],
+      queryFn: () => raptr.call("schedules_list", { id }),
+    }),
+  scheduleTemplates: (id: string) =>
+    queryOptions({
+      queryKey: ["schedule-templates", id],
+      queryFn: () => raptr.call("schedule_templates", { id }),
+    }),
+  activity: (id: string) =>
+    queryOptions({
+      queryKey: ["activity", id],
+      queryFn: () => raptr.call("activity_list", { id, limit: 500 }),
+    }),
+  trash: (id: string) =>
+    queryOptions({ queryKey: ["trash", id], queryFn: () => raptr.call("trash_list", { id }) }),
+  network: (id: string) =>
+    queryOptions({ queryKey: ["network", id], queryFn: () => raptr.call("network_info", { id }) }),
+  diskUsage: (id: string) =>
+    queryOptions({
+      queryKey: ["disk-usage", id],
+      queryFn: () => raptr.call("disk_usage", { id }),
+      staleTime: 60_000,
+    }),
+  router: () =>
+    queryOptions({
+      queryKey: ["router"],
+      queryFn: () => raptr.call("router_info"),
+      retry: false,
+      staleTime: 5 * 60_000,
+    }),
+  playit: () => queryOptions({ queryKey: ["playit"], queryFn: () => raptr.call("playit_account") }),
+  tools: () =>
+    queryOptions({
+      queryKey: ["tools"],
+      queryFn: () => raptr.call("tools_list"),
+      staleTime: 60_000,
+    }),
+  aiTools: () =>
+    queryOptions({ queryKey: ["ai-tools"], queryFn: () => raptr.call("ai_tools_list") }),
+  engines: () =>
+    queryOptions({ queryKey: ["engines"], queryFn: () => raptr.call("container_engines") }),
+  doctor: () => queryOptions({ queryKey: ["doctor"], queryFn: () => raptr.call("doctor") }),
   updateCheck: (id: string) =>
     queryOptions({
       queryKey: ["update-check", id],
@@ -81,7 +130,19 @@ export const q = {
 
 /** Everything about one server, after it changed a lot (a restore, a switch of world). */
 export function refreshServer(id: string): void {
-  for (const key of ["server", "files", "backups", "addons", "players", "worlds", "update-check"]) {
+  for (const key of [
+    "server",
+    "server-settings",
+    "files",
+    "trash",
+    "backups",
+    "addons",
+    "players",
+    "worlds",
+    "schedules",
+    "activity",
+    "update-check",
+  ]) {
     void queryClient.invalidateQueries({ queryKey: [key, id] });
   }
   void queryClient.invalidateQueries({ queryKey: ["servers"] });

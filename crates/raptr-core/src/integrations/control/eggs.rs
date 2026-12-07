@@ -28,9 +28,13 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         }
         "versions" => {
             let q: p::VersionsQuery = parse(params)?;
-            let recipe = core
-                .egg_recipe(&q.egg, Some(BackendKind::Native))
-                .map_err(|e| RpcError::params(e.to_string()))?;
+            // An egg id, or a server's recipe (from list_servers), for changing version.
+            let recipe = match core.recipe(&q.egg) {
+                Some(recipe) => recipe,
+                None => core
+                    .egg_recipe(&q.egg, Some(BackendKind::Native))
+                    .map_err(|e| RpcError::params(e.to_string()))?,
+            };
             let limit = q.limit.unwrap_or(50).clamp(1, 1000) as usize;
             reply(
                 core.versions(&recipe.id)
