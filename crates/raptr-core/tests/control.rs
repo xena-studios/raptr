@@ -217,3 +217,84 @@ fn only_the_owner_touches_the_playit_agent() {
     let _server = Server::start(&owner, None).unwrap();
     assert!(!pid_file.exists());
 }
+
+/// `subscribe`: events arrive on the same connection between replies, numbered console
+/// lines line up with console_tail, and the in-process API sees the same events.
+#[cfg(unix)]
+#[test]
+fn subscribers_get_events() {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::os::unix::net::UnixStream;
+
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let server = Server::start(&core, None).unwrap();
+    let mut local = server.events();
+
+    let stream = UnixStream::connect(paths.root().join("control.sock")).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let mut writer = stream.try_clone().unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut send = |line: Value| {
+        writer.write_all(format!("{line}\n").as_bytes()).unwrap();
+    };
+    send(json!({"jsonrpc": "2.0", "id": 1, "method": "hello"}));
+    send(
+        json!({"jsonrpc": "2.0", "id": 2, "method": "subscribe", "params": {"servers": [id], "stats": false}}),
+    );
+    send(json!({"jsonrpc": "2.0", "id": 3, "method": "start", "params": {"id": id}}));
+
+    let mut replies = 0;
+    let mut states = Vec::new();
+    let mut console_seqs = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !states.iter().any(|s| s == "running") {
+        assert!(Instant::now() < deadline, "no running event: {states:?}");
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message.get("id").is_some() {
+            replies += 1;
+            if message["id"] == 1 {
+                assert_eq!(message["result"]["protocol"], 1);
+            }
+            if message["id"] == 2 {
+                assert_eq!(message["result"]["subscribed"], true);
+            }
+            continue;
+        }
+        assert_eq!(message["method"], "event");
+        let event = &message["params"];
+        assert_ne!(event["type"], "stats", "stats were turned off");
+        match event["type"].as_str().unwrap() {
+            "state" => states.push(event["state"].as_str().unwrap().to_string()),
+            "console" => console_seqs.push(event["line"]["seq"].as_u64().unwrap()),
+            _ => {}
+        }
+    }
+    assert_eq!(replies, 3);
+    assert_eq!(states, ["starting", "running"]);
+    assert!(
+        console_seqs.windows(2).all(|w| w[1] == w[0] + 1),
+        "{console_seqs:?}"
+    );
+
+    // The window's in-process stream saw the same changes.
+    let mut seen = Vec::new();
+    while let Ok(event) = local.try_recv() {
+        if let raptr_core::protocol::Event::State { state, .. } = event {
+            seen.push(state);
+        }
+    }
+    use raptr_core::protocol::State;
+    assert_eq!(seen, [State::Starting, State::Running]);
+
+    // And calls work in-process too.
+    let status = core
+        .block_on(async { server.call("server_status", json!({ "id": id })).await })
+        .unwrap();
+    assert_eq!(status["state"], "running");
+    core.stop(&id).unwrap();
+}

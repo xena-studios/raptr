@@ -2967,6 +2967,54 @@
         "type": "object"
       }
     },
+    "subscribe": {
+      "description": "Receive the engine's events on this connection from now on (state changes, console lines, stats, players, jobs, backups, diagnoses), as JSON-RPC notifications named \"event\". Console lines and stats may be dropped when the client falls behind (a \"lagged\" event says so); nothing else is.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "servers": {
+            "description": "Only these servers' events (all servers when left out). Events about the list of\nservers always come.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          },
+          "console": {
+            "description": "Console lines (default true).",
+            "type": "boolean",
+            "default": true
+          },
+          "stats": {
+            "description": "CPU, memory and player counts (default true).",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "required": [
+          "subscribed",
+          "method"
+        ],
+        "properties": {
+          "subscribed": {
+            "type": "boolean"
+          },
+          "method": {
+            "description": "Events arrive as `{\"jsonrpc\": \"2.0\", \"method\": \"event\", \"params\": <event>}`.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
     "world_seed": {
       "description": "Set the seed (level-seed) for worlds made from now on; existing worlds don't change. Empty for random.",
       "readOnly": false,
@@ -3005,5 +3053,517 @@
         "type": "object"
       }
     }
+  },
+  "event": {
+    "oneOf": [
+      {
+        "description": "A server was added, removed, or its settings changed: re-read list_servers.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "servers_changed"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "server_deleted"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "state"
+          },
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "state"
+        ]
+      },
+      {
+        "description": "A console line, numbered like console_tail's cursor.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "console"
+          },
+          "id": {
+            "type": "string"
+          },
+          "line": {
+            "type": "object",
+            "properties": {
+              "seq": {
+                "description": "Its number; 0 for lines read from the game's own log.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "source": {
+                "description": "`server` (the game), `raptr` (Raptr's own notes) or `log` (from logs/latest.log).",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "seq",
+              "source",
+              "text"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "line"
+        ]
+      },
+      {
+        "description": "Every couple of seconds while it runs; both empty once it stops.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "stats"
+          },
+          "id": {
+            "type": "string"
+          },
+          "cpu_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      {
+        "description": "Every ~10 seconds for running Minecraft servers; empty once it stops.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "players"
+          },
+          "id": {
+            "type": "string"
+          },
+          "players": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "online": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "names": {
+                "description": "Who's on (in server_status), when the server shares it.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "online",
+              "max"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      {
+        "description": "A job started or finished (an install, a backup, an update).",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "busy"
+          },
+          "id": {
+            "type": "string"
+          },
+          "busy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "backups_changed"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      {
+        "description": "The console showed it needs a newer Java.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "java_hint"
+          },
+          "id": {
+            "type": "string"
+          },
+          "major": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      {
+        "description": "What the crash explainer made of a crash; empty once it runs again.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "diagnosis"
+          },
+          "id": {
+            "type": "string"
+          },
+          "diagnosis": {
+            "description": "A crash or failed install, explained.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "title": {
+                "description": "Short: \"It ran out of memory\".",
+                "type": "string"
+              },
+              "explanation": {
+                "description": "What happened and what to do, in plain words.",
+                "type": "string"
+              },
+              "fix": {
+                "description": "What Raptr can do about it with one press.",
+                "anyOf": [
+                  {
+                    "description": "A fix Raptr can apply ([`Core::apply_fix`]).",
+                    "oneOf": [
+                      {
+                        "description": "Set `MEMORY` to `mb` (`more_mb` more than now).",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "raise_memory"
+                          },
+                          "mb": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
+                          "more_mb": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "mb",
+                          "more_mb"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "use_java"
+                          },
+                          "major": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "major"
+                        ]
+                      },
+                      {
+                        "description": "Install a Modrinth project (`project` is its slug, or its id once resolved).",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "install_addon"
+                          },
+                          "addon_kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "mod",
+                              "datapack"
+                            ]
+                          },
+                          "project": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "addon_kind",
+                          "project",
+                          "name"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "disable_addon"
+                          },
+                          "addon_kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "mod",
+                              "datapack"
+                            ]
+                          },
+                          "file": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "addon_kind",
+                          "file"
+                        ]
+                      },
+                      {
+                        "description": "Move the server off `port` to a free one.",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "pick_free_port"
+                          },
+                          "port": {
+                            "type": "integer",
+                            "format": "uint16",
+                            "minimum": 0,
+                            "maximum": 65535
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "port"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "accept_eula"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "restore_backup"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fix_label": {
+                "description": "The fix as a button would say it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "details": {
+                "description": "The log lines that gave it away.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "title",
+              "explanation",
+              "details"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      {
+        "description": "Something was added to its activity log.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "activity"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      {
+        "description": "This subscriber fell behind and missed events: re-read what it shows.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "lagged"
+          },
+          "missed": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "type",
+          "missed"
+        ]
+      }
+    ],
+    "description": "Something that happened in the engine, pushed to subscribers."
   }
 }

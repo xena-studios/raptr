@@ -79,8 +79,8 @@ Before the protocol, because its types (server types, "run in", create) depend o
 ### Phase 1: the protocol as a contract
 - [x] A `protocol` module in `raptr-core`: typed params and results for every method,
       shared by the control socket, MCP and the app; protocol version in `hello`.
-- [ ] `subscribe`: the core's events as a stream on the control socket, with the existing
-      back-pressure rules.
+- [x] `subscribe`: the core's events as a stream on the control socket (and in-process
+      for the desktop window), with the existing back-pressure rules.
 - [ ] TypeScript types generated into `@raptr/protocol` from the protocol's JSON Schema
       (`protocol.json`), checked so they can't drift.
 - [x] `raptr mcp` builds its tools from the same types (JSON Schema via schemars), so

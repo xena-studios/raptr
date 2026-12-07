@@ -24,7 +24,8 @@ fn console_ring_pages_and_counts_misses() {
 #[test]
 fn a_deleted_servers_console_is_dropped() {
     let consoles = std::sync::Arc::new(Consoles::default());
-    let tap = console_tap(&consoles);
+    let (events, _) = tokio::sync::broadcast::channel(16);
+    let tap = event_tap(&consoles, events);
     let line = crate::ConsoleLine {
         source: crate::LineSource::Stdout,
         text: "hello".into(),

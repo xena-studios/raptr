@@ -815,3 +815,116 @@ pub struct EggExported {
     /// The egg as Pterodactyl JSON.
     pub json: String,
 }
+
+// Events -----------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Subscribe {
+    /// Only these servers' events (all servers when left out). Events about the list of
+    /// servers always come.
+    #[serde(default)]
+    pub servers: Option<Vec<String>>,
+    /// Console lines (default true).
+    #[serde(default = "yes")]
+    pub console: bool,
+    /// CPU, memory and player counts (default true).
+    #[serde(default = "yes")]
+    pub stats: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Subscribed {
+    pub subscribed: bool,
+    /// Events arrive as `{"jsonrpc": "2.0", "method": "event", "params": <event>}`.
+    pub method: String,
+}
+
+/// Something that happened in the engine, pushed to subscribers.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    /// A server was added, removed, or its settings changed: re-read list_servers.
+    ServersChanged,
+    ServerDeleted {
+        id: String,
+    },
+    State {
+        id: String,
+        state: State,
+        error: Option<String>,
+    },
+    /// A console line, numbered like console_tail's cursor.
+    Console {
+        id: String,
+        line: ConsoleLine,
+    },
+    /// Every couple of seconds while it runs; both empty once it stops.
+    Stats {
+        id: String,
+        cpu_percent: Option<f64>,
+        memory_mb: Option<u64>,
+    },
+    /// Every ~10 seconds for running Minecraft servers; empty once it stops.
+    Players {
+        id: String,
+        players: Option<PlayerCount>,
+    },
+    /// A job started or finished (an install, a backup, an update).
+    Busy {
+        id: String,
+        busy: Option<String>,
+    },
+    BackupsChanged {
+        id: String,
+    },
+    /// The console showed it needs a newer Java.
+    JavaHint {
+        id: String,
+        major: Option<u32>,
+    },
+    /// What the crash explainer made of a crash; empty once it runs again.
+    Diagnosis {
+        id: String,
+        diagnosis: Option<DiagnosisView>,
+    },
+    /// Something was added to its activity log.
+    Activity {
+        id: String,
+    },
+    /// This subscriber fell behind and missed events: re-read what it shows.
+    Lagged {
+        missed: u64,
+    },
+}
+
+impl Event {
+    /// The server it's about, if it's about one.
+    pub fn server(&self) -> Option<&str> {
+        match self {
+            Event::ServersChanged | Event::Lagged { .. } => None,
+            Event::ServerDeleted { id }
+            | Event::State { id, .. }
+            | Event::Console { id, .. }
+            | Event::Stats { id, .. }
+            | Event::Players { id, .. }
+            | Event::Busy { id, .. }
+            | Event::BackupsChanged { id }
+            | Event::JavaHint { id, .. }
+            | Event::Diagnosis { id, .. }
+            | Event::Activity { id } => Some(id),
+        }
+    }
+
+    /// Dropped first when a subscriber can't keep up; the rest are never dropped.
+    pub fn is_chatty(&self) -> bool {
+        matches!(
+            self,
+            Event::Console { .. } | Event::Stats { .. } | Event::Players { .. }
+        )
+    }
+}
