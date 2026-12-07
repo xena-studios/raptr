@@ -1,7 +1,7 @@
 {
   "name": "@raptr/cloud",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Raptr Cloud (api.raptr.dev): accounts, organisations and remote access. Release 2.",
   "scripts": {

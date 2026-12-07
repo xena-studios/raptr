@@ -134,7 +134,8 @@ Before the protocol, because its types (server types, "run in", create) depend o
 - [x] Updater plugin with beta and stable channels (replaces the engine's `updates`
       module); crash log with "copy report".
 - [ ] Yolks published (`raptr-yolks`, `raptr-installers`, `raptr-steamcmd`) and every
-      egg pinned to their digests.
+      egg pinned to their digests: `yolks.yml` builds them once Actions runs (the
+      owner's checklist); eggs use tags until then.
 - [x] Release workflow: `tauri build` on macOS (arm64, x64), Windows, Linux; `raptr` as a
       sidecar; the CLI-only tarballs for `install.sh`; `SHA256SUMS`; draft release;
       signing and notarisation when secrets exist (Windows through
@@ -143,19 +144,28 @@ Before the protocol, because its types (server types, "run in", create) depend o
 - [x] Playwright flows on the fake engine; axe checks; Vitest for the data layer.
 - [x] Budgets from [0007](decisions/0007-stack.md#budgets-checked-before-10)
       measured and written to `docs/PERFORMANCE.md`.
-- [ ] Review pass, polish pass, real Windows and Linux runs.
-- [ ] Site: screenshots of the new app, download page and docs checked; version 1.0.0,
+- [x] Review pass and polish pass.
+- [ ] Real Windows and Linux runs (the owner's checklist).
+- [x] Site: screenshots of the new app, download page and docs checked; version 1.0.0,
       changelog, release notes.
 
 ### The owner's checklist before shipping
 1. **GitHub Actions billing**, so CI and releases run.
 2. **Domains:** `raptr.dev` and `raptr.games`; trademark search for "Raptr".
-3. **Signing secrets:** Apple Developer ID and notarisation, Windows code signing, the
-   Tauri updater key (`TAURI_SIGNING_PRIVATE_KEY`).
+3. **Signing secrets:** Apple Developer ID and notarisation (`APPLE_CERTIFICATE`,
+   `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`,
+   `APPLE_TEAM_ID`), Windows code signing (`WINDOWS_CERTIFICATE`,
+   `WINDOWS_CERTIFICATE_PASSWORD`), and the updater key: `pnpm tauri signer generate`,
+   the private key and its password as `TAURI_SIGNING_PRIVATE_KEY` and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets, the public key as the
+   `RAPTR_UPDATER_PUBKEY` variable.
 4. **playit.gg:** confirm launching their downloaded agent is fine.
-5. **Test** on real Windows and Linux machines.
-6. **Go public**, turn on private vulnerability reporting, tag `v1.0.0`, publish the draft
-   release, deploy the site.
+5. **Test** on real Windows and Linux machines (and measure the budgets there,
+   [docs/PERFORMANCE.md](PERFORMANCE.md)).
+6. **Yolks:** run `yolks.yml`, then pin each egg's image to the published digest.
+7. **Ship:** turn on private vulnerability reporting, tag `v1.0.0` (the release workflow
+   makes the draft with `docs/releases/v1.0.0.md`), publish the draft (which points the
+   update manifests at it), deploy the site.
 
 ---
 

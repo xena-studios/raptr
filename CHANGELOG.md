@@ -5,8 +5,31 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 
 ## [Unreleased]
 
-Raptr is on its way to 1.0. In so far: the engine (`raptr-core`), the `raptr` command
-(`serve`, `mcp` and the control commands), the server library, presets, the crash
-explainer, safe updates, players and worlds, backups and schedules, playit.gg sharing,
-AI tools, and the raptr.dev site. Next: the desktop app on Tauri and React
-([roadmap](docs/ROADMAP.md)).
+## [1.0.0]
+
+The first release: the desktop app (Tauri and React) around the engine, the `raptr`
+command, and raptr.dev. [Release notes](docs/releases/v1.0.0.md).
+
+### Added
+- **The desktop app:** a sidebar of servers, the server page (console, files, players,
+  worlds, add-ons, backups, schedules, network, activity, settings), New server (the
+  library, presets, import a server or an egg), and app settings (appearance, containers,
+  editors and terminals, AI tools, alerts, checks). Light, dark, high contrast and calm
+  looks; text size; keyboard shortcuts. Lives in the menu bar or tray; notifications for
+  crashes and finished installs.
+- **The engine** (`raptr-core`): servers native or in a container (Docker, Podman,
+  OrbStack, Colima, Rancher Desktop), eggs (Pterodactyl-compatible, with Raptr's own
+  features), the crash explainer and its fixes, safe updates with rollback, backups,
+  schedules, players and worlds, Modrinth add-ons, playit.gg sharing, UPnP, webhooks.
+- **The control protocol:** one typed contract (84 methods and the event stream) for the
+  app, the `raptr` command and AI tools; the TypeScript client is generated from it.
+- **`raptr`:** `serve` (headless), `mcp` (the MCP server for Claude Code, Codex, Gemini
+  CLI, Cursor and others) and commands for everything the app does.
+- **Updates and releases:** the app updates itself from signed GitHub releases (stable
+  and beta); crash reports stay on your computer with Copy report; the release workflow
+  builds macOS, Windows and Linux with `raptr` inside.
+- **Quality:** Playwright flows and axe checks on the fake engine, contract tests against
+  a real engine, fuzzed egg parsing, and measured [performance budgets](docs/PERFORMANCE.md).
+
+[Unreleased]: https://github.com/xena-studios/raptr/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/xena-studios/raptr/releases/tag/v1.0.0
