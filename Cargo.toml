@@ -55,7 +55,7 @@ igd-next = { version = "=0.18.0", default-features = false, features = ["aio_tok
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "fs", "time", "signal", "net"] }
-toml = "0.9"
+toml = "1.2"
 # Editing other apps' TOML configs (Codex) without losing their formatting.
 toml_edit = "0.25"
 tracing = "0.1"
