@@ -51,7 +51,7 @@ native:
     let config = ServerConfig {
         id: "mc".into(),
         name: "MC".into(),
-        recipe: "mc".into(),
+        recipe: "mc-native".into(),
         version: String::new(),
         values: BTreeMap::from([("PORT".into(), free_port().to_string())]),
         eula_accepted: true,

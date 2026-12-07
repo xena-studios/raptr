@@ -41,9 +41,8 @@ Servers are named by their id (shown by `raptr list`).
 ## Making servers
 
 ```sh
-raptr recipes                    # the built-in kinds of server
-raptr versions minecraft-paper   # versions of one (default: minecraft-paper)
-raptr create smp --recipe minecraft-paper --version 1.21.4 --accept-eula
+raptr versions minecraft/paper   # versions of a game (default: minecraft/paper)
+raptr create smp --egg minecraft/paper --version 1.21.4 --accept-eula
 raptr presets                    # ready-made setups
 raptr create friends --preset survival-with-friends --accept-eula
 raptr import ~/old-server --name smp --accept-eula   # a folder, .zip or .tar.gz
@@ -100,7 +99,7 @@ raptr open smp --editor zed     # open a server's folder (or --terminal)
 
 ## For scripts and AI tools
 
-Add `--json` to `recipes`, `versions`, `list`, `doctor`, `tools`, `addons list` and
+Add `--json` to `versions`, `list`, `doctor`, `tools`, `addons list` and
 `addons search`, `schedules list`, `players`, `worlds`, and the server commands
 (`status`, `start`, …) for machine-readable output:
 

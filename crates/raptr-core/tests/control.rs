@@ -43,40 +43,67 @@ fn control_round_trip() {
 
     let mut client = Client::connect(&paths).unwrap();
     assert_eq!(client.hello["app"], "raptr");
-    let recipes = client.call("list_recipes", json!({})).unwrap();
-    assert!(
-        recipes["recipes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["id"] == "fake")
-    );
+    // Imported eggs are found with the library's.
+    let mine = client
+        .call("eggs_search", json!({ "query": "fake" }))
+        .unwrap();
+    let fake = &mine["entries"][0];
+    assert_eq!(fake["egg"], "fake", "{mine}");
+    assert_eq!(fake["runs"], json!(["native"]));
+    assert_eq!(fake["imported"], true);
 
     // The library is searchable, by words and category.
     let found = client
         .call(
-            "library_search",
+            "eggs_search",
             json!({ "query": "uptime kuma", "category": "apps" }),
         )
         .unwrap();
     let entries = found["entries"].as_array().unwrap();
     assert!(
-        entries.iter().any(|e| e["id"] == "software/uptime-kuma"),
+        entries.iter().any(|e| e["egg"] == "software/uptime-kuma"),
         "{found}"
     );
     assert!(entries.iter().all(|e| e["category"] == "apps"));
     assert!(entries[0]["variables"].as_array().is_some());
+    let paper = client
+        .call(
+            "eggs_search",
+            json!({ "query": "paper", "category": "minecraft" }),
+        )
+        .unwrap();
+    assert_eq!(paper["entries"][0]["egg"], "minecraft/paper");
+    assert_eq!(paper["entries"][0]["runs"], json!(["native", "container"]));
     let err = client
-        .call("library_search", json!({ "category": "nope" }))
+        .call("eggs_search", json!({ "category": "nope" }))
         .unwrap_err();
     assert!(err.to_string().contains("category"), "{err}");
     let err = client
         .call(
             "create_server",
-            json!({ "name": "X", "library": "nope/nothing" }),
+            json!({ "name": "X", "egg": "nope/nothing" }),
         )
         .unwrap_err();
-    assert!(err.to_string().contains("library_search"), "{err}");
+    assert!(err.to_string().contains("eggs_search"), "{err}");
+
+    // Eggs go out as Pterodactyl JSON, and come back in.
+    let exported = client
+        .call("egg_export", json!({ "egg": "minecraft/paper" }))
+        .unwrap();
+    let json_text = exported["json"].as_str().unwrap();
+    assert!(json_text.contains("\"PTDL_v2\""));
+    let file = dir.path().join("paper.json");
+    std::fs::write(&file, json_text.replace("Minecraft: Paper", "Our Paper")).unwrap();
+    let imported = client.call("egg_import", json!({ "path": file })).unwrap();
+    assert_eq!(imported["egg"], "egg-our-paper", "{imported}");
+    let ours = client
+        .call("eggs_search", json!({ "query": "our paper" }))
+        .unwrap();
+    assert_eq!(
+        ours["entries"][0]["runs"],
+        json!(["native", "container"]),
+        "native: came along in x-raptr: {ours}"
+    );
 
     // Bad input is an error, never a crash.
     let err = client.call("start", json!({})).unwrap_err();
@@ -87,7 +114,7 @@ fn control_round_trip() {
     let created = client
         .call(
             "create_server",
-            json!({ "name": "Fake One", "recipe": "fake", "values": { "PORT": free_port() } }),
+            json!({ "name": "Fake One", "egg": "fake", "values": { "PORT": free_port() } }),
         )
         .unwrap();
     let id = created["id"].as_str().unwrap().to_string();

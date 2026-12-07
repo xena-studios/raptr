@@ -40,7 +40,7 @@ Leave it running (in `tmux`, `screen`, or as a service). In another terminal, on
 machine, use the usual [commands](/docs/cli/):
 
 ```sh
-raptr create smp --recipe minecraft-paper --accept-eula
+raptr create smp --egg minecraft/paper --accept-eula
 raptr start smp
 raptr console smp --follow
 ```

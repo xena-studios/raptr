@@ -38,13 +38,8 @@ pub(super) const TOOLS: &[Tool] = &[
         params: &[ID],
     },
     Tool {
-        name: "list_recipes",
-        description: "The kinds of server Raptr can make (recipes): id, game, whether it has versions, its EULA, and its settings (variables) with defaults.",
-        params: &[],
-    },
-    Tool {
-        name: "library_search",
-        description: "Search the server library: every game and app Raptr can make (built-in recipes plus the egg library, which runs in Docker), e.g. \"redis\", \"teamspeak\", \"minecraft proxy\". Returns entries with id, category, whether it runs here (CPU), its EULA and its settings (variables), plus matching presets (ready-made Minecraft setups such as \"Survival with friends\"). Pass an entry's id to create_server as \"library\", or a preset's as \"preset\".",
+        name: "eggs_search",
+        description: "Search every kind of server Raptr can make: the egg library (games and apps, e.g. \"paper\", \"valheim\", \"redis\", \"teamspeak\", \"minecraft proxy\") and eggs the user imported. Each entry has its egg id, category, how it runs here (\"runs\": native on this computer and/or container), whether this computer's CPU can run it, its EULA and its settings (variables), plus matching presets (ready-made Minecraft setups such as \"Survival with friends\"). Pass an entry's egg to create_server, or a preset's id as \"preset\".",
         params: &[
             (
                 "query",
@@ -63,12 +58,12 @@ pub(super) const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "versions",
-        description: "Game versions a recipe offers, newest first (stable only unless include_unstable).",
+        description: "Game versions an egg that runs on this computer offers (Paper, Fabric, Forge, Vanilla, …), newest first; stable only unless include_unstable.",
         params: &[
             (
-                "recipe",
+                "egg",
                 "string",
-                "The recipe id, from list_recipes.",
+                "The egg, from eggs_search (e.g. minecraft/paper).",
                 true,
             ),
             (
@@ -82,46 +77,66 @@ pub(super) const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "create_server",
-        description: "Make a new server and start installing it (downloads happen in the background). Returns its id. Poll server_status until it's \"stopped\" (installed) or \"install_failed\". Pass \"recipe\" (from list_recipes) or \"library\" (from library_search). If it has a EULA, show it to the user and only pass accept_eula when they agree.",
+        description: "Make a new server from an egg (or a preset) and start installing it (downloads happen in the background). Returns its id. Poll server_status until it's \"stopped\" (installed) or \"install_failed\". If it has a EULA, show it to the user and only pass accept_eula when they agree.",
         params: &[
             ("name", "string", "A name for the server.", true),
             (
-                "recipe",
+                "egg",
                 "string",
-                "The recipe id, from list_recipes (e.g. minecraft-paper).",
-                false,
-            ),
-            (
-                "library",
-                "string",
-                "A library entry id, from library_search (e.g. software/redis or minecraft/quilt). Eggs run in Docker.",
+                "The egg, from eggs_search (e.g. minecraft/paper, steam/valheim, software/redis).",
                 false,
             ),
             (
                 "version",
                 "string",
-                "The game version; defaults to the newest stable one.",
+                "The game version, for eggs that run on this computer; defaults to the newest stable one.",
                 false,
             ),
             (
                 "values",
                 "object",
-                "Recipe settings by key (e.g. {\"MEMORY\": \"4096\", \"PORT\": \"25565\"}); missing ones get defaults.",
+                "Settings by key, from eggs_search's variables (e.g. {\"MEMORY\": \"4096\", \"PORT\": \"25565\"}); missing ones get defaults.",
                 false,
             ),
             (
                 "accept_eula",
                 "boolean",
-                "The user read and accepted the recipe's EULA.",
+                "The user read and accepted the EULA.",
                 false,
             ),
-            ("backend", "string", "native (default) or docker.", false),
+            (
+                "backend",
+                "string",
+                "native (on this computer) or container. Leave it out to let Raptr pick: native when the egg runs that way here.",
+                false,
+            ),
             (
                 "preset",
                 "string",
-                "A preset id, from library_search's presets (e.g. survival-with-friends): its server type, settings, add-ons and backups.",
+                "A preset id, from eggs_search's presets (e.g. survival-with-friends): its egg, settings, add-ons and backups.",
                 false,
             ),
+        ],
+    },
+    Tool {
+        name: "egg_import",
+        description: "Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. Returns its egg id for create_server and anything that couldn't be translated.",
+        params: &[
+            (
+                "path",
+                "string",
+                "A file or egg folder on this computer.",
+                false,
+            ),
+            ("url", "string", "An https address of an egg file.", false),
+        ],
+    },
+    Tool {
+        name: "egg_export",
+        description: "An egg as Pterodactyl egg JSON (PTDL_v2), which imports into a Pterodactyl or Pelican panel. Raptr's own features ride along in an x-raptr key unless plain.",
+        params: &[
+            ("egg", "string", "The egg, from eggs_search.", true),
+            ("plain", "boolean", "Leave Raptr's x-raptr key out.", false),
         ],
     },
     Tool {
@@ -413,9 +428,9 @@ pub(super) fn read_only(name: &str) -> bool {
         name,
         "list_servers"
             | "server_status"
-            | "list_recipes"
-            | "library_search"
+            | "eggs_search"
             | "versions"
+            | "egg_export"
             | "console_tail"
             | "list_files"
             | "read_file"
@@ -479,7 +494,7 @@ pub(super) fn summarize(tool: &str, v: &Value) -> String {
         "list_servers" => {
             let servers = v.as_array().map(Vec::as_slice).unwrap_or_default();
             if servers.is_empty() {
-                return "No servers yet. Use list_recipes and create_server to make one.".into();
+                return "No servers yet. Use eggs_search and create_server to make one.".into();
             }
             servers
                 .iter()

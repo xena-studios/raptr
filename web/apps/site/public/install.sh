@@ -231,7 +231,7 @@ main() {
 		say "  raptr serve"
 	fi
 	say "Then, in another terminal:"
-	say "  raptr create smp --recipe minecraft-paper --accept-eula"
+	say "  raptr create smp --egg minecraft/paper --accept-eula"
 	say "  raptr start smp"
 	say "  raptr console smp --follow"
 	say ""

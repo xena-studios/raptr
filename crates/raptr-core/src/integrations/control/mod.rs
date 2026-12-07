@@ -19,6 +19,7 @@
 
 mod client;
 mod console;
+mod eggs;
 mod game;
 mod methods;
 
@@ -40,7 +41,7 @@ use methods::dispatch;
 
 pub use client::{Client, Tail, TailLine};
 pub use game::call as call_game;
-pub use methods::{METHODS, list_recipes, server_json, state_word};
+pub use methods::{METHODS, server_json, state_word};
 
 /// The socket's file name in the data folder (Unix).
 pub const SOCKET_FILE: &str = "control.sock";
