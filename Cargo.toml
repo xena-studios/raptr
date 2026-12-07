@@ -61,7 +61,7 @@ toml_edit = "0.25"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
-zstd = "0.13"
+zstd = "0.14"
 # Egg config files (yaml, xml) and variable rules (regex).
 serde_norway = "0.9"
 quick-xml = "0.41"
