@@ -18,8 +18,12 @@ fn docker_backend_runs_a_container() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
     let probe = Core::new(paths.clone()).unwrap();
-    if probe.block_on(probe.docker_info()).is_err() {
-        eprintln!("Docker isn't running; skipping");
+    if let Err(e) = probe.block_on(probe.docker_info()) {
+        assert!(
+            std::env::var_os("RAPTR_REQUIRE_CONTAINERS").is_none(),
+            "no container engine answered: {e}"
+        );
+        eprintln!("No container engine is running; skipping");
         return;
     }
     drop(probe);

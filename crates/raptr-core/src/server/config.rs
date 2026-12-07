@@ -167,6 +167,11 @@ impl Core {
             settings::set_open_at_login(new.open_at_login)?;
         }
         self.inner.awake.set_enabled(new.keep_awake);
+        crate::runtime::docker::engine::set_preferred(
+            new.container_engine
+                .as_deref()
+                .and_then(crate::runtime::docker::engine::EngineKind::from_id),
+        );
         settings::save(&self.inner.paths, new)
     }
 

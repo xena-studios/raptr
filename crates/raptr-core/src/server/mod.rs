@@ -210,7 +210,14 @@ impl Core {
         }
 
         let (tx, rx) = async_channel::unbounded();
-        let keep_awake = crate::storage::settings::load(&paths).keep_awake;
+        let app_settings = crate::storage::settings::load(&paths);
+        let keep_awake = app_settings.keep_awake;
+        crate::runtime::docker::engine::set_preferred(
+            app_settings
+                .container_engine
+                .as_deref()
+                .and_then(crate::runtime::docker::engine::EngineKind::from_id),
+        );
         let inner = Arc::new(Inner {
             awake: crate::runtime::awake::KeepAwake::new(keep_awake),
             stats_wake: tokio::sync::Notify::new(),
@@ -255,13 +262,19 @@ impl Core {
         &self.inner.paths
     }
 
-    /// Whether Docker is installed and running, and which.
+    /// The container engine in use and its version.
     pub fn docker_info(&self) -> impl Future<Output = Result<docker::DockerInfo>> + 'static {
         self.spawn(docker::info())
     }
 
-    /// Whether Docker is running, installed but stopped, or not installed (see
-    /// [`docker::DockerStatus::problem`] for what to tell the user).
+    /// Every container engine that answers here, for Settings → Containers.
+    pub fn container_engines(&self) -> impl Future<Output = Vec<docker::engine::Engine>> + 'static {
+        let found = self.runtime.spawn(docker::engine::running());
+        async move { found.await.unwrap_or_default() }
+    }
+
+    /// Whether a container engine is running, installed but stopped, or not installed
+    /// (see [`docker::DockerStatus::problem`] for what to tell the user).
     pub fn docker_status(&self) -> impl Future<Output = docker::DockerStatus> + 'static {
         let status = self.runtime.spawn(docker::docker_status());
         async move { status.await.unwrap_or(docker::DockerStatus::NotRunning) }

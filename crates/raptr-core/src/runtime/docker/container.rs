@@ -54,11 +54,20 @@ fn container_user() -> String {
     }
 }
 
-/// The limits and security settings every container gets.
+/// The limits and security settings every container gets. On Podman without root, the
+/// user's id is kept inside (`keep-id`) so files stay theirs; with SELinux enforcing,
+/// bind mounts get a shared label (`:z`) so containers may use them.
 pub(super) fn hardened(memory_mb: u64, binds: Vec<String>) -> HostConfig {
     let memory = (memory_mb * 1024 * 1024) as i64;
+    let label = super::engine::selinux_enforcing();
+    let binds = binds
+        .into_iter()
+        .map(|b| if label { format!("{b}:z") } else { b })
+        .collect();
+    let keep_id = super::engine::current().is_some_and(|e| e.rootless_podman);
     HostConfig {
         binds: Some(binds),
+        userns_mode: keep_id.then(|| "keep-id".to_string()),
         memory: Some(memory),
         // The same as the memory: no swap on top.
         memory_swap: Some(memory),

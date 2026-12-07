@@ -92,7 +92,7 @@ raptr share smp on                      # share a server online
 
 ```sh
 raptr doctor     # common problems and how to fix them
-raptr docker     # is Docker running?
+raptr containers # the container engines here, and which one Raptr uses
 raptr network    # this computer's addresses, and what the router says
 raptr tools      # editors, terminals and AI tools found here
 raptr open smp --editor zed     # open a server's folder (or --terminal)

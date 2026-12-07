@@ -79,6 +79,10 @@ pub struct AppSettings {
     /// Servers that can run either way run in a container unless the person picks.
     #[serde(default)]
     pub prefer_containers: bool,
+    /// The container engine to use when several are installed (`orbstack`, `podman`,
+    /// … from `runtime::docker::engine`); `None` uses the first that answers.
+    #[serde(default)]
+    pub container_engine: Option<String>,
     /// Stop the computer from going to sleep by itself while a server runs.
     #[serde(default = "yes")]
     pub keep_awake: bool,
@@ -114,6 +118,7 @@ impl Default for AppSettings {
             preferred_terminal: None,
             preferred_assistant: None,
             prefer_containers: false,
+            container_engine: None,
             keep_awake: true,
         }
     }

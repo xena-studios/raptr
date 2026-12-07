@@ -3,6 +3,7 @@
 
 use anyhow::{Result, bail};
 use raptr_core::integrations::{ai_tools, tools};
+use raptr_core::runtime::docker::engine::EngineKind;
 use raptr_core::storage::paths::Paths;
 use raptr_core::storage::settings;
 use serde_json::{Value, json};
@@ -90,4 +91,71 @@ pub fn open(paths: &Paths, args: &[String]) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// `raptr containers [use <engine|auto>]`: the container engines that answer here, which
+/// one Raptr uses, and picking one.
+pub fn containers(core: &raptr_core::Core, args: &[String]) -> Result<()> {
+    if args.first().map(String::as_str) == Some("use") {
+        let Some(which) = args.get(1) else {
+            bail!("which engine? auto, or one of: {}", engine_ids());
+        };
+        let kind = match which.as_str() {
+            "auto" => None,
+            id => Some(EngineKind::from_id(id).ok_or_else(|| {
+                anyhow::anyhow!("no engine called {id}; one of: auto, {}", engine_ids())
+            })?),
+        };
+        let mut settings = core.settings();
+        settings.container_engine = kind.map(|k| k.id().to_string());
+        core.set_settings(&settings)?;
+        println!(
+            "Raptr uses {}.",
+            kind.map_or("the first engine that answers", EngineKind::name)
+        );
+        return Ok(());
+    }
+    let engines = core.block_on(core.container_engines());
+    if engines.is_empty() {
+        let status = core.block_on(core.docker_status());
+        println!("{}", status.problem().unwrap_or_default());
+        return Ok(());
+    }
+    let preferred = core.settings().container_engine;
+    let in_use = core.block_on(core.docker_info()).ok().and_then(|i| i.name);
+    for engine in &engines {
+        let mark = if in_use.as_deref() == Some(engine.kind.name()) {
+            "*"
+        } else {
+            " "
+        };
+        println!(
+            "{mark} {:<16} {:<24} {:<10} {}",
+            engine.kind.id(),
+            engine.kind.name(),
+            engine.version,
+            engine.address
+        );
+    }
+    if let Some(kind) = preferred.as_deref().and_then(EngineKind::from_id)
+        && !engines.iter().any(|e| e.kind == kind)
+    {
+        println!(
+            "\n{} isn't answering, so Raptr uses another engine.",
+            kind.name()
+        );
+    }
+    println!(
+        "\n* in use ({}). `raptr containers use <engine|auto>` picks one.",
+        preferred.as_deref().unwrap_or("auto")
+    );
+    Ok(())
+}
+
+fn engine_ids() -> String {
+    EngineKind::ALL
+        .iter()
+        .map(|k| k.id())
+        .collect::<Vec<_>>()
+        .join(", ")
 }

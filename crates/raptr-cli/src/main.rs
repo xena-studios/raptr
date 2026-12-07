@@ -44,7 +44,9 @@ Usage:
   raptr schedules <id> [list | templates | add <template number> | run <schedule>
                 | delete <schedule> | enable <schedule> | disable <schedule>]
                                   Multi-step schedules
-  raptr docker                    Check whether Docker is running
+  raptr containers [use <engine|auto>]
+                                  The container engines here (Docker, OrbStack, Podman, …),
+                                  and which one Raptr uses
   raptr egg [import <file|folder> | export <id|folder> [--plain] [--out <file>] | check <path>]
                                   Import, export (as Pterodactyl JSON) or check an egg
   raptr library [words]           Search the server library (every game and app Raptr can make)
@@ -218,17 +220,7 @@ fn main() -> Result<()> {
         }
         Some("modpack") => modpack(&core, &args[1..]),
         Some("schedules") => schedules(&core, &args[1..], json_out),
-        Some("docker") => {
-            match core.block_on(core.docker_info()) {
-                Ok(info) => println!(
-                    "Docker {} ({})",
-                    info.version,
-                    info.name.unwrap_or_default()
-                ),
-                Err(e) => println!("{e}"),
-            }
-            Ok(())
-        }
+        Some("containers" | "docker") => commands::tools::containers(&core, &args[1..]),
         Some("library") => library(&core, &args[1..]),
         Some("egg") => commands::egg::egg(&core, &args[1..]),
         Some("network") => {
