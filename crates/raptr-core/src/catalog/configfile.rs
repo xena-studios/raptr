@@ -411,7 +411,7 @@ pub fn edit_xml(text: &str, pairs: &[(&str, String)]) -> std::result::Result<Str
                     stack.push(String::new());
                     continue;
                 }
-                stack.push(String::from_utf8_lossy(start.local_name().as_ref()).into_owned());
+                stack.push(start.local_name().as_ref().to_string());
                 writer.write_event(event.borrow()).map_err(werr)?;
                 if let Some(n) = wanted.iter().position(|(p, _)| *p == stack) {
                     writer
@@ -430,7 +430,7 @@ pub fn edit_xml(text: &str, pairs: &[(&str, String)]) -> std::result::Result<Str
                     continue;
                 }
                 let mut here = stack.clone();
-                here.push(String::from_utf8_lossy(start.local_name().as_ref()).into_owned());
+                here.push(start.local_name().as_ref().to_string());
                 match wanted.iter().position(|(p, _)| *p == here) {
                     Some(n) => {
                         writer
