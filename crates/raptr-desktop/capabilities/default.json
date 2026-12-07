@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window's web view may call. Keep it to the protocol and the plugins docs/decisions/0007-stack.md lists.",
+  "description": "What the main window's web view may call: the app's own commands (rpc, subscribe, unsubscribe, log_error) and Tauri's core basics. No plugin is reachable from the web view; the shell uses them from Rust.",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

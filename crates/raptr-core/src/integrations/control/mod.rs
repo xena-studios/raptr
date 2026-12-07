@@ -482,15 +482,7 @@ async fn forward(
             Err(broadcast::error::RecvError::Lagged(missed)) => proto::Event::Lagged { missed },
             Err(broadcast::error::RecvError::Closed) => return,
         };
-        let wanted = match &event {
-            proto::Event::Console { .. } => filter.console,
-            proto::Event::Stats { .. } | proto::Event::Players { .. } => filter.stats,
-            _ => true,
-        } && match (&filter.servers, event.server()) {
-            (Some(servers), Some(id)) => servers.iter().any(|s| s == id),
-            _ => true,
-        };
-        if !wanted {
+        if !filter.wants(&event) {
             continue;
         }
         let chatty = event.is_chatty();
