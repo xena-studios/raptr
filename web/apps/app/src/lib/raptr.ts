@@ -11,7 +11,10 @@ async function load(): Promise<Transport> {
     return tauriTransport();
   }
   const { FakeEngine } = await import("@raptr/protocol/fake");
-  return new FakeEngine();
+  const engine = new FakeEngine();
+  // For the performance tests (e2e/perf.spec.ts): floods the console on demand.
+  (window as unknown as { __raptrFake?: unknown }).__raptrFake = engine;
+  return engine;
 }
 
 const transport = load();
