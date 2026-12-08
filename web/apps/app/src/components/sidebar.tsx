@@ -1,12 +1,12 @@
 // The sidebar: every server with its state, a way to make another, and the settings.
-// The top strip drags the window (the macOS title bar is drawn over it).
+// On macOS the window buttons sit in a strip at the top that drags the window;
+// the full logo goes below them.
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus, Settings } from "lucide-react";
 import { UpdateNotice } from "@/components/app-update";
 import { Wordmark } from "@/components/logo";
 import { StateDot } from "@/components/state";
-import { cn } from "@/lib/cn";
 import { isUp } from "@/lib/format";
 import { q } from "@/lib/queries";
 import { inDesktop } from "@/lib/raptr";
@@ -24,11 +24,11 @@ export function Sidebar() {
 
   return (
     <nav aria-label="Servers" className="flex h-full w-60 shrink-0 flex-col border-r bg-sunken">
-      <div
-        data-tauri-drag-region
-        className={cn("flex h-12 shrink-0 items-center px-4", inDesktop && isMac && "pl-20")}
-      >
-        <Wordmark />
+      {inDesktop && isMac && <div data-tauri-drag-region className="h-9 shrink-0" />}
+      <div data-tauri-drag-region className="flex h-14 shrink-0 items-center px-4">
+        <Link to="/" aria-label="Raptr home" className="rounded-md">
+          <Wordmark />
+        </Link>
       </div>
 
       <div className="px-2 pb-2">
