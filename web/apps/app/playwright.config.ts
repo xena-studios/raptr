@@ -25,7 +25,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `vite --port ${port} --strictPort`,
+    command: `vite --port ${port} --strictPort --bypass-lock`,
     port,
     reuseExistingServer: !process.env.CI,
   },
