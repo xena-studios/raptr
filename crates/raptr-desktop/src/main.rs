@@ -9,6 +9,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+#[cfg(target_os = "macos")]
+mod menu;
 mod notify;
 mod tray;
 mod updater;
@@ -58,7 +60,12 @@ fn main() {
         }
     };
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(menu::build)
+        .on_menu_event(|app, event| menu::on_event(app, &event));
+    let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !args.iter().any(|a| a == "--background") {
                 window::show_main(app);
