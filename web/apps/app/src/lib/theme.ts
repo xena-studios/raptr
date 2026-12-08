@@ -2,6 +2,7 @@
 // and the text size, from the app's settings. Applied to <html> so the tokens and
 // `dark:` follow.
 import { useEffect } from "react";
+import { inDesktop } from "@/lib/raptr";
 
 export type ThemeChoice = "system" | "light" | "dark";
 export type ThemeStyle = "standard" | "high-contrast" | "calm";
@@ -20,6 +21,20 @@ export function applyTheme(choice: ThemeChoice, style: ThemeStyle, textSize: num
   } catch {
     // Private storage off: the theme still applies, it just isn't remembered early.
   }
+  windowTheme(choice);
+}
+
+let lastWindowTheme: ThemeChoice | undefined;
+/** The window's own look follows too (on macOS: the window buttons, menus, dialogs and
+ *  the About panel), or the system's when it's "system". */
+function windowTheme(choice: ThemeChoice): void {
+  if (!inDesktop || choice === lastWindowTheme) return;
+  lastWindowTheme = choice;
+  void import("@tauri-apps/api/window")
+    .then(({ getCurrentWindow }) =>
+      getCurrentWindow().setTheme(choice === "system" ? null : choice),
+    )
+    .catch(() => {});
 }
 
 /** Before React draws anything: the last theme, so the window doesn't flash. */
