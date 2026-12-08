@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window's web view may call: the app's own commands (rpc, subscribe, unsubscribe, log_error), Tauri's core basics, dragging the window by its title strip, and the system's file picker (to import servers, eggs and files). Everything else goes through the protocol.",
+  "description": "What the main window's web view may call: the app's own commands (rpc, subscribe, unsubscribe, log_error), Tauri's core basics, dragging the window by its title strip, matching the window's look to the theme, and the system's file picker (to import servers, eggs and files). Everything else goes through the protocol.",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
+    "core:window:allow-set-theme",
     "dialog:allow-open"
   ]
 }

@@ -4,6 +4,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus, Settings } from "lucide-react";
+import { useEffect, useState } from "react";
 import { UpdateNotice } from "@/components/app-update";
 import { Wordmark } from "@/components/logo";
 import { StateDot } from "@/components/state";
@@ -15,16 +16,40 @@ import { useAppUpdate } from "@/lib/updates";
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 export const modKey = isMac ? "⌘" : "Ctrl+";
 
+/** Whether the window is full screen, where macOS hides the window buttons. */
+function useFullscreen(): boolean {
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    if (!inDesktop || !isMac) return;
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+      const win = getCurrentWindow();
+      const check = () => void win.isFullscreen().then((f) => !gone && setFull(f));
+      check();
+      const unlisten = await win.onResized(check);
+      if (gone) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+  return full;
+}
+
 export function Sidebar() {
   const servers = useQuery(q.servers());
   const list = servers.data ?? [];
   const up = list.filter((s) => isUp(s.state)).length;
   const checks = useQuery(q.settings()).data?.settings.check_for_updates !== false;
   const update = useAppUpdate(checks);
+  const fullscreen = useFullscreen();
 
   return (
     <nav aria-label="Servers" className="flex h-full w-60 shrink-0 flex-col border-r bg-sunken">
-      {inDesktop && isMac && <div data-tauri-drag-region className="h-9 shrink-0" />}
+      {inDesktop && isMac && !fullscreen && <div data-tauri-drag-region className="h-9 shrink-0" />}
       <div data-tauri-drag-region className="flex h-14 shrink-0 items-center px-4">
         <Link to="/" aria-label="Raptr home" className="rounded-md">
           <Wordmark />

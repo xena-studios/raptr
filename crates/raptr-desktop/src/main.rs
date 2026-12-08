@@ -91,6 +91,15 @@ fn main() {
                 tracing::warn!("no tray icon: {e}");
             }
             notify::watch(handle.clone());
+            // Keep the login item pointing at this copy of the app (it may have moved, or
+            // been registered by an older version). Not from development builds.
+            if !cfg!(debug_assertions) && handle.state::<Engine>().core.settings().open_at_login {
+                std::thread::spawn(|| {
+                    if let Err(e) = raptr_core::storage::settings::set_open_at_login(true) {
+                        tracing::warn!("{e}");
+                    }
+                });
+            }
             if background {
                 #[cfg(target_os = "macos")]
                 let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -129,7 +138,14 @@ fn main() {
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => window::show_main(app),
-        RunEvent::Exit => raptr_core::crash::clean_exit(),
+        // macOS ends the app without asking at shutdown, logout, or Quit from the Dock's
+        // menu: stop the servers so they save before the process goes.
+        RunEvent::Exit => {
+            if !QUITTING.swap(true, Ordering::SeqCst) {
+                app.state::<Engine>().core.shutdown(Duration::from_secs(20));
+            }
+            raptr_core::crash::clean_exit();
+        }
         _ => {}
     });
 }

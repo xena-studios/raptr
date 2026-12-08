@@ -24,7 +24,11 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     };
 
     let raptr = SubmenuBuilder::new(app, "Raptr")
-        .item(&PredefinedMenuItem::about(app, Some("About Raptr"), Some(about()))?)
+        .item(&PredefinedMenuItem::about(
+            app,
+            Some("About Raptr"),
+            Some(about()),
+        )?)
         .item(&item("updates", "Check for Updates…", None)?)
         .separator()
         .item(&item("settings", "Settings…", Some("CmdOrCtrl+,"))?)
@@ -61,7 +65,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&item("text-smaller", "Smaller Text", Some("CmdOrCtrl+-"))?)
         .item(&item("text-reset", "Actual Size", Some("CmdOrCtrl+0"))?)
         .separator()
-        .item(&PredefinedMenuItem::fullscreen(app, None)?)
+        .item(&PredefinedMenuItem::fullscreen(app, Some("Enter Full Screen"))?)
         .build()?;
 
     let window = SubmenuBuilder::new(app, "Window")

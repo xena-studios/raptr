@@ -157,34 +157,28 @@ pub fn save(paths: &Paths, settings: &AppSettings) -> Result<()> {
     crate::storage::store::write_atomic(&path, text.as_bytes())
 }
 
-/// Registers (or removes) Raptr as a login item for this user.
+/// Registers (or removes) Raptr as a login item for this user. It starts the desktop app
+/// in the background (the menu bar), or `raptr serve` when there's no desktop app.
 pub fn set_open_at_login(on: bool) -> Result<()> {
-    let exe = std::env::current_exe().map_err(|e| Error::Other(e.to_string()))?;
-    // Inside a macOS app bundle, register the bundle rather than the binary in it.
-    let app_path = exe
-        .ancestors()
-        .find(|p| p.extension().is_some_and(|e| e == "app"))
-        .map(|p| p.to_path_buf())
-        .unwrap_or(exe);
-    // An AppImage runs from a temporary mount that changes every launch; register the
-    // AppImage file itself.
-    #[cfg(target_os = "linux")]
-    let app_path = std::env::var_os("APPIMAGE")
-        .map(std::path::PathBuf::from)
-        .unwrap_or(app_path);
-    let app_path = app_path.to_string_lossy().into_owned();
+    let (program, args) = login_command()?;
+    let program = program.to_string_lossy().into_owned();
     // Linux's `Exec=` line and Windows' Run key are command lines: quote spaces
     // ("C:\Program Files\…"). macOS takes the path as a single argument.
     #[cfg(not(target_os = "macos"))]
-    let app_path = if app_path.contains(' ') {
-        format!("\"{app_path}\"")
+    let program = if program.contains(' ') {
+        format!("\"{program}\"")
     } else {
-        app_path
+        program
     };
     let launcher = auto_launch::AutoLaunchBuilder::new()
         .set_app_name("Raptr")
-        .set_app_path(&app_path)
+        .set_app_path(&program)
+        .set_args(&args)
+        // A launch agent runs a program, not a .app folder; naming the bundle shows the
+        // item as Raptr's in System Settings → Login Items, and Aqua keeps it out of SSH.
         .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
+        .set_bundle_identifiers(&["dev.raptr.desktop"])
+        .set_agent_extra_config("<key>LimitLoadToSessionType</key>\n  <string>Aqua</string>")
         .build()
         .map_err(|e| Error::Other(format!("couldn't set up opening at login: {e}")))?;
     let result = if on {
@@ -200,6 +194,28 @@ pub fn set_open_at_login(on: bool) -> Result<()> {
             "couldn't change opening at login: {e}"
         ))),
     }
+}
+
+/// What runs at login: the desktop app (this process, or the one beside `raptr`) with
+/// `--background`, or else `raptr serve`.
+fn login_command() -> Result<(std::path::PathBuf, Vec<&'static str>)> {
+    let exe = std::env::current_exe().map_err(|e| Error::Other(e.to_string()))?;
+    let desktop_name = format!("raptr-desktop{}", std::env::consts::EXE_SUFFIX);
+    let desktop = if exe.file_name().is_some_and(|n| n == desktop_name.as_str()) {
+        Some(exe.clone())
+    } else {
+        Some(exe.with_file_name(&desktop_name)).filter(|p| p.is_file())
+    };
+    let Some(desktop) = desktop else {
+        return Ok((exe, vec!["serve"]));
+    };
+    // An AppImage runs from a temporary mount that changes every launch; register the
+    // AppImage file itself.
+    #[cfg(target_os = "linux")]
+    let desktop = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(desktop);
+    Ok((desktop, vec!["--background"]))
 }
 
 #[cfg(test)]
