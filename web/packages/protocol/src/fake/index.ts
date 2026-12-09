@@ -86,6 +86,8 @@ export class FakeEngine implements Transport {
     this.add("valheim", "Vikings", "steam/valheim", "Valheim", "", 2456, "container");
     this.add("kuma", "Uptime Kuma", "software/uptime-kuma", "Uptime Kuma", "", 3001, "container");
     const kuma = this.server("kuma");
+    // A sidebar group to show them off.
+    kuma.settings.group = "Tools";
     kuma.state = "crashed";
     kuma.error = "exited with code 1";
     kuma.diagnosis = {
@@ -422,6 +424,7 @@ export class FakeEngine implements Transport {
       state: s.state,
       port: s.port,
       players: s.state === "running" ? { online: s.online.length, max: 20 } : null,
+      group: s.settings.group ?? null,
     };
   }
 
@@ -738,7 +741,8 @@ export class FakeEngine implements Transport {
       const set = s.settings as Record<string, unknown>;
       for (const [key, value] of Object.entries(rest)) {
         if (value === undefined || value === null) continue;
-        if ((key === "stop_when_empty_minutes" || key === "backup_every_hours") && value === 0)
+        if (key === "group") set.group = String(value).trim() || null;
+        else if ((key === "stop_when_empty_minutes" || key === "backup_every_hours") && value === 0)
           set[key] = null;
         else set[key] = value;
       }

@@ -79,6 +79,10 @@ export type ListServersResult = {
      */
     names?: string[] | null;
   } | null;
+  /**
+   * The sidebar group it's in, if any.
+   */
+  group: string | null;
 }[];
 
 /** One server in detail: state, last error and (after a crash or failed install) a diagnosis in plain words with a suggested fix, players (with names), port and the address to join, memory and CPU, folder, and which add-on kinds it takes. */
@@ -120,6 +124,10 @@ export interface ServerStatusResult {
      */
     names?: string[] | null;
   } | null;
+  /**
+   * The sidebar group it's in, if any.
+   */
+  group: string | null;
   /**
    * The server type's name: `Paper`, `Valheim`.
    */
@@ -517,6 +525,10 @@ export interface StartResult {
      */
     names?: string[] | null;
   } | null;
+  /**
+   * The sidebar group it's in, if any.
+   */
+  group: string | null;
 }
 
 /** Stop a server gracefully (saves the world). It's killed if it hasn't exited in 30 seconds. */
@@ -558,6 +570,10 @@ export interface StopResult {
      */
     names?: string[] | null;
   } | null;
+  /**
+   * The sidebar group it's in, if any.
+   */
+  group: string | null;
 }
 
 /** Stop a server gracefully, then start it again. */
@@ -599,6 +615,10 @@ export interface RestartResult {
      */
     names?: string[] | null;
   } | null;
+  /**
+   * The sidebar group it's in, if any.
+   */
+  group: string | null;
 }
 
 /** End a server's process right away. Unsaved changes are lost; use stop unless it's stuck. */
@@ -640,6 +660,10 @@ export interface KillResult {
      */
     names?: string[] | null;
   } | null;
+  /**
+   * The sidebar group it's in, if any.
+   */
+  group: string | null;
 }
 
 /** Type a command into a running server's console (e.g. "say hi", "op Steve", "whitelist add Alex"). Read the answer with console_tail, passing the returned cursor as since. */

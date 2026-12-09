@@ -456,6 +456,7 @@ pub fn summary(core: &Core, s: &ServerInfo) -> p::ServerSummary {
             max: pl.max,
             names: None,
         }),
+        group: s.config.group.clone(),
     }
 }
 

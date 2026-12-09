@@ -21,6 +21,37 @@ test("the overview lists the servers", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("group servers from the sidebar's right-click menu", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/");
+  const nav = page.getByRole("navigation", { name: "Servers" });
+  // The fake engine starts with Uptime Kuma in a "Tools" group.
+  await expect(nav.getByRole("button", { name: /Tools/ })).toBeVisible();
+
+  await nav.getByText("Survival SMP").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to group" }).click();
+  await page.getByRole("menuitem", { name: "New group…" }).click();
+  await page.getByLabel("Group name").fill("Friends");
+  await page.getByRole("button", { name: "Make group" }).click();
+  const friends = nav.getByRole("button", { name: /Friends/ });
+  await expect(friends).toHaveAttribute("aria-expanded", "true");
+
+  // Folding it hides its servers; it stays folded.
+  await friends.click();
+  await expect(friends).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.getByText("Survival SMP")).toBeHidden();
+  await friends.click();
+  await expect(nav.getByText("Survival SMP")).toBeVisible();
+
+  // Rename the group from its own menu.
+  await friends.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename group…" }).click();
+  await page.getByLabel("Group name").fill("Crew");
+  await page.getByRole("button", { name: "Rename" }).click();
+  await expect(nav.getByRole("button", { name: /Crew/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("make a server from the library", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/new");

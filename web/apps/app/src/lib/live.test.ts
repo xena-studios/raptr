@@ -12,6 +12,7 @@ const summary: ServerSummary = {
   state: "stopped",
   port: 25565,
   players: null,
+  group: null,
 };
 
 describe("live events patch the cache", () => {

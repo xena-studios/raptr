@@ -174,6 +174,13 @@
                 "online",
                 "max"
               ]
+            },
+            "group": {
+              "description": "The sidebar group it's in, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -184,7 +191,8 @@
             "version",
             "state",
             "port",
-            "players"
+            "players",
+            "group"
           ]
         },
         "type": "array"
@@ -217,6 +225,7 @@
           "state",
           "port",
           "players",
+          "group",
           "recipe_name",
           "runtime",
           "last_error",
@@ -313,6 +322,13 @@
             "required": [
               "online",
               "max"
+            ]
+          },
+          "group": {
+            "description": "The sidebar group it's in, if any.",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "recipe_name": {
@@ -1283,7 +1299,8 @@
           "version",
           "state",
           "port",
-          "players"
+          "players",
+          "group"
         ],
         "properties": {
           "id": {
@@ -1367,6 +1384,13 @@
             "required": [
               "online",
               "max"
+            ]
+          },
+          "group": {
+            "description": "The sidebar group it's in, if any.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -1400,7 +1424,8 @@
           "version",
           "state",
           "port",
-          "players"
+          "players",
+          "group"
         ],
         "properties": {
           "id": {
@@ -1484,6 +1509,13 @@
             "required": [
               "online",
               "max"
+            ]
+          },
+          "group": {
+            "description": "The sidebar group it's in, if any.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -1517,7 +1549,8 @@
           "version",
           "state",
           "port",
-          "players"
+          "players",
+          "group"
         ],
         "properties": {
           "id": {
@@ -1601,6 +1634,13 @@
             "required": [
               "online",
               "max"
+            ]
+          },
+          "group": {
+            "description": "The sidebar group it's in, if any.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -1634,7 +1674,8 @@
           "version",
           "state",
           "port",
-          "players"
+          "players",
+          "group"
         ],
         "properties": {
           "id": {
@@ -1718,6 +1759,13 @@
             "required": [
               "online",
               "max"
+            ]
+          },
+          "group": {
+            "description": "The sidebar group it's in, if any.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },

@@ -55,20 +55,19 @@ export function useInstallUpdate() {
   return { install, busy: now !== null, status: describe(now?.progress ?? null) };
 }
 
-/** The sidebar's notice when a newer Raptr is out. */
-export function UpdateNotice({ update }: { update: AppUpdate }) {
+/** The sidebar's update button, beside Settings, when a newer Raptr is out. */
+export function UpdateButton({ update }: { update: AppUpdate }) {
   const { install, busy, status } = useInstallUpdate();
   return (
     <button
       type="button"
       disabled={busy}
       onClick={() => void install(update)}
-      className="flex w-full items-center gap-2 rounded-md bg-brand-wash px-2 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-brand-wash/70 disabled:opacity-80"
+      title={`Raptr ${update.version} is out (you have ${update.current}). Update and restart.`}
+      className="ml-auto flex h-7 min-w-0 items-center gap-1.5 rounded-full border border-brand/40 bg-brand-wash px-2.5 text-xs font-medium text-foreground transition-colors hover:border-brand/70 disabled:opacity-80"
     >
-      <ArrowUpCircle className="size-4 shrink-0 text-brand" />
-      <span className="min-w-0 flex-1 truncate">
-        {busy ? status : `Update to ${update.version}`}
-      </span>
+      <ArrowUpCircle className="size-3.5 shrink-0 text-brand" />
+      <span className="truncate">{busy ? status : `Update to ${update.version}`}</span>
     </button>
   );
 }
