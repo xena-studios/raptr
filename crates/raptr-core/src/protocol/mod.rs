@@ -8,6 +8,7 @@
 //! client that knows the old shape.
 
 mod app;
+mod backups;
 mod manage;
 mod types;
 
@@ -16,6 +17,7 @@ use schemars::generate::{Contract, SchemaSettings};
 use serde_json::Value;
 
 pub use app::*;
+pub use backups::*;
 pub use manage::*;
 pub use types::*;
 
@@ -219,13 +221,55 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<ServerId, Vec<Backup>>("backups_list", "A server's backups, newest first.")
         .read_only(),
-    method::<ServerId, Backup>(
+    method::<BackupCreate, Backup>(
         "backup_create",
-        "Back a server up now. A running Minecraft server keeps running while it's copied.",
+        "Back a server up now, optionally with a note. A running Minecraft server keeps running while it's copied. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
     ),
     method::<BackupRestore, Restored>(
         "backup_restore",
-        "Replace a stopped server's files with a backup (the current files are backed up first). Destructive: ask the user first.",
+        "Replace a stopped server's files with a backup (the current files are backed up first). A backup that's only at a destination is downloaded first. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<BackupFiles, Vec<BackupFile>>(
+        "backup_files",
+        "What's in a backup: the files and folders in one of its folders, with sizes, and whether the server's copy has changed since.",
+    )
+    .read_only(),
+    method::<BackupRestoreFiles, FilesRestored>(
+        "backup_restore_files",
+        "Put chosen files or folders back from a backup into a stopped server (what's there now goes to its trash first). Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<ServerId, BackupsOverview>(
+        "backups_overview",
+        "A server's backups at a glance: space used here, which automatic backups are kept, when the next is due, and each destination it copies to with how copying is going.",
+    )
+    .read_only(),
+    method::<BackupSettingsSet, BackupsOverview>(
+        "backup_settings_set",
+        "Change which automatic backups a server keeps here and at its destinations, and which destinations it copies to.",
+    ),
+    method::<BackupCopy, Done>(
+        "backup_copy",
+        "Copy one backup to a destination now, in the background (backups_overview shows progress).",
+    ),
+    method::<BackupLabel, Done>("backup_label", "Give a backup a note, or remove it."),
+    method::<NoParams, Vec<Destination>>(
+        "backup_destinations_list",
+        "Where backups can be copied: folders (external drives, NAS) and S3-compatible storage, with the servers using each.",
+    )
+    .read_only(),
+    method::<DestinationInput, DestinationTest>(
+        "backup_destination_test",
+        "Check a destination works (writes, reads and deletes a test file) before saving it, and list backups already there.",
+    ),
+    method::<DestinationInput, Destination>(
+        "backup_destination_save",
+        "Add a destination, or change one (leave the S3 secret out to keep it). It's checked first.",
+    ),
+    method::<DestinationDelete, Done>(
+        "backup_destination_delete",
+        "Remove a destination, optionally deleting the backups stored there. Destructive: ask the user first.",
     )
     .destructive(),
     method::<UpdateCheck, UpdateCheckResult>(
@@ -378,7 +422,7 @@ pub static METHODS: &[Method] = &[
     // Backups and add-ons
     method::<BackupDelete, Done>(
         "backup_delete",
-        "Delete one of a server's backups. Destructive: ask the user first.",
+        "Delete one of a server's backups: everywhere, or only from some places (this computer, destinations). Destructive: ask the user first.",
     )
     .destructive(),
     method::<AddonFile, Done>(

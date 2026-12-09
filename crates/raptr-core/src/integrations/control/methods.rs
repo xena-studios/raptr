@@ -319,7 +319,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             reply(core.backups(&q.id).iter().map(backup).collect::<Vec<_>>())
         }
         "backup_create" => {
-            let q: p::ServerId = parse(params)?;
+            let q: p::BackupCreate = parse(params)?;
             server(core, &q.id)?;
             reply(backup(&core.create_backup(&q.id).await?))
         }
@@ -596,5 +596,9 @@ fn backup(b: &crate::BackupInfo) -> p::Backup {
         created: b.created.to_rfc3339(),
         size: b.size,
         automatic: b.automatic,
+        added: b.new_bytes,
+        label: b.label.clone(),
+        locations: vec!["local".into()],
+        legacy: b.legacy,
     }
 }

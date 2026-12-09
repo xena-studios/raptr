@@ -2405,26 +2405,59 @@
               "type": "string"
             },
             "size": {
+              "description": "The size of everything in it.",
               "type": "integer",
               "format": "uint64",
               "minimum": 0
             },
             "automatic": {
               "type": "boolean"
+            },
+            "added": {
+              "description": "How much new data it stored (compressed); the rest it shares with other backups.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "default": 0
+            },
+            "label": {
+              "description": "Why Raptr made it, when it says (\"Before update to build 130\"), or the user's note.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "locations": {
+              "description": "Where it is: \"local\" and/or destination ids. A backup only at a destination is\ndownloaded when it's restored.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
+            },
+            "legacy": {
+              "description": "A .zip from an older version of Raptr: kept on this computer only.",
+              "type": "boolean",
+              "default": false
             }
           },
           "required": [
             "name",
             "created",
             "size",
-            "automatic"
+            "automatic",
+            "added",
+            "label",
+            "locations",
+            "legacy"
           ]
         },
         "type": "array"
       }
     },
     "backup_create": {
-      "description": "Back a server up now. A running Minecraft server keeps running while it's copied.",
+      "description": "Back a server up now, optionally with a note. A running Minecraft server keeps running while it's copied. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -2437,6 +2470,14 @@
           "id": {
             "description": "The server's id, from list_servers.",
             "type": "string"
+          },
+          "label": {
+            "description": "A note shown with it (\"Before the end fight\").",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -2445,7 +2486,11 @@
           "name",
           "created",
           "size",
-          "automatic"
+          "automatic",
+          "added",
+          "label",
+          "locations",
+          "legacy"
         ],
         "properties": {
           "name": {
@@ -2457,19 +2502,48 @@
             "type": "string"
           },
           "size": {
+            "description": "The size of everything in it.",
             "type": "integer",
             "format": "uint64",
             "minimum": 0
           },
           "automatic": {
             "type": "boolean"
+          },
+          "added": {
+            "description": "How much new data it stored (compressed); the rest it shares with other backups.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "default": 0
+          },
+          "label": {
+            "description": "Why Raptr made it, when it says (\"Before update to build 130\"), or the user's note.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "locations": {
+            "description": "Where it is: \"local\" and/or destination ids. A backup only at a destination is\ndownloaded when it's restored.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "legacy": {
+            "description": "A .zip from an older version of Raptr: kept on this computer only.",
+            "type": "boolean",
+            "default": false
           }
         },
         "type": "object"
       }
     },
     "backup_restore": {
-      "description": "Replace a stopped server's files with a backup (the current files are backed up first). Destructive: ask the user first.",
+      "description": "Replace a stopped server's files with a backup (the current files are backed up first). A backup that's only at a destination is downloaded first. Destructive: ask the user first.",
       "readOnly": false,
       "destructive": true,
       "params": {
@@ -2488,6 +2562,14 @@
             "description": "The backup's name, from backups_list.",
             "type": "string"
           },
+          "from": {
+            "description": "Where to restore it from (\"local\" or a destination id); by default this computer\nif it's here, otherwise the first destination that has it.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
           "confirm": {
             "description": "Must be true. Ask the user first.",
             "type": "boolean",
@@ -2502,6 +2584,1228 @@
         ],
         "properties": {
           "restored": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "backup_files": {
+      "description": "What's in a backup: the files and folders in one of its folders, with sizes, and whether the server's copy has changed since.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The backup's name, from backups_list.",
+            "type": "string"
+          },
+          "path": {
+            "description": "A folder in the backup (\"world/region\"); the server's folder by default.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "One file or folder in a backup.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "description": "Relative to the server's folder, with `/`.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "is_dir": {
+              "type": "boolean"
+            },
+            "size": {
+              "description": "For a folder, everything in it.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "changed": {
+              "description": "For a file: whether the server's copy now differs (changed or deleted since).",
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "path",
+            "name",
+            "is_dir",
+            "size",
+            "changed"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "backup_restore_files": {
+      "description": "Put chosen files or folders back from a backup into a stopped server (what's there now goes to its trash first). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "name",
+          "paths"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The backup's name, from backups_list.",
+            "type": "string"
+          },
+          "paths": {
+            "description": "Files and folders to put back (\"world/playerdata\", \"server.properties\").",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confirm": {
+            "description": "Must be true: what's at those paths now goes to the server's trash. Ask first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "restored",
+          "message"
+        ],
+        "properties": {
+          "restored": {
+            "description": "How many of the chosen paths came back.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "backups_overview": {
+      "description": "A server's backups at a glance: space used here, which automatic backups are kept, when the next is due, and each destination it copies to with how copying is going.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "local_bytes",
+          "local_free",
+          "keep",
+          "copies",
+          "every_hours",
+          "next"
+        ],
+        "properties": {
+          "local_bytes": {
+            "description": "Space the backups take on this computer (shared data counted once).",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "local_free": {
+            "description": "Free space on the disk that holds them.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "keep": {
+            "description": "Which automatic backups are kept on this computer.",
+            "type": "object",
+            "properties": {
+              "last": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "daily": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 0
+              },
+              "weekly": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 0
+              },
+              "monthly": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 0
+              }
+            },
+            "required": [
+              "last",
+              "daily",
+              "weekly",
+              "monthly"
+            ]
+          },
+          "copies": {
+            "description": "The destinations this server's backups are copied to, with how that's going.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "destination": {
+                  "description": "The destination's id.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "A folder on this computer: an external drive, a synced folder, a mounted NAS.",
+                      "type": "string",
+                      "const": "folder"
+                    },
+                    {
+                      "description": "S3 or S3-compatible storage: AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO…",
+                      "type": "string",
+                      "const": "s3"
+                    }
+                  ]
+                },
+                "state": {
+                  "description": "idle, copying, or failed.",
+                  "type": "string",
+                  "enum": [
+                    "idle",
+                    "copying",
+                    "failed"
+                  ]
+                },
+                "done": {
+                  "description": "While copying: bytes sent of the total to send.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "total": {
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "keep": {
+                  "description": "Which backups it keeps.",
+                  "type": "object",
+                  "properties": {
+                    "last": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "daily": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "default": 0
+                    },
+                    "weekly": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "default": 0
+                    },
+                    "monthly": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "default": 0
+                    }
+                  },
+                  "required": [
+                    "last",
+                    "daily",
+                    "weekly",
+                    "monthly"
+                  ]
+                },
+                "last_copied": {
+                  "description": "The last time everything was copied (RFC 3339).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "description": "Why the last copy failed.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "used_bytes": {
+                  "description": "Space the server's backups take there, when known.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "destination",
+                "name",
+                "kind",
+                "state",
+                "done",
+                "total",
+                "keep",
+                "last_copied",
+                "error",
+                "used_bytes"
+              ]
+            }
+          },
+          "every_hours": {
+            "description": "Automatic backups: every N hours (from the server's backup schedule); null is off.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "next": {
+            "description": "When the next automatic backup is due (RFC 3339).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "A server's backups at a glance: space used, the schedule's retention, and each\ndestination's copying.",
+        "type": "object"
+      }
+    },
+    "backup_settings_set": {
+      "description": "Change which automatic backups a server keeps here and at its destinations, and which destinations it copies to.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "keep": {
+            "description": "Which automatic backups this computer keeps.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "last": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "daily": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 0
+              },
+              "weekly": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 0
+              },
+              "monthly": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 0
+              }
+            },
+            "required": [
+              "last"
+            ],
+            "default": null
+          },
+          "copy_to": {
+            "description": "The destinations to copy every new backup to (ids); [] copies nowhere.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          },
+          "copy_keep": {
+            "description": "Which automatic backups the destinations keep (by id; leave one out to keep its\nrules).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "description": "Which automatic backups to keep (manual ones are never deleted automatically). A\nbackup stays if any rule keeps it: the newest `last`, then the newest of each of the\nlast `daily` days, `weekly` weeks and `monthly` months.",
+              "type": "object",
+              "properties": {
+                "last": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "daily": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "default": 0
+                },
+                "weekly": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "default": 0
+                },
+                "monthly": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "default": 0
+                }
+              },
+              "required": [
+                "last"
+              ]
+            },
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "local_bytes",
+          "local_free",
+          "keep",
+          "copies",
+          "every_hours",
+          "next"
+        ],
+        "properties": {
+          "local_bytes": {
+            "description": "Space the backups take on this computer (shared data counted once).",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "local_free": {
+            "description": "Free space on the disk that holds them.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "keep": {
+            "description": "Which automatic backups are kept on this computer.",
+            "type": "object",
+            "properties": {
+              "last": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "daily": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 0
+              },
+              "weekly": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 0
+              },
+              "monthly": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "default": 0
+              }
+            },
+            "required": [
+              "last",
+              "daily",
+              "weekly",
+              "monthly"
+            ]
+          },
+          "copies": {
+            "description": "The destinations this server's backups are copied to, with how that's going.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "destination": {
+                  "description": "The destination's id.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "A folder on this computer: an external drive, a synced folder, a mounted NAS.",
+                      "type": "string",
+                      "const": "folder"
+                    },
+                    {
+                      "description": "S3 or S3-compatible storage: AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO…",
+                      "type": "string",
+                      "const": "s3"
+                    }
+                  ]
+                },
+                "state": {
+                  "description": "idle, copying, or failed.",
+                  "type": "string",
+                  "enum": [
+                    "idle",
+                    "copying",
+                    "failed"
+                  ]
+                },
+                "done": {
+                  "description": "While copying: bytes sent of the total to send.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "total": {
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "keep": {
+                  "description": "Which backups it keeps.",
+                  "type": "object",
+                  "properties": {
+                    "last": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "daily": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "default": 0
+                    },
+                    "weekly": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "default": 0
+                    },
+                    "monthly": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "default": 0
+                    }
+                  },
+                  "required": [
+                    "last",
+                    "daily",
+                    "weekly",
+                    "monthly"
+                  ]
+                },
+                "last_copied": {
+                  "description": "The last time everything was copied (RFC 3339).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "description": "Why the last copy failed.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "used_bytes": {
+                  "description": "Space the server's backups take there, when known.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "destination",
+                "name",
+                "kind",
+                "state",
+                "done",
+                "total",
+                "keep",
+                "last_copied",
+                "error",
+                "used_bytes"
+              ]
+            }
+          },
+          "every_hours": {
+            "description": "Automatic backups: every N hours (from the server's backup schedule); null is off.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "next": {
+            "description": "When the next automatic backup is due (RFC 3339).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "A server's backups at a glance: space used, the schedule's retention, and each\ndestination's copying.",
+        "type": "object"
+      }
+    },
+    "backup_copy": {
+      "description": "Copy one backup to a destination now, in the background (backups_overview shows progress).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "name",
+          "to"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The backup's name, from backups_list.",
+            "type": "string"
+          },
+          "to": {
+            "description": "The destination's id, from backup_destinations_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "backup_label": {
+      "description": "Give a backup a note, or remove it.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "name",
+          "label"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The backup's name, from backups_list.",
+            "type": "string"
+          },
+          "label": {
+            "description": "The note; empty removes it.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "backup_destinations_list": {
+      "description": "Where backups can be copied: folders (external drives, NAS) and S3-compatible storage, with the servers using each.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "items": {
+          "description": "A place backups are copied to. Shared by every server; each server picks which.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "oneOf": [
+                {
+                  "description": "A folder on this computer: an external drive, a synced folder, a mounted NAS.",
+                  "type": "string",
+                  "const": "folder"
+                },
+                {
+                  "description": "S3 or S3-compatible storage: AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO…",
+                  "type": "string",
+                  "const": "s3"
+                }
+              ]
+            },
+            "folder": {
+              "description": "Folder: its absolute path.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "s3": {
+              "description": "S3: where (the secret key is never sent back).",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "endpoint": {
+                  "description": "\"https://s3.us-east-1.amazonaws.com\", \"https://<account>.r2.cloudflarestorage.com\"…",
+                  "type": "string"
+                },
+                "region": {
+                  "type": "string"
+                },
+                "bucket": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "description": "A folder inside the bucket (\"raptr\"); backups go under it.",
+                  "type": "string"
+                },
+                "access_key_id": {
+                  "type": "string"
+                },
+                "path_style": {
+                  "description": "Path-style URLs (MinIO and some others need them).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "endpoint",
+                "region",
+                "bucket",
+                "prefix",
+                "access_key_id",
+                "path_style"
+              ]
+            },
+            "encrypted": {
+              "description": "Backups are encrypted with a password before they leave this computer.",
+              "type": "boolean"
+            },
+            "servers": {
+              "description": "Servers that copy their backups here.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "kind",
+            "folder",
+            "s3",
+            "encrypted",
+            "servers"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "backup_destination_test": {
+      "description": "Check a destination works (writes, reads and deletes a test file) before saving it, and list backups already there.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "name",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "description": "A destination to make, change or test.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Leave out to make a new one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "name": {
+            "description": "What to call it (\"External drive\", \"Backblaze\").",
+            "type": "string"
+          },
+          "kind": {
+            "description": "folder or s3.",
+            "oneOf": [
+              {
+                "description": "A folder on this computer: an external drive, a synced folder, a mounted NAS.",
+                "type": "string",
+                "const": "folder"
+              },
+              {
+                "description": "S3 or S3-compatible storage: AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO…",
+                "type": "string",
+                "const": "s3"
+              }
+            ]
+          },
+          "folder": {
+            "description": "Folder: an absolute path.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "s3": {
+            "description": "S3: where, and the keys to get in.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "endpoint": {
+                "description": "The service's URL: \"https://s3.us-east-1.amazonaws.com\",\n\"https://s3.us-west-004.backblazeb2.com\", \"https://<account>.r2.cloudflarestorage.com\".",
+                "type": "string"
+              },
+              "region": {
+                "description": "The region (\"us-east-1\"; \"auto\" for Cloudflare R2). Worked out from the endpoint\nwhen left out.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "bucket": {
+                "description": "The bucket's name.",
+                "type": "string"
+              },
+              "prefix": {
+                "description": "A folder inside the bucket for Raptr's backups (\"raptr\" by default).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "access_key_id": {
+                "description": "The access key's id (AWS: access key ID; B2: keyID; R2: Access Key ID).",
+                "type": "string"
+              },
+              "secret_access_key": {
+                "description": "Leave out when changing a destination to keep the saved one.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "path_style": {
+                "description": "Path-style URLs (MinIO and some others need them).",
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "default": null
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "endpoint",
+              "bucket",
+              "access_key_id"
+            ]
+          },
+          "password": {
+            "description": "A password to encrypt backups with (new destinations only; it can't change\nlater). Without it, nobody can restore them: keep it safe.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "ok",
+          "message",
+          "found"
+        ],
+        "properties": {
+          "ok": {
+            "description": "Whether Raptr could write, read and delete a test file there.",
+            "type": "boolean"
+          },
+          "message": {
+            "description": "What happened, in a sentence (how to fix it, when it didn't work).",
+            "type": "string"
+          },
+          "found": {
+            "description": "Backups from this or another Raptr already there, by server id (to restore on a\nnew computer).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          }
+        },
+        "type": "object"
+      }
+    },
+    "backup_destination_save": {
+      "description": "Add a destination, or change one (leave the S3 secret out to keep it). It's checked first.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "name",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "description": "A destination to make, change or test.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Leave out to make a new one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "name": {
+            "description": "What to call it (\"External drive\", \"Backblaze\").",
+            "type": "string"
+          },
+          "kind": {
+            "description": "folder or s3.",
+            "oneOf": [
+              {
+                "description": "A folder on this computer: an external drive, a synced folder, a mounted NAS.",
+                "type": "string",
+                "const": "folder"
+              },
+              {
+                "description": "S3 or S3-compatible storage: AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO…",
+                "type": "string",
+                "const": "s3"
+              }
+            ]
+          },
+          "folder": {
+            "description": "Folder: an absolute path.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "s3": {
+            "description": "S3: where, and the keys to get in.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "endpoint": {
+                "description": "The service's URL: \"https://s3.us-east-1.amazonaws.com\",\n\"https://s3.us-west-004.backblazeb2.com\", \"https://<account>.r2.cloudflarestorage.com\".",
+                "type": "string"
+              },
+              "region": {
+                "description": "The region (\"us-east-1\"; \"auto\" for Cloudflare R2). Worked out from the endpoint\nwhen left out.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "bucket": {
+                "description": "The bucket's name.",
+                "type": "string"
+              },
+              "prefix": {
+                "description": "A folder inside the bucket for Raptr's backups (\"raptr\" by default).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "access_key_id": {
+                "description": "The access key's id (AWS: access key ID; B2: keyID; R2: Access Key ID).",
+                "type": "string"
+              },
+              "secret_access_key": {
+                "description": "Leave out when changing a destination to keep the saved one.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "path_style": {
+                "description": "Path-style URLs (MinIO and some others need them).",
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "default": null
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "endpoint",
+              "bucket",
+              "access_key_id"
+            ]
+          },
+          "password": {
+            "description": "A password to encrypt backups with (new destinations only; it can't change\nlater). Without it, nobody can restore them: keep it safe.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "folder",
+          "s3",
+          "encrypted",
+          "servers"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "description": "A folder on this computer: an external drive, a synced folder, a mounted NAS.",
+                "type": "string",
+                "const": "folder"
+              },
+              {
+                "description": "S3 or S3-compatible storage: AWS S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO…",
+                "type": "string",
+                "const": "s3"
+              }
+            ]
+          },
+          "folder": {
+            "description": "Folder: its absolute path.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "s3": {
+            "description": "S3: where (the secret key is never sent back).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "endpoint": {
+                "description": "\"https://s3.us-east-1.amazonaws.com\", \"https://<account>.r2.cloudflarestorage.com\"…",
+                "type": "string"
+              },
+              "region": {
+                "type": "string"
+              },
+              "bucket": {
+                "type": "string"
+              },
+              "prefix": {
+                "description": "A folder inside the bucket (\"raptr\"); backups go under it.",
+                "type": "string"
+              },
+              "access_key_id": {
+                "type": "string"
+              },
+              "path_style": {
+                "description": "Path-style URLs (MinIO and some others need them).",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "endpoint",
+              "region",
+              "bucket",
+              "prefix",
+              "access_key_id",
+              "path_style"
+            ]
+          },
+          "encrypted": {
+            "description": "Backups are encrypted with a password before they leave this computer.",
+            "type": "boolean"
+          },
+          "servers": {
+            "description": "Servers that copy their backups here.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "A place backups are copied to. Shared by every server; each server picks which.",
+        "type": "object"
+      }
+    },
+    "backup_destination_delete": {
+      "description": "Remove a destination, optionally deleting the backups stored there. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The destination's id.",
+            "type": "string"
+          },
+          "delete_backups": {
+            "description": "Also delete every backup stored there.",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
             "type": "string"
           }
         },
@@ -4806,7 +6110,7 @@
       }
     },
     "backup_delete": {
-      "description": "Delete one of a server's backups. Destructive: ask the user first.",
+      "description": "Delete one of a server's backups: everywhere, or only from some places (this computer, destinations). Destructive: ask the user first.",
       "readOnly": false,
       "destructive": true,
       "params": {
@@ -4824,6 +6128,17 @@
           "name": {
             "description": "The backup's name, from backups_list.",
             "type": "string"
+          },
+          "from": {
+            "description": "Where to delete it from (\"local\" and/or destination ids); everywhere by default.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
           },
           "confirm": {
             "description": "Must be true. Ask the user first.",

@@ -401,19 +401,6 @@ pub struct OpenPath {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct BackupDelete {
-    /// The server's id, from list_servers.
-    pub id: String,
-    /// The backup's name, from backups_list.
-    pub name: String,
-    /// Must be true. Ask the user first.
-    #[serde(default)]
-    #[schemars(extend("const" = true))]
-    pub confirm: bool,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct AddonFile {
     /// The server's id, from list_servers.
     pub id: String,
