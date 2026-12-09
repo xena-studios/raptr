@@ -3,10 +3,13 @@
 // lines from the live event stream, deduplicated by their sequence number.
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
-import { ArrowDownToLine, Maximize2, Minimize2 } from "lucide-react";
+import { ArrowDownToLine, Copy, Eraser, Maximize2, Minimize2, Play } from "lucide-react";
+import type React from "react";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
+import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { onConsole, onLagged } from "@/lib/live";
@@ -37,10 +40,20 @@ function render(line: ConsoleLine): string {
 export default function Console({
   id,
   canSend,
+  live,
+  offline,
+  toolbar,
   className,
 }: {
   id: string;
+  /** Commands can be sent (it's running or starting). */
   canSend: boolean;
+  /** Output is flowing (it's running). */
+  live: boolean;
+  /** It can be started from the command line. */
+  offline: boolean;
+  /** Extra things for the toolbar (the console tab's figures when the side panel is hidden). */
+  toolbar?: React.ReactNode;
   className?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -147,50 +160,94 @@ export default function Console({
     return () => window.removeEventListener("keydown", onKey);
   }, [full]);
 
+  const tool =
+    "grid size-7 place-items-center rounded-md text-terminal-dim transition-colors hover:bg-white/10 hover:text-terminal-text";
+
   return (
-    <div
+    <section
+      aria-label="Console"
       className={cn(
-        "flex min-h-0 flex-col gap-2",
-        full && "fixed inset-0 z-40 bg-background p-4",
+        "flex min-h-0 flex-col overflow-hidden rounded-xl border border-terminal-rule bg-terminal text-terminal-text",
+        full && "fixed inset-3 z-40 shadow-2xl",
         className,
       )}
     >
-      <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-terminal-rule bg-terminal p-2 pr-0">
-        <div ref={box} className="h-full selectable" />
-        <div className="absolute top-2 right-3 z-10 flex gap-1">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            className="text-terminal-dim hover:bg-white/10 hover:text-terminal-text"
+      <div className="flex h-10 shrink-0 items-center gap-3 border-b border-terminal-rule pr-1.5 pl-3.5">
+        <span className="flex items-center gap-2 font-mono text-[0.65rem] tracking-[0.18em] uppercase">
+          <span
+            aria-hidden="true"
+            className={cn(
+              "size-1.5 rounded-full",
+              live ? "animate-pulse bg-ok" : "bg-terminal-dim",
+            )}
+          />
+          <span className={live ? "text-terminal-text" : "text-terminal-dim"}>
+            {live ? "Live" : "Console"}
+          </span>
+        </span>
+        <div className="flex min-w-0 flex-1 items-center gap-3">{toolbar}</div>
+        <Tip label="Copy everything shown">
+          <button type="button" className={tool} aria-label="Copy the console" onClick={copyAll}>
+            <Copy className="size-3.5" />
+          </button>
+        </Tip>
+        <Tip label="Clear the view (the log is kept)">
+          <button
+            type="button"
+            className={tool}
+            aria-label="Clear the view"
+            onClick={() => term.current?.clear()}
+          >
+            <Eraser className="size-3.5" />
+          </button>
+        </Tip>
+        <Tip label={full ? "Leave full screen (Esc)" : "Full screen"}>
+          <button
+            type="button"
+            className={tool}
             aria-label={full ? "Leave full screen" : "Full screen"}
-            title={full ? "Leave full screen (Esc)" : "Full screen"}
             onClick={() => setFull(!full)}
           >
-            {full ? <Minimize2 /> : <Maximize2 />}
-          </Button>
-        </div>
+            {full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+          </button>
+        </Tip>
+      </div>
+
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div ref={box} className="absolute inset-0 py-2 pl-3.5 selectable" />
         {!atBottom && (
-          <Button
-            size="sm"
-            variant="secondary"
-            className="absolute right-4 bottom-3 z-10"
+          <button
+            type="button"
             onClick={() => term.current?.scrollToBottom()}
+            className="absolute right-4 bottom-3 z-10 flex h-7 items-center gap-1.5 rounded-full border border-terminal-rule bg-terminal px-3 text-xs text-terminal-text shadow-lg hover:border-terminal-dim"
           >
-            <ArrowDownToLine /> Latest
-          </Button>
+            <ArrowDownToLine className="size-3.5" /> Latest
+          </button>
         )}
         {problem && (
-          <div className="absolute inset-x-0 top-0 border-b border-terminal-rule bg-terminal/95 px-3 py-1.5 font-mono text-xs text-terminal-dim">
+          <div className="absolute inset-x-0 top-0 border-b border-terminal-rule bg-terminal/95 px-3.5 py-1.5 font-mono text-xs text-terminal-dim">
             {problem}
           </div>
         )}
       </div>
-      <CommandLine id={id} enabled={canSend} />
-    </div>
+
+      <CommandLine id={id} enabled={canSend} offline={offline} />
+    </section>
   );
+
+  function copyAll() {
+    const t = term.current;
+    if (!t) return;
+    const b = t.buffer.active;
+    const lines: string[] = [];
+    for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? "");
+    const text = lines.join("\n").trimEnd();
+    void navigator.clipboard.writeText(text).then(() => toast.success("Console copied"));
+  }
 }
 
-function CommandLine({ id, enabled }: { id: string; enabled: boolean }) {
+function CommandLine({ id, enabled, offline }: { id: string; enabled: boolean; offline: boolean }) {
+  const power = usePower(id);
   const [command, setCommand] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
@@ -228,16 +285,14 @@ function CommandLine({ id, enabled }: { id: string; enabled: boolean }) {
   }
 
   return (
-    <form onSubmit={send} className="flex flex-col gap-1">
-      <div className="flex items-center gap-2 rounded-lg border bg-sunken px-3 focus-within:border-brand/60">
+    <form onSubmit={send} className="shrink-0 border-t border-terminal-rule">
+      <div className="flex h-11 items-center gap-2.5 px-3.5">
         <span className="font-mono text-sm text-brand" aria-hidden="true">
-          &gt;
+          ›
         </span>
-        <Input
+        <input
           aria-label="Command"
-          placeholder={
-            enabled ? "Type a command and press Enter" : "Start the server to send commands"
-          }
+          placeholder={enabled ? "Send a command" : "The server isn't running"}
           disabled={!enabled || sending}
           autoComplete="off"
           spellCheck={false}
@@ -245,10 +300,22 @@ function CommandLine({ id, enabled }: { id: string; enabled: boolean }) {
           value={command}
           onChange={(e) => setCommand(e.target.value)}
           onKeyDown={walk}
-          className="h-9 border-0 bg-transparent px-0 font-mono text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
+          className="h-full min-w-0 flex-1 bg-transparent font-mono text-[0.8rem] text-terminal-text outline-none placeholder:text-terminal-dim disabled:cursor-not-allowed"
         />
+        {enabled ? (
+          <span className="hidden items-center gap-1.5 font-mono text-[0.65rem] text-terminal-dim sm:flex">
+            <kbd className="rounded border border-terminal-rule px-1">↑↓</kbd> history
+            <kbd className="rounded border border-terminal-rule px-1">↵</kbd> send
+          </span>
+        ) : (
+          offline && (
+            <Button size="sm" onClick={() => power.mutate("start")} disabled={power.isPending}>
+              <Play data-icon="inline-start" /> Start
+            </Button>
+          )
+        )}
       </div>
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {error && <p className="px-3.5 pb-2 text-xs text-danger-text">{error}</p>}
     </form>
   );
 }

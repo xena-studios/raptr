@@ -24,16 +24,20 @@ export function UpdateBanner({ server }: { server: ServerDetails }) {
   const next = check.data?.new_build;
   if (!next || server.busy) return null;
   return (
-    <div className="flex shrink-0 items-center gap-3 border-b bg-brand-wash/50 px-6 py-2 text-sm">
-      <ArrowUpCircle className="size-4 text-brand" aria-hidden="true" />
-      <span className="flex-1">
-        A new build is out: <span className="font-mono text-xs">{next}</span>
-        {check.data?.build && (
-          <span className="text-muted-foreground"> (it runs {check.data.build})</span>
-        )}
-        . Updating backs it up first and rolls back if it doesn't start.
+    <div className="flex shrink-0 items-center gap-3 border-b bg-sunken/60 px-6 py-1.5 text-sm">
+      <ArrowUpCircle className="size-4 shrink-0 text-brand" aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+        <span className="text-foreground">New build out:</span>{" "}
+        <span className="font-mono text-xs text-foreground">{next}</span>
+        {check.data?.build && <> (runs {check.data.build})</>}. It backs up first and rolls back if
+        it doesn't start.
       </span>
-      <Button size="sm" onClick={() => update.mutate()} disabled={update.isPending}>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => update.mutate()}
+        disabled={update.isPending}
+      >
         Update
       </Button>
     </div>
