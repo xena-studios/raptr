@@ -91,8 +91,8 @@ export function toggleSidebar(): void {
 
 // The sidebar's width, dragged by its edge; remembered on this computer.
 const WIDTH_KEY = "raptr.sidebar.width";
-export const SIDEBAR_DEFAULT = 264;
-export const SIDEBAR_MIN = 216;
+export const SIDEBAR_DEFAULT = 272;
+export const SIDEBAR_MIN = 232;
 const width = store(
   (() => {
     try {

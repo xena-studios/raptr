@@ -196,47 +196,45 @@ function TitleStrip() {
   const router = useRouter();
   const left = useControlsLeft();
   const { canBack, canForward } = useHistoryPosition();
-  const version = useQuery(q.hello()).data?.version;
-  const flavor = import.meta.env.DEV ? "Dev" : version?.includes("-") ? "Beta" : null;
   const nav =
-    "grid size-6 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-35";
+    "grid size-7 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-35";
   return (
     <div
       data-tauri-drag-region
-      style={{ height: TOPBAR, paddingLeft: left + 32 + 6 }}
-      className="flex shrink-0 items-center gap-1 pr-2"
+      style={{ height: TOPBAR, paddingLeft: left + 32 + 8 }}
+      className="flex shrink-0 items-center gap-2 pr-2"
     >
       <Link
         to="/"
-        title={flavor ? `Raptr ${flavor}: the Develop menu has the Web Inspector` : undefined}
-        className="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1 text-sm font-semibold tracking-tight"
+        className="flex h-7 min-w-0 items-center gap-1.5 overflow-hidden rounded-md text-sm font-semibold tracking-tight"
       >
         <Dino className="h-3.5 w-auto shrink-0 text-brand" />
-        <span>Raptr</span>
-        {flavor && <span className="font-medium text-sidebar-muted">{flavor}</span>}
+        <span className="truncate">Raptr</span>
       </Link>
-      <Tip label={`Back (${modKey}[)`}>
-        <button
-          type="button"
-          className={cn(nav, "ml-1")}
-          onClick={() => router.history.back()}
-          disabled={!canBack}
-          aria-label="Back"
-        >
-          <ArrowLeft className="size-3.5" />
-        </button>
-      </Tip>
-      <Tip label={`Forward (${modKey}])`}>
-        <button
-          type="button"
-          className={nav}
-          onClick={() => router.history.forward()}
-          disabled={!canForward}
-          aria-label="Forward"
-        >
-          <ArrowRight className="size-3.5" />
-        </button>
-      </Tip>
+      <div className="ml-auto flex shrink-0 items-center">
+        <Tip label={`Back (${modKey}[)`}>
+          <button
+            type="button"
+            className={nav}
+            onClick={() => router.history.back()}
+            disabled={!canBack}
+            aria-label="Back"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+        </Tip>
+        <Tip label={`Forward (${modKey}])`}>
+          <button
+            type="button"
+            className={nav}
+            onClick={() => router.history.forward()}
+            disabled={!canForward}
+            aria-label="Forward"
+          >
+            <ArrowRight className="size-4" />
+          </button>
+        </Tip>
+      </div>
     </div>
   );
 }
@@ -421,6 +419,7 @@ function Footer() {
             <Settings className="size-4" />
           </button>
         </Tip>
+        <FlavorPill />
         <UpdateControl />
       </div>
     </div>
@@ -510,4 +509,21 @@ async function toggleGroup(group: string, shut: boolean): Promise<void> {
     toast.error("Couldn't fold the group", message(e));
     void queryClient.invalidateQueries({ queryKey: key });
   }
+}
+
+/** Development and beta builds say so, beside Settings. */
+function FlavorPill() {
+  const version = useQuery(q.hello()).data?.version;
+  const flavor = import.meta.env.DEV ? "Dev" : version?.includes("-") ? "Beta" : null;
+  if (!flavor) return null;
+  return (
+    <Tip
+      side="top"
+      label={`${flavor === "Dev" ? "Development" : "Beta"} build: the Develop menu has the Web Inspector`}
+    >
+      <span className="rounded-md border border-brand/40 bg-brand-wash px-1.5 py-0.5 font-mono text-[0.65rem] font-semibold tracking-[0.16em] text-brand uppercase">
+        {flavor}
+      </span>
+    </Tip>
+  );
 }
