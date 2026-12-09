@@ -25,6 +25,7 @@ import { Tip } from "@/components/tip";
 import { toast } from "@/components/ui/toast";
 import { usePower } from "@/lib/actions";
 import {
+  clampSidebarWidth,
   modKey,
   SIDEBAR_DEFAULT,
   SIDEBAR_MIN,
@@ -201,7 +202,7 @@ function TitleStrip() {
   return (
     <div
       data-tauri-drag-region="deep"
-      style={{ height: TOPBAR, paddingLeft: left + 32 + 8 }}
+      style={{ height: TOPBAR, paddingLeft: left + 28 + 10 }}
       className="flex shrink-0 items-center gap-2 pr-2"
     >
       <Link
@@ -431,32 +432,35 @@ function Footer() {
 function Rail() {
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
-    const left = target.parentElement?.getBoundingClientRect().left ?? 0;
+    const rail = e.currentTarget;
+    const nav = rail.parentElement;
+    if (!nav) return;
+    rail.setPointerCapture(e.pointerId);
+    const left = nav.getBoundingClientRect().left;
     let last = e.clientX - left;
+    // While dragging, only the width changes (no re-render); it's kept on release.
     const move = (ev: globalThis.PointerEvent) => {
       last = ev.clientX - left;
-      setSidebarWidth(last);
+      nav.style.width = `${clampSidebarWidth(last)}px`;
     };
     const up = () => {
-      target.removeEventListener("pointermove", move);
-      target.removeEventListener("pointerup", up);
+      rail.removeEventListener("pointermove", move);
+      rail.removeEventListener("pointerup", up);
       document.body.style.cursor = "";
       if (last < SIDEBAR_MIN * 0.6) {
-        setSidebarWidth(SIDEBAR_MIN, true);
+        setSidebarWidth(SIDEBAR_MIN);
         toggleSidebar();
-      } else setSidebarWidth(last, true);
+      } else setSidebarWidth(last);
     };
     document.body.style.cursor = "col-resize";
-    target.addEventListener("pointermove", move);
-    target.addEventListener("pointerup", up);
+    rail.addEventListener("pointermove", move);
+    rail.addEventListener("pointerup", up);
   };
   return (
     <div
       aria-hidden="true"
       onPointerDown={onPointerDown}
-      onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT, true)}
+      onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT)}
       className="absolute inset-y-0 -right-2 z-10 w-4 cursor-col-resize after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:transition-colors hover:after:bg-sidebar-muted/50"
     />
   );

@@ -6,7 +6,14 @@ import { CrashNotice } from "@/components/crash-notice";
 import { SettingsModal } from "@/components/settings-modal";
 import { Sidebar, sidebarOrder } from "@/components/sidebar";
 import { Tip } from "@/components/tip";
-import { modKey, TOPBAR, toggleSidebar, useControlsLeft, useSidebarOpen } from "@/lib/chrome";
+import {
+  isMac,
+  modKey,
+  TOPBAR,
+  toggleSidebar,
+  useControlsLeft,
+  useSidebarOpen,
+} from "@/lib/chrome";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
 import { openSettings } from "@/lib/settings-modal";
@@ -56,7 +63,7 @@ function SidebarToggle() {
           onClick={toggleSidebar}
           aria-label={open ? "Hide the sidebar" : "Show the sidebar"}
           aria-pressed={open}
-          className="grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-foreground"
+          className="grid size-7 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
         >
           {open ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
         </button>
@@ -72,7 +79,7 @@ const typing = (t: EventTarget | null) =>
 
 // On macOS the desktop app's menu bar owns ⌘N, ⌘, and the text size keys, and sends
 // them here as `raptr:menu` events (crates/raptr-desktop/src/menu.rs).
-const menuBar = inDesktop && typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+const menuBar = inDesktop && isMac;
 
 /** ⌘N new server, ⌘, settings, ⌘1–9 the servers in the sidebar's order (groups too), ⌘+ ⌘− ⌘0
  *  text size, ⌘B the sidebar, ⌘[ ⌘] back and forward; and the same from the macOS menu bar. */
