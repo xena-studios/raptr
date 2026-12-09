@@ -456,7 +456,10 @@ mod tests {
     }
 
     fn sockets(list: &[Candidate]) -> Vec<String> {
-        list.iter().map(|c| c.address.to_string()).collect()
+        // `/` throughout, so the paths read the same when the tests run on Windows.
+        list.iter()
+            .map(|c| c.address.to_string().replace('\\', "/"))
+            .collect()
     }
 
     #[test]
