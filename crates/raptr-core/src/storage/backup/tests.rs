@@ -38,15 +38,34 @@ fn server_with_backup(legacy: bool) -> (tempfile::TempDir, Paths, String) {
     (dir, paths, name)
 }
 
+/// Stored pieces of content: chunks, and whole-file objects from version 1.
 fn object_count(paths: &Paths) -> usize {
-    walkdir::WalkDir::new(objects_dir(paths, "s"))
-        .min_depth(2)
-        .into_iter()
-        .flatten()
-        .filter(|e| {
-            e.file_type().is_file() && !e.path().starts_with(objects_dir(paths, "s").join("tmp"))
+    [objects_dir(paths, "s"), chunks_dir(paths, "s")]
+        .iter()
+        .map(|dir| {
+            walkdir::WalkDir::new(dir)
+                .min_depth(2)
+                .into_iter()
+                .flatten()
+                .filter(|e| e.file_type().is_file())
+                .count()
         })
-        .count()
+        .sum()
+}
+
+/// `len` bytes that don't repeat (so they don't compress or chunk alike), from `seed`.
+fn noise(len: usize, seed: u64) -> Vec<u8> {
+    let mut state = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        })
+        .collect()
 }
 
 #[test]
@@ -178,7 +197,16 @@ fn retention_prunes_and_collects() {
         std::fs::write(server.join("server.properties"), format!("motd={n}")).unwrap();
         snapshot(&paths, "s", &server, true).unwrap();
     }
-    prune(&paths, "s", 1);
+    prune(
+        &paths,
+        "s",
+        &crate::protocol::Retention {
+            last: 1,
+            daily: 0,
+            weekly: 0,
+            monthly: 0,
+        },
+    );
     let left = list(&paths, "s");
     assert_eq!(left.len(), 2);
     assert!(left.iter().any(|b| b.name == manual.name));
@@ -359,4 +387,167 @@ fn sizes_read_well() {
     assert_eq!(human_size(512), "512 B");
     assert_eq!(human_size(1536), "1.5 KB");
     assert_eq!(human_size(3 * 1024 * 1024 * 1024), "3.0 GB");
+}
+
+#[test]
+fn changing_the_middle_of_a_big_file_stores_only_a_few_chunks() {
+    let (_dir, paths) = paths();
+    let server = paths.server("s");
+    std::fs::create_dir_all(server.join("world/region")).unwrap();
+    let region = server.join("world/region/r.0.0.mca");
+    let mut data = noise(8 * 1024 * 1024, 1);
+    std::fs::write(&region, &data).unwrap();
+    let first = snapshot(&paths, "s", &server, false).unwrap();
+    let before = object_count(&paths);
+    // 8 MiB at about 512 KiB a chunk.
+    assert!((4..=64).contains(&before), "{before} chunks");
+    assert!(first.new_bytes >= 8 * 1024 * 1024);
+
+    // Rewrite 4 KiB in the middle (a few Minecraft chunks being saved).
+    let middle = data.len() / 2;
+    data[middle..middle + 4096].copy_from_slice(&noise(4096, 2));
+    std::fs::write(&region, &data).unwrap();
+    let second = snapshot(&paths, "s", &server, false).unwrap();
+    let added = object_count(&paths) - before;
+    assert!((1..=3).contains(&added), "{added} new chunks");
+    assert!(
+        second.new_bytes < 3 * 2 * 1024 * 1024,
+        "{} bytes stored",
+        second.new_bytes
+    );
+
+    // Inserting bytes shifts everything after, but cut points follow the content.
+    data.splice(1000..1000, noise(100, 3));
+    std::fs::write(&region, &data).unwrap();
+    let before = object_count(&paths);
+    snapshot(&paths, "s", &server, false).unwrap();
+    let added = object_count(&paths) - before;
+    assert!(
+        (1..=3).contains(&added),
+        "{added} new chunks after an insert"
+    );
+
+    // Each version restores exactly.
+    for (name, expected) in [
+        (&second.name, None),
+        (&first.name, Some(noise(8 * 1024 * 1024, 1))),
+    ] {
+        let out = tempfile::tempdir().unwrap();
+        restore_all(&paths, "s", name, out.path()).unwrap();
+        let got = std::fs::read(out.path().join("world/region/r.0.0.mca")).unwrap();
+        match expected {
+            Some(bytes) => assert_eq!(got, bytes),
+            None => assert_eq!(&got[middle..middle + 4096], &noise(4096, 2)[..]),
+        }
+    }
+}
+
+#[test]
+fn old_whole_file_backups_still_restore_after_chunked_ones() {
+    let (_dir, paths) = paths();
+    fill(&paths);
+    let server = paths.server("s");
+    let old = snapshot_v1(&paths, "s", &server, false).unwrap();
+    assert!(object_count(&paths) > 0);
+    let manifest = read_manifest(&manifest_path(&paths, "s", &old.name)).unwrap();
+    assert_eq!(manifest.version, 1);
+    assert!(!manifest.is_chunked());
+
+    // New backups are chunked, and read every file again (v1 has no chunks to reuse).
+    std::fs::write(server.join("server.properties"), b"motd=v2").unwrap();
+    let new = snapshot(&paths, "s", &server, false).unwrap();
+    assert!(new.new_bytes > 0);
+    let manifest = read_manifest(&manifest_path(&paths, "s", &new.name)).unwrap();
+    assert_eq!(manifest.version, 2);
+    assert!(manifest.is_chunked());
+    assert!(chunks_dir(&paths, "s").is_dir());
+
+    // Collecting keeps both kinds; the old one restores and can be browsed.
+    collect_garbage(&paths, "s").unwrap();
+    assert_eq!(list(&paths, "s").len(), 2);
+    assert_eq!(entries(&paths, "s", &old.name).unwrap().len(), 6);
+    restore_all(&paths, "s", &old.name, &server).unwrap();
+    assert_eq!(
+        std::fs::read(server.join("server.properties")).unwrap(),
+        b"motd=old"
+    );
+    assert_eq!(
+        std::fs::read(server.join("world/region/r.0.0.mca")).unwrap(),
+        b"chunks"
+    );
+    restore_all(&paths, "s", &new.name, &server).unwrap();
+    assert_eq!(
+        std::fs::read(server.join("server.properties")).unwrap(),
+        b"motd=v2"
+    );
+
+    // Deleting the old one removes its objects and leaves the chunks.
+    delete(&paths, "s", &old.name).unwrap();
+    assert!(
+        walkdir::WalkDir::new(objects_dir(&paths, "s"))
+            .into_iter()
+            .flatten()
+            .all(|e| !e.file_type().is_file())
+    );
+    restore_all(&paths, "s", &new.name, &server).unwrap();
+    assert_eq!(
+        std::fs::read(server.join("world/level.dat")).unwrap(),
+        b"level"
+    );
+}
+
+#[test]
+fn collecting_never_deletes_chunks_still_used() {
+    let (_dir, paths) = paths();
+    let server = paths.server("s");
+    let shared = noise(3 * 1024 * 1024, 7);
+    std::fs::write(server.join("a.dat"), &shared).unwrap();
+    let first = snapshot(&paths, "s", &server, false).unwrap();
+    // The second shares a.dat's chunks and adds its own.
+    std::fs::write(server.join("b.dat"), noise(1024 * 1024, 8)).unwrap();
+    let second = snapshot(&paths, "s", &server, false).unwrap();
+    // A leftover from an interrupted backup goes; nothing in use does.
+    let stray = chunks_dir(&paths, "s").join("ff").join("f".repeat(64));
+    std::fs::create_dir_all(stray.parent().unwrap()).unwrap();
+    std::fs::write(&stray, b"x").unwrap();
+    let freed = collect_garbage(&paths, "s").unwrap();
+    assert_eq!(freed, 1);
+    assert!(!stray.exists());
+
+    delete(&paths, "s", &first.name).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    restore_all(&paths, "s", &second.name, out.path()).unwrap();
+    assert_eq!(std::fs::read(out.path().join("a.dat")).unwrap(), shared);
+
+    // Every chunk on disk is used by the remaining backup.
+    let used = read_manifest(&manifest_path(&paths, "s", &second.name))
+        .unwrap()
+        .chunk_set();
+    let stored: Vec<String> = walkdir::WalkDir::new(chunks_dir(&paths, "s"))
+        .min_depth(2)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(stored.len(), used.len());
+    assert!(stored.iter().all(|c| used.contains(c)));
+
+    // A damaged manifest stops collection rather than losing data.
+    std::fs::write(manifest_path(&paths, "s", "broken"), b"{").unwrap();
+    assert!(collect_garbage(&paths, "s").is_err());
+    assert_eq!(object_count(&paths), used.len());
+}
+
+#[test]
+fn labels_are_set_and_removed() {
+    let (_dir, paths, name) = server_with_backup(false);
+    set_label(&paths, "s", &name, "  Before the end fight ").unwrap();
+    assert_eq!(
+        list(&paths, "s")[0].label.as_deref(),
+        Some("Before the end fight")
+    );
+    set_label(&paths, "s", &name, "").unwrap();
+    assert_eq!(list(&paths, "s")[0].label, None);
+    assert!(set_label(&paths, "s", "b.zip", "x").is_err());
 }

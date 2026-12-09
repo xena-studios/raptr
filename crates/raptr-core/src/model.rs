@@ -76,19 +76,30 @@ impl BackendKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BackupSettings {
     /// Old: automatic backups every N hours. Read only to become a schedule on load.
     #[serde(default, skip_serializing)]
     pub every_hours: Option<u32>,
-    /// Automatic backups to keep; older ones are deleted. Manual backups are never
-    /// deleted automatically.
-    #[serde(default = "default_keep")]
-    pub keep: u32,
+    /// Which automatic backups this computer keeps; the rest are deleted. Manual backups
+    /// are never deleted automatically. Older versions saved a number (keep the newest
+    /// N), which reads as `last = N`.
+    #[serde(
+        default = "default_keep",
+        deserialize_with = "crate::storage::backup::retention::deserialize_keep"
+    )]
+    pub keep: crate::protocol::Retention,
+    /// Destinations (by id) every new backup is copied to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copy_to: Vec<String>,
+    /// Which automatic backups each destination keeps, by destination id (the
+    /// destination default when one isn't listed).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub copy_keep: BTreeMap<String, crate::protocol::Retention>,
 }
 
-fn default_keep() -> u32 {
-    10
+fn default_keep() -> crate::protocol::Retention {
+    crate::storage::backup::retention::LOCAL_DEFAULT
 }
 
 impl Default for BackupSettings {
@@ -96,7 +107,19 @@ impl Default for BackupSettings {
         Self {
             every_hours: None,
             keep: default_keep(),
+            copy_to: Vec::new(),
+            copy_keep: BTreeMap::new(),
         }
+    }
+}
+
+impl BackupSettings {
+    /// What a destination keeps of this server's automatic backups.
+    pub fn keep_at(&self, destination: &str) -> crate::protocol::Retention {
+        self.copy_keep
+            .get(destination)
+            .copied()
+            .unwrap_or(crate::storage::backup::retention::DESTINATION_DEFAULT)
     }
 }
 

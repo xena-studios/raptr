@@ -514,36 +514,6 @@ pub struct InstalledAddon {
     pub update: Option<String>,
 }
 
-// Backups ----------------------------------------------------------------------------
-
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct Backup {
-    /// Pass it to backup_restore.
-    pub name: String,
-    /// RFC 3339.
-    pub created: String,
-    pub size: u64,
-    pub automatic: bool,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BackupRestore {
-    /// The server's id, from list_servers.
-    pub id: String,
-    /// The backup's name, from backups_list.
-    pub name: String,
-    /// Must be true. Ask the user first.
-    #[serde(default)]
-    #[schemars(extend("const" = true))]
-    pub confirm: bool,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct Restored {
-    pub restored: String,
-}
-
 // Updates and settings -----------------------------------------------------------------
 
 #[derive(Debug, Deserialize, JsonSchema)]

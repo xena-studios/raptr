@@ -11,10 +11,10 @@ use crate::server::Inner;
 use crate::storage::paths::Paths;
 use crate::{Error, Event, Result};
 
-use super::create::run_backup;
+use super::create::run_backup_labeled;
 use super::{
-    Manifest, SKIP, checked_name, disk_usage, is_hash, is_legacy, list, object_path, objects_dir,
-    read_manifest, snapshots_dir,
+    Manifest, SKIP, checked_name, chunks, chunks_dir, disk_usage, is_hash, is_legacy, list,
+    manifest_path, object_path, objects_dir, read_manifest,
 };
 
 /// One file or folder inside a backup, for browsing it.
@@ -25,6 +25,8 @@ pub struct BackupEntry {
     pub is_dir: bool,
     /// Uncompressed size (0 for folders).
     pub size: u64,
+    /// Modified time, nanoseconds since 1970 (snapshots only).
+    pub mtime: Option<i64>,
 }
 
 impl BackupEntry {
@@ -81,6 +83,7 @@ enum Source {
     Snapshot {
         manifest: Manifest,
         objects: PathBuf,
+        chunks: PathBuf,
     },
 }
 
@@ -98,14 +101,20 @@ impl Source {
                 .map_err(|e| Error::Other(format!("the backup is damaged: {e}")))?;
             Ok(Source::Zip(zip))
         } else {
-            let path = snapshots_dir(paths, id).join(format!("{name}.json"));
+            let path = manifest_path(paths, id, name);
             if !path.is_file() {
                 return Err(gone());
             }
-            Ok(Source::Snapshot {
-                manifest: read_manifest(&path)?,
-                objects: objects_dir(paths, id),
-            })
+            Ok(Self::of(paths, id, read_manifest(&path)?))
+        }
+    }
+
+    /// A snapshot from its manifest, with its content in the server's store.
+    fn of(paths: &Paths, id: &str, manifest: Manifest) -> Self {
+        Source::Snapshot {
+            manifest,
+            objects: objects_dir(paths, id),
+            chunks: chunks_dir(paths, id),
         }
     }
 
@@ -141,7 +150,11 @@ impl Source {
                     let Some(path) = clean_entry_path(Path::new(&entry.path)) else {
                         continue;
                     };
-                    if !entry.is_dir && !entry.sha256.as_deref().is_some_and(is_hash) {
+                    let stored = match &entry.chunks {
+                        Some(names) => names.iter().all(|n| is_hash(n)),
+                        None => entry.sha256.as_deref().is_some_and(is_hash),
+                    };
+                    if !entry.is_dir && !stored {
                         continue;
                     }
                     items.push(Item {
@@ -168,7 +181,23 @@ impl Source {
                 let mut entry = zip.by_index(item.key).map_err(|e| damaged(&e))?;
                 std::io::copy(&mut entry, out).map_err(|e| damaged(&e))?;
             }
-            Source::Snapshot { manifest, objects } => {
+            Source::Snapshot {
+                manifest, chunks, ..
+            } if manifest.entries[item.key].chunks.is_some() => {
+                let mut copied = 0u64;
+                for name in manifest.entries[item.key].chunks.iter().flatten() {
+                    let data = chunks::unpack(name, &chunks::read(chunks, name)?)?;
+                    out.write_all(&data)
+                        .map_err(|e| Error::Other(format!("couldn't write {}: {e}", item.path)))?;
+                    copied += data.len() as u64;
+                }
+                if copied != item.size {
+                    return Err(damaged(&format!("{} has the wrong size", item.path)));
+                }
+            }
+            Source::Snapshot {
+                manifest, objects, ..
+            } => {
                 let hash = manifest.entries[item.key]
                     .sha256
                     .as_deref()
@@ -191,7 +220,15 @@ impl Source {
 /// Everything in a backup, without unpacking it (a zip's central directory or a
 /// snapshot's manifest). Folders implied by their files are listed too. Sorted by path.
 pub fn entries(paths: &Paths, id: &str, name: &str) -> Result<Vec<BackupEntry>> {
-    let mut source = Source::open(paths, id, name)?;
+    Ok(entries_of(Source::open(paths, id, name)?))
+}
+
+/// [`entries`] of a manifest read from somewhere else (a destination).
+pub(super) fn manifest_entries(paths: &Paths, id: &str, manifest: Manifest) -> Vec<BackupEntry> {
+    entries_of(Source::of(paths, id, manifest))
+}
+
+fn entries_of(mut source: Source) -> Vec<BackupEntry> {
     let mut found: BTreeMap<String, BackupEntry> = BTreeMap::new();
     for item in source.items() {
         // Every folder above it, even when the backup has no entry of its own for it.
@@ -201,6 +238,7 @@ pub fn entries(paths: &Paths, id: &str, name: &str) -> Result<Vec<BackupEntry>> 
                 path: up.to_string(),
                 is_dir: true,
                 size: 0,
+                mtime: None,
             });
             parent = up;
         }
@@ -210,10 +248,11 @@ pub fn entries(paths: &Paths, id: &str, name: &str) -> Result<Vec<BackupEntry>> 
                 path: item.path,
                 is_dir: item.is_dir,
                 size: item.size,
+                mtime: item.mtime,
             },
         );
     }
-    Ok(found.into_values().collect())
+    found.into_values().collect()
 }
 
 /// "Dec 6, 9:30 PM", for the activity log.
@@ -390,7 +429,13 @@ async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()>
     }
     let when = backup_when(&inner.paths, id, &name);
     inner.say(id, "Backing up the current files before restoring…".into());
-    run_backup(inner, id, false).await?;
+    run_backup_labeled(
+        inner,
+        id,
+        false,
+        Some(format!("Before restoring the backup of {when}")),
+    )
+    .await?;
 
     inner.say(id, format!("Restoring the backup of {when}…"));
     let result = {

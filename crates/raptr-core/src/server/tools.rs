@@ -461,7 +461,7 @@ fn folder_size(folder: &Path) -> u64 {
 
 /// Free space on the disk holding `folder`: the disk with the longest mount point
 /// that contains it.
-fn free_space(folder: &Path) -> Option<u64> {
+pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     let folder = folder
         .canonicalize()
         .unwrap_or_else(|_| folder.to_path_buf());

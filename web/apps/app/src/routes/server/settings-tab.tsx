@@ -2,8 +2,8 @@
 // MOTD, its version, and the dangerous things (reinstall, delete).
 import type { ServerSettingsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { ChevronDown, Trash2, Wrench } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ArrowRight, ChevronDown, Trash2, Wrench } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Failed, Loading } from "@/components/empty";
@@ -109,43 +109,23 @@ function Form({ server, s }: { server: ServerDetails; s: Settings }) {
       </Section>
 
       <Section title="Backups">
-        <Rows>
-          <SwitchRow
-            label="Back up automatically"
-            checked={s.backup_every_hours != null}
-            onChange={(on) => change.mutate({ backup_every_hours: on ? 6 : 0 })}
-          />
-          {s.backup_every_hours != null && (
-            <div className="grid gap-4 py-3 sm:grid-cols-2">
-              <Field label="Every" htmlFor="every">
-                <Select
-                  id="every"
-                  value={s.backup_every_hours}
-                  onChange={(e) => change.mutate({ backup_every_hours: Number(e.target.value) })}
-                >
-                  {[1, 2, 3, 6, 12, 24, 48, 168].map((h) => (
-                    <option key={h} value={h}>
-                      {h === 1 ? "hour" : h === 24 ? "day" : h === 168 ? "week" : `${h} hours`}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Keep" htmlFor="keep" help="Older automatic backups are deleted.">
-                <Select
-                  id="keep"
-                  value={s.backups_keep}
-                  onChange={(e) => change.mutate({ backups_keep: Number(e.target.value) })}
-                >
-                  {[3, 5, 10, 20, 50].map((n) => (
-                    <option key={n} value={n}>
-                      the newest {n}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-          )}
-        </Rows>
+        <Link
+          to="/servers/$id/$tab"
+          params={{ id, tab: "backups" }}
+          className="flex items-center justify-between gap-4 rounded-lg border bg-card px-4 py-3 text-sm transition-colors hover:border-brand/50"
+        >
+          <span>
+            <span className="block font-medium">
+              {s.backup_every_hours
+                ? `Automatic every ${s.backup_every_hours === 1 ? "hour" : `${s.backup_every_hours} hours`}`
+                : "Automatic backups are off"}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              The schedule, what's kept, and copies to drives and cloud storage are in Backups.
+            </span>
+          </span>
+          <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+        </Link>
       </Section>
 
       {(s.java_choices?.length || s.motd != null) && (

@@ -167,7 +167,16 @@ fn old_settings_become_schedules_once() {
     assert!(migrate_legacy(&mut config));
     assert_eq!(config.restart_at, None);
     assert_eq!(config.backups.every_hours, None);
-    assert_eq!(config.backups.keep, 5);
+    // The old number reads as "keep the newest 5", nothing more.
+    assert_eq!(
+        config.backups.keep,
+        crate::protocol::Retention {
+            last: 5,
+            daily: 0,
+            weekly: 0,
+            monthly: 0
+        }
+    );
     let [restart, backup] = &config.schedules[..] else {
         panic!("{:?}", config.schedules);
     };

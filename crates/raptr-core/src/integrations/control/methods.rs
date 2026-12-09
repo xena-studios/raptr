@@ -313,36 +313,6 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                     .collect::<Vec<_>>(),
             )
         }
-        "backups_list" => {
-            let q: p::ServerId = parse(params)?;
-            server(core, &q.id)?;
-            reply(core.backups(&q.id).iter().map(backup).collect::<Vec<_>>())
-        }
-        "backup_create" => {
-            let q: p::ServerId = parse(params)?;
-            server(core, &q.id)?;
-            reply(backup(&core.create_backup(&q.id).await?))
-        }
-        "backup_restore" => {
-            let q: p::BackupRestore = parse(params)?;
-            server(core, &q.id)?;
-            if !core.backups(&q.id).iter().any(|b| b.name == q.name) {
-                return Err(RpcError::params(format!(
-                    "no backup {:?}; call backups_list",
-                    q.name
-                )));
-            }
-            confirm(
-                q.confirm,
-                &format!(
-                    "This replaces all of {}'s files with the backup {} (the current files are \
-                     backed up first; the server must be stopped).",
-                    q.id, q.name
-                ),
-            )?;
-            core.restore_backup(&q.id, &q.name).await?;
-            reply(p::Restored { restored: q.name })
-        }
         "update_check" => {
             let q: p::UpdateCheck = parse(params)?;
             server(core, &q.id)?;
@@ -412,6 +382,9 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         m if super::game::METHODS.contains(&m) => super::game::dispatch(core, m, params).await,
         m if super::eggs::METHODS.contains(&m) => super::eggs::dispatch(core, m, params).await,
         m if super::manage::METHODS.contains(&m) => super::manage::dispatch(core, m, params).await,
+        m if super::backups::METHODS.contains(&m) => {
+            super::backups::dispatch(core, m, params).await
+        }
         m if super::app::METHODS.contains(&m) => super::app::dispatch(core, m, params).await,
         _ => Err(RpcError::new(
             RpcError::NO_METHOD,
@@ -588,13 +561,4 @@ async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
                \"install_failed\", and read console_tail for progress; then call start."
             .into(),
     })
-}
-
-fn backup(b: &crate::BackupInfo) -> p::Backup {
-    p::Backup {
-        name: b.name.clone(),
-        created: b.created.to_rfc3339(),
-        size: b.size,
-        automatic: b.automatic,
-    }
 }

@@ -18,6 +18,7 @@
 //! [`Client`] is a small blocking client for it.
 
 mod app;
+mod backups;
 mod client;
 mod console;
 mod eggs;

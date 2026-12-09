@@ -954,16 +954,40 @@ export type BackupsListResult = {
    * RFC 3339.
    */
   created: string;
+  /**
+   * The size of everything in it.
+   */
   size: number;
   automatic: boolean;
+  /**
+   * How much new data it stored (compressed); the rest it shares with other backups.
+   */
+  added: number;
+  /**
+   * Why Raptr made it, when it says ("Before update to build 130"), or the user's note.
+   */
+  label: string | null;
+  /**
+   * Where it is: "local" and/or destination ids. A backup only at a destination is
+   * downloaded when it's restored.
+   */
+  locations: string[];
+  /**
+   * A .zip from an older version of Raptr: kept on this computer only.
+   */
+  legacy: boolean;
 }[];
 
-/** Back a server up now. A running Minecraft server keeps running while it's copied. */
+/** Back a server up now, optionally with a note. A running Minecraft server keeps running while it's copied. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background. */
 export interface BackupCreateParams {
   /**
    * The server's id, from list_servers.
    */
   id: string;
+  /**
+   * A note shown with it ("Before the end fight").
+   */
+  label?: string | null;
 }
 
 export interface BackupCreateResult {
@@ -975,11 +999,31 @@ export interface BackupCreateResult {
    * RFC 3339.
    */
   created: string;
+  /**
+   * The size of everything in it.
+   */
   size: number;
   automatic: boolean;
+  /**
+   * How much new data it stored (compressed); the rest it shares with other backups.
+   */
+  added: number;
+  /**
+   * Why Raptr made it, when it says ("Before update to build 130"), or the user's note.
+   */
+  label: string | null;
+  /**
+   * Where it is: "local" and/or destination ids. A backup only at a destination is
+   * downloaded when it's restored.
+   */
+  locations: string[];
+  /**
+   * A .zip from an older version of Raptr: kept on this computer only.
+   */
+  legacy: boolean;
 }
 
-/** Replace a stopped server's files with a backup (the current files are backed up first). Destructive: ask the user first. */
+/** Replace a stopped server's files with a backup (the current files are backed up first). A backup that's only at a destination is downloaded first. Destructive: ask the user first. */
 export interface BackupRestoreParams {
   /**
    * The server's id, from list_servers.
@@ -990,6 +1034,11 @@ export interface BackupRestoreParams {
    */
   name: string;
   /**
+   * Where to restore it from ("local" or a destination id); by default this computer
+   * if it's here, otherwise the first destination that has it.
+   */
+  from?: string | null;
+  /**
    * Must be true. Ask the user first.
    */
   confirm?: true;
@@ -997,6 +1046,566 @@ export interface BackupRestoreParams {
 
 export interface BackupRestoreResult {
   restored: string;
+}
+
+/** What's in a backup: the files and folders in one of its folders, with sizes, and whether the server's copy has changed since. */
+export interface BackupFilesParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The backup's name, from backups_list.
+   */
+  name: string;
+  /**
+   * A folder in the backup ("world/region"); the server's folder by default.
+   */
+  path?: string | null;
+}
+
+/**
+ * Items: One file or folder in a backup.
+ */
+export type BackupFilesResult = {
+  /**
+   * Relative to the server's folder, with `/`.
+   */
+  path: string;
+  name: string;
+  is_dir: boolean;
+  /**
+   * For a folder, everything in it.
+   */
+  size: number;
+  /**
+   * For a file: whether the server's copy now differs (changed or deleted since).
+   */
+  changed: boolean | null;
+}[];
+
+/** Put chosen files or folders back from a backup into a stopped server (what's there now goes to its trash first). Destructive: ask the user first. */
+export interface BackupRestoreFilesParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The backup's name, from backups_list.
+   */
+  name: string;
+  /**
+   * Files and folders to put back ("world/playerdata", "server.properties").
+   */
+  paths: string[];
+  /**
+   * Must be true: what's at those paths now goes to the server's trash. Ask first.
+   */
+  confirm?: true;
+}
+
+export interface BackupRestoreFilesResult {
+  /**
+   * How many of the chosen paths came back.
+   */
+  restored: number;
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A server's backups at a glance: space used here, which automatic backups are kept, when the next is due, and each destination it copies to with how copying is going. */
+export interface BackupsOverviewParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+/**
+ * A server's backups at a glance: space used, the schedule's retention, and each
+ * destination's copying.
+ */
+export interface BackupsOverviewResult {
+  /**
+   * Space the backups take on this computer (shared data counted once).
+   */
+  local_bytes: number;
+  /**
+   * Free space on the disk that holds them.
+   */
+  local_free: number;
+  /**
+   * Which automatic backups are kept on this computer.
+   */
+  keep: {
+    last: number;
+    daily: number;
+    weekly: number;
+    monthly: number;
+  };
+  /**
+   * The destinations this server's backups are copied to, with how that's going.
+   */
+  copies: {
+    /**
+     * The destination's id.
+     */
+    destination: string;
+    name: string;
+    kind: "folder" | "s3";
+    /**
+     * idle, copying, or failed.
+     */
+    state: "idle" | "copying" | "failed";
+    /**
+     * While copying: bytes sent of the total to send.
+     */
+    done: number;
+    total: number;
+    /**
+     * Which backups it keeps.
+     */
+    keep: {
+      last: number;
+      daily: number;
+      weekly: number;
+      monthly: number;
+    };
+    /**
+     * The last time everything was copied (RFC 3339).
+     */
+    last_copied: string | null;
+    /**
+     * Why the last copy failed.
+     */
+    error: string | null;
+    /**
+     * Space the server's backups take there, when known.
+     */
+    used_bytes: number | null;
+  }[];
+  /**
+   * Automatic backups: every N hours (from the server's backup schedule); null is off.
+   */
+  every_hours: number | null;
+  /**
+   * When the next automatic backup is due (RFC 3339).
+   */
+  next: string | null;
+}
+
+/** Change which automatic backups a server keeps here and at its destinations, and which destinations it copies to. */
+export interface BackupSettingsSetParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Which automatic backups this computer keeps.
+   */
+  keep?: {
+    last: number;
+    daily?: number;
+    weekly?: number;
+    monthly?: number;
+  } | null;
+  /**
+   * The destinations to copy every new backup to (ids); [] copies nowhere.
+   */
+  copy_to?: string[] | null;
+  /**
+   * Which automatic backups the destinations keep (by id; leave one out to keep its
+   * rules).
+   */
+  copy_keep?: {
+    /**
+     * Which automatic backups to keep (manual ones are never deleted automatically). A
+     * backup stays if any rule keeps it: the newest `last`, then the newest of each of the
+     * last `daily` days, `weekly` weeks and `monthly` months.
+     */
+    [k: string]:
+      | {
+          last: number;
+          daily?: number;
+          weekly?: number;
+          monthly?: number;
+        }
+      | undefined;
+  } | null;
+}
+
+/**
+ * A server's backups at a glance: space used, the schedule's retention, and each
+ * destination's copying.
+ */
+export interface BackupSettingsSetResult {
+  /**
+   * Space the backups take on this computer (shared data counted once).
+   */
+  local_bytes: number;
+  /**
+   * Free space on the disk that holds them.
+   */
+  local_free: number;
+  /**
+   * Which automatic backups are kept on this computer.
+   */
+  keep: {
+    last: number;
+    daily: number;
+    weekly: number;
+    monthly: number;
+  };
+  /**
+   * The destinations this server's backups are copied to, with how that's going.
+   */
+  copies: {
+    /**
+     * The destination's id.
+     */
+    destination: string;
+    name: string;
+    kind: "folder" | "s3";
+    /**
+     * idle, copying, or failed.
+     */
+    state: "idle" | "copying" | "failed";
+    /**
+     * While copying: bytes sent of the total to send.
+     */
+    done: number;
+    total: number;
+    /**
+     * Which backups it keeps.
+     */
+    keep: {
+      last: number;
+      daily: number;
+      weekly: number;
+      monthly: number;
+    };
+    /**
+     * The last time everything was copied (RFC 3339).
+     */
+    last_copied: string | null;
+    /**
+     * Why the last copy failed.
+     */
+    error: string | null;
+    /**
+     * Space the server's backups take there, when known.
+     */
+    used_bytes: number | null;
+  }[];
+  /**
+   * Automatic backups: every N hours (from the server's backup schedule); null is off.
+   */
+  every_hours: number | null;
+  /**
+   * When the next automatic backup is due (RFC 3339).
+   */
+  next: string | null;
+}
+
+/** Copy one backup to a destination now, in the background (backups_overview shows progress). */
+export interface BackupCopyParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The backup's name, from backups_list.
+   */
+  name: string;
+  /**
+   * The destination's id, from backup_destinations_list.
+   */
+  to: string;
+}
+
+export interface BackupCopyResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Give a backup a note, or remove it. */
+export interface BackupLabelParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The backup's name, from backups_list.
+   */
+  name: string;
+  /**
+   * The note; empty removes it.
+   */
+  label: string;
+}
+
+export interface BackupLabelResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Where backups can be copied: folders (external drives, NAS) and S3-compatible storage, with the servers using each. */
+/**
+ * No parameters.
+ */
+export interface BackupDestinationsListParams {}
+
+/**
+ * Items: A place backups are copied to. Shared by every server; each server picks which.
+ */
+export type BackupDestinationsListResult = {
+  id: string;
+  name: string;
+  kind: "folder" | "s3";
+  /**
+   * Folder: its absolute path.
+   */
+  folder: string | null;
+  /**
+   * S3: where (the secret key is never sent back).
+   */
+  s3: {
+    /**
+     * "https://s3.us-east-1.amazonaws.com", "https://<account>.r2.cloudflarestorage.com"…
+     */
+    endpoint: string;
+    region: string;
+    bucket: string;
+    /**
+     * A folder inside the bucket ("raptr"); backups go under it.
+     */
+    prefix: string;
+    access_key_id: string;
+    /**
+     * Path-style URLs (MinIO and some others need them).
+     */
+    path_style: boolean;
+  } | null;
+  /**
+   * Backups are encrypted with a password before they leave this computer.
+   */
+  encrypted: boolean;
+  /**
+   * Servers that copy their backups here.
+   */
+  servers: string[];
+}[];
+
+/** Check a destination works (writes, reads and deletes a test file) before saving it, and list backups already there. */
+/**
+ * A destination to make, change or test.
+ */
+export interface BackupDestinationTestParams {
+  /**
+   * Leave out to make a new one.
+   */
+  id?: string | null;
+  /**
+   * What to call it ("External drive", "Backblaze").
+   */
+  name: string;
+  /**
+   * folder or s3.
+   */
+  kind: "folder" | "s3";
+  /**
+   * Folder: an absolute path.
+   */
+  folder?: string | null;
+  /**
+   * S3: where, and the keys to get in.
+   */
+  s3?: {
+    /**
+     * The service's URL: "https://s3.us-east-1.amazonaws.com",
+     * "https://s3.us-west-004.backblazeb2.com", "https://<account>.r2.cloudflarestorage.com".
+     */
+    endpoint: string;
+    /**
+     * The region ("us-east-1"; "auto" for Cloudflare R2). Worked out from the endpoint
+     * when left out.
+     */
+    region?: string | null;
+    /**
+     * The bucket's name.
+     */
+    bucket: string;
+    /**
+     * A folder inside the bucket for Raptr's backups ("raptr" by default).
+     */
+    prefix?: string | null;
+    /**
+     * The access key's id (AWS: access key ID; B2: keyID; R2: Access Key ID).
+     */
+    access_key_id: string;
+    /**
+     * Leave out when changing a destination to keep the saved one.
+     */
+    secret_access_key?: string | null;
+    /**
+     * Path-style URLs (MinIO and some others need them).
+     */
+    path_style?: boolean | null;
+  } | null;
+  /**
+   * A password to encrypt backups with (new destinations only; it can't change
+   * later). Without it, nobody can restore them: keep it safe.
+   */
+  password?: string | null;
+}
+
+export interface BackupDestinationTestResult {
+  /**
+   * Whether Raptr could write, read and delete a test file there.
+   */
+  ok: boolean;
+  /**
+   * What happened, in a sentence (how to fix it, when it didn't work).
+   */
+  message: string;
+  /**
+   * Backups from this or another Raptr already there, by server id (to restore on a
+   * new computer).
+   */
+  found: string[];
+}
+
+/** Add a destination, or change one (leave the S3 secret out to keep it). It's checked first. */
+/**
+ * A destination to make, change or test.
+ */
+export interface BackupDestinationSaveParams {
+  /**
+   * Leave out to make a new one.
+   */
+  id?: string | null;
+  /**
+   * What to call it ("External drive", "Backblaze").
+   */
+  name: string;
+  /**
+   * folder or s3.
+   */
+  kind: "folder" | "s3";
+  /**
+   * Folder: an absolute path.
+   */
+  folder?: string | null;
+  /**
+   * S3: where, and the keys to get in.
+   */
+  s3?: {
+    /**
+     * The service's URL: "https://s3.us-east-1.amazonaws.com",
+     * "https://s3.us-west-004.backblazeb2.com", "https://<account>.r2.cloudflarestorage.com".
+     */
+    endpoint: string;
+    /**
+     * The region ("us-east-1"; "auto" for Cloudflare R2). Worked out from the endpoint
+     * when left out.
+     */
+    region?: string | null;
+    /**
+     * The bucket's name.
+     */
+    bucket: string;
+    /**
+     * A folder inside the bucket for Raptr's backups ("raptr" by default).
+     */
+    prefix?: string | null;
+    /**
+     * The access key's id (AWS: access key ID; B2: keyID; R2: Access Key ID).
+     */
+    access_key_id: string;
+    /**
+     * Leave out when changing a destination to keep the saved one.
+     */
+    secret_access_key?: string | null;
+    /**
+     * Path-style URLs (MinIO and some others need them).
+     */
+    path_style?: boolean | null;
+  } | null;
+  /**
+   * A password to encrypt backups with (new destinations only; it can't change
+   * later). Without it, nobody can restore them: keep it safe.
+   */
+  password?: string | null;
+}
+
+/**
+ * A place backups are copied to. Shared by every server; each server picks which.
+ */
+export interface BackupDestinationSaveResult {
+  id: string;
+  name: string;
+  kind: "folder" | "s3";
+  /**
+   * Folder: its absolute path.
+   */
+  folder: string | null;
+  /**
+   * S3: where (the secret key is never sent back).
+   */
+  s3: {
+    /**
+     * "https://s3.us-east-1.amazonaws.com", "https://<account>.r2.cloudflarestorage.com"…
+     */
+    endpoint: string;
+    region: string;
+    bucket: string;
+    /**
+     * A folder inside the bucket ("raptr"); backups go under it.
+     */
+    prefix: string;
+    access_key_id: string;
+    /**
+     * Path-style URLs (MinIO and some others need them).
+     */
+    path_style: boolean;
+  } | null;
+  /**
+   * Backups are encrypted with a password before they leave this computer.
+   */
+  encrypted: boolean;
+  /**
+   * Servers that copy their backups here.
+   */
+  servers: string[];
+}
+
+/** Remove a destination, optionally deleting the backups stored there. Destructive: ask the user first. */
+export interface BackupDestinationDeleteParams {
+  /**
+   * The destination's id.
+   */
+  id: string;
+  /**
+   * Also delete every backup stored there.
+   */
+  delete_backups?: boolean;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface BackupDestinationDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
 }
 
 /** Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true. */
@@ -2086,7 +2695,7 @@ export interface OpenPathResult {
   opened: string;
 }
 
-/** Delete one of a server's backups. Destructive: ask the user first. */
+/** Delete one of a server's backups: everywhere, or only from some places (this computer, destinations). Destructive: ask the user first. */
 export interface BackupDeleteParams {
   /**
    * The server's id, from list_servers.
@@ -2096,6 +2705,10 @@ export interface BackupDeleteParams {
    * The backup's name, from backups_list.
    */
   name: string;
+  /**
+   * Where to delete it from ("local" and/or destination ids); everywhere by default.
+   */
+  from?: string[] | null;
   /**
    * Must be true. Ask the user first.
    */
@@ -3227,6 +3840,16 @@ export interface Methods {
   backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
   backup_create: { params: BackupCreateParams; result: BackupCreateResult; readOnly: false; destructive: false };
   backup_restore: { params: BackupRestoreParams; result: BackupRestoreResult; readOnly: false; destructive: true };
+  backup_files: { params: BackupFilesParams; result: BackupFilesResult; readOnly: true; destructive: false };
+  backup_restore_files: { params: BackupRestoreFilesParams; result: BackupRestoreFilesResult; readOnly: false; destructive: true };
+  backups_overview: { params: BackupsOverviewParams; result: BackupsOverviewResult; readOnly: true; destructive: false };
+  backup_settings_set: { params: BackupSettingsSetParams; result: BackupSettingsSetResult; readOnly: false; destructive: false };
+  backup_copy: { params: BackupCopyParams; result: BackupCopyResult; readOnly: false; destructive: false };
+  backup_label: { params: BackupLabelParams; result: BackupLabelResult; readOnly: false; destructive: false };
+  backup_destinations_list: { params: BackupDestinationsListParams; result: BackupDestinationsListResult; readOnly: true; destructive: false };
+  backup_destination_test: { params: BackupDestinationTestParams; result: BackupDestinationTestResult; readOnly: false; destructive: false };
+  backup_destination_save: { params: BackupDestinationSaveParams; result: BackupDestinationSaveResult; readOnly: false; destructive: false };
+  backup_destination_delete: { params: BackupDestinationDeleteParams; result: BackupDestinationDeleteResult; readOnly: false; destructive: true };
   update_check: { params: UpdateCheckParams; result: UpdateCheckResult; readOnly: true; destructive: false };
   update_server: { params: UpdateServerParams; result: UpdateServerResult; readOnly: false; destructive: false };
   settings_get: { params: SettingsGetParams; result: SettingsGetResult; readOnly: true; destructive: false };
@@ -3294,4 +3917,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];

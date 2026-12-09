@@ -89,7 +89,7 @@ const MAX_QUEUED_LOSSY: usize = 20_000;
 
 pub(crate) struct Inner {
     /// For spawning from any thread, including the UI's.
-    rt: tokio::runtime::Handle,
+    pub(crate) rt: tokio::runtime::Handle,
     pub paths: Paths,
     pub http: reqwest::Client,
     recipes: std::sync::RwLock<Vec<Recipe>>,
@@ -154,6 +154,7 @@ impl Entry {
 impl Core {
     /// Loads recipes and saved servers from `paths` and starts the background runtime.
     pub fn new(paths: Paths) -> Result<Self> {
+        crate::storage::backup::install_tls_provider();
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(15))

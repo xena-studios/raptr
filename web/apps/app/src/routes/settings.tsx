@@ -3,11 +3,15 @@
 import type { AiToolsListResult, SettingsSetParams } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import {
+  Archive,
   Bell,
   Box,
   Check,
+  Cloud,
   Copy,
+  HardDrive,
   Info,
+  Lock,
   Monitor,
   Palette,
   Search,
@@ -18,6 +22,8 @@ import {
 } from "lucide-react";
 import { type ComponentType, useRef, useState } from "react";
 import { useInstallUpdate } from "@/components/app-update";
+import { useConfirm } from "@/components/confirm";
+import { type Destination, DestinationDialog } from "@/components/destination-dialog";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field, Rows, Select, SwitchRow } from "@/components/form";
 import { Logo } from "@/components/logo";
@@ -47,6 +53,7 @@ const SECTIONS: {
   { id: "general", label: "General", icon: Monitor, group: null },
   { id: "appearance", label: "Appearance", icon: Palette, group: null },
   { id: "alerts", label: "Alerts", icon: Bell, group: null },
+  { id: "backups", label: "Backups", icon: Archive, group: null },
   { id: "tools", label: "Editors & terminals", icon: Wrench, group: "Your tools" },
   { id: "ai", label: "AI tools", icon: Sparkles, group: "Your tools" },
   { id: "containers", label: "Containers", icon: Box, group: "Your tools" },
@@ -162,6 +169,8 @@ function Body({ section, s, dataDir }: { section: string; s: AppSettings; dataDi
       return <AiTools />;
     case "alerts":
       return <Alerts s={s} />;
+    case "backups":
+      return <Backups />;
     case "checks":
       return <Checks />;
     case "about":
@@ -379,6 +388,107 @@ function Appearance({ s }: { s: AppSettings }) {
           </span>
         </div>
       </Section>
+    </>
+  );
+}
+
+/** Where backups can be copied, for every server: add, change and remove destinations. */
+function Backups() {
+  const list = useQuery(q.destinations());
+  const servers = useQuery(q.servers());
+  const { confirm } = useConfirm();
+  const [editing, setEditing] = useState<Destination | null>(null);
+  const [adding, setAdding] = useState(false);
+  const remove = useAction({
+    run: (v: { id: string; delete_backups: boolean }) =>
+      raptr.call("backup_destination_delete", { ...v, confirm: true }),
+    done: (r) => r.message,
+    failed: "Couldn't remove it",
+    onDone: () => {
+      void queryClient.invalidateQueries({ queryKey: ["destinations"] });
+      void queryClient.invalidateQueries({ queryKey: ["backups"] });
+    },
+  });
+  const nameOf = (id: string) => servers.data?.find((x) => x.id === id)?.name ?? id;
+  return (
+    <>
+      <Section
+        title="Destinations"
+        description="Places backups are copied to, away from this computer: an external drive, a NAS, or S3 storage such as Backblaze B2 or Cloudflare R2. Each server chooses which to use in its Backups tab."
+        actions={
+          <Button size="sm" onClick={() => setAdding(true)}>
+            Add a destination
+          </Button>
+        }
+      >
+        {list.isPending && <Loading />}
+        {list.isError && <Failed error={list.error} retry={() => void list.refetch()} />}
+        {list.data?.length === 0 && (
+          <Empty icon={Cloud} title="No destinations yet">
+            Backups stay on this computer. Add a destination so a copy survives this computer
+            failing or being lost.
+          </Empty>
+        )}
+        {!!list.data?.length && (
+          <ul className="divide-y rounded-lg border bg-card">
+            {list.data.map((d) => (
+              <li key={d.id} className="flex items-center gap-3 px-4 py-3">
+                {d.kind === "folder" ? (
+                  <HardDrive className="size-4 shrink-0 text-muted-foreground" />
+                ) : (
+                  <Cloud className="size-4 shrink-0 text-muted-foreground" />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5 text-sm font-medium">
+                    {d.name}
+                    {d.encrypted && (
+                      <Lock className="size-3 text-muted-foreground" aria-label="Encrypted" />
+                    )}
+                  </span>
+                  <span className="block truncate font-mono text-xs text-muted-foreground">
+                    {d.kind === "folder"
+                      ? d.folder
+                      : `${d.s3?.bucket}/${d.s3?.prefix} · ${d.s3?.endpoint.replace(/^https?:\/\//, "")}`}
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    {d.servers.length
+                      ? `Used by ${d.servers.map(nameOf).join(", ")}`
+                      : "No server copies here yet"}
+                  </span>
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => setEditing(d)}>
+                  Change
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-danger-text hover:text-danger-text"
+                  onClick={async () => {
+                    const keep = await confirm({
+                      title: `Remove ${d.name}?`,
+                      description:
+                        "Servers stop copying their backups there. The backups already there stay, so you can add it again later.",
+                      confirm: "Remove",
+                      destructive: true,
+                    });
+                    if (keep) remove.mutate({ id: d.id, delete_backups: false });
+                  }}
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+      <DestinationDialog
+        open={adding || editing !== null}
+        editing={editing}
+        onClose={() => {
+          setAdding(false);
+          setEditing(null);
+        }}
+      />
     </>
   );
 }
