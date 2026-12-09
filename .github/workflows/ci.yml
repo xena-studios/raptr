@@ -74,6 +74,11 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      # `cargo test` builds raptr-cli's unit tests, not the `raptr` binary itself.
+      - name: Build the engine
+        if: runner.os != 'Windows'
+        run: cargo build -p raptr-cli --locked
+
       # The generated TypeScript client against the real engine.
       - name: Protocol contract
         if: runner.os != 'Windows'

@@ -18,7 +18,8 @@ async function load(): Promise<Transport> {
   const { FakeEngine } = await import("@raptr/protocol/fake");
   const engine = new FakeEngine();
   // For the performance tests (e2e/perf.spec.ts): floods the console on demand.
-  (window as unknown as { __raptrFake?: unknown }).__raptrFake = engine;
+  // `globalThis`, not `window`: the unit tests load this module in Node.
+  (globalThis as unknown as { __raptrFake?: unknown }).__raptrFake = engine;
   return engine;
 }
 
