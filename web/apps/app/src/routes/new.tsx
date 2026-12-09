@@ -1,5 +1,6 @@
 // New server: pick what to run (a game, an app, a preset or an imported egg), then
 // configure it; or bring a server or an egg you already have.
+
 import type { EggsSearchResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -10,6 +11,7 @@ import { PageHeader } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TOPBAR } from "@/lib/chrome";
 import { cn } from "@/lib/cn";
 import { q } from "@/lib/queries";
 import { Configure } from "./new/configure";
@@ -87,7 +89,9 @@ export function NewServer() {
 function Screen({ children }: { children: React.ReactNode }) {
   return (
     <div className="h-full overflow-y-auto">
-      <div data-tauri-drag-region="deep" className="h-6" />
+      {/* As tall as the title strip, so the window buttons and the toggle never sit on
+          the heading, sidebar or not. */}
+      <div data-tauri-drag-region="deep" style={{ height: TOPBAR }} />
       <div className="mx-auto flex max-w-5xl flex-col gap-6 px-8 pb-12">{children}</div>
     </div>
   );

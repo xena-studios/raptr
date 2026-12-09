@@ -179,3 +179,10 @@
     transparent
   );
 }
+
+/* A page's top row (its title and actions): clears the window buttons and the sidebar
+   toggle while the sidebar is folded away (app-shell sets --titlebar-inset). */
+@utility title-row {
+  padding-left: max(0px, calc(var(--titlebar-inset, 0px) - 1.5rem));
+  transition: padding-left 150ms ease-out;
+}
