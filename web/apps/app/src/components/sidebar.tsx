@@ -10,7 +10,7 @@ import { Wordmark } from "@/components/logo";
 import { StateDot } from "@/components/state";
 import { isUp } from "@/lib/format";
 import { q } from "@/lib/queries";
-import { inDesktop } from "@/lib/raptr";
+import { inDesktop, usingFake } from "@/lib/raptr";
 import { useAppUpdate } from "@/lib/updates";
 
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
@@ -54,6 +54,7 @@ export function Sidebar() {
         <Link to="/" aria-label="Raptr home" className="rounded-md">
           <Wordmark />
         </Link>
+        {import.meta.env.DEV && <DevBadge />}
       </div>
 
       <div className="px-2 pb-2">
@@ -123,5 +124,28 @@ export function Sidebar() {
         </Link>
       </div>
     </nav>
+  );
+}
+
+/** Development builds say so, and say when they're on the test servers. */
+function DevBadge() {
+  return (
+    <span
+      className="ml-auto flex flex-col items-end gap-0.5"
+      title={
+        usingFake
+          ? "Development build, on made-up test servers (Develop → Use Real Servers)"
+          : "Development build, on your real servers"
+      }
+    >
+      <span className="rounded border border-brand/50 bg-brand-wash px-1.5 py-px font-mono text-[0.6rem] font-semibold tracking-[0.2em] text-brand">
+        DEV
+      </span>
+      {inDesktop && usingFake && (
+        <span className="font-mono text-[0.55rem] tracking-wider text-muted-foreground uppercase">
+          Test servers
+        </span>
+      )}
+    </span>
   );
 }

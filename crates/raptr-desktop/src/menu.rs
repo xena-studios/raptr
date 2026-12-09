@@ -1,7 +1,8 @@
 //! The macOS menu bar: Raptr, File, Edit, View, Window and Help, and the About panel.
 //!
 //! Items that act on the screen (new server, settings, text size) are sent to the web view
-//! as a `raptr:menu` event; the rest are handled here.
+//! as a `raptr:menu` event; the rest are handled here. Development builds add a Develop
+//! menu: the Web Inspector, reload, test servers and the logs.
 
 use std::path::Path;
 
@@ -65,7 +66,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&item("text-smaller", "Smaller Text", Some("CmdOrCtrl+-"))?)
         .item(&item("text-reset", "Actual Size", Some("CmdOrCtrl+0"))?)
         .separator()
-        .item(&PredefinedMenuItem::fullscreen(app, Some("Enter Full Screen"))?)
+        .item(&PredefinedMenuItem::fullscreen(
+            app,
+            Some("Enter Full Screen"),
+        )?)
         .build()?;
 
     let window = SubmenuBuilder::new(app, "Window")
@@ -81,9 +85,25 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&item("source", "Source Code", None)?)
         .build()?;
 
-    let menu = MenuBuilder::new(app)
-        .items(&[&raptr, &file, &edit, &view, &window, &help])
-        .build()?;
+    let builder = MenuBuilder::new(app).items(&[&raptr, &file, &edit, &view]);
+    #[cfg(debug_assertions)]
+    let builder = builder.item(
+        &SubmenuBuilder::new(app, "Develop")
+            .item(&item(
+                "dev-inspector",
+                "Show Web Inspector",
+                Some("Alt+CmdOrCtrl+I"),
+            )?)
+            .item(&item("dev-reload", "Reload Page", Some("CmdOrCtrl+R"))?)
+            .separator()
+            .item(&item("dev-fake", "Use Test Servers", None)?)
+            .item(&item("dev-real", "Use Real Servers", None)?)
+            .separator()
+            .item(&item("dev-logs", "Show Logs Folder in Finder", None)?)
+            .item(&item("data", "Show Data Folder in Finder", None)?)
+            .build()?,
+    );
+    let menu = builder.items(&[&window, &help]).build()?;
     // macOS adds the window list to Window and a search field to Help.
     window.set_as_windows_menu_for_nsapp()?;
     help.set_as_help_menu_for_nsapp()?;
@@ -113,6 +133,34 @@ pub fn on_event(app: &AppHandle, event: &MenuEvent) {
             let root = app.state::<Engine>().core.paths().root().to_path_buf();
             if let Err(e) = reveal(&root) {
                 tracing::warn!("couldn't show the data folder: {e}");
+            }
+        }
+        #[cfg(debug_assertions)]
+        "dev-logs" => {
+            let logs = app.state::<Engine>().core.paths().logs();
+            let _ = std::fs::create_dir_all(&logs);
+            if let Err(e) = system_open_command(&logs).spawn() {
+                tracing::warn!("couldn't show the logs folder: {e}");
+            }
+        }
+        #[cfg(debug_assertions)]
+        "dev-inspector" | "dev-reload" | "dev-fake" | "dev-real" => {
+            crate::window::show_main(app);
+            if let Some(window) = app.get_webview_window(crate::window::MAIN) {
+                let _ = match id {
+                    "dev-inspector" if window.is_devtools_open() => {
+                        window.close_devtools();
+                        Ok(())
+                    }
+                    "dev-inspector" => {
+                        window.open_devtools();
+                        Ok(())
+                    }
+                    "dev-reload" => window.eval("location.reload()"),
+                    // `?fake` swaps the engine for the made-up test servers (lib/raptr.ts).
+                    "dev-fake" => window.eval("location.search = '?fake'"),
+                    _ => window.eval("location.search = ''"),
+                };
             }
         }
         "website" => open_url(WEBSITE),
