@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useNavigate, useRouter } from "@tanstack/react-router";
 import { PanelLeft, PanelLeftClose } from "lucide-react";
-import { useEffect } from "react";
+import { type CSSProperties, useEffect } from "react";
 import { CrashNotice } from "@/components/crash-notice";
 import { SettingsModal } from "@/components/settings-modal";
 import { Sidebar, sidebarOrder } from "@/components/sidebar";
@@ -31,14 +31,18 @@ export function AppShell() {
   useShortcuts();
 
   const open = useSidebarOpen();
+  const left = useControlsLeft();
 
   return (
     <div className="relative flex h-full">
       {open && <Sidebar />}
-      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {!open && (
-          <div data-tauri-drag-region="deep" style={{ height: TOPBAR }} className="shrink-0" />
-        )}
+      <main
+        // With the sidebar folded away, the window buttons and the toggle sit over the
+        // page's top left: title rows make room with --titlebar-inset, so nothing moves
+        // down (the .title-row utility).
+        style={{ "--titlebar-inset": open ? "0px" : `${left + 28 + 12}px` } as CSSProperties}
+        className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <CrashNotice />
         <div className="relative min-h-0 flex-1 overflow-hidden">
           <Outlet />

@@ -14,7 +14,7 @@ function watchErrors(page: Page): string[] {
 test("the overview lists the servers", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/");
-  await expect(page.getByRole("heading", { name: "Your servers" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Servers" }).getByText("Survival SMP"),
   ).toBeVisible();
@@ -59,7 +59,7 @@ test("hide the sidebar, and go back and forward", async ({ page }) => {
   await nav.getByText("Vikings").click();
   await page.waitForURL(/servers\/valheim/);
   await page.getByRole("button", { name: "Back" }).click();
-  await expect(page.getByRole("heading", { name: "Your servers" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Forward" }).click();
   await page.waitForURL(/servers\/valheim/);
   await expect(page.getByRole("button", { name: "Forward" })).toBeDisabled();

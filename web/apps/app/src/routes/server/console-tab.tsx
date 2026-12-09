@@ -1,6 +1,6 @@
 import { Cpu, MemoryStick, Users } from "lucide-react";
 import Console from "@/components/console";
-import { Sparkline } from "@/components/sparkline";
+import { Stat } from "@/components/stat";
 import { megabytes } from "@/lib/format";
 import { useStats } from "@/lib/live";
 import type { ServerDetails } from "@/lib/types";
@@ -43,32 +43,6 @@ function Stats({ server }: { server: ServerDetails }) {
           }
           hint={running ? server.players?.names?.join(", ") : undefined}
         />
-      )}
-    </div>
-  );
-}
-
-function Stat({
-  icon: Icon,
-  label,
-  value,
-  line,
-  hint,
-}: {
-  icon: typeof Cpu;
-  label: string;
-  value: string;
-  line?: (number | null)[];
-  hint?: string;
-}) {
-  return (
-    <div className="relative overflow-hidden rounded-lg border bg-card px-4 py-3" title={hint}>
-      <p className="flex items-center gap-1.5 font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
-        <Icon className="size-3" aria-hidden="true" /> {label}
-      </p>
-      <p className="mt-1 text-lg font-semibold tabular-nums">{value}</p>
-      {line && line.length > 1 && (
-        <Sparkline values={line} className="absolute right-0 bottom-0 h-10 w-1/2 text-brand/70" />
       )}
     </div>
   );
