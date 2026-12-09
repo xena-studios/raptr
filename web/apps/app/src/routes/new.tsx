@@ -7,11 +7,10 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { FolderInput, Search, Sparkles } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { Empty, Failed, Loading } from "@/components/empty";
-import { PageHeader } from "@/components/page";
+import { ScreenHeader } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { TOPBAR } from "@/lib/chrome";
 import { cn } from "@/lib/cn";
 import { q } from "@/lib/queries";
 import { Configure } from "./new/configure";
@@ -35,33 +34,19 @@ export function NewServer() {
   const navigate = useNavigate();
   const [picked, setPicked] = useState<{ entry: Entry; preset?: Preset } | null>(null);
 
-  if (picked) {
-    return (
-      <Screen>
-        <Configure
-          entry={picked.entry}
-          preset={picked.preset}
-          onBack={() => setPicked(null)}
-          onCreated={(id) =>
-            void navigate({ to: "/servers/$id/$tab", params: { id, tab: "console" } })
-          }
-        />
-      </Screen>
-    );
-  }
-  return (
-    <Screen>
-      <PageHeader
-        eyebrow="New server"
-        title={mode === "import" ? "Bring a server you have" : "What do you want to run?"}
-        actions={
+  const importing = mode === "import";
+  const header = (
+    <ScreenHeader
+      title={picked ? "New server" : importing ? "Bring a server you have" : "New server"}
+      actions={
+        !picked && (
           <Button
             variant="outline"
             onClick={() =>
-              void navigate({ to: "/new", search: mode === "import" ? {} : { mode: "import" } })
+              void navigate({ to: "/new", search: importing ? {} : { mode: "import" } })
             }
           >
-            {mode === "import" ? (
+            {importing ? (
               <>
                 <Sparkles data-icon="inline-start" /> Make a new one
               </>
@@ -71,28 +56,38 @@ export function NewServer() {
               </>
             )}
           </Button>
-        }
-      >
-        {mode === "import"
+        )
+      }
+    >
+      {picked
+        ? `Set up ${picked.preset?.name ?? picked.entry.name}.`
+        : importing
           ? "A server folder or archive from another host or computer, or a Pterodactyl egg."
           : "Games, voice servers and apps. Raptr downloads what each needs."}
-      </PageHeader>
-      {mode === "import" ? (
-        <ImportPanel onEggImported={(entry) => setPicked({ entry })} />
-      ) : (
-        <Picker onPick={(entry, preset) => setPicked({ entry, preset })} />
-      )}
-    </Screen>
+    </ScreenHeader>
   );
-}
 
-function Screen({ children }: { children: React.ReactNode }) {
   return (
-    <div className="h-full overflow-y-auto">
-      {/* As tall as the title strip, so the window buttons and the toggle never sit on
-          the heading, sidebar or not. */}
-      <div data-tauri-drag-region="deep" style={{ height: TOPBAR }} />
-      <div className="mx-auto flex max-w-5xl flex-col gap-6 px-8 pb-12">{children}</div>
+    <div className="flex h-full flex-col">
+      {header}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 pt-6 pb-12">
+          {picked ? (
+            <Configure
+              entry={picked.entry}
+              preset={picked.preset}
+              onBack={() => setPicked(null)}
+              onCreated={(id) =>
+                void navigate({ to: "/servers/$id/$tab", params: { id, tab: "console" } })
+              }
+            />
+          ) : importing ? (
+            <ImportPanel onEggImported={(entry) => setPicked({ entry })} />
+          ) : (
+            <Picker onPick={(entry, preset) => setPicked({ entry, preset })} />
+          )}
+        </div>
+      </div>
     </div>
   );
 }

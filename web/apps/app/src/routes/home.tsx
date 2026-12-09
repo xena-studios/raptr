@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, FolderInput, Play, Plus, Server, Square, Users } from "lucide-react";
 import { Failed, Loading } from "@/components/empty";
-import { Section } from "@/components/page";
+import { ScreenHeader, Section } from "@/components/page";
 import { ServerContextMenu } from "@/components/server-menu";
 import { serverLine, sidebarOrder } from "@/components/sidebar";
 import { Stat } from "@/components/stat";
@@ -16,7 +16,6 @@ import { buttonVariants } from "@/components/ui/button";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { q } from "@/lib/queries";
-import { inDesktop } from "@/lib/raptr";
 import type { ServerSummary } from "@/lib/types";
 import { Welcome } from "./welcome";
 
@@ -46,24 +45,15 @@ export function Home() {
   const groupNames = groups.map(([g]) => g);
   // Ungrouped servers first (titled only when there are groups too), then each group.
   const sections: [string, ServerSummary[]][] = loose.length
-    ? [[groups.length ? "Not in a group" : "", loose], ...groups]
+    ? [[groups.length ? "Ungrouped" : "", loose], ...groups]
     : groups;
 
   return (
     <div className="flex h-full flex-col">
-      <header
-        data-tauri-drag-region="deep"
-        className={cn("shrink-0 border-b px-6 pb-4", inDesktop ? "pt-3" : "pt-5")}
-      >
-        <div className="title-row flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-xl font-semibold tracking-tight">Servers</h1>
-            <p className="mt-0.5 text-sm text-muted-foreground">
-              {list.length} on this computer · {running.length} running
-              {players > 0 && ` · ${players} playing`}
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5">
+      <ScreenHeader
+        title="Servers"
+        actions={
+          <>
             <Link
               to="/new"
               search={{ mode: "import" }}
@@ -74,9 +64,12 @@ export function Home() {
             <Link to="/new" className={buttonVariants()}>
               <Plus data-icon="inline-start" /> New server
             </Link>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      >
+        {list.length} on this computer · {running.length} running
+        {players > 0 && ` · ${players} playing`}
+      </ScreenHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-6xl flex-col gap-8 px-6 pt-6 pb-12">
