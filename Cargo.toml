@@ -78,7 +78,11 @@ russh-sftp = "4"
 # password encryption for destinations. blake3 is pinned: newer releases are too fresh.
 fastcdc = "5.0.0"
 blake3 = "=1.8.7"
-object_store = { version = "0.14", default-features = false, features = ["aws"] }
+# S3 for backup destinations, signing with ring and TLS through rustls with ring (no
+# aws-lc, so no C toolchain), like the rest of the workspace.
+object_store = { version = "0.14", default-features = false, features = ["aws-base", "reqwest", "ring"] }
+reqwest-s3 = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 getrandom = "0.4"

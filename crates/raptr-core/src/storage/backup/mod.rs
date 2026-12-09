@@ -44,6 +44,16 @@ pub(crate) use restore::clean_entry_path;
 pub use restore::{BackupEntry, entries};
 pub(crate) use restore::{restore, restore_all};
 
+/// rustls's crypto for TLS that doesn't pick its own (S3 destinations, and anything
+/// else on reqwest 0.13 in this process): ring, as the rest of Raptr uses, so no C
+/// toolchain is needed. Once per process; later calls do nothing.
+pub(crate) fn install_tls_provider() {
+    // ring lacks post-quantum key exchange; that's what the deprecation is about.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let _ = provider.install_default();
+}
+
 /// Never backed up or restored: the server's own settings and PID file (and Raptr
 /// Desktop's names for them, in servers imported from it).
 pub(crate) const SKIP: &[&str] = &["raptr.toml", "raptr.pid"];

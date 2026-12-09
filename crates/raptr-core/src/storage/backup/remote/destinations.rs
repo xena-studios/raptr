@@ -199,6 +199,7 @@ fn s3_client(s3: &S3Saved) -> Result<Arc<dyn object_store::ObjectStore>> {
         retry_timeout: Duration::from_secs(60),
         ..Default::default()
     };
+    super::super::install_tls_provider();
     let store = object_store::aws::AmazonS3Builder::new()
         .with_endpoint(endpoint)
         .with_region(&s3.region)

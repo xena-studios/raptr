@@ -154,3 +154,95 @@ fn backups_are_copied_to_a_folder_and_restored_from_it() {
     assert!(core.server(&id).unwrap().config.backups.copy_to.is_empty());
     assert!(!drive.path().join("fake").join("repo.json").exists());
 }
+
+/// The same round trip against a real S3 server (MinIO, or moto's S3 server), encrypted.
+/// Runs when RAPTR_TEST_S3_ENDPOINT is set, with a bucket RAPTR_TEST_S3_BUCKET that
+/// exists and keys in RAPTR_TEST_S3_KEY / RAPTR_TEST_S3_SECRET.
+#[test]
+fn backups_are_copied_to_s3_encrypted_and_restored_from_it() {
+    use raptr_core::protocol::{
+        BackupSettingsSet, CopyState, DestinationInput, DestinationKind, S3Input,
+    };
+    let Ok(endpoint) = std::env::var("RAPTR_TEST_S3_ENDPOINT") else {
+        eprintln!("skipped: RAPTR_TEST_S3_ENDPOINT isn't set");
+        return;
+    };
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
+    let (dir, core, id) = setup();
+    let world = dir.path().join("servers/fake/world.dat");
+    // Big enough to be several chunks.
+    let big: Vec<u8> = (0..6_000_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    std::fs::write(&world, &big).unwrap();
+    let input = |password: Option<&str>, secret: &str| DestinationInput {
+        id: None,
+        name: "S3".into(),
+        kind: DestinationKind::S3,
+        folder: None,
+        s3: Some(S3Input {
+            endpoint: endpoint.clone(),
+            region: Some("us-east-1".into()),
+            bucket: env("RAPTR_TEST_S3_BUCKET", "raptr-test"),
+            prefix: Some(format!("run-{}", std::process::id())),
+            access_key_id: env("RAPTR_TEST_S3_KEY", "testing"),
+            secret_access_key: Some(secret.into()),
+            path_style: Some(true),
+        }),
+        password: password.map(Into::into),
+    };
+
+    let checked = core
+        .block_on(
+            core.test_backup_destination(input(None, &env("RAPTR_TEST_S3_SECRET", "testing"))),
+        )
+        .unwrap();
+    assert!(checked.ok, "{}", checked.message);
+    let destination = core
+        .block_on(core.save_backup_destination(input(
+            Some("correct horse"),
+            &env("RAPTR_TEST_S3_SECRET", "testing"),
+        )))
+        .unwrap();
+    assert!(destination.encrypted);
+    core.block_on(core.set_backup_options(BackupSettingsSet {
+        id: id.clone(),
+        keep: None,
+        copy_to: Some(vec![destination.id.clone()]),
+        copy_keep: None,
+    }))
+    .unwrap();
+
+    let made = core.block_on(core.create_backup(&id)).unwrap();
+    let overview = wait_for_copies(&core, &id);
+    assert_eq!(
+        overview.copies[0].state,
+        CopyState::Idle,
+        "{:?}",
+        overview.copies[0].error
+    );
+
+    // A second backup after a small change sends only a little.
+    let mut changed = big.clone();
+    changed[3_000_000..3_004_096].fill(7);
+    std::fs::write(&world, &changed).unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let second = core.block_on(core.create_backup(&id)).unwrap();
+    assert!(
+        second.new_bytes < 2_500_000,
+        "stored {} new bytes",
+        second.new_bytes
+    );
+    wait_for_copies(&core, &id);
+
+    // Gone from here, back from S3.
+    core.block_on(core.delete_backup_from(&id, &made.name, Some(vec!["local".into()])))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    core.block_on(core.restore_backup_from(&id, &made.name, None))
+        .unwrap();
+    assert_eq!(std::fs::read(&world).unwrap(), big);
+
+    core.block_on(core.delete_backup_destination(&destination.id, true))
+        .unwrap();
+}

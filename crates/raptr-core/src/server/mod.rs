@@ -154,6 +154,7 @@ impl Entry {
 impl Core {
     /// Loads recipes and saved servers from `paths` and starts the background runtime.
     pub fn new(paths: Paths) -> Result<Self> {
+        crate::storage::backup::install_tls_provider();
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(15))
