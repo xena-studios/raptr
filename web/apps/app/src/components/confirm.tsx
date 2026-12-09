@@ -42,6 +42,8 @@ export type PromptOptions = Omit<ConfirmOptions, "typeToConfirm"> & {
   label: string;
   initial?: string;
   maxLength?: number;
+  /** Select the name without its extension when it opens (renaming a file). */
+  selectStem?: boolean;
 };
 
 type Api = {
@@ -122,6 +124,14 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 <Input
                   id="confirm-value"
                   autoFocus
+                  onFocus={(e) => {
+                    if (!open.o.selectStem) return;
+                    const dot = e.currentTarget.value.lastIndexOf(".");
+                    e.currentTarget.setSelectionRange(
+                      0,
+                      dot > 0 ? dot : e.currentTarget.value.length,
+                    );
+                  }}
                   maxLength={open.o.maxLength}
                   value={value}
                   onChange={(e) => setValue(e.target.value)}

@@ -8,9 +8,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { openWith } from "@/lib/open";
 import { q } from "@/lib/queries";
 import { askAi } from "./diagnosis";
-import { openWith } from "./files-tab";
 
 /** Open the server's folder with the tools on this computer. */
 export function OpenMenu({ id }: { id: string }) {
