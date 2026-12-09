@@ -200,7 +200,7 @@ function TitleStrip() {
     "grid size-7 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-35";
   return (
     <div
-      data-tauri-drag-region
+      data-tauri-drag-region="deep"
       style={{ height: TOPBAR, paddingLeft: left + 32 + 8 }}
       className="flex shrink-0 items-center gap-2 pr-2"
     >

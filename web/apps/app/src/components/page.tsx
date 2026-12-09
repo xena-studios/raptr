@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
-/** A screen's heading: an eyebrow, a title, what it's for, and its actions on the right. */
+/** A screen's heading: an eyebrow, a title, what it's for, and its actions on the right.
+ *  In the desktop app it also moves the window (its buttons and links still click). */
 export function PageHeader({
   eyebrow,
   title,
@@ -14,7 +15,10 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4">
+    <header
+      data-tauri-drag-region="deep"
+      className="flex flex-wrap items-end justify-between gap-4"
+    >
       <div className="min-w-0">
         {eyebrow && (
           <p className="font-mono text-[0.7rem] tracking-[0.2em] text-muted-foreground uppercase">

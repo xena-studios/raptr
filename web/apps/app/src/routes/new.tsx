@@ -87,7 +87,7 @@ export function NewServer() {
 function Screen({ children }: { children: React.ReactNode }) {
   return (
     <div className="h-full overflow-y-auto">
-      <div data-tauri-drag-region className="h-6" />
+      <div data-tauri-drag-region="deep" className="h-6" />
       <div className="mx-auto flex max-w-5xl flex-col gap-6 px-8 pb-12">{children}</div>
     </div>
   );
