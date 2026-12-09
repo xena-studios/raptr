@@ -5,8 +5,13 @@ import { RaptrClient, type Transport } from "@raptr/protocol";
 
 export const inDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/** Running against the made-up test servers rather than a real engine. */
+export const usingFake =
+  !inDesktop ||
+  (typeof location !== "undefined" && new URLSearchParams(location.search).has("fake"));
+
 async function load(): Promise<Transport> {
-  if (inDesktop && !new URLSearchParams(location.search).has("fake")) {
+  if (!usingFake) {
     const { tauriTransport } = await import("@raptr/protocol/tauri");
     return tauriTransport();
   }

@@ -17,7 +17,11 @@ pub fn show_main(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
-        .title("Raptr")
+        .title(if cfg!(debug_assertions) {
+            "Raptr Dev"
+        } else {
+            "Raptr"
+        })
         .inner_size(1180.0, 760.0)
         .min_inner_size(900.0, 600.0)
         .visible(true);
@@ -28,6 +32,9 @@ pub fn show_main(app: &AppHandle) {
     match builder.build() {
         Ok(window) => {
             let _ = window.set_focus();
+            // Development builds wear a badge on the Dock icon.
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            let _ = window.set_badge_label(Some("DEV".into()));
         }
         Err(e) => tracing::error!("couldn't open the window: {e}"),
     }
