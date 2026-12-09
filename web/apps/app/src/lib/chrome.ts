@@ -1,6 +1,7 @@
-// The window's own controls: whether it's full screen (macOS hides the window buttons
-// then), whether the sidebar is folded away, and where back and forward can go.
-import { useEffect, useState, useSyncExternalStore } from "react";
+// The window's own controls: where the sidebar toggle sits (beside the macOS window
+// buttons, which full screen hides), the sidebar's width and whether it's folded away,
+// and where back and forward can go.
+import { useEffect, useSyncExternalStore } from "react";
 import { inDesktop } from "./raptr";
 
 export const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
@@ -9,41 +10,6 @@ export const modKey = isMac ? "⌘" : "Ctrl+";
 /** The title strip's height, with the macOS window buttons centred in it
  *  (crates/raptr-desktop/src/window.rs places them). */
 export const TOPBAR = 52;
-
-/** Where the sidebar toggle sits: after the window buttons, or at the edge. */
-export function useControlsLeft(): number {
-  return useWindowButtons() ? 84 : 10;
-}
-
-/** Room for the macOS window buttons at the top left (the desktop app draws over the
- *  title bar there). */
-export function useWindowButtons(): boolean {
-  const fullscreen = useFullscreen();
-  return inDesktop && isMac && !fullscreen;
-}
-
-/** Whether the window is full screen. */
-export function useFullscreen(): boolean {
-  const [full, setFull] = useState(false);
-  useEffect(() => {
-    if (!inDesktop || !isMac) return;
-    let stop: (() => void) | undefined;
-    let gone = false;
-    void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-      const win = getCurrentWindow();
-      const check = () => void win.isFullscreen().then((f) => !gone && setFull(f));
-      check();
-      const unlisten = await win.onResized(check);
-      if (gone) unlisten();
-      else stop = unlisten;
-    });
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  }, []);
-  return full;
-}
 
 /** A tiny store: a value, who's listening, and a way to change it. */
 function store<T>(initial: T) {
@@ -61,6 +27,33 @@ function store<T>(initial: T) {
       return () => listeners.delete(l);
     },
   };
+}
+
+// Full screen, where macOS hides the window buttons: one watcher for the whole app,
+// asking the window only once a resize settles.
+const fullscreen = store(false);
+let watching = false;
+function watchFullscreen(): void {
+  if (watching || !inDesktop || !isMac) return;
+  watching = true;
+  void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
+    const win = getCurrentWindow();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => void win.isFullscreen().then(fullscreen.set);
+    check();
+    void win.onResized(() => {
+      clearTimeout(timer);
+      timer = setTimeout(check, 120);
+    });
+  });
+}
+
+/** Where the sidebar toggle sits: after the macOS window buttons, or at the edge (in
+ *  full screen, and outside the desktop app). */
+export function useControlsLeft(): number {
+  useEffect(watchFullscreen, []);
+  const full = useSyncExternalStore(fullscreen.subscribe, fullscreen.get);
+  return inDesktop && isMac && !full ? 84 : 10;
 }
 
 // The sidebar, shown or folded away; remembered on this computer.
@@ -108,24 +101,21 @@ export function useSidebarWidth(): number {
   return useSyncExternalStore(width.subscribe, width.get);
 }
 
-/** The widest it may be: the screen beside it keeps at least 640px. */
-export function maxSidebarWidth(): number {
-  return Math.max(SIDEBAR_MIN, Math.min(420, window.innerWidth - 640));
+/** A width the sidebar may have: at least SIDEBAR_MIN, at most 420, and the screen
+ *  beside it keeps 640px. */
+export function clampSidebarWidth(next: number): number {
+  const max = Math.max(SIDEBAR_MIN, Math.min(420, window.innerWidth - 640));
+  return Math.round(Math.min(max, Math.max(SIDEBAR_MIN, next)));
 }
 
-export function setSidebarWidth(next: number, save = false): void {
-  width.set(Math.round(Math.min(maxSidebarWidth(), Math.max(SIDEBAR_MIN, next))));
-  if (!save) return;
+/** Sets and remembers the sidebar's width. */
+export function setSidebarWidth(next: number): void {
+  width.set(clampSidebarWidth(next));
   try {
     localStorage.setItem(WIDTH_KEY, String(width.get()));
   } catch {
     // Not remembered.
   }
-}
-
-/** Opens the sidebar if it's folded away. */
-export function showSidebar(): void {
-  if (!sidebar.get()) toggleSidebar();
 }
 
 // Back and forward: where this window is in its own history, and how far it went.

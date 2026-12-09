@@ -87,11 +87,7 @@ export function ServerMoreButton({
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        aria-label={`More for ${server.name}`}
-        className={className}
-        onClick={(e) => e.stopPropagation()}
-      >
+      <DropdownMenuTrigger aria-label={`More for ${server.name}`} className={className}>
         <MoreHorizontal className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="right" className="min-w-56">

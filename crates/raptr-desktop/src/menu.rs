@@ -105,7 +105,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 .item(&item("dev-real", "Use Real Servers", None)?)
                 .separator()
                 .item(&item("dev-logs", "Show Logs Folder in Finder", None)?)
-                .item(&item("data", "Show Data Folder in Finder", None)?)
                 .build()?,
         )
     } else {
