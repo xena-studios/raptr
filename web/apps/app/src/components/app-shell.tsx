@@ -82,7 +82,7 @@ function SidebarToggle() {
 /** Typing somewhere: the editors and console keep their own ⌘[ and ⌘]. */
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement &&
-  (t.isContentEditable || t.closest("input, textarea, select, .cm-editor, .xterm") !== null);
+  (t.isContentEditable || t.closest("input, textarea, select, .monaco-editor, .xterm") !== null);
 
 // On macOS the desktop app's menu bar owns ⌘N, ⌘, and the text size keys, and sends
 // them here as `raptr:menu` events (crates/raptr-desktop/src/menu.rs).
