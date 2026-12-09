@@ -31,5 +31,21 @@ tauri-plugin-notification = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 
+# Putting the window buttons back where Raptr wants them (window.rs): Tauri sets their
+# position only when the window is made, and AppKit resets it on leaving full screen.
+# The same versions Tauri's tao already uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSButton",
+  "NSControl",
+  "NSResponder",
+  "NSView",
+  "NSWindow",
+  "objc2-core-foundation",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
