@@ -708,7 +708,9 @@ mod tests {
             s3: None,
             password: password.map(str::to_string),
         };
-        let missing = test(&paths, &input("/no/such/folder", None)).await;
+        // Absolute on every system ("/no/such" has no drive on Windows).
+        let nowhere = drive.path().join("no").join("such").join("folder");
+        let missing = test(&paths, &input(&nowhere.to_string_lossy(), None)).await;
         assert!(!missing.ok);
         assert!(
             missing.message.contains("doesn't exist"),
