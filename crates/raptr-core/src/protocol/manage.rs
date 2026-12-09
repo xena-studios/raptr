@@ -225,6 +225,104 @@ pub struct FilesImport {
     pub sources: Vec<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilesExport {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The files or folders to copy out, relative to the server's folder.
+    pub paths: Vec<String>,
+    /// A folder on this computer (absolute path). Nothing there is replaced: a taken
+    /// name gets "(2)".
+    pub to: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilesPull {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The folder to download into ("" for the server's folder).
+    #[serde(default)]
+    pub dir: String,
+    /// A public http(s) address.
+    pub url: String,
+    /// The file's name; the address's last part if left out.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct JobStarted {
+    /// Follow it with transfers_list; stop it with transfer_cancel.
+    pub job: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransferCancel {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The transfer, from transfers_list.
+    pub job: u64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TransferCancelled {
+    /// False if it wasn't running.
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SftpHostKey {
+    /// The SFTP server's host name or address.
+    pub host: String,
+    /// Its port (22 if left out).
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct HostKey {
+    /// "ssh-ed25519", "rsa-sha2-512", …
+    pub algorithm: String,
+    /// "SHA256:…", as ssh shows it. Show it to the person, then pass it to
+    /// files_sftp_import.
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FilesSftpImport {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The folder to copy into ("" for the server's folder).
+    #[serde(default)]
+    pub dir: String,
+    /// The SFTP server's host name or address.
+    pub host: String,
+    /// Its port (22 if left out).
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// The user name to sign in as.
+    pub user: String,
+    /// The password (or pass private_key).
+    #[serde(default)]
+    pub password: Option<String>,
+    /// A private key (OpenSSH or PuTTY format), instead of a password.
+    #[serde(default)]
+    pub private_key: Option<String>,
+    /// The private key's passphrase, if it has one.
+    #[serde(default)]
+    pub passphrase: Option<String>,
+    /// The file or folder to copy, on the SFTP server.
+    pub remote_path: String,
+    /// The fingerprint from sftp_host_key the person accepted. The import stops if the
+    /// server's key doesn't match it.
+    pub fingerprint: String,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PathResult {
     /// The path it has now, relative to the server's folder.

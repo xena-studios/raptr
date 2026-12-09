@@ -10,7 +10,8 @@ use crate::minecraft::modrinth;
 use crate::protocol as p;
 use crate::{Core, NewServer, ServerInfo, ServerState};
 
-use super::{CONSOLE_KEEP, Ctx, MAX_READ, RpcError, RpcResult};
+use super::{CONSOLE_KEEP, Ctx, RpcError, RpcResult};
+use crate::storage::files;
 
 /// Every method's name, for `hello`.
 pub fn method_names() -> Vec<String> {
@@ -219,32 +220,49 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             let q: p::ReadFile = parse(params)?;
             server(core, &q.id)?;
             let full = core.file_path(&q.id, &q.path)?;
+            let limit = files::read_limit(q.as_base64);
             if let Ok(meta) = std::fs::metadata(&full)
-                && meta.len() > MAX_READ
+                && meta.is_file()
+                && meta.len() > limit
             {
                 return Err(RpcError::new(
                     RpcError::FAILED,
                     format!(
-                        "{} is {} KB; read_file returns text files up to {} KB",
+                        "{} is {} KB; read_file returns {} up to {} KB",
                         q.path,
                         meta.len() / 1024,
-                        MAX_READ / 1024
+                        if q.as_base64 {
+                            "files as base64"
+                        } else {
+                            "text files"
+                        },
+                        limit / 1024
                     ),
                 ));
             }
-            let content = core.read_file(&q.id, &q.path)?;
+            let read = core.read_file(&q.id, &q.path, q.as_base64)?;
             reply(p::FileText {
                 path: q.path,
-                content,
+                content: read.content,
+                encoding: if read.base64 {
+                    p::Encoding::Base64
+                } else {
+                    p::Encoding::Text
+                },
+                size: read.size,
+                modified: read.modified.map(|m| m.to_rfc3339()),
+                binary: read.binary,
             })
         }
         "write_file" => {
             let q: p::WriteFile = parse(params)?;
             server(core, &q.id)?;
-            core.write_file(&q.id, &q.path, &q.content)?;
+            let modified =
+                core.write_file(&q.id, &q.path, &q.content, q.expected_modified.as_deref())?;
             reply(p::Written {
                 bytes: q.content.len(),
                 path: q.path,
+                modified: modified.map(|m| m.to_rfc3339()),
             })
         }
         "delete_file" => {

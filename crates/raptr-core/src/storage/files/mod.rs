@@ -3,6 +3,8 @@
 
 mod archive;
 mod download;
+pub mod sftp;
+pub mod transfers;
 
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
@@ -14,12 +16,17 @@ use crate::{Error, Result};
 
 pub(crate) use archive::zip_items;
 pub use archive::{ArchiveFormat, compress, extract, is_archive};
+pub(crate) use download::download_url;
 pub use download::{
     MAX_DOWNLOAD_BYTES, UrlDownloadProgress, check_download_url, download_name, is_public_ip,
 };
 
-/// Files bigger than this open read-only elsewhere: the editor is for config files.
-pub const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
+/// Text files bigger than this aren't read here: open them in another editor.
+pub const MAX_EDIT_BYTES: u64 = 4 * 1024 * 1024;
+/// Files bigger than this aren't read as base64 (image previews).
+pub const MAX_BASE64_BYTES: u64 = 8 * 1024 * 1024;
+/// How much of a file is looked at to tell whether it's binary.
+const SNIFF_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct FileEntry {
@@ -129,26 +136,120 @@ pub fn list(paths: &Paths, id: &str, rel: &str) -> Result<Vec<FileEntry>> {
     Ok(entries)
 }
 
-/// A text file's contents, for the editor.
-pub fn read_text(paths: &Paths, id: &str, rel: &str) -> Result<String> {
+/// A file read for the editor or a preview.
+#[derive(Debug, Clone)]
+pub struct FileRead {
+    /// The text, base64 of the bytes, or empty for a binary file read as text.
+    pub content: String,
+    pub size: u64,
+    pub modified: Option<DateTime<Local>>,
+    /// It has a NUL byte in its first 8 KB, or (read as text) isn't UTF-8.
+    pub binary: bool,
+    /// `content` is base64.
+    pub base64: bool,
+}
+
+/// Whether bytes look binary: a NUL in the first 8 KB.
+pub fn looks_binary(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0)
+}
+
+/// The most [`read`] returns, as text or as base64.
+pub fn read_limit(as_base64: bool) -> u64 {
+    if as_base64 {
+        MAX_BASE64_BYTES
+    } else {
+        MAX_EDIT_BYTES
+    }
+}
+
+/// Reads a file as text (a binary file reads as empty, marked binary) or as base64.
+pub fn read(paths: &Paths, id: &str, rel: &str, as_base64: bool) -> Result<FileRead> {
+    use base64::Engine;
+    use std::io::Read;
+
+    let too_big = || {
+        Error::InvalidState(
+            "This file is too big to open here. Open the folder to use another editor.".into(),
+        )
+    };
     let path = resolve(paths, id, rel)?;
-    let meta = std::fs::metadata(&path).map_err(Error::io("read", &path))?;
-    if meta.len() > MAX_EDIT_BYTES {
-        return Err(Error::InvalidState(
-            "This file is too big to edit here. Open the folder to use another editor.".into(),
-        ));
+    let limit = read_limit(as_base64);
+    let file = std::fs::File::open(&path).map_err(Error::io("read", &path))?;
+    let meta = file.metadata().map_err(Error::io("read", &path))?;
+    if meta.is_dir() {
+        return Err(Error::InvalidState("That's a folder.".into()));
     }
-    let bytes = std::fs::read(&path).map_err(Error::io("read", &path))?;
-    if bytes.contains(&0) {
-        return Err(Error::InvalidState("This isn't a text file.".into()));
+    if meta.len() > limit {
+        return Err(too_big());
     }
-    String::from_utf8(bytes).map_err(|_| Error::InvalidState("This isn't a text file.".into()))
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    // It may have grown since: read no more than the limit.
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(Error::io("read", &path))?;
+    if bytes.len() as u64 > limit {
+        return Err(too_big());
+    }
+    let mut binary = looks_binary(&bytes);
+    let content = if as_base64 {
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    } else if binary {
+        String::new()
+    } else {
+        String::from_utf8(bytes).unwrap_or_else(|_| {
+            binary = true;
+            String::new()
+        })
+    };
+    Ok(FileRead {
+        content,
+        size: meta.len(),
+        modified: modified_of(&meta),
+        binary,
+        base64: as_base64,
+    })
+}
+
+fn modified_of(meta: &std::fs::Metadata) -> Option<DateTime<Local>> {
+    meta.modified().ok().map(|t: SystemTime| t.into())
+}
+
+/// When a file in the server's folder last changed; `None` if it doesn't exist.
+pub fn modified(paths: &Paths, id: &str, rel: &str) -> Result<Option<DateTime<Local>>> {
+    let path = resolve(paths, id, rel)?;
+    Ok(std::fs::metadata(&path).ok().and_then(|m| modified_of(&m)))
 }
 
 /// Saves a text file, writing a temporary file first so a crash can't leave half of it.
 pub fn write_text(paths: &Paths, id: &str, rel: &str, text: &str) -> Result<()> {
     let path = resolve(paths, id, rel)?;
     crate::storage::store::write_atomic(&path, text.as_bytes())
+}
+
+/// Saves a text file like [`write_text`], but only if it hasn't changed since
+/// `expected` (RFC 3339, as `list_files` and [`read`] give it). A file that doesn't
+/// exist yet is written. Returns when it changed now.
+pub fn write_unless_changed(
+    paths: &Paths,
+    id: &str,
+    rel: &str,
+    text: &str,
+    expected: Option<&str>,
+) -> Result<Option<DateTime<Local>>> {
+    if let Some(expected) = expected {
+        let expected = DateTime::parse_from_rfc3339(expected.trim())
+            .map_err(|_| Error::InvalidState("expected_modified isn't an RFC 3339 time.".into()))?;
+        if let Some(now) = modified(paths, id, rel)?
+            && now != expected
+        {
+            return Err(Error::Conflict(
+                "It changed since you opened it. Reload it, or save again to replace it.".into(),
+            ));
+        }
+    }
+    write_text(paths, id, rel, text)?;
+    modified(paths, id, rel)
 }
 
 /// The folder part of a relative path ("" for the top).
@@ -365,6 +466,43 @@ pub fn import(paths: &Paths, id: &str, dest_dir: &str, sources: &[PathBuf]) -> R
         names.push(free);
     }
     Ok(names)
+}
+
+/// Copies files and folders out of the server's folder into `dest`, a folder on this
+/// computer, renaming instead of replacing ("name (2).ext"). Returns where they went.
+pub fn export(paths: &Paths, id: &str, rels: &[String], dest: &Path) -> Result<Vec<PathBuf>> {
+    if !dest.is_dir() {
+        return Err(Error::InvalidState("Export into a folder.".into()));
+    }
+    let real_dest = dest.canonicalize().map_err(Error::io("open", dest))?;
+    let mut written = Vec::new();
+    for rel in rels {
+        if rel.trim_matches(['/', '.', ' ']).is_empty() {
+            return Err(Error::InvalidState(
+                "Pick files or folders to export.".into(),
+            ));
+        }
+        let source = resolve(paths, id, rel)?;
+        let name = source
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| Error::InvalidState("That can't be exported.".into()))?;
+        // A folder copied into itself would never end.
+        if let Ok(real_source) = source.canonicalize()
+            && real_dest.starts_with(&real_source)
+        {
+            return Err(Error::InvalidState(format!(
+                "{name} can't be copied into itself."
+            )));
+        }
+        let free = free_name(dest, &name, |stem, n, ext| {
+            format!("{stem} ({}){ext}", n + 1)
+        });
+        let to = dest.join(&free);
+        copy_recursive(&source, &to)?;
+        written.push(to);
+    }
+    Ok(written)
 }
 
 /// The total size of a file or folder (links count as their own size).

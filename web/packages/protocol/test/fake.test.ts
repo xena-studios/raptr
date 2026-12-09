@@ -57,4 +57,72 @@ describe("the fake engine", () => {
     expect(found.entries[0]?.egg).toBe("minecraft/paper");
     expect(found.entries[0]?.runs).toEqual(["native", "container"]);
   });
+
+  it("reads binary files and refuses stale saves", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const png = await raptr.call("read_file", { id: "smp", path: "server-icon.png" });
+    expect(png).toMatchObject({ binary: true, content: "", encoding: "text" });
+    const preview = await raptr.call("read_file", {
+      id: "smp",
+      path: "server-icon.png",
+      as_base64: true,
+    });
+    expect(preview.encoding).toBe("base64");
+    expect(atob(preview.content).slice(1, 4)).toBe("PNG");
+
+    const opened = await raptr.call("read_file", { id: "smp", path: "server.properties" });
+    expect(opened.binary).toBe(false);
+    const saved = await raptr.call("write_file", {
+      id: "smp",
+      path: "server.properties",
+      content: "motd=a\n",
+      expected_modified: opened.modified,
+    });
+    expect(saved.modified).not.toBe(opened.modified);
+    const stale = await raptr
+      .call("write_file", {
+        id: "smp",
+        path: "server.properties",
+        content: "motd=b\n",
+        expected_modified: opened.modified,
+      })
+      .catch((e) => e);
+    expect((stale as RpcError).isConflict).toBe(true);
+  });
+
+  it("downloads, imports over SFTP and cancels transfers", async () => {
+    // Slow enough to cancel one before it finishes.
+    engine = new FakeEngine({ speed: 0.05 });
+    const raptr = new RaptrClient(engine);
+    const { job } = await raptr.call("files_pull", {
+      id: "smp",
+      dir: "plugins",
+      url: "https://example.com/files/ViaVersion.jar",
+    });
+    const key = await raptr.call("sftp_host_key", { host: "nas.local" });
+    const sftp = await raptr.call("files_sftp_import", {
+      id: "smp",
+      host: "nas.local",
+      user: "steve",
+      password: "hunter2",
+      remote_path: "/srv/old-smp",
+      fingerprint: key.fingerprint,
+    });
+    const doomed = await raptr.call("files_pull", {
+      id: "smp",
+      url: "https://example.com/big.zip",
+    });
+    expect(await raptr.call("transfer_cancel", { id: "smp", job: doomed.job })).toEqual({
+      cancelled: true,
+    });
+    for (let i = 0; i < 100; i++) await settle();
+    const transfers = await raptr.call("transfers_list", { id: "smp" });
+    expect(transfers.map((t) => t.job)).toEqual([doomed.job, sftp.job, job]);
+    expect(transfers.map((t) => t.state)).toEqual(["cancelled", "done", "done"]);
+    expect(transfers[2]?.path).toBe("plugins/ViaVersion.jar");
+    expect(transfers[1]?.files).toBe(5);
+    const files = await raptr.call("list_files", { id: "smp", path: "old-smp" });
+    expect(files.map((f) => f.name)).toContain("world");
+  });
 });

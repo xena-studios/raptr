@@ -2,6 +2,7 @@
 //! and streaming it into the server's folder with progress.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::Local;
 
@@ -188,7 +189,9 @@ pub(super) fn free_download_name(dir: &Path, name: &str) -> String {
     free_name(dir, name, |stem, n, ext| format!("{stem} ({}){ext}", n + 1))
 }
 
-/// Downloads `url` into `dir` of the server's files. Returns where it went.
+/// Downloads `url` into `dir` of the server's files. Returns where it went. Setting
+/// `cancel` stops it (within half a second), removing what it had written.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn download_url(
     http_timeout: std::time::Duration,
     paths: &Paths,
@@ -196,11 +199,13 @@ pub(crate) async fn download_url(
     dir: &str,
     url: &str,
     name: Option<&str>,
+    cancel: &AtomicBool,
     on_progress: &(dyn Fn(UrlDownloadProgress) + Send + Sync),
 ) -> Result<String> {
     use futures_util::StreamExt;
     use tokio::io::AsyncWriteExt;
 
+    let stopped = || cancel.load(Ordering::Relaxed);
     let mut url = check_download_url(url)?;
     let folder = resolve(paths, id, dir)?;
     if !folder.is_dir() {
@@ -211,6 +216,9 @@ pub(crate) async fn download_url(
     // Follow redirects by hand, checking each hop's address the same way.
     let mut response = None;
     for _ in 0..=MAX_REDIRECTS {
+        if stopped() {
+            return Err(Error::InvalidState("Cancelled.".into()));
+        }
         let addrs = public_addrs(&url).await?;
         let mut builder = reqwest::Client::builder()
             .user_agent(crate::USER_AGENT)
@@ -268,8 +276,18 @@ pub(crate) async fn download_url(
             total,
         });
         let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk?;
+        loop {
+            if stopped() {
+                return Err(Error::InvalidState("Cancelled.".into()));
+            }
+            // Wake up now and then to see whether it was cancelled.
+            let next =
+                tokio::time::timeout(std::time::Duration::from_millis(500), stream.next()).await;
+            let chunk = match next {
+                Err(_) => continue,
+                Ok(None) => break,
+                Ok(Some(chunk)) => chunk?,
+            };
             done += chunk.len() as u64;
             if done > MAX_DOWNLOAD_BYTES {
                 return Err(Error::InvalidState(
@@ -310,47 +328,4 @@ pub(crate) async fn download_url(
         return Err(Error::io("move", &target)(e));
     }
     Ok(join_rel(dir, &final_name))
-}
-
-impl crate::Core {
-    /// Downloads a file from a public http(s) address into a folder of the server's
-    /// files. `name` defaults to the address's last part; a taken name gets "(2)".
-    /// `on_progress` is called as it goes (from the core's runtime). Returns the new
-    /// file's path.
-    pub fn download_url(
-        &self,
-        id: &str,
-        dir: &str,
-        url: &str,
-        name: Option<String>,
-        on_progress: impl Fn(UrlDownloadProgress) + Send + Sync + 'static,
-    ) -> impl std::future::Future<Output = Result<String>> + 'static {
-        let inner = self.inner.clone();
-        let (id, dir, url) = (id.to_string(), dir.to_string(), url.trim().to_string());
-        self.spawn(async move {
-            inner.config(&id)?;
-            let result = download_url(
-                std::time::Duration::from_secs(15),
-                &inner.paths,
-                &id,
-                &dir,
-                &url,
-                name.as_deref(),
-                &on_progress,
-            )
-            .await;
-            if let Ok(rel) = &result {
-                let host = reqwest::Url::parse(&url)
-                    .ok()
-                    .and_then(|u| u.host_str().map(str::to_string))
-                    .unwrap_or_default();
-                inner.record(
-                    &id,
-                    crate::storage::activity::Kind::Files,
-                    format!("Downloaded {rel} from {host}"),
-                );
-            }
-            result
-        })
-    }
 }

@@ -41,6 +41,14 @@ fn a_deleted_servers_console_is_dropped() {
 }
 
 #[test]
+fn conflicts_have_their_own_code() {
+    let conflict = RpcError::from(crate::Error::Conflict("It changed.".into()));
+    assert_eq!(conflict.code, RpcError::CONFLICT);
+    let failed = RpcError::from(crate::Error::InvalidState("No.".into()));
+    assert_eq!(failed.code, RpcError::FAILED);
+}
+
+#[test]
 fn long_lines_are_cut_on_a_char_boundary() {
     let c = Consoles::default();
     c.push("s", "server", "é".repeat(MAX_CONSOLE_LINE));

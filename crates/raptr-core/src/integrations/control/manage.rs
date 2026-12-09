@@ -11,7 +11,7 @@ use crate::integrations::{network, tools};
 use crate::model::BackupSettings;
 use crate::protocol as p;
 use crate::schedules::{Schedule, Step, When};
-use crate::storage::files::ArchiveFormat;
+use crate::storage::files::{ArchiveFormat, sftp};
 use crate::{Core, ServerInfo};
 
 use super::methods::{confirm, parse, reply, server, settings_of};
@@ -30,6 +30,12 @@ pub const METHODS: &[&str] = &[
     "files_compress",
     "file_extract",
     "files_import",
+    "files_export",
+    "files_pull",
+    "transfers_list",
+    "transfer_cancel",
+    "sftp_host_key",
+    "files_sftp_import",
     "trash_list",
     "trash_restore",
     "trash_purge",
@@ -176,6 +182,78 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             }
             reply(p::PathsResult {
                 paths: core.import_files(&q.id, &q.dir, sources).await?,
+            })
+        }
+        "files_export" => {
+            let q: p::FilesExport = parse(params)?;
+            server(core, &q.id)?;
+            if q.paths.is_empty() {
+                return Err(RpcError::params("pick something to export"));
+            }
+            let to = PathBuf::from(&q.to);
+            if !to.is_absolute() {
+                return Err(RpcError::params(format!(
+                    "{} isn't an absolute path",
+                    to.display()
+                )));
+            }
+            if !to.is_dir() {
+                return Err(failed(format!("{} isn't a folder", to.display())));
+            }
+            let written = core.export_files(&q.id, q.paths, to).await?;
+            reply(p::PathsResult {
+                paths: written
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect(),
+            })
+        }
+        "files_pull" => {
+            let q: p::FilesPull = parse(params)?;
+            server(core, &q.id)?;
+            reply(p::JobStarted {
+                job: core.start_download(&q.id, &q.dir, &q.url, q.name)?,
+            })
+        }
+        "transfers_list" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(core.transfers(&q.id))
+        }
+        "transfer_cancel" => {
+            let q: p::TransferCancel = parse(params)?;
+            server(core, &q.id)?;
+            reply(p::TransferCancelled {
+                cancelled: core.cancel_transfer(&q.id, q.job),
+            })
+        }
+        "sftp_host_key" => {
+            let q: p::SftpHostKey = parse(params)?;
+            let key = core.sftp_host_key(&q.host, q.port.unwrap_or(22)).await?;
+            reply(p::HostKey {
+                algorithm: key.algorithm,
+                fingerprint: key.fingerprint,
+            })
+        }
+        "files_sftp_import" => {
+            let q: p::FilesSftpImport = parse(params)?;
+            server(core, &q.id)?;
+            let login = sftp::Login {
+                host: q.host,
+                port: q.port.unwrap_or(22),
+                user: q.user,
+                password: q.password,
+                private_key: q.private_key,
+                passphrase: q.passphrase,
+            };
+            reply(p::JobStarted {
+                job: core.start_sftp_import(
+                    &q.id,
+                    &q.dir,
+                    login,
+                    &q.remote_path,
+                    &q.fingerprint,
+                )?,
             })
         }
         "trash_list" => {

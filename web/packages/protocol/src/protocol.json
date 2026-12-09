@@ -1978,7 +1978,7 @@
       }
     },
     "read_file": {
-      "description": "Read a text file in a server's folder (up to 1 MB), e.g. server.properties or logs/latest.log.",
+      "description": "Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -1996,20 +1996,55 @@
           "path": {
             "description": "The file, relative to the server's folder.",
             "type": "string"
+          },
+          "as_base64": {
+            "description": "Return the bytes as base64 (up to 8 MB), e.g. to show an image. Text is read\notherwise (up to 4 MB).",
+            "type": "boolean",
+            "default": false
           }
         }
       },
       "result": {
         "required": [
           "path",
-          "content"
+          "content",
+          "encoding",
+          "size",
+          "modified",
+          "binary"
         ],
         "properties": {
           "path": {
             "type": "string"
           },
           "content": {
+            "description": "The text, or base64 of the bytes (see encoding). Empty for a binary file read\nas text.",
             "type": "string"
+          },
+          "encoding": {
+            "description": "How a file's content is given.",
+            "type": "string",
+            "enum": [
+              "text",
+              "base64"
+            ]
+          },
+          "size": {
+            "description": "Bytes.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "modified": {
+            "description": "RFC 3339. Pass it back to write_file as expected_modified.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binary": {
+            "description": "It isn't text (it has a NUL byte in its first 8 KB, or isn't UTF-8).",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -2039,13 +2074,22 @@
           "content": {
             "description": "The whole new text.",
             "type": "string"
+          },
+          "expected_modified": {
+            "description": "The modified time read_file gave. If the file has changed since, nothing is\nwritten and the call fails with a conflict (-32003).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
       "result": {
         "required": [
           "path",
-          "bytes"
+          "bytes",
+          "modified"
         ],
         "properties": {
           "path": {
@@ -2055,6 +2099,13 @@
             "type": "integer",
             "format": "uint",
             "minimum": 0
+          },
+          "modified": {
+            "description": "When it changed now (RFC 3339).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -4117,6 +4168,413 @@
             "items": {
               "type": "string"
             }
+          }
+        },
+        "type": "object"
+      }
+    },
+    "files_export": {
+      "description": "Copy files or folders out of a server's folder into a folder on this computer (absolute path), never replacing anything there. Returns the absolute paths written.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "paths",
+          "to"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "paths": {
+            "description": "The files or folders to copy out, relative to the server's folder.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "to": {
+            "description": "A folder on this computer (absolute path). Nothing there is replaced: a taken\nname gets \"(2)\".",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      }
+    },
+    "files_pull": {
+      "description": "Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "url"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "dir": {
+            "description": "The folder to download into (\"\" for the server's folder).",
+            "type": "string",
+            "default": ""
+          },
+          "url": {
+            "description": "A public http(s) address.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The file's name; the address's last part if left out.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "description": "Follow it with transfers_list; stop it with transfer_cancel.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "transfers_list": {
+      "description": "A server's downloads and SFTP imports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "One transfer and how far it's got.",
+          "type": "object",
+          "properties": {
+            "job": {
+              "description": "Pass it to transfer_cancel.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "id": {
+              "description": "The server it copies into.",
+              "type": "string"
+            },
+            "kind": {
+              "oneOf": [
+                {
+                  "description": "A download from a web address.",
+                  "type": "string",
+                  "const": "link"
+                },
+                {
+                  "description": "An import from another computer over SFTP.",
+                  "type": "string",
+                  "const": "sftp"
+                }
+              ]
+            },
+            "label": {
+              "description": "Where it comes from: the address, or user@host:path.",
+              "type": "string"
+            },
+            "dir": {
+              "description": "The folder it copies into, relative to the server's folder.",
+              "type": "string"
+            },
+            "done": {
+              "description": "Bytes copied so far.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "total": {
+              "description": "Bytes in all, when known.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "files": {
+              "description": "Files copied so far (SFTP).",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "current": {
+              "description": "The file being copied now (for links, the name it gets).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "running",
+                "done",
+                "failed",
+                "cancelled"
+              ]
+            },
+            "error": {
+              "description": "Why it failed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "The new file's path, relative to the server's folder (links).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "skipped": {
+              "description": "Files already there and left alone (SFTP).",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "job",
+            "id",
+            "kind",
+            "label",
+            "dir",
+            "done",
+            "total",
+            "files",
+            "current",
+            "state",
+            "error",
+            "path",
+            "skipped"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "transfer_cancel": {
+      "description": "Stop a running download or SFTP import. What it had copied of the file in progress is removed.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "job"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "job": {
+            "description": "The transfer, from transfers_list.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "cancelled"
+        ],
+        "properties": {
+          "cancelled": {
+            "description": "False if it wasn't running.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "sftp_host_key": {
+      "description": "Connect to an SFTP server without signing in and return its key's fingerprint, for the person to check before importing.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "host"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "host": {
+            "description": "The SFTP server's host name or address.",
+            "type": "string"
+          },
+          "port": {
+            "description": "Its port (22 if left out).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "algorithm",
+          "fingerprint"
+        ],
+        "properties": {
+          "algorithm": {
+            "description": "\"ssh-ed25519\", \"rsa-sha2-512\", …",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "\"SHA256:…\", as ssh shows it. Show it to the person, then pass it to\nfiles_sftp_import.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "files_sftp_import": {
+      "description": "Start copying a file or folder from an SFTP server into a server's folder, never replacing files already there. The server's key must match the accepted fingerprint. Returns a job: follow it with transfers_list.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "host",
+          "user",
+          "remote_path",
+          "fingerprint"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "dir": {
+            "description": "The folder to copy into (\"\" for the server's folder).",
+            "type": "string",
+            "default": ""
+          },
+          "host": {
+            "description": "The SFTP server's host name or address.",
+            "type": "string"
+          },
+          "port": {
+            "description": "Its port (22 if left out).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "default": null
+          },
+          "user": {
+            "description": "The user name to sign in as.",
+            "type": "string"
+          },
+          "password": {
+            "description": "The password (or pass private_key).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "private_key": {
+            "description": "A private key (OpenSSH or PuTTY format), instead of a password.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "passphrase": {
+            "description": "The private key's passphrase, if it has one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "remote_path": {
+            "description": "The file or folder to copy, on the SFTP server.",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "The fingerprint from sftp_host_key the person accepted. The import stops if the\nserver's key doesn't match it.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "description": "Follow it with transfers_list; stop it with transfer_cancel.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
           }
         },
         "type": "object"
