@@ -14,6 +14,7 @@ import { serverLine } from "@/lib/servers";
 import type { ServerDetails } from "@/lib/types";
 import { DiagnosisBanner } from "./diagnosis";
 import { OpenMenu } from "./open-menu";
+import { RestartBanner } from "./restart-banner";
 import { tabsFor } from "./tabs";
 import { UpdateBanner } from "./update-banner";
 
@@ -67,6 +68,7 @@ export function ServerLayout() {
       ) : (
         <UpdateBanner server={s} />
       )}
+      <RestartBanner server={s} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Outlet />
       </div>

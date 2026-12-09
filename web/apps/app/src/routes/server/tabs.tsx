@@ -29,6 +29,12 @@ export const TABS: Tab[] = [
     shows: isMinecraft,
   },
   {
+    id: "config",
+    label: "Config",
+    component: lazy(() => import("./config")),
+    shows: isMinecraft,
+  },
+  {
     id: "addons",
     label: "Add-ons",
     component: lazy(() => import("./addons-tab")),

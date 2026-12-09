@@ -3,6 +3,7 @@
 // a filter, the settings and full screen; files dropped from Finder go into the folder
 // under the pointer.
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ChevronRight,
   FilePlus,
@@ -62,8 +63,11 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
   const settings = useFileSettings();
   const fileManager = useFileManagerName();
   const { confirm } = useConfirm();
-  const [dir, setDir] = useState("");
-  const [file, setFile] = useState<string | null>(null);
+  // Opened from a link (the Config tab's files): that file, or that folder.
+  const search = useSearch({ from: "/servers/$id/$tab" });
+  const navigate = useNavigate();
+  const [dir, setDir] = useState(search.file ? parentOf(search.file) : (search.dir ?? ""));
+  const [file, setFile] = useState<string | null>(search.file ?? null);
   const [trash, setTrash] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -116,6 +120,15 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [full, file]);
+
+  // A link followed while the tab is open; then it's taken off the address.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the link changes
+  useEffect(() => {
+    if (!search.file && search.dir === undefined) return;
+    if (search.file) void openPath(search.file);
+    else if (search.dir !== undefined && search.dir !== dir) void goTo(search.dir);
+    void navigate({ to: ".", search: {}, replace: true });
+  }, [search.file, search.dir]);
 
   /** Leaving an edited file asks first. */
   async function leave(): Promise<boolean> {

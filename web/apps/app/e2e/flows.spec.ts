@@ -251,6 +251,90 @@ test("backups: add a destination, which checks it first, and copy to it", async 
   expect(errors).toEqual([]);
 });
 
+test("players: add someone, find them, ban and unban", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/players");
+  await page.getByRole("button", { name: "Add a player" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Herobrine");
+  await page.getByText("Make them an operator").click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const people = page.getByRole("list").filter({ hasText: "Herobrine" });
+  await expect(people.getByText("Herobrine")).toBeVisible();
+
+  await page.getByRole("tab", { name: /Operators/ }).click();
+  await expect(people.getByText("Herobrine")).toBeVisible();
+  await expect(page.getByText("Alex", { exact: true })).toBeHidden();
+
+  await page.getByRole("button", { name: "Manage Herobrine" }).click();
+  await page.getByRole("menuitem", { name: "Ban…" }).click();
+  await page.getByRole("button", { name: "Ban", exact: true }).click();
+  await page.getByRole("tab", { name: /Banned/ }).click();
+  await expect(page.getByText("Herobrine", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Manage Herobrine" }).click();
+  await page.getByRole("menuitem", { name: "Unban" }).click();
+  await expect(page.getByText("Herobrine", { exact: true })).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test("worlds: pick a play style, change a world setting", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/worlds");
+  await expect(page.getByRole("heading", { name: "world", exact: true })).toBeVisible();
+  const peaceful = page.getByRole("button", { name: /Peaceful/ });
+  await peaceful.click();
+  await expect(peaceful).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Difficulty")).toHaveValue("peaceful");
+
+  await page.getByLabel("Spawn protection").fill("0");
+  await expect(page.getByText("1 change not saved")).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("World settings saved")).toBeVisible();
+  await expect(page.getByText("1 change not saved")).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test("config: answer the optimizer, adjust its plan, apply it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/config");
+  await page.getByRole("button", { name: "Tune it" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^Survival/ }).click();
+  await dialog.getByRole("button", { name: /^10 to 30/ }).click();
+  await dialog.getByRole("button", { name: /^A desktop/ }).click();
+  await dialog.getByRole("button", { name: /^Some/ }).click();
+  await dialog.getByRole("button", { name: /^Anyone/ }).click();
+  await expect(dialog.getByRole("heading", { name: "Here's the plan" })).toBeVisible();
+
+  // Every change says why; any can be given another value or left out.
+  await expect(dialog.getByText("Simulation distance", { exact: true })).toBeVisible();
+  await dialog.getByLabel("Simulation distance", { exact: true }).fill("7");
+  await expect(dialog.getByText("yours")).toBeVisible();
+  await dialog.getByRole("checkbox", { name: "Change Faster explosions" }).click();
+  await dialog.getByRole("button", { name: /^Apply \d+ changes$/ }).click();
+  await expect(page.getByText("Tuned", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Tuned for survival/ })).toBeVisible();
+
+  // The files say so.
+  await page.getByRole("link", { name: /spigot\.yml/ }).click();
+  await expect(page.locator(".monaco-editor")).toContainText("mob-spawn-range: 6");
+  expect(errors).toEqual([]);
+});
+
+test("config: edit a setting, open a config file", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/config");
+  await page.getByLabel("Find a setting").fill("most players");
+  await page.getByLabel("Most players at once").fill("12");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Settings saved")).toBeVisible();
+  // Running, so it waits for a restart; the header says so.
+  await expect(page.getByRole("button", { name: "Restart now" })).toBeVisible();
+  await page.getByRole("link", { name: /bukkit\.yml/ }).click();
+  await expect(page).toHaveURL(/\/files$/);
+  await expect(page.locator(".monaco-editor")).toContainText("spawn-limits");
+  expect(errors).toEqual([]);
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();
@@ -265,6 +349,8 @@ const SCREENS = [
   "/#/servers/smp/console",
   "/#/servers/smp/files",
   "/#/servers/smp/players",
+  "/#/servers/smp/worlds",
+  "/#/servers/smp/config",
   "/#/servers/smp/backups",
   "/#/?settings=backups",
   "/#/servers/smp/schedules",

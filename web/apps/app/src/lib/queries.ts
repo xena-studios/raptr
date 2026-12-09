@@ -156,6 +156,7 @@ export function refreshServer(id: string): void {
     "addons",
     "players",
     "worlds",
+    "config",
     "schedules",
     "activity",
     "update-check",
