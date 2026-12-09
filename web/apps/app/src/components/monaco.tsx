@@ -110,6 +110,53 @@ function defineTheme(): string {
       "scrollbarSlider.background": hex(v("--raptr-text-muted"), "33"),
       "scrollbarSlider.hoverBackground": hex(v("--raptr-text-muted"), "55"),
       "minimap.background": hex(v("--raptr-raised")),
+      "widget.shadow": dark ? "#00000080" : "#00000026",
+      "widget.border": hex(v("--raptr-rule")),
+      "editorWidget.foreground": hex(v("--raptr-text")),
+      "input.foreground": hex(v("--raptr-text")),
+      "input.placeholderForeground": hex(v("--raptr-text-muted")),
+      "inputOption.activeBorder": hex(accent),
+      "inputOption.activeBackground": hex(accent, "33"),
+      // The right-click menu.
+      "menu.background": hex(v("--raptr-raised")),
+      "menu.foreground": hex(v("--raptr-text")),
+      "menu.border": hex(v("--raptr-rule")),
+      "menu.selectionBackground": hex(v("--raptr-muted")),
+      "menu.selectionForeground": hex(v("--raptr-text")),
+      "menu.separatorBackground": hex(v("--raptr-rule")),
+      // F1's command palette, and lists in widgets (suggestions, peek).
+      "quickInput.background": hex(v("--raptr-raised")),
+      "quickInput.foreground": hex(v("--raptr-text")),
+      "quickInputTitle.background": hex(v("--raptr-raised")),
+      "quickInputList.focusBackground": hex(v("--raptr-muted")),
+      "quickInputList.focusForeground": hex(v("--raptr-text")),
+      "quickInputList.focusIconForeground": hex(v("--raptr-text")),
+      "pickerGroup.foreground": hex(accent),
+      "pickerGroup.border": hex(v("--raptr-rule")),
+      "list.activeSelectionBackground": hex(v("--raptr-muted")),
+      "list.activeSelectionForeground": hex(v("--raptr-text")),
+      "list.inactiveSelectionBackground": hex(v("--raptr-muted"), "99"),
+      "list.focusBackground": hex(v("--raptr-muted")),
+      "list.focusForeground": hex(v("--raptr-text")),
+      "list.focusOutline": "#00000000",
+      "list.hoverBackground": hex(v("--raptr-muted"), "99"),
+      "list.highlightForeground": hex(accent),
+      "list.focusHighlightForeground": hex(accent),
+      descriptionForeground: hex(v("--raptr-text-muted")),
+      "keybindingLabel.background": hex(v("--raptr-muted")),
+      "keybindingLabel.foreground": hex(v("--raptr-text")),
+      "keybindingLabel.border": hex(v("--raptr-rule")),
+      "keybindingLabel.bottomBorder": hex(v("--raptr-rule")),
+      "editorSuggestWidget.foreground": hex(v("--raptr-text")),
+      "editorSuggestWidget.border": hex(v("--raptr-rule")),
+      "editorSuggestWidget.highlightForeground": hex(accent),
+      "editorSuggestWidget.selectedForeground": hex(v("--raptr-text")),
+      "editorHoverWidget.border": hex(v("--raptr-rule")),
+      "editorHoverWidget.foreground": hex(v("--raptr-text")),
+      "editorStickyScroll.background": hex(v("--raptr-raised")),
+      "editorStickyScrollHover.background": hex(v("--raptr-muted")),
+      "editorBracketMatch.background": hex(accent, "26"),
+      "editorBracketMatch.border": hex(accent, "80"),
     },
   });
   return "raptr";
@@ -194,7 +241,9 @@ export default function MonacoEditor({
     });
   }, [readOnly, wordWrap]);
 
-  return <div ref={box} className="h-full w-full" />;
+  // `monaco-component` carries the theme's colours, which Monaco's own popups (the
+  // right-click menu, in a shadow root beside the editor) inherit from here.
+  return <div ref={box} className="monaco-component h-full w-full" />;
 }
 
 /** Puts new text in an open editor (loading the file's latest version). */
