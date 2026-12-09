@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseProperties, setProperties } from "./properties";
-import { yamlGet, yamlSet } from "./yaml-lines";
+import { yamlCanSet, yamlGet, yamlSet } from "./yaml-lines";
 
 describe("properties", () => {
   const text =
@@ -75,9 +75,9 @@ list:
       "world-settings.default.mob-spawn-range": "4",
       "world-settings.default.entity-activation-range.animals": "16",
       "messages.whitelist": "Ask Steve: he'll add you",
-      "world-settings.default.nope": "1",
+      "world-settings.nowhere.nope": "1",
     });
-    expect(missing).toEqual(["world-settings.default.nope"]);
+    expect(missing).toEqual(["world-settings.nowhere.nope"]);
     expect(out).toContain("    mob-spawn-range: 4 # near players\n");
     expect(out).toContain("      animals: 16\n");
     expect(out).toContain('  whitelist: "Ask Steve: he\'ll add you"\n');
@@ -85,5 +85,58 @@ list:
     expect(yamlGet(out, ["messages.whitelist"]).get("messages.whitelist")).toBe(
       "Ask Steve: he'll add you",
     );
+  });
+
+  const paper = `_version: 31
+chunks:
+  entity-per-chunk-save-limit:
+    arrow: -1
+    snowball: -1
+  prevent-moving-into-unloaded-chunks: false
+entities:
+  spawning:
+    alt-item-despawn-rate:
+      enabled: false
+      items: {}
+    despawn-ranges:
+      monster:
+        hard: default
+        soft: default
+`;
+
+  it("adds missing entries to a map, lined up with their siblings", () => {
+    expect(yamlCanSet(paper, "chunks.entity-per-chunk-save-limit.trident")).toBe(true);
+    expect(yamlCanSet(paper, "chunks.nope.trident")).toBe(false);
+    const { text: out, missing } = yamlSet(paper, {
+      "chunks.entity-per-chunk-save-limit.arrow": "20",
+      "chunks.entity-per-chunk-save-limit.trident": "10",
+      "entities.spawning.alt-item-despawn-rate.items.cobblestone": "600",
+      "entities.spawning.alt-item-despawn-rate.items.netherrack": "600",
+    });
+    expect(missing).toEqual([]);
+    expect(out).toContain(
+      "  entity-per-chunk-save-limit:\n    arrow: 20\n    snowball: -1\n    trident: 10\n  prevent-moving",
+    );
+    expect(out).toContain(
+      "      items:\n        cobblestone: 600\n        netherrack: 600\n    despawn-ranges:",
+    );
+  });
+
+  it("turns a plain value into a map", () => {
+    const { text: out } = yamlSet(paper, {
+      "entities.spawning.despawn-ranges.monster.hard": { horizontal: "64", vertical: "default" },
+    });
+    expect(out).toContain(
+      "      monster:\n        hard:\n          horizontal: 64\n          vertical: default\n        soft: default",
+    );
+    // And sets it in place once it is one.
+    const again = yamlSet(out, {
+      "entities.spawning.despawn-ranges.monster.hard": { horizontal: "80", vertical: "default" },
+    }).text;
+    expect(
+      yamlGet(again, ["entities.spawning.despawn-ranges.monster.hard.horizontal"]).get(
+        "entities.spawning.despawn-ranges.monster.hard.horizontal",
+      ),
+    ).toBe("80");
   });
 });

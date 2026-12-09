@@ -232,27 +232,45 @@ test("worlds: pick a play style, change a world setting", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("config: preview and apply a preset, edit a setting, open a config file", async ({ page }) => {
+test("config: answer the optimizer, adjust its plan, apply it", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/servers/smp/config");
-  const balanced = page.getByRole("button", { name: /Balanced/ });
-  await balanced.click();
+  await page.getByRole("button", { name: "Tune it" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("View distance")).toBeVisible();
-  await dialog.getByRole("button", { name: /Apply \d+ changes/ }).click();
-  await expect(page.getByText("Balanced is set")).toBeVisible();
-  await expect(balanced.getByText("In use")).toBeVisible();
+  await dialog.getByRole("button", { name: /^Survival/ }).click();
+  await dialog.getByRole("button", { name: /^10 to 30/ }).click();
+  await dialog.getByRole("button", { name: /^A desktop/ }).click();
+  await dialog.getByRole("button", { name: /^Some/ }).click();
+  await dialog.getByRole("button", { name: /^Anyone/ }).click();
+  await expect(dialog.getByRole("heading", { name: "Here's the plan" })).toBeVisible();
 
+  // Every change says why; any can be given another value or left out.
+  await expect(dialog.getByText("Simulation distance", { exact: true })).toBeVisible();
+  await dialog.getByLabel("Simulation distance", { exact: true }).fill("7");
+  await expect(dialog.getByText("yours")).toBeVisible();
+  await dialog.getByRole("checkbox", { name: "Change Faster explosions" }).click();
+  await dialog.getByRole("button", { name: /^Apply \d+ changes$/ }).click();
+  await expect(page.getByText("Tuned", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Tuned for survival/ })).toBeVisible();
+
+  // The files say so.
+  await page.getByRole("link", { name: /spigot\.yml/ }).click();
+  await expect(page.locator(".monaco-editor")).toContainText("mob-spawn-range: 6");
+  expect(errors).toEqual([]);
+});
+
+test("config: edit a setting, open a config file", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/config");
   await page.getByLabel("Find a setting").fill("most players");
   await page.getByLabel("Most players at once").fill("12");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Settings saved")).toBeVisible();
   // Running, so it waits for a restart; the header says so.
   await expect(page.getByRole("button", { name: "Restart now" })).toBeVisible();
-
-  await page.getByRole("link", { name: /spigot\.yml/ }).click();
+  await page.getByRole("link", { name: /bukkit\.yml/ }).click();
   await expect(page).toHaveURL(/\/files$/);
-  await expect(page.locator(".monaco-editor")).toContainText("mob-spawn-range: 6");
+  await expect(page.locator(".monaco-editor")).toContainText("spawn-limits");
   expect(errors).toEqual([]);
 });
 

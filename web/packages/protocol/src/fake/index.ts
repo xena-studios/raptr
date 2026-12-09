@@ -171,8 +171,8 @@ world-settings:
     simulation-distance: default
     mob-spawn-range: 8
     merge-radius:
-      item: 2.5
-      exp: 3.0
+      item: 0.5
+      exp: -1.0
     entity-activation-range:
       animals: 32
       monsters: 32
@@ -181,6 +181,7 @@ world-settings:
       water: 16
       villagers: 32
       flying-monsters: 32
+      tick-inactive-villagers: true
     entity-tracking-range:
       players: 128
       animals: 96
@@ -188,24 +189,75 @@ world-settings:
 
 const PAPER_WORLD_YML = `# This is the world defaults configuration file for Paper.
 _version: 31
+anticheat:
+  anti-xray:
+    enabled: false
+    engine-mode: 1
 chunks:
+  auto-save-interval: default
+  delay-chunk-unloads-by: 10s
+  entity-per-chunk-save-limit:
+    arrow: -1
+    ender_pearl: -1
+    experience_orb: -1
+    fireball: -1
+    small_fireball: -1
+    snowball: -1
   max-auto-save-chunks-per-tick: 24
   prevent-moving-into-unloaded-chunks: false
 collisions:
+  fix-climbing-bypassing-cramming-rule: false
   max-entity-collisions: 8
 entities:
   armor-stands:
     do-collision-entity-lookups: true
     tick: true
   spawning:
-    monster-spawn-max-light-level: 0
+    alt-item-despawn-rate:
+      enabled: false
+      items:
+        cobblestone: 300
+    despawn-ranges:
+      ambient:
+        hard: default
+        soft: default
+      monster:
+        hard: default
+        soft: default
+    monster-spawn-max-light-level: default
+    spawn-limits:
+      ambient: -1
+      axolotls: -1
+      creature: -1
+      monster: -1
+      underground_water_creature: -1
+      water_ambient: -1
+      water_creature: -1
 environment:
   optimize-explosions: false
+  treasure-maps:
+    enabled: true
+    find-already-discovered:
+      loot-tables: default
+      villager-trade: false
+lootables:
+  auto-replenish: false
 misc:
   redstone-implementation: VANILLA
+  update-pathfinding-on-block-update: true
 tick-rates:
   grass-spread: 1
   mob-spawner: 1
+`;
+
+const PAPER_GLOBAL_YML = `# This is the global configuration file for Paper.
+_version: 29
+chunk-loading-basic:
+  player-max-chunk-load-rate: 100.0
+item-validation:
+  book-size:
+    page-max: 2560
+    total-multiplier: 0.98
 `;
 
 /** A believable server folder: nested folders, configs, jars, an image, logs and a zip. */
@@ -229,7 +281,7 @@ function fakeFiles(port: number, name: string): Map<string, string> {
     ],
     ["bukkit.yml", BUKKIT_YML],
     ["spigot.yml", SPIGOT_YML],
-    ["config/paper-global.yml", "chunk-loading-basic:\n  player-max-chunk-load-rate: 100.0\n"],
+    ["config/paper-global.yml", PAPER_GLOBAL_YML],
     ["config/paper-world-defaults.yml", PAPER_WORLD_YML],
     ["plugins/LuckPerms/config.yml", "server: global\nstorage-method: h2\n"],
     ["plugins/Essentials/config.yml", "nickname-prefix: '~'\nteleport-cooldown: 0\n"],

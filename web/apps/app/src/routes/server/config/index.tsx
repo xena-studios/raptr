@@ -1,31 +1,29 @@
-// A Minecraft server's config: presets that tune it for how it's used, every
+// A Minecraft server's config: the optimizer that tunes it for how it's played, every
 // server.properties setting in plain words, and its other config files a click from
 // the editor.
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Check, FileCog, FolderCog, Search, X } from "lucide-react";
+import { FileCog, FolderCog, Gauge, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
 import { Section } from "@/components/page";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { q } from "@/lib/queries";
 import type { ServerDetails } from "@/lib/types";
 import { GROUPS, SETTINGS, type Setting, settingFor } from "./catalog";
-import { PresetDialog, presetState } from "./preset-dialog";
-import { PRESET_FILES, PRESETS, type Preset } from "./presets";
 import { PropertyRow, SaveBar, useDraft } from "./properties-form";
-import { configFile, useServerProperties } from "./use-config";
+import { type Mode, Optimizer } from "./tuning/optimizer";
+import { describeAnswers } from "./tuning/plan";
+import { useAnswers } from "./tuning/store";
+import { useServerProperties } from "./use-config";
 
 export default function ConfigTab({ server }: { server: ServerDetails }) {
   const props = useServerProperties(server);
   const draft = useDraft(props.values);
   const [needle, setNeedle] = useState("");
-  const [preset, setPreset] = useState<Preset | null>(null);
-  const files = useQueries({ queries: PRESET_FILES.map((p) => configFile(server.id, p)) });
-  const texts = Object.fromEntries(PRESET_FILES.map((p, i) => [p, files[i]?.data]));
-  const loaded = files.every((f) => f.isSuccess);
+  const [optimizing, setOptimizing] = useState<Mode | null>(null);
+  const answers = useAnswers(server.id);
 
   const groups = useMemo(() => {
     const values = props.values;
@@ -66,43 +64,7 @@ export default function ConfigTab({ server }: { server: ServerDetails }) {
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
-      <Section
-        title="Optimize"
-        description="Tune the server for how it's played. Each preset shows exactly what it changes before anything is saved."
-      >
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {PRESETS.map((p) => {
-            const state = loaded ? presetState(p, texts) : null;
-            const Icon = p.icon;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setPreset(p)}
-                disabled={!loaded}
-                className="group flex flex-col items-start gap-2 rounded-lg border bg-card p-4 text-left transition-colors hover:border-brand/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60 data-[on=true]:border-brand data-[on=true]:bg-brand-wash"
-                data-on={state?.inUse ?? false}
-              >
-                <span className="flex w-full items-center justify-between">
-                  <span className="grid size-8 place-items-center rounded-md bg-sunken text-brand">
-                    <Icon className="size-4" />
-                  </span>
-                  {state?.inUse && (
-                    <Badge>
-                      <Check /> In use
-                    </Badge>
-                  )}
-                </span>
-                <span className="text-sm font-medium">{p.name}</span>
-                <span className="text-xs text-pretty text-muted-foreground">{p.summary}</span>
-                <span className="mt-auto inline-flex items-center gap-1 pt-1 text-xs text-muted-foreground group-hover:text-foreground">
-                  {state?.inUse ? "See its settings" : "Preview"} <ArrowRight className="size-3" />
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </Section>
+      <OptimizeCard server={server} onOpen={setOptimizing} />
 
       <Section
         title="Server settings"
@@ -164,8 +126,52 @@ export default function ConfigTab({ server }: { server: ServerDetails }) {
         }}
       />
 
-      <PresetDialog server={server} preset={preset} texts={texts} onClose={() => setPreset(null)} />
+      <Optimizer
+        server={server}
+        mode={optimizing}
+        initial={answers}
+        onClose={() => setOptimizing(null)}
+      />
     </div>
+  );
+}
+
+/** What the optimizer does, what the server is tuned for, and the way in. */
+function OptimizeCard({ server, onOpen }: { server: ServerDetails; onOpen: (m: Mode) => void }) {
+  const answers = useAnswers(server.id);
+  return (
+    <section className="relative overflow-hidden rounded-xl border bg-card">
+      <div className="flex flex-wrap items-center gap-5 p-5">
+        <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-brand-wash text-brand">
+          <Gauge className="size-6" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+            Optimize
+          </p>
+          <h2 className="mt-0.5 text-base font-semibold tracking-tight">
+            {answers
+              ? `Tuned for ${describeAnswers(answers).toLowerCase()}`
+              : "Tune it for how it's played"}
+          </h2>
+          <p className="mt-1 max-w-xl text-sm text-pretty text-muted-foreground">
+            {answers
+              ? "Changed the server, or how it's played? Answer again and see what changes."
+              : "A few questions about the server, then a plan built from the YouHaveTrouble and Paper Chan optimization guides: every change with why, yours to adjust before anything is saved."}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {answers && (
+            <Button variant="ghost" size="sm" onClick={() => onOpen("defaults")}>
+              <RotateCcw data-icon="inline-start" /> Defaults
+            </Button>
+          )}
+          <Button onClick={() => onOpen("ask")} size="sm" variant={answers ? "outline" : "default"}>
+            <Sparkles data-icon="inline-start" /> {answers ? "Tune again" : "Tune it"}
+          </Button>
+        </div>
+      </div>
+    </section>
   );
 }
 
