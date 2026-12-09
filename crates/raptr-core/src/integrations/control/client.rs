@@ -83,6 +83,7 @@ impl Client {
                 | "files_compress"
                 | "file_extract"
                 | "files_import"
+                | "files_export"
                 | "backup_delete"
                 | "addon_update"
                 | "connection_test"

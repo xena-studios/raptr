@@ -256,6 +256,7 @@ fn downloads_refuse_this_computer() {
         .build()
         .unwrap();
     let none = |_: UrlDownloadProgress| {};
+    let go = std::sync::atomic::AtomicBool::new(false);
     let timeout = std::time::Duration::from_secs(1);
     for url in [
         "http://127.0.0.1:9/x.jar",
@@ -263,7 +264,9 @@ fn downloads_refuse_this_computer() {
         "http://localhost:9/x.jar",
         "http://10.1.2.3/x.jar",
     ] {
-        let result = rt.block_on(download_url(timeout, &paths, "s", "", url, None, &none));
+        let result = rt.block_on(download_url(
+            timeout, &paths, "s", "", url, None, &go, &none,
+        ));
         let message = result.unwrap_err().to_string();
         assert!(message.contains("private network"), "{url}: {message}");
     }
@@ -276,6 +279,7 @@ fn downloads_refuse_this_computer() {
             "../x",
             "https://x.io/a",
             None,
+            &go,
             &none
         ))
         .is_err()
@@ -288,6 +292,7 @@ fn downloads_refuse_this_computer() {
             "",
             "https://x.io/",
             None,
+            &go,
             &none
         ))
         .is_err()
@@ -307,12 +312,16 @@ fn stays_inside_the_folder() {
     assert!(resolve(&paths, "s", "../secret.txt").is_err());
     assert!(resolve(&paths, "s", "/etc/passwd").is_err());
     assert_eq!(
-        read_text(&paths, "s", "server.properties").unwrap(),
+        read(&paths, "s", "server.properties", false)
+            .unwrap()
+            .content,
         "motd=hi\n"
     );
     write_text(&paths, "s", "server.properties", "motd=bye\n").unwrap();
     assert_eq!(
-        read_text(&paths, "s", "server.properties").unwrap(),
+        read(&paths, "s", "server.properties", false)
+            .unwrap()
+            .content,
         "motd=bye\n"
     );
 
@@ -328,6 +337,259 @@ fn stays_inside_the_folder() {
             paths.server("s").join("link"),
         )
         .unwrap();
-        assert!(read_text(&paths, "s", "link").is_err());
+        assert!(read(&paths, "s", "link", false).is_err());
     }
+}
+
+#[test]
+fn reads_text_binary_and_base64() {
+    let (_dir, paths) = server();
+    let root = paths.server("s");
+    std::fs::write(root.join("motd.txt"), "hi\n").unwrap();
+    std::fs::write(root.join("icon.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    std::fs::write(root.join("latin1.txt"), b"caf\xe9").unwrap();
+
+    let text = read(&paths, "s", "motd.txt", false).unwrap();
+    assert_eq!(text.content, "hi\n");
+    assert_eq!(text.size, 3);
+    assert!(!text.binary && !text.base64);
+    assert!(text.modified.is_some());
+
+    // A binary file read as text is empty and marked, not an error.
+    let png = read(&paths, "s", "icon.png", false).unwrap();
+    assert!(png.binary);
+    assert_eq!(png.content, "");
+    assert_eq!(png.size, 16);
+    assert!(read(&paths, "s", "latin1.txt", false).unwrap().binary);
+
+    let b64 = read(&paths, "s", "icon.png", true).unwrap();
+    assert!(b64.binary && b64.base64);
+    assert_eq!(b64.content, "iVBORw0KGgoAAAANSUhEUg==");
+
+    // Only the first 8 KB decide whether it's binary.
+    let mut late = vec![b'a'; SNIFF_BYTES];
+    late.push(0);
+    assert!(!looks_binary(&late));
+    assert!(looks_binary(b"a\0b"));
+
+    assert!(
+        read(&paths, "s", "", false).is_err(),
+        "a folder isn't a file"
+    );
+}
+
+#[test]
+fn reads_are_capped() {
+    let (_dir, paths) = server();
+    let root = paths.server("s");
+    let big = std::fs::File::create(root.join("big.log")).unwrap();
+    big.set_len(MAX_EDIT_BYTES + 1).unwrap();
+    let message = read(&paths, "s", "big.log", false).unwrap_err().to_string();
+    assert!(message.contains("too big"), "{message}");
+    // As base64 it's allowed up to 8 MB.
+    assert!(read(&paths, "s", "big.log", true).is_ok());
+    big.set_len(MAX_BASE64_BYTES + 1).unwrap();
+    assert!(read(&paths, "s", "big.log", true).is_err());
+}
+
+#[test]
+fn writes_refuse_a_file_changed_since_it_was_read() {
+    let (_dir, paths) = server();
+    let root = paths.server("s");
+    std::fs::write(root.join("server.properties"), "motd=a\n").unwrap();
+    let opened = read(&paths, "s", "server.properties", false)
+        .unwrap()
+        .modified
+        .unwrap()
+        .to_rfc3339();
+
+    // Unchanged: it saves and says when.
+    let saved = write_unless_changed(&paths, "s", "server.properties", "motd=b\n", Some(&opened))
+        .unwrap()
+        .unwrap();
+
+    // Someone else saves meanwhile.
+    let file = std::fs::File::options()
+        .write(true)
+        .open(root.join("server.properties"))
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+    let stale = saved.to_rfc3339();
+    let error = write_unless_changed(&paths, "s", "server.properties", "motd=c\n", Some(&stale))
+        .unwrap_err();
+    assert!(matches!(error, Error::Conflict(_)), "{error}");
+    assert!(error.to_string().contains("changed since you opened it"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("server.properties")).unwrap(),
+        "motd=b\n"
+    );
+
+    // Without a time, or for a new file, it just saves.
+    write_unless_changed(&paths, "s", "server.properties", "motd=d\n", None).unwrap();
+    write_unless_changed(&paths, "s", "new.txt", "x", Some(&stale)).unwrap();
+    assert!(write_unless_changed(&paths, "s", "new.txt", "x", Some("yesterday")).is_err());
+}
+
+#[test]
+fn exports_never_replace() {
+    let (dir, paths) = server();
+    let root = paths.server("s");
+    std::fs::create_dir_all(root.join("world/region")).unwrap();
+    std::fs::write(root.join("world/level.dat"), "w").unwrap();
+    std::fs::write(root.join("ops.json"), "[]").unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("ops.json"), "mine").unwrap();
+
+    let written = export(&paths, "s", &["world".into(), "ops.json".into()], &out).unwrap();
+    assert_eq!(written, vec![out.join("world"), out.join("ops (2).json")]);
+    assert_eq!(
+        std::fs::read_to_string(out.join("ops.json")).unwrap(),
+        "mine"
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.join("world/level.dat")).unwrap(),
+        "w"
+    );
+    assert!(out.join("world/region").is_dir());
+
+    // Not into a file, not out of the folder, not into itself.
+    assert!(export(&paths, "s", &["ops.json".into()], &out.join("ops.json")).is_err());
+    assert!(export(&paths, "s", &["../secret".into()], &out).is_err());
+    assert!(export(&paths, "s", &["".into()], &out).is_err());
+    assert!(export(&paths, "s", &["world".into()], &root.join("world/region")).is_err());
+}
+
+#[test]
+fn sftp_imports_never_replace_or_escape() {
+    let (dir, paths) = server();
+    let real_root = paths.server("s").canonicalize().unwrap();
+    std::fs::write(real_root.join("ops.json"), "mine").unwrap();
+
+    // Already there: left alone.
+    assert!(
+        sftp::place_file(&real_root, &real_root.join("ops.json"))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        std::fs::read_to_string(real_root.join("ops.json")).unwrap(),
+        "mine"
+    );
+    // New, in a new folder: made.
+    let new = real_root.join("plugins/a/b.jar");
+    assert!(sftp::place_file(&real_root, &new).unwrap().is_some());
+    assert!(new.is_file());
+
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, real_root.join("link")).unwrap();
+        assert!(sftp::place_file(&real_root, &real_root.join("link/x.txt")).is_err());
+        assert!(!outside.join("x.txt").exists());
+        // A link where the file would go is never written through.
+        std::os::unix::fs::symlink(outside.join("y.txt"), real_root.join("y.txt")).unwrap();
+        assert!(
+            sftp::place_file(&real_root, &real_root.join("y.txt"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(!outside.join("y.txt").exists());
+    }
+    drop(dir);
+}
+
+#[test]
+fn sftp_names_hosts_and_fingerprints() {
+    assert_eq!(sftp::local_name("/srv/mc/world/").unwrap(), "world");
+    assert_eq!(sftp::local_name("plugins").unwrap(), "plugins");
+    assert_eq!(sftp::local_name("/").unwrap(), "import");
+    assert!(sftp::local_name("/srv/..").is_err());
+
+    assert!(sftp::check_host("nas.local", 22).is_ok());
+    assert!(sftp::check_host("192.168.1.20", 2222).is_ok());
+    for bad in ["", "  ", "user@host", "a b", "host/path"] {
+        assert!(sftp::check_host(bad, 22).is_err(), "{bad}");
+    }
+    assert!(sftp::check_host("host", 0).is_err());
+
+    let fp = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
+    assert!(sftp::same_fingerprint(
+        fp,
+        "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+    ));
+    assert!(sftp::same_fingerprint(fp, &format!("  {fp}\n")));
+    assert!(!sftp::same_fingerprint(
+        fp,
+        "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFV"
+    ));
+    assert!(!sftp::same_fingerprint("", ""));
+    assert!(!sftp::same_fingerprint("SHA256:", "SHA256:"));
+
+    let login = sftp::Login {
+        host: "nas.local".into(),
+        port: 22,
+        user: "steve".into(),
+        password: Some("hunter2".into()),
+        private_key: Some("-----BEGIN OPENSSH PRIVATE KEY-----".into()),
+        passphrase: Some("secret".into()),
+    };
+    let shown = format!("{login:?}");
+    assert!(!shown.contains("hunter2") && !shown.contains("BEGIN") && !shown.contains("secret"));
+    assert_eq!(login.label("/srv/mc"), "steve@nas.local:/srv/mc");
+    assert!(login.check().is_ok());
+    let no_secret = sftp::Login {
+        password: None,
+        private_key: Some("  ".into()),
+        ..login
+    };
+    assert!(no_secret.check().is_err());
+}
+
+#[test]
+fn transfers_are_listed_cancelled_and_pruned() {
+    use std::time::{Duration, Instant};
+    use transfers::*;
+
+    let mut reg = Registry::default();
+    let t0 = Instant::now();
+    let (a, a_cancel) = reg.start("s", TransferKind::Link, "https://x.io/a.jar", "", t0);
+    let (b, _) = reg.start("s", TransferKind::Sftp, "steve@nas:/srv", "plugins", t0);
+    let (other, _) = reg.start("t", TransferKind::Link, "https://x.io/b.jar", "", t0);
+
+    reg.update(a, |t| {
+        t.done = 10;
+        t.total = Some(100);
+    });
+    let list = reg.list("s", t0);
+    assert_eq!(list.iter().map(|t| t.job).collect::<Vec<_>>(), vec![b, a]);
+    assert_eq!(list[1].done, 10);
+    assert_eq!(list[1].state, TransferState::Running);
+
+    // Only that server's running jobs can be cancelled.
+    assert!(!reg.cancel("s", other));
+    assert!(reg.cancel("s", a));
+    assert!(a_cancel.load(std::sync::atomic::Ordering::Relaxed));
+    reg.finish(a, Some("Cancelled.".into()), t0);
+    reg.finish(b, Some("Connection refused".into()), t0);
+    assert!(!reg.cancel("s", a), "it isn't running any more");
+    let list = reg.list("s", t0);
+    assert_eq!(list[0].state, TransferState::Failed);
+    assert_eq!(list[0].error.as_deref(), Some("Connection refused"));
+    assert_eq!(list[1].state, TransferState::Cancelled);
+    assert_eq!(list[1].error, None);
+
+    // Finished ones stay a while; a finished job no longer changes.
+    reg.update(a, |t| t.done = 99);
+    assert_eq!(reg.list("s", t0)[1].done, 10);
+    let later = t0 + KEEP_FINISHED - Duration::from_secs(1);
+    assert_eq!(reg.list("s", later).len(), 2);
+    let much_later = t0 + KEEP_FINISHED + Duration::from_secs(1);
+    assert!(reg.list("s", much_later).is_empty());
+    // Running ones are never pruned.
+    assert_eq!(reg.list("t", much_later).len(), 1);
+    reg.finish(other, None, much_later);
+    assert_eq!(reg.list("t", much_later)[0].state, TransferState::Done);
 }

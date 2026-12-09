@@ -25,6 +25,11 @@ export class RpcError extends Error {
   get needsConfirm(): boolean {
     return this.code === ErrorCode.NeedsConfirm;
   }
+
+  /** It changed since it was read (`write_file` with `expected_modified`): reload, or save again without it. */
+  get isConflict(): boolean {
+    return this.code === ErrorCode.Conflict;
+  }
 }
 
 export const ErrorCode = {
@@ -37,6 +42,8 @@ export const ErrorCode = {
   /** A destructive method without `confirm: true`. */
   NeedsConfirm: -32001,
   Unauthorized: -32002,
+  /** It changed since the caller read it (`write_file` with `expected_modified`). */
+  Conflict: -32003,
 } as const;
 
 /** Turns whatever a transport rejected with into an {@link RpcError}. */

@@ -69,6 +69,11 @@ serde_norway = "0.9"
 quick-xml = "0.42"
 regex = "1"
 tempfile = "3"
+# Image previews in the file manager (read_file as base64).
+base64 = "0.22"
+# Importing files over SFTP. The ring backend, so no extra C toolchain (aws-lc) is needed.
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+russh-sftp = "4"
 # Checks the signature on Raptr's own update manifest (latest.json).
 # Tests only: makes a throwaway key pair to sign a test manifest.
 

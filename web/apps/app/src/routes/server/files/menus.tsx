@@ -4,6 +4,7 @@ import {
   Archive,
   ClipboardCopy,
   Copy,
+  Download,
   ExternalLink,
   FilePlus,
   Folder,
@@ -24,6 +25,7 @@ import {
 import { openWith } from "@/lib/open";
 import { canPick } from "@/lib/pick";
 import type { useFileActions } from "./actions";
+import { exportFiles } from "./export";
 import { type FileEntry, isArchive, parentOf } from "./model";
 
 type Actions = ReturnType<typeof useFileActions>["actions"];
@@ -83,6 +85,11 @@ export function EntryMenu({
           <Archive /> Compress…
         </DropdownMenuItem>
       )}
+      {canPick && (
+        <DropdownMenuItem onClick={() => void exportFiles(id, [entry.path])}>
+          <Download /> Save a copy…
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={() => actions.copyPath(entry.path)}>
         <ClipboardCopy /> Copy path
       </DropdownMenuItem>
@@ -95,10 +102,12 @@ export function EntryMenu({
 }
 
 export function SelectionMenu({
+  id,
   dir,
   items,
   actions,
 }: {
+  id: string;
   dir: string;
   items: FileEntry[];
   actions: Actions;
@@ -112,6 +121,18 @@ export function SelectionMenu({
       <DropdownMenuItem onClick={() => actions.compress(dir, items)}>
         <Archive /> Compress…
       </DropdownMenuItem>
+      {canPick && (
+        <DropdownMenuItem
+          onClick={() =>
+            void exportFiles(
+              id,
+              items.map((f) => f.path),
+            )
+          }
+        >
+          <Download /> Save copies…
+        </DropdownMenuItem>
+      )}
       <DropdownMenuSeparator />
       <DropdownMenuItem variant="destructive" onClick={() => void actions.remove(items)}>
         <Trash2 /> Move to trash

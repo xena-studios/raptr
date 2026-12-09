@@ -19,12 +19,6 @@ export const isArchive = (name: string) => /\.(zip|tar|tar\.gz|tgz)$/i.test(name
 export const isImage = (name: string) => /\.(png|jpe?g|gif|webp|bmp|ico|svg)$/i.test(name);
 /** Logs are shown read-only: the server writes them. */
 export const isLog = (name: string) => /\.log(\.\d+)?$|\.log\.gz$/i.test(name);
-/** Files that are never text, so they don't try to open in the editor. */
-export const isBinary = (name: string) =>
-  /\.(jar|dat|dat_old|mca|mcr|zip|gz|tgz|tar|db|sqlite|so|dylib|dll|exe|bin|class|nbt|lock|ogg|mp3|wav)$/i.test(
-    name,
-  );
-
 /** Folders first, then names as people read them (2 before 10, any case). */
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 export const sortEntries = (list: FileEntry[]) =>

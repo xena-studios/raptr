@@ -361,12 +361,33 @@ pub struct ReadFile {
     pub id: String,
     /// The file, relative to the server's folder.
     pub path: String,
+    /// Return the bytes as base64 (up to 8 MB), e.g. to show an image. Text is read
+    /// otherwise (up to 4 MB).
+    #[serde(default)]
+    pub as_base64: bool,
+}
+
+/// How a file's content is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Encoding {
+    Text,
+    Base64,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FileText {
     pub path: String,
+    /// The text, or base64 of the bytes (see encoding). Empty for a binary file read
+    /// as text.
     pub content: String,
+    pub encoding: Encoding,
+    /// Bytes.
+    pub size: u64,
+    /// RFC 3339. Pass it back to write_file as expected_modified.
+    pub modified: Option<String>,
+    /// It isn't text (it has a NUL byte in its first 8 KB, or isn't UTF-8).
+    pub binary: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -378,12 +399,18 @@ pub struct WriteFile {
     pub path: String,
     /// The whole new text.
     pub content: String,
+    /// The modified time read_file gave. If the file has changed since, nothing is
+    /// written and the call fails with a conflict (-32003).
+    #[serde(default)]
+    pub expected_modified: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Written {
     pub path: String,
     pub bytes: usize,
+    /// When it changed now (RFC 3339).
+    pub modified: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

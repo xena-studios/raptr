@@ -141,6 +141,33 @@ test("edit and save a file", async ({ page }) => {
   await expect(page.getByText("Saved server.properties")).toBeVisible();
 });
 
+test("files: preview an image, download from a link, check an SFTP host", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/files");
+  const grid = page.getByRole("grid");
+
+  await grid.getByText("server-icon.png", { exact: true }).click();
+  await expect(page.getByRole("img", { name: "server-icon.png" })).toBeVisible();
+  await page.getByRole("button", { name: "Close the file" }).click();
+
+  await page.getByRole("button", { name: "New" }).click();
+  await page.getByRole("menuitem", { name: "Download from a link…" }).click();
+  await page.getByLabel("Address").fill("https://example.com/files/Geyser.jar");
+  await expect(page.getByLabel("Save as")).toHaveValue("Geyser.jar");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(page.getByText("Downloaded", { exact: false }).first()).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(grid.getByText("Geyser.jar", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "New" }).click();
+  await page.getByRole("menuitem", { name: "Copy from another server (SFTP)…" }).click();
+  await page.getByLabel("Host").fill("play.example.com");
+  await page.getByRole("button", { name: "Check the server" }).click();
+  await expect(page.getByText(/SHA256:/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();

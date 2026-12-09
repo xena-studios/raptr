@@ -191,7 +191,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<ReadFile, FileText>(
         "read_file",
-        "Read a text file in a server's folder (up to 1 MB), e.g. server.properties or logs/latest.log.",
+        "Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change.",
     )
     .read_only(),
     method::<WriteFile, Written>(
@@ -320,6 +320,35 @@ pub static METHODS: &[Method] = &[
     method::<FilesImport, PathsResult>(
         "files_import",
         "Copy files or folders from this computer (absolute paths) into a server's folder.",
+    )
+    .not_a_tool(),
+    method::<FilesExport, PathsResult>(
+        "files_export",
+        "Copy files or folders out of a server's folder into a folder on this computer (absolute path), never replacing anything there. Returns the absolute paths written.",
+    )
+    .not_a_tool(),
+    method::<FilesPull, JobStarted>(
+        "files_pull",
+        "Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list.",
+    ),
+    method::<ServerId, Vec<crate::storage::files::transfers::Transfer>>(
+        "transfers_list",
+        "A server's downloads and SFTP imports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes).",
+    )
+    .read_only(),
+    method::<TransferCancel, TransferCancelled>(
+        "transfer_cancel",
+        "Stop a running download or SFTP import. What it had copied of the file in progress is removed.",
+    ),
+    method::<SftpHostKey, HostKey>(
+        "sftp_host_key",
+        "Connect to an SFTP server without signing in and return its key's fingerprint, for the person to check before importing.",
+    )
+    .read_only()
+    .not_a_tool(),
+    method::<FilesSftpImport, JobStarted>(
+        "files_sftp_import",
+        "Start copying a file or folder from an SFTP server into a server's folder, never replacing files already there. The server's key must match the accepted fingerprint. Returns a job: follow it with transfers_list.",
     )
     .not_a_tool(),
     method::<ServerId, Vec<TrashItem>>(

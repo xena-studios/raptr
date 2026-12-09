@@ -51,14 +51,13 @@ pub const SOCKET_FILE: &str = "control.sock";
 /// Where the port and token are written (Windows).
 pub const ENDPOINT_FILE: &str = "control.json";
 
-/// Requests bigger than this are refused (it bounds `write_file`).
+/// Requests bigger than this are refused (it bounds `write_file`: a 4 MB file is at
+/// most 24 MB of JSON, every byte escaped as `\uXXXX`).
 const MAX_LINE: u64 = 32 * 1024 * 1024;
 /// Console lines kept per server for `console_tail`.
 const CONSOLE_KEEP: usize = 2000;
 /// Longer console lines are cut.
 const MAX_CONSOLE_LINE: usize = 4096;
-/// Text files bigger than this aren't returned by `read_file`.
-const MAX_READ: u64 = 1024 * 1024;
 
 // Errors -------------------------------------------------------------------------
 
@@ -131,6 +130,8 @@ impl RpcError {
     /// A destructive method without `"confirm": true`.
     pub const NEEDS_CONFIRM: i64 = -32001;
     const UNAUTHORIZED: i64 = -32002;
+    /// It changed since the caller read it (`write_file` with `expected_modified`).
+    pub const CONFLICT: i64 = -32003;
 
     fn new(code: i64, message: impl Into<String>) -> Self {
         Self {
@@ -146,7 +147,11 @@ impl RpcError {
 
 impl From<crate::Error> for RpcError {
     fn from(e: crate::Error) -> Self {
-        Self::new(Self::FAILED, e.to_string())
+        let code = match e {
+            crate::Error::Conflict(_) => Self::CONFLICT,
+            _ => Self::FAILED,
+        };
+        Self::new(code, e.to_string())
     }
 }
 

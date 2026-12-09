@@ -4,6 +4,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use crate::storage::backup::{self, BackupInfo};
+use crate::storage::files::{sftp, transfers};
 use crate::storage::{files, store, trash};
 use crate::{Error, Event, Result, ServerConfig, ServerState};
 
@@ -15,12 +16,172 @@ impl Core {
         files::list(&self.inner.paths, id, rel)
     }
 
-    pub fn read_file(&self, id: &str, rel: &str) -> Result<String> {
-        files::read_text(&self.inner.paths, id, rel)
+    /// A file as text (empty and marked binary if it isn't text) or as base64.
+    pub fn read_file(&self, id: &str, rel: &str, as_base64: bool) -> Result<files::FileRead> {
+        files::read(&self.inner.paths, id, rel, as_base64)
     }
 
-    pub fn write_file(&self, id: &str, rel: &str, text: &str) -> Result<()> {
-        files::write_text(&self.inner.paths, id, rel, text)
+    /// Saves a text file; with `expected_modified`, only if it hasn't changed since.
+    /// Returns when it changed now.
+    pub fn write_file(
+        &self,
+        id: &str,
+        rel: &str,
+        text: &str,
+        expected_modified: Option<&str>,
+    ) -> Result<Option<chrono::DateTime<chrono::Local>>> {
+        files::write_unless_changed(&self.inner.paths, id, rel, text, expected_modified)
+    }
+
+    /// Copies files and folders out of the server into a folder on this computer.
+    /// Returns where they went.
+    pub fn export_files(
+        &self,
+        id: &str,
+        rels: Vec<String>,
+        dest: PathBuf,
+    ) -> impl Future<Output = Result<Vec<PathBuf>>> + 'static {
+        let (paths, id) = (self.inner.paths.clone(), id.to_string());
+        self.spawn(blocking(move || files::export(&paths, &id, &rels, &dest)))
+    }
+
+    /// A server's transfers (downloads from links, SFTP imports), newest first.
+    pub fn transfers(&self, id: &str) -> Vec<transfers::Transfer> {
+        transfers::list(id)
+    }
+
+    /// Asks a running transfer to stop. False if it isn't running.
+    pub fn cancel_transfer(&self, id: &str, job: u64) -> bool {
+        transfers::cancel(id, job)
+    }
+
+    /// Starts downloading a file from a public http(s) address into a folder of the
+    /// server's files, in the background. `name` defaults to the address's last part;
+    /// a taken name gets "(2)". Follow it with [`Core::transfers`]. Returns its job.
+    pub fn start_download(
+        &self,
+        id: &str,
+        dir: &str,
+        url: &str,
+        name: Option<String>,
+    ) -> Result<u64> {
+        self.inner.config(id)?;
+        let url = url.trim().to_string();
+        // What can be checked without the network fails at once, not as a job.
+        let parsed = files::check_download_url(&url)?;
+        files::download_name(&parsed, name.as_deref())?;
+        if !files::resolve(&self.inner.paths, id, dir)?.is_dir() {
+            return Err(Error::InvalidState("Download into a folder.".into()));
+        }
+        let job = transfers::Job::start(id, transfers::TransferKind::Link, &url, dir);
+        let number = job.job;
+        let (inner, id, dir) = (self.inner.clone(), id.to_string(), dir.to_string());
+        self.runtime.spawn(async move {
+            let progress = {
+                let job = job.clone();
+                move |p: files::UrlDownloadProgress| {
+                    job.update(|t| {
+                        t.done = p.done;
+                        t.total = p.total;
+                        t.current = Some(p.name);
+                    })
+                }
+            };
+            let result = files::download_url(
+                std::time::Duration::from_secs(15),
+                &inner.paths,
+                &id,
+                &dir,
+                &url,
+                name.as_deref(),
+                job.cancel_flag(),
+                &progress,
+            )
+            .await;
+            match result {
+                Ok(rel) => {
+                    job.update(|t| t.path = Some(rel.clone()));
+                    job.finish(None);
+                    let host = parsed.host_str().unwrap_or_default();
+                    inner.record(
+                        &id,
+                        crate::storage::activity::Kind::Files,
+                        format!("Downloaded {rel} from {host}"),
+                    );
+                }
+                Err(e) => job.finish(Some(e.to_string())),
+            }
+        });
+        Ok(number)
+    }
+
+    /// The key an SFTP server shows, to check with the person before connecting.
+    pub fn sftp_host_key(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> impl Future<Output = Result<sftp::HostKey>> + 'static {
+        let host = host.to_string();
+        self.spawn(async move { sftp::host_key(&host, port).await })
+    }
+
+    /// Starts copying `remote_path` (a file or folder) from another computer over SFTP
+    /// into a folder of the server's files, in the background. The server's key must
+    /// match `fingerprint`; files already there are left alone. Returns its job.
+    pub fn start_sftp_import(
+        &self,
+        id: &str,
+        dir: &str,
+        login: sftp::Login,
+        remote_path: &str,
+        fingerprint: &str,
+    ) -> Result<u64> {
+        self.inner.config(id)?;
+        login.check()?;
+        let remote_path = remote_path.trim().to_string();
+        if remote_path.is_empty() {
+            return Err(Error::InvalidState("Enter the path to copy from.".into()));
+        }
+        if fingerprint.trim().is_empty() {
+            return Err(Error::InvalidState("Check the server's key first.".into()));
+        }
+        if !files::resolve(&self.inner.paths, id, dir)?.is_dir() {
+            return Err(Error::InvalidState("Import into a folder.".into()));
+        }
+        let label = login.label(&remote_path);
+        let job = transfers::Job::start(id, transfers::TransferKind::Sftp, &label, dir);
+        let number = job.job;
+        let (inner, id, dir, fingerprint) = (
+            self.inner.clone(),
+            id.to_string(),
+            dir.to_string(),
+            fingerprint.to_string(),
+        );
+        self.runtime.spawn(async move {
+            let result = sftp::import(
+                &inner.paths,
+                &id,
+                &dir,
+                &login,
+                &remote_path,
+                &fingerprint,
+                &job,
+            )
+            .await;
+            match result {
+                Ok(done) => {
+                    job.finish(None);
+                    let host = login.host.trim();
+                    let text = match done.files {
+                        1 => format!("Imported 1 file from {host} over SFTP"),
+                        n => format!("Imported {n} files from {host} over SFTP"),
+                    };
+                    inner.record(&id, crate::storage::activity::Kind::Files, text);
+                }
+                Err(e) => job.finish(Some(e.to_string())),
+            }
+        });
+        Ok(number)
     }
 
     /// The real path of something in the server's folder (for "Show in Finder").

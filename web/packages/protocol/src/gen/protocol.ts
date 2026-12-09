@@ -758,7 +758,7 @@ export type ListFilesResult = {
   modified: string | null;
 }[];
 
-/** Read a text file in a server's folder (up to 1 MB), e.g. server.properties or logs/latest.log. */
+/** Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change. */
 export interface ReadFileParams {
   /**
    * The server's id, from list_servers.
@@ -768,11 +768,36 @@ export interface ReadFileParams {
    * The file, relative to the server's folder.
    */
   path: string;
+  /**
+   * Return the bytes as base64 (up to 8 MB), e.g. to show an image. Text is read
+   * otherwise (up to 4 MB).
+   */
+  as_base64?: boolean;
 }
 
 export interface ReadFileResult {
   path: string;
+  /**
+   * The text, or base64 of the bytes (see encoding). Empty for a binary file read
+   * as text.
+   */
   content: string;
+  /**
+   * How a file's content is given.
+   */
+  encoding: "text" | "base64";
+  /**
+   * Bytes.
+   */
+  size: number;
+  /**
+   * RFC 3339. Pass it back to write_file as expected_modified.
+   */
+  modified: string | null;
+  /**
+   * It isn't text (it has a NUL byte in its first 8 KB, or isn't UTF-8).
+   */
+  binary: boolean;
 }
 
 /** Write a text file in a server's folder (replacing it). Config changes apply on the next start. Stop the server before editing world files. */
@@ -789,11 +814,20 @@ export interface WriteFileParams {
    * The whole new text.
    */
   content: string;
+  /**
+   * The modified time read_file gave. If the file has changed since, nothing is
+   * written and the call fails with a conflict (-32003).
+   */
+  expected_modified?: string | null;
 }
 
 export interface WriteFileResult {
   path: string;
   bytes: number;
+  /**
+   * When it changed now (RFC 3339).
+   */
+  modified: string | null;
 }
 
 /** Move a file or folder in a server's folder to its trash (restorable for 7 days). Ask the user first. */
@@ -1737,6 +1771,209 @@ export interface FilesImportParams {
 
 export interface FilesImportResult {
   paths: string[];
+}
+
+/** Copy files or folders out of a server's folder into a folder on this computer (absolute path), never replacing anything there. Returns the absolute paths written. */
+export interface FilesExportParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The files or folders to copy out, relative to the server's folder.
+   */
+  paths: string[];
+  /**
+   * A folder on this computer (absolute path). Nothing there is replaced: a taken
+   * name gets "(2)".
+   */
+  to: string;
+}
+
+export interface FilesExportResult {
+  paths: string[];
+}
+
+/** Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list. */
+export interface FilesPullParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The folder to download into ("" for the server's folder).
+   */
+  dir?: string;
+  /**
+   * A public http(s) address.
+   */
+  url: string;
+  /**
+   * The file's name; the address's last part if left out.
+   */
+  name?: string | null;
+}
+
+export interface FilesPullResult {
+  /**
+   * Follow it with transfers_list; stop it with transfer_cancel.
+   */
+  job: number;
+}
+
+/** A server's downloads and SFTP imports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes). */
+export interface TransfersListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+/**
+ * Items: One transfer and how far it's got.
+ */
+export type TransfersListResult = {
+  /**
+   * Pass it to transfer_cancel.
+   */
+  job: number;
+  /**
+   * The server it copies into.
+   */
+  id: string;
+  kind: "link" | "sftp";
+  /**
+   * Where it comes from: the address, or user@host:path.
+   */
+  label: string;
+  /**
+   * The folder it copies into, relative to the server's folder.
+   */
+  dir: string;
+  /**
+   * Bytes copied so far.
+   */
+  done: number;
+  /**
+   * Bytes in all, when known.
+   */
+  total: number | null;
+  /**
+   * Files copied so far (SFTP).
+   */
+  files: number | null;
+  /**
+   * The file being copied now (for links, the name it gets).
+   */
+  current: string | null;
+  state: "running" | "done" | "failed" | "cancelled";
+  /**
+   * Why it failed.
+   */
+  error: string | null;
+  /**
+   * The new file's path, relative to the server's folder (links).
+   */
+  path: string | null;
+  /**
+   * Files already there and left alone (SFTP).
+   */
+  skipped: number | null;
+}[];
+
+/** Stop a running download or SFTP import. What it had copied of the file in progress is removed. */
+export interface TransferCancelParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The transfer, from transfers_list.
+   */
+  job: number;
+}
+
+export interface TransferCancelResult {
+  /**
+   * False if it wasn't running.
+   */
+  cancelled: boolean;
+}
+
+/** Connect to an SFTP server without signing in and return its key's fingerprint, for the person to check before importing. */
+export interface SftpHostKeyParams {
+  /**
+   * The SFTP server's host name or address.
+   */
+  host: string;
+  /**
+   * Its port (22 if left out).
+   */
+  port?: number | null;
+}
+
+export interface SftpHostKeyResult {
+  /**
+   * "ssh-ed25519", "rsa-sha2-512", …
+   */
+  algorithm: string;
+  /**
+   * "SHA256:…", as ssh shows it. Show it to the person, then pass it to
+   * files_sftp_import.
+   */
+  fingerprint: string;
+}
+
+/** Start copying a file or folder from an SFTP server into a server's folder, never replacing files already there. The server's key must match the accepted fingerprint. Returns a job: follow it with transfers_list. */
+export interface FilesSftpImportParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The folder to copy into ("" for the server's folder).
+   */
+  dir?: string;
+  /**
+   * The SFTP server's host name or address.
+   */
+  host: string;
+  /**
+   * Its port (22 if left out).
+   */
+  port?: number | null;
+  /**
+   * The user name to sign in as.
+   */
+  user: string;
+  /**
+   * The password (or pass private_key).
+   */
+  password?: string | null;
+  /**
+   * A private key (OpenSSH or PuTTY format), instead of a password.
+   */
+  private_key?: string | null;
+  /**
+   * The private key's passphrase, if it has one.
+   */
+  passphrase?: string | null;
+  /**
+   * The file or folder to copy, on the SFTP server.
+   */
+  remote_path: string;
+  /**
+   * The fingerprint from sftp_host_key the person accepted. The import stops if the
+   * server's key doesn't match it.
+   */
+  fingerprint: string;
+}
+
+export interface FilesSftpImportResult {
+  /**
+   * Follow it with transfers_list; stop it with transfer_cancel.
+   */
+  job: number;
 }
 
 /** What's in a server's trash (deleted files, kept 7 days). */
@@ -3012,6 +3249,12 @@ export interface Methods {
   files_compress: { params: FilesCompressParams; result: FilesCompressResult; readOnly: false; destructive: false };
   file_extract: { params: FileExtractParams; result: FileExtractResult; readOnly: false; destructive: false };
   files_import: { params: FilesImportParams; result: FilesImportResult; readOnly: false; destructive: false };
+  files_export: { params: FilesExportParams; result: FilesExportResult; readOnly: false; destructive: false };
+  files_pull: { params: FilesPullParams; result: FilesPullResult; readOnly: false; destructive: false };
+  transfers_list: { params: TransfersListParams; result: TransfersListResult; readOnly: true; destructive: false };
+  transfer_cancel: { params: TransferCancelParams; result: TransferCancelResult; readOnly: false; destructive: false };
+  sftp_host_key: { params: SftpHostKeyParams; result: SftpHostKeyResult; readOnly: true; destructive: false };
+  files_sftp_import: { params: FilesSftpImportParams; result: FilesSftpImportResult; readOnly: false; destructive: false };
   trash_list: { params: TrashListParams; result: TrashListResult; readOnly: true; destructive: false };
   trash_restore: { params: TrashRestoreParams; result: TrashRestoreResult; readOnly: false; destructive: false };
   trash_purge: { params: TrashPurgeParams; result: TrashPurgeResult; readOnly: false; destructive: true };
@@ -3051,4 +3294,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];

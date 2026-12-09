@@ -26,6 +26,11 @@ interface FakeServer {
   lines: Line[];
   seq: number;
   files: Map<string, string>;
+  /** Sizes of files whose fake content is shorter than the real thing would be. */
+  sizes: Map<string, number>;
+  /** When each file last changed (ISO); unlisted files changed at {@link FILES_MODIFIED}. */
+  modified: Map<string, string>;
+  transfers: FakeTransfer[];
   backups: Result<"backups_list">;
   online: string[];
   error: string | null;
@@ -59,6 +64,80 @@ const APP_SETTINGS = {
 };
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+
+type FakeTransfer = Result<"transfers_list">[number] & { finished?: number };
+
+/** When the fake files last changed, unless they were written since. */
+const FILES_MODIFIED = "2026-12-07T10:00:00.000Z";
+/** How long a finished transfer stays listed, like the engine. */
+const KEEP_TRANSFERS_MS = 10 * 60_000;
+const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+const MAX_BASE64_BYTES = 8 * 1024 * 1024;
+/** The key the fake SFTP server shows. */
+const SFTP_KEY = {
+  algorithm: "ssh-ed25519",
+  fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s",
+};
+/** A 1×1 PNG, for image previews. */
+const TINY_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const BINARY = /\.(png|jpe?g|gif|webp|jar|zip|gz|tar|mca|dat|db)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+
+/** Sizes of the fake files that stand for big binary ones. */
+const FAKE_SIZES: [string, number][] = [
+  ["server-icon.png", 5_432],
+  ["paper.jar", 51_380_224],
+  ["plugins/EssentialsX.jar", 3_211_264],
+  ["plugins/LuckPerms.jar", 2_097_152],
+  ["world/level.dat", 1_536],
+  ["world/region/r.0.0.mca", 9_437_184],
+  ["world/region/r.-1.0.mca", 7_340_032],
+  ["world_nether/DIM-1/region/r.0.0.mca", 2_621_440],
+  ["logs/2026-12-06-1.log.gz", 48_213],
+  ["backups/old-spawn.zip", 182_452_224],
+];
+
+/** A believable server folder: nested folders, configs, jars, an image, logs and a zip. */
+function fakeFiles(port: number, name: string): Map<string, string> {
+  const log: string[] = [];
+  for (let i = 0; i < 4000; i++) {
+    const s = String(i % 60).padStart(2, "0");
+    const m = String(Math.floor(i / 60) % 60).padStart(2, "0");
+    log.push(
+      i % 97 === 0
+        ? `[10:${m}:${s}] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 2043ms or 40 ticks behind`
+        : `[10:${m}:${s}] [Server thread/INFO]: ${CHAT[i % CHAT.length]?.replace(/^\[Server thread\/INFO\]: /, "")}`,
+    );
+  }
+  const files = new Map<string, string>([
+    ["server.properties", `server-port=${port}\nmotd=${name}\nmax-players=20\n`],
+    ["eula.txt", "eula=true\n"],
+    [
+      "ops.json",
+      '[\n  { "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5", "name": "Steve", "level": 4 }\n]\n',
+    ],
+    ["bukkit.yml", "settings:\n  allow-end: true\n  warn-on-overload: true\n"],
+    ["config/paper-global.yml", "chunk-loading-basic:\n  player-max-chunk-load-rate: 100.0\n"],
+    [
+      "config/paper-world-defaults.yml",
+      "entities:\n  spawning:\n    monster-spawn-max-light-level: 0\n",
+    ],
+    ["plugins/LuckPerms/config.yml", "server: global\nstorage-method: h2\n"],
+    ["plugins/Essentials/config.yml", "nickname-prefix: '~'\nteleport-cooldown: 0\n"],
+    ["logs/latest.log", `${log.join("\n")}\n`],
+    ["world/datapacks/README.txt", "Put datapacks here.\n"],
+  ]);
+  for (const [path] of FAKE_SIZES) files.set(path, "\0");
+  return files;
+}
+
+/** Base64 of a string's UTF-8 bytes. */
+function toBase64(text: string): string {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
 
 const CHAT = [
   "[Server thread/INFO]: Steve joined the game",
@@ -163,13 +242,10 @@ export class FakeEngine implements Transport {
       memory: 2048,
       lines: [],
       seq: 0,
-      files: new Map([
-        ["server.properties", `server-port=${port}\nmotd=${name}\nmax-players=20\n`],
-        ["eula.txt", "eula=true\n"],
-        ["logs/latest.log", ""],
-        ["world/level.dat", ""],
-        ["plugins/EssentialsX.jar", ""],
-      ]),
+      files: fakeFiles(port, name),
+      sizes: new Map(FAKE_SIZES),
+      modified: new Map(),
+      transfers: [],
       backups: [
         {
           name: "2026-12-06_21-30-05",
@@ -293,6 +369,43 @@ export class FakeEngine implements Transport {
 
   private appSettings: Record<string, unknown> = { ...APP_SETTINGS };
   private playit: Result<"playit_account"> = { state: "not_linked", url: null, error: null };
+
+  private nextJob = 0;
+
+  /** Lists a new running transfer. */
+  private transfer(
+    s: FakeServer,
+    t: Pick<FakeTransfer, "kind" | "label" | "dir" | "total" | "current">,
+  ): FakeTransfer {
+    const job: FakeTransfer = {
+      job: ++this.nextJob,
+      id: s.id,
+      done: 0,
+      files: null,
+      state: "running",
+      error: null,
+      path: null,
+      skipped: null,
+      ...t,
+    };
+    s.transfers.push(job);
+    return job;
+  }
+
+  private finishTransfer(t: FakeTransfer, state: "done" | "failed" | "cancelled", error?: string) {
+    t.state = state;
+    t.error = error ?? null;
+    t.finished = Date.now();
+  }
+
+  /** `path`, or "name (2).ext", … if it's taken. */
+  private freePath(s: FakeServer, path: string): string {
+    if (!s.files.has(path)) return path;
+    const slash = path.lastIndexOf("/");
+    const dot = path.lastIndexOf(".");
+    const [stem, ext] = dot > slash + 1 ? [path.slice(0, dot), path.slice(dot)] : [path, ""];
+    for (let n = 2; ; n++) if (!s.files.has(`${stem} (${n})${ext}`)) return `${stem} (${n})${ext}`;
+  }
 
   private record(id: string, kind: string, text: string): void {
     this.server(id).activity.unshift({ time: new Date().toISOString(), kind, text });
@@ -598,22 +711,50 @@ export class FakeEngine implements Transport {
           name: first,
           path: prefix + first,
           is_dir: rest.length > 0,
-          size: rest.length ? 0 : text.length,
-          modified: "2026-12-07T10:00:00Z",
+          size: rest.length ? 0 : (s.sizes.get(file) ?? text.length),
+          modified: rest.length ? FILES_MODIFIED : (s.modified.get(file) ?? FILES_MODIFIED),
         });
       }
       return [...seen.values()].sort(
         (a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name),
       );
     },
-    read_file: ({ id, path }) => {
-      const text = this.server(id).files.get(path);
+    read_file: ({ id, path, as_base64 }) => {
+      const s = this.server(id);
+      const text = s.files.get(path);
       if (text === undefined) throw new RpcError(ErrorCode.Failed, `${path} doesn't exist`);
-      return { path, content: text };
+      const size = s.sizes.get(path) ?? new TextEncoder().encode(text).length;
+      const limit = as_base64 ? MAX_BASE64_BYTES : MAX_TEXT_BYTES;
+      if (size > limit) {
+        throw new RpcError(
+          ErrorCode.Failed,
+          `${path} is ${Math.floor(size / 1024)} KB; read_file returns ${as_base64 ? "files as base64" : "text files"} up to ${limit / 1024} KB`,
+        );
+      }
+      const binary = BINARY.test(path) || text.includes("\0");
+      const modified = s.modified.get(path) ?? FILES_MODIFIED;
+      if (as_base64) {
+        const content = IMAGE.test(path) ? TINY_PNG : toBase64(text);
+        return { path, content, encoding: "base64", size, modified, binary };
+      }
+      return { path, content: binary ? "" : text, encoding: "text", size, modified, binary };
     },
-    write_file: ({ id, path, content }) => {
-      this.server(id).files.set(path, content);
-      return { path, bytes: content.length };
+    write_file: ({ id, path, content, expected_modified }) => {
+      const s = this.server(id);
+      const before = s.modified.get(path) ?? FILES_MODIFIED;
+      if (expected_modified && s.files.has(path) && before !== expected_modified) {
+        throw new RpcError(
+          ErrorCode.Conflict,
+          "It changed since you opened it. Reload it, or save again to replace it.",
+        );
+      }
+      // Always later than before, even within the same millisecond.
+      const now = Math.max(Date.now(), Date.parse(before) + 1);
+      const modified = new Date(now).toISOString();
+      s.files.set(path, content);
+      s.sizes.delete(path);
+      s.modified.set(path, modified);
+      return { path, bytes: new TextEncoder().encode(content).length, modified };
     },
     delete_file: ({ id, path, confirm }) => {
       if (!confirm) throw new RpcError(ErrorCode.NeedsConfirm, `This moves ${path} to the trash.`);
@@ -817,6 +958,147 @@ export class FakeEngine implements Transport {
       );
       for (const p of paths) s.files.set(p, "");
       return { paths };
+    },
+    files_export: ({ id, paths, to }) => {
+      const s = this.server(id);
+      if (!/^([a-zA-Z]:[\\/]|\/)/.test(to))
+        throw new RpcError(ErrorCode.InvalidParams, `${to} isn't an absolute path`);
+      if (paths.length === 0)
+        throw new RpcError(ErrorCode.InvalidParams, "pick something to export");
+      const sep = to.includes("\\") ? "\\" : "/";
+      return {
+        paths: paths.map((path) => {
+          if (![...s.files.keys()].some((f) => f === path || f.startsWith(`${path}/`)))
+            throw new RpcError(ErrorCode.Failed, `${path} doesn't exist`);
+          return `${to.replace(/[\\/]$/, "")}${sep}${path.split("/").at(-1)}`;
+        }),
+      };
+    },
+    files_pull: ({ id, dir, url, name }) => {
+      const s = this.server(id);
+      if (!/^https?:\/\/[^/\s]+/.test(url.trim()))
+        throw new RpcError(ErrorCode.Failed, "Addresses must start with http:// or https://");
+      const file =
+        name?.trim() || decodeURIComponent(url.trim().split(/[?#]/)[0]?.split("/").at(-1) ?? "");
+      if (!file)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "That address doesn't end in a file name. Give it a name.",
+        );
+      const total = 24_117_248;
+      const job = this.transfer(s, {
+        kind: "link",
+        label: url.trim(),
+        dir: dir ?? "",
+        total,
+        current: file,
+      });
+      const steps = 10;
+      for (let i = 1; i <= steps; i++) {
+        this.later(i * 300, () => {
+          if (job.state !== "running") return;
+          job.done = Math.round((total * i) / steps);
+          if (i < steps) return;
+          const path = this.freePath(s, [dir, file].filter(Boolean).join("/"));
+          s.files.set(path, "\0");
+          s.sizes.set(path, total);
+          s.modified.set(path, new Date().toISOString());
+          job.path = path;
+          job.current = null;
+          this.finishTransfer(job, "done");
+          const host = url
+            .trim()
+            .replace(/^https?:\/\//, "")
+            .split(/[/:]/)[0];
+          this.record(id, "files", `Downloaded ${path} from ${host}`);
+        });
+      }
+      return { job: job.job };
+    },
+    transfers_list: ({ id }) => {
+      const s = this.server(id);
+      const now = Date.now();
+      s.transfers = s.transfers.filter((t) => !t.finished || now - t.finished < KEEP_TRANSFERS_MS);
+      return s.transfers.map(({ finished: _, ...t }) => ({ ...t })).sort((a, b) => b.job - a.job);
+    },
+    transfer_cancel: ({ id, job }) => {
+      const t = this.server(id).transfers.find((t) => t.job === job);
+      if (t?.state !== "running") return { cancelled: false };
+      t.current = null;
+      this.finishTransfer(t, "cancelled");
+      return { cancelled: true };
+    },
+    sftp_host_key: ({ host }) => {
+      if (!host.trim()) throw new RpcError(ErrorCode.Failed, "Enter the server's address.");
+      return { ...SFTP_KEY };
+    },
+    files_sftp_import: ({
+      id,
+      dir,
+      host,
+      port,
+      user,
+      password,
+      private_key,
+      remote_path,
+      fingerprint,
+    }) => {
+      const s = this.server(id);
+      if (!user.trim()) throw new RpcError(ErrorCode.Failed, "Enter a user name.");
+      if (!password && !private_key?.trim())
+        throw new RpcError(ErrorCode.Failed, "Enter a password or a private key.");
+      if (!remote_path.trim()) throw new RpcError(ErrorCode.Failed, "Enter the path to copy from.");
+      const job = this.transfer(s, {
+        kind: "sftp",
+        label: `${user}@${host}${port && port !== 22 ? `:${port}` : ""}:${remote_path}`,
+        dir: dir ?? "",
+        total: 0,
+        current: null,
+      });
+      job.files = 0;
+      job.skipped = 0;
+      const root = remote_path.replace(/\/+$/, "").split("/").at(-1) || "import";
+      const base = [dir, root].filter(Boolean).join("/");
+      const incoming: [string, string, number][] = [
+        ["server.properties", "server-port=25565\nmotd=Imported over SFTP\n", 512],
+        ["world/level.dat", "\0", 1_536],
+        ["world/region/r.0.0.mca", "\0", 8_388_608],
+        ["plugins/ViaVersion.jar", "\0", 4_194_304],
+        ["ops.json", "[]\n", 3],
+      ];
+      job.total = incoming.reduce((sum, [, , size]) => sum + size, 0);
+      this.later(400, () => {
+        if (job.state !== "running") return;
+        if (fingerprint.trim() !== SFTP_KEY.fingerprint) {
+          this.finishTransfer(
+            job,
+            "failed",
+            `${host}'s key is ${SFTP_KEY.fingerprint}, not the one you accepted. Something may be in the way: check with whoever runs it.`,
+          );
+        }
+      });
+      incoming.forEach(([rel, text, size], i) => {
+        this.later(600 + i * 550, () => {
+          if (job.state !== "running") return;
+          const path = `${base}/${rel}`;
+          job.current = rel;
+          if (s.files.has(path)) {
+            job.skipped = (job.skipped ?? 0) + 1;
+          } else {
+            s.files.set(path, text);
+            if (text === "\0") s.sizes.set(path, size);
+            s.modified.set(path, new Date().toISOString());
+            job.files = (job.files ?? 0) + 1;
+          }
+          job.done += size;
+          if (i === incoming.length - 1) {
+            job.current = null;
+            this.finishTransfer(job, "done");
+            this.record(id, "files", `Imported ${job.files} files from ${host} over SFTP`);
+          }
+        });
+      });
+      return { job: job.job };
     },
     trash_list: ({ id }) => this.server(id).trash,
     trash_restore: ({ id, entry }) => {
