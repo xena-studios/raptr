@@ -56,6 +56,23 @@ export const q = {
     }),
   backups: (id: string) =>
     queryOptions({ queryKey: ["backups", id], queryFn: () => raptr.call("backups_list", { id }) }),
+  /** Under ["backups", id] so a backups_changed event refreshes it too. */
+  backupsOverview: (id: string) =>
+    queryOptions({
+      queryKey: ["backups", id, "overview"],
+      queryFn: () => raptr.call("backups_overview", { id }),
+    }),
+  backupFiles: (id: string, name: string, path: string) =>
+    queryOptions({
+      queryKey: ["backups", id, "files", name, path],
+      queryFn: () => raptr.call("backup_files", { id, name, path: path || null }),
+      staleTime: 60_000,
+    }),
+  destinations: () =>
+    queryOptions({
+      queryKey: ["destinations"],
+      queryFn: () => raptr.call("backup_destinations_list"),
+    }),
   addons: (id: string, kind: AddonKind | null, checkUpdates = false) =>
     queryOptions({
       queryKey: ["addons", id, kind, checkUpdates],

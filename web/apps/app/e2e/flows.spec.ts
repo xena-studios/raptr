@@ -190,6 +190,67 @@ test("editing keeps what was saved: save twice, reopen, both are there", async (
   await expect(lines).toContainText("# second");
 });
 
+test("backups: back up with a note, see it copied, browse it, delete it here only", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/backups");
+  await page.getByRole("button", { name: "More ways to back up" }).click();
+  await page.getByRole("menuitem", { name: "Back up with a note…" }).click();
+  await page.getByLabel("Note", { exact: true }).fill("Before the big build");
+  await page.getByRole("button", { name: "Back up", exact: true }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "Before the big build" });
+  await expect(row).toBeVisible();
+  // It's copied to Backblaze in the background, then says where it is.
+  await expect(page.getByText(/Copying…/)).toBeVisible();
+  await expect(row.getByText("Backblaze B2")).toBeVisible({ timeout: 10_000 });
+
+  // Browse it: the server is running, so files can be chosen but not put back.
+  await row.getByRole("button", { name: "Files" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "world", exact: true }).click();
+  await expect(dialog.getByText("level.dat")).toBeVisible();
+  await dialog.getByRole("checkbox", { name: "Choose level.dat" }).click();
+  await expect(dialog.getByRole("button", { name: "Put back" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Close" }).first().click();
+
+  // Delete it from this computer only: the copy stays at Backblaze.
+  await row.getByRole("button", { name: /^More for the backup/ }).click();
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  const confirm = page.getByRole("dialog");
+  await confirm.getByText("Backblaze B2").click();
+  await confirm.getByRole("button", { name: "Delete from This computer" }).click();
+  await expect(row.getByText("This computer")).toBeHidden();
+  await expect(row.getByText("Backblaze B2")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("backups: add a destination, which checks it first, and copy to it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/backups");
+  await page.getByRole("button", { name: /Add a destination/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /Cloudflare R2/ }).click();
+  await dialog.getByLabel("Account ID", { exact: true }).fill("0123456789abcdef0123456789abcdef");
+  await dialog.getByLabel("Bucket", { exact: true }).fill("minecraft");
+  await dialog.getByLabel("Access Key ID", { exact: true }).fill("wrong");
+  await dialog.getByLabel("Secret Access Key", { exact: true }).fill("s3cret");
+  await dialog.getByRole("button", { name: "Check it works" }).click();
+  await expect(dialog.getByText(/The keys were refused/)).toBeVisible();
+  await dialog.getByLabel("Access Key ID", { exact: true }).fill("a1b2c3");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("Added Cloudflare R2")).toBeVisible();
+  // This server copies there from now on: the newest backup goes now.
+  await expect(page.getByText("Cloudflare R2", { exact: true }).first()).toBeVisible();
+
+  // And it's listed in Settings, for every server.
+  await page.goto("/#/servers/smp/backups?settings=backups");
+  await expect(
+    page.getByRole("dialog", { name: "Settings" }).getByText("Cloudflare R2", { exact: true }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();
@@ -205,6 +266,7 @@ const SCREENS = [
   "/#/servers/smp/files",
   "/#/servers/smp/players",
   "/#/servers/smp/backups",
+  "/#/?settings=backups",
   "/#/servers/smp/schedules",
   "/#/servers/smp/network",
   "/#/servers/smp/settings",

@@ -32,6 +32,10 @@ interface FakeServer {
   modified: Map<string, string>;
   transfers: FakeTransfer[];
   backups: Result<"backups_list">;
+  backupKeep: Retention;
+  copyTo: string[];
+  copyKeep: Record<string, Retention>;
+  copies: Map<string, FakeCopy>;
   online: string[];
   error: string | null;
   diagnosis: Result<"server_status">["diagnosis"];
@@ -66,6 +70,64 @@ const APP_SETTINGS = {
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
 type FakeTransfer = Result<"transfers_list">[number] & { finished?: number };
+type Retention = Result<"backups_overview">["keep"];
+type FakeCopy = Omit<Result<"backups_overview">["copies"][number], "name" | "kind" | "keep">;
+type FakeDestination = Omit<Result<"backup_destinations_list">[number], "servers"> & {
+  secret: string;
+};
+
+type RetentionIn = { last: number; daily?: number; weekly?: number; monthly?: number };
+const retention = (r: RetentionIn): Retention => ({
+  last: r.last,
+  daily: r.daily ?? 0,
+  weekly: r.weekly ?? 0,
+  monthly: r.monthly ?? 0,
+});
+
+const LOCAL_KEEP: Retention = { last: 6, daily: 7, weekly: 4, monthly: 0 };
+const REMOTE_KEEP: Retention = { last: 3, daily: 14, weekly: 8, monthly: 6 };
+
+/** A week of backups: automatic ones every 6 hours lately, daily before, a few manual. */
+function fakeBackups(): Result<"backups_list"> {
+  const at = (hours: number) => new Date(Date.now() - hours * 3_600_000);
+  const name = (d: Date, auto: boolean) =>
+    `${d.toISOString().slice(0, 19).replace("T", "_").replaceAll(":", "-")}${auto ? "-auto" : ""}`;
+  const out: Result<"backups_list"> = [];
+  const add = (hours: number, auto: boolean, where: string[], label: string | null = null) => {
+    const d = at(hours);
+    out.push({
+      name: name(d, auto),
+      created: d.toISOString(),
+      size: 482_000_000 - hours * 90_000,
+      automatic: auto,
+      added: auto ? 3_400_000 + ((hours * 7919) % 9_000_000) : 41_000_000,
+      label,
+      locations: where,
+      legacy: false,
+    });
+  };
+  add(2, true, ["local"]);
+  add(8, true, ["local", "b2"]);
+  add(14, true, ["local", "b2"]);
+  add(20, false, ["local", "b2"], "Before update to build 130");
+  add(26, true, ["local", "b2"]);
+  add(50, true, ["local", "b2"]);
+  add(74, true, ["local", "b2"]);
+  add(98, true, ["b2"]);
+  add(170, true, ["b2"]);
+  add(340, false, ["b2"], "Before the dragon fight");
+  out.push({
+    name: "old-spawn.zip",
+    created: at(24 * 40).toISOString(),
+    size: 182_452_224,
+    automatic: false,
+    added: 182_452_224,
+    label: null,
+    locations: ["local"],
+    legacy: true,
+  });
+  return out;
+}
 
 /** When the fake files last changed, unless they were written since. */
 const FILES_MODIFIED = "2026-12-07T10:00:00.000Z";
@@ -164,6 +226,19 @@ export class FakeEngine implements Transport {
     this.add("smp", "Survival SMP", "minecraft/paper", "Minecraft: Java Edition", "1.21.4", 25565);
     this.add("valheim", "Vikings", "steam/valheim", "Valheim", "", 2456, "container");
     this.add("kuma", "Uptime Kuma", "software/uptime-kuma", "Uptime Kuma", "", 3001, "container");
+    const smp = this.server("smp");
+    smp.backups = fakeBackups();
+    smp.copyTo = ["b2"];
+    smp.copyKeep = { b2: { ...REMOTE_KEEP } };
+    smp.copies.set("b2", {
+      destination: "b2",
+      state: "idle",
+      done: 0,
+      total: 0,
+      last_copied: minutesAgo(6 * 60),
+      error: null,
+      used_bytes: 1_310_000_000,
+    });
     const kuma = this.server("kuma");
     // A sidebar group to show them off.
     kuma.settings.group = "Tools";
@@ -246,14 +321,11 @@ export class FakeEngine implements Transport {
       sizes: new Map(FAKE_SIZES),
       modified: new Map(),
       transfers: [],
-      backups: [
-        {
-          name: "2026-12-06_21-30-05",
-          created: "2026-12-06T21:30:05Z",
-          size: 482_000_000,
-          automatic: true,
-        },
-      ],
+      backups: [],
+      backupKeep: { ...LOCAL_KEEP },
+      copyTo: [],
+      copyKeep: {},
+      copies: new Map(),
       online: [],
       error: null,
       diagnosis: null,
@@ -368,6 +440,134 @@ export class FakeEngine implements Transport {
   }
 
   private appSettings: Record<string, unknown> = { ...APP_SETTINGS };
+  private destinations: FakeDestination[] = [
+    {
+      id: "b2",
+      name: "Backblaze B2",
+      kind: "s3",
+      folder: null,
+      s3: {
+        endpoint: "https://s3.us-west-004.backblazeb2.com",
+        region: "us-west-004",
+        bucket: "my-raptr-backups",
+        prefix: "raptr",
+        access_key_id: "004a1b2c3d4e5f60000000001",
+        path_style: false,
+      },
+      encrypted: true,
+      secret: "K004secret",
+    },
+    {
+      id: "drive",
+      name: "External drive",
+      kind: "folder",
+      folder: "/Volumes/Backup Drive/Raptr",
+      s3: null,
+      encrypted: false,
+      secret: "",
+    },
+  ];
+
+  private destinationView(d: FakeDestination): Result<"backup_destinations_list">[number] {
+    const { secret: _, ...rest } = d;
+    return {
+      ...rest,
+      servers: [...this.servers.values()].filter((s) => s.copyTo.includes(d.id)).map((s) => s.id),
+    };
+  }
+
+  private destination(id: string): FakeDestination {
+    const d = this.destinations.find((x) => x.id === id);
+    if (!d)
+      throw new RpcError(ErrorCode.Failed, `no destination "${id}"; call backup_destinations_list`);
+    return d;
+  }
+
+  private overview(s: FakeServer): Result<"backups_overview"> {
+    return {
+      local_bytes: 913_000_000,
+      local_free: 212_000_000_000,
+      keep: s.backupKeep,
+      every_hours: s.settings.backup_every_hours ?? null,
+      next: s.settings.backup_every_hours
+        ? new Date(Date.now() + 4 * 3_600_000 + 12 * 60_000).toISOString()
+        : null,
+      copies: s.copyTo.flatMap((to) => {
+        const d = this.destinations.find((x) => x.id === to);
+        if (!d) return [];
+        const c = s.copies.get(to) ?? {
+          destination: to,
+          state: "idle" as const,
+          done: 0,
+          total: 0,
+          last_copied: null,
+          error: null,
+          used_bytes: null,
+        };
+        return [{ ...c, name: d.name, kind: d.kind, keep: s.copyKeep[to] ?? REMOTE_KEEP }];
+      }),
+    };
+  }
+
+  /** Copies a backup to a destination, a few seconds of progress. */
+  private copyBackup(s: FakeServer, name: string, to: string): void {
+    const backup = s.backups.find((b) => b.name === name);
+    if (!backup) return;
+    const total = Math.max(backup.added, 2_000_000);
+    const copy: FakeCopy = {
+      destination: to,
+      state: "copying",
+      done: 0,
+      total,
+      last_copied: s.copies.get(to)?.last_copied ?? null,
+      error: null,
+      used_bytes: s.copies.get(to)?.used_bytes ?? null,
+    };
+    s.copies.set(to, copy);
+    this.emit({ type: "backups_changed", id: s.id });
+    const step = (n: number) =>
+      this.later(400, () => {
+        copy.done = Math.min(total, Math.round((total * n) / 6));
+        if (n < 6) {
+          this.emit({ type: "backups_changed", id: s.id });
+          step(n + 1);
+          return;
+        }
+        copy.state = "idle";
+        copy.last_copied = new Date().toISOString();
+        copy.used_bytes = (copy.used_bytes ?? 0) + backup.added;
+        if (!backup.locations.includes(to)) backup.locations.push(to);
+        this.record(s.id, "backup", `Copied the backup to ${this.destination(to).name}`);
+        this.emit({ type: "backups_changed", id: s.id });
+      });
+    step(1);
+  }
+
+  /** What's in a backup's folder: the server's files as they are (a fake's snapshot). */
+  private backupFolder(s: FakeServer, dir: string): Result<"backup_files"> {
+    const prefix = dir ? `${dir}/` : "";
+    const seen = new Map<string, Result<"backup_files">[number]>();
+    for (const [path, text] of s.files) {
+      if (!path.startsWith(prefix)) continue;
+      const rest = path.slice(prefix.length);
+      const [head, ...more] = rest.split("/");
+      if (!head) continue;
+      const size = s.sizes.get(path) ?? new TextEncoder().encode(text).length;
+      const child = `${prefix}${head}`;
+      const entry = seen.get(child) ?? {
+        path: child,
+        name: head,
+        is_dir: more.length > 0,
+        size: 0,
+        changed: more.length > 0 ? null : /region|latest\.log|\.json$/.test(child),
+      };
+      entry.size += size;
+      seen.set(child, entry);
+    }
+    return [...seen.values()].sort(
+      (a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name),
+    );
+  }
   private playit: Result<"playit_account"> = { state: "not_linked", url: null, error: null };
 
   private nextJob = 0;
@@ -802,7 +1002,7 @@ export class FakeEngine implements Transport {
       },
     ],
     backups_list: ({ id }) => this.server(id).backups,
-    backup_create: ({ id }) => {
+    backup_create: ({ id, label }) => {
       const s = this.server(id);
       const now = new Date().toISOString();
       const backup = {
@@ -810,15 +1010,158 @@ export class FakeEngine implements Transport {
         created: now,
         size: 482_000_000,
         automatic: false,
+        added: 6_300_000,
+        label: label?.trim() || null,
+        locations: ["local"],
+        legacy: false,
       };
       s.backups.unshift(backup);
+      this.record(id, "backup", "Manual backup made (460 MB, 6 MB new)");
       this.emit({ type: "backups_changed", id });
+      for (const to of s.copyTo) this.copyBackup(s, backup.name, to);
       return backup;
     },
-    backup_restore: ({ name, confirm }) => {
+    backup_restore: ({ id, name, confirm }) => {
       if (!confirm)
         throw new RpcError(ErrorCode.NeedsConfirm, `This replaces the files with ${name}.`);
+      const backup = this.server(id).backups.find((b) => b.name === name);
+      if (backup && !backup.locations.includes("local")) backup.locations.unshift("local");
+      this.emit({ type: "backups_changed", id });
       return { restored: name };
+    },
+    backup_files: ({ id, name, path }) => {
+      const s = this.server(id);
+      if (!s.backups.some((b) => b.name === name))
+        throw new RpcError(ErrorCode.Failed, "That backup doesn't exist any more.");
+      return this.backupFolder(s, (path ?? "").replace(/^\/+|\/+$/g, ""));
+    },
+    backup_restore_files: ({ id, paths, confirm }) => {
+      this.needsConfirm(confirm, "What's at those paths now goes to the trash.");
+      const s = this.server(id);
+      if (s.state !== "stopped" && s.state !== "crashed")
+        throw new RpcError(ErrorCode.Failed, "Stop the server to restore files.");
+      const n = paths.length;
+      this.record(id, "backup", `Restored ${n} ${n === 1 ? "item" : "items"} from a backup`);
+      return {
+        restored: n,
+        message: `Restored ${n === 1 ? paths[0] : `${n} items`}. What was there is in the trash.`,
+      };
+    },
+    backups_overview: ({ id }) => this.overview(this.server(id)),
+    backup_settings_set: ({ id, keep, copy_to, copy_keep }) => {
+      const s = this.server(id);
+      if (keep) s.backupKeep = retention(keep);
+      if (copy_to) {
+        for (const to of copy_to) this.destination(to);
+        const added = copy_to.filter((to) => !s.copyTo.includes(to));
+        s.copyTo = copy_to;
+        for (const to of added) {
+          s.copyKeep[to] ??= { ...REMOTE_KEEP };
+          const newest = s.backups.find((b) => !b.legacy);
+          if (newest) this.copyBackup(s, newest.name, to);
+        }
+      }
+      if (copy_keep)
+        for (const [to, r] of Object.entries(copy_keep)) if (r) s.copyKeep[to] = retention(r);
+      this.emit({ type: "backups_changed", id });
+      return this.overview(s);
+    },
+    backup_copy: ({ id, name, to }) => {
+      const s = this.server(id);
+      const d = this.destination(to);
+      const b = s.backups.find((x) => x.name === name);
+      if (!b) throw new RpcError(ErrorCode.Failed, "That backup doesn't exist any more.");
+      if (b.legacy)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "Backups from older versions of Raptr stay on this computer; make a new backup to copy.",
+        );
+      this.copyBackup(s, name, to);
+      return { message: `Copying it to ${d.name}.` };
+    },
+    backup_label: ({ id, name, label }) => {
+      const b = this.server(id).backups.find((x) => x.name === name);
+      if (!b) throw new RpcError(ErrorCode.Failed, "That backup doesn't exist any more.");
+      b.label = label.trim() || null;
+      this.emit({ type: "backups_changed", id });
+      return { message: label.trim() ? "Note saved." : "Note removed." };
+    },
+    backup_destinations_list: () => this.destinations.map((d) => this.destinationView(d)),
+    backup_destination_test: (input) => {
+      if (input.kind === "folder") {
+        if (!input.folder?.startsWith("/"))
+          return { ok: false, message: "Pick a folder on this computer.", found: [] };
+        return { ok: true, message: "Raptr can write there.", found: [] };
+      }
+      const s3 = input.s3;
+      if (!s3?.bucket) return { ok: false, message: "Enter the bucket's name.", found: [] };
+      if (s3.bucket === "wrong" || s3.access_key_id === "wrong")
+        return {
+          ok: false,
+          message:
+            "The keys were refused. Check the key ID and secret, and that the key may use this bucket.",
+          found: [],
+        };
+      return {
+        ok: true,
+        message: "Connected: Raptr can write, read and delete there.",
+        found: ["smp"],
+      };
+    },
+    backup_destination_save: (input) => {
+      const test = this.handlers.backup_destination_test?.(input as never) as
+        | Result<"backup_destination_test">
+        | undefined;
+      if (test && !test.ok) throw new RpcError(ErrorCode.Failed, test.message);
+      const existing = input.id ? this.destination(input.id) : null;
+      const d: FakeDestination = {
+        id:
+          existing?.id ??
+          input.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "") ??
+          "dest",
+        name: input.name.trim(),
+        kind: input.kind,
+        folder: input.kind === "folder" ? (input.folder ?? null) : null,
+        s3:
+          input.kind === "s3" && input.s3
+            ? {
+                endpoint: input.s3.endpoint,
+                region: input.s3.region || "us-east-1",
+                bucket: input.s3.bucket,
+                prefix: input.s3.prefix || "raptr",
+                access_key_id: input.s3.access_key_id,
+                path_style: input.s3.path_style ?? false,
+              }
+            : null,
+        encrypted: existing ? existing.encrypted : Boolean(input.password),
+        secret: input.s3?.secret_access_key ?? existing?.secret ?? "",
+      };
+      if (existing) Object.assign(existing, d);
+      else {
+        while (this.destinations.some((x) => x.id === d.id)) d.id += "-2";
+        this.destinations.push(d);
+      }
+      return this.destinationView(existing ?? d);
+    },
+    backup_destination_delete: ({ id, delete_backups, confirm }) => {
+      this.needsConfirm(confirm, "This removes the destination.");
+      const d = this.destination(id);
+      this.destinations = this.destinations.filter((x) => x.id !== id);
+      for (const s of this.servers.values()) {
+        s.copyTo = s.copyTo.filter((x) => x !== id);
+        s.copies.delete(id);
+        for (const b of s.backups) b.locations = b.locations.filter((l) => l !== id);
+        s.backups = s.backups.filter((b) => b.locations.length);
+        this.emit({ type: "backups_changed", id: s.id });
+      }
+      return {
+        message: delete_backups
+          ? `Removed ${d.name} and deleted the backups there.`
+          : `Removed ${d.name}; the backups there stay.`,
+      };
     },
     update_check: ({ id }) => ({
       id,
@@ -1130,12 +1473,15 @@ export class FakeEngine implements Transport {
     }),
 
     // Backups and add-ons
-    backup_delete: ({ id, name, confirm }) => {
+    backup_delete: ({ id, name, from, confirm }) => {
       this.needsConfirm(confirm, `This deletes the backup ${name}.`);
       const s = this.server(id);
-      s.backups = s.backups.filter((b) => b.name !== name);
+      const b = s.backups.find((x) => x.name === name);
+      if (!b) throw new RpcError(ErrorCode.Failed, "That backup doesn't exist any more.");
+      b.locations = from ? b.locations.filter((l) => !from.includes(l)) : [];
+      if (!b.locations.length) s.backups = s.backups.filter((x) => x !== b);
       this.emit({ type: "backups_changed", id });
-      return { message: `Deleted the backup ${name}.` };
+      return { message: "Deleted the backup." };
     },
     addon_update: ({ file }) => ({ message: `Updated ${file}. It loads at the next start.` }),
     addon_set_enabled: ({ enabled }) => ({
