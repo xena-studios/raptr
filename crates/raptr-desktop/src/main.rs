@@ -109,6 +109,13 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            // AppKit puts the window buttons back to its default on leaving full screen.
+            #[cfg(target_os = "macos")]
+            WindowEvent::Resized(_) | WindowEvent::Focused(true)
+                if window.label() == window::MAIN =>
+            {
+                window::place_window_buttons(window);
+            }
             // Without the tray option, closing the window is quitting.
             WindowEvent::CloseRequested { api, .. } if !keep_running(window.app_handle()) => {
                 api.prevent_close();

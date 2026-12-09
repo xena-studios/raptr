@@ -6,6 +6,12 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const MAIN: &str = "main";
 
+/// Where the macOS window buttons go: centred in the 52px title strip the web view draws
+/// (lib/chrome.ts). `y` is the title bar's height above the buttons' own AppKit offset,
+/// not their top: 28 puts their centres at 26pt, measured on macOS 26.
+#[cfg(target_os = "macos")]
+const WINDOW_BUTTONS: (f64, f64) = (16.0, 28.0);
+
 /// A build that isn't a plain release: it says so, and has the developer tools.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Flavor {
@@ -59,10 +65,10 @@ pub fn show_main(app: &AppHandle) {
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        // Centred in the 52px title strip the web view draws (lib/chrome.ts). AppKit's `y`
-        // here is the title bar's height above the buttons' own offset, not their top:
-        // 28 puts their centres at 26pt, measured on macOS 26.
-        .traffic_light_position(tauri::LogicalPosition::new(16.0, 28.0));
+        .traffic_light_position(tauri::LogicalPosition::new(
+            WINDOW_BUTTONS.0,
+            WINDOW_BUTTONS.1,
+        ));
     match builder.build() {
         Ok(window) => {
             let _ = window.set_focus();
@@ -82,4 +88,58 @@ pub fn closed(app: &AppHandle) {
     crate::engine::drop_subscriptions(&app.state::<crate::engine::Engine>());
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
+
+/// Puts the macOS window buttons back where Raptr wants them. Tauri places them only when
+/// the window is made, and AppKit moves them back to its default when the window leaves
+/// full screen (and on some other changes), so this runs on resizes and focus too. The
+/// same steps tao takes when it places them.
+#[cfg(target_os = "macos")]
+pub fn place_window_buttons(window: &tauri::Window) {
+    use objc2_app_kit::{NSWindow, NSWindowButton, NSWindowStyleMask};
+
+    let window = window.clone();
+    let _ = window.clone().run_on_main_thread(move || {
+        let Ok(ptr) = window.ns_window() else {
+            return;
+        };
+        // SAFETY: Tauri hands back this window's live NSWindow, and we're on the main
+        // thread, where AppKit may be used.
+        let ns_window: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
+        // Full screen hides the buttons in a bar of its own; leave that to AppKit.
+        if ns_window
+            .styleMask()
+            .contains(NSWindowStyleMask::FullScreen)
+        {
+            return;
+        }
+        let (x, y) = WINDOW_BUTTONS;
+        let buttons = [
+            NSWindowButton::CloseButton,
+            NSWindowButton::MiniaturizeButton,
+            NSWindowButton::ZoomButton,
+        ]
+        .map(|b| ns_window.standardWindowButton(b));
+        let [Some(close), Some(minimize), _] = &buttons else {
+            return;
+        };
+        // SAFETY: plain view hierarchy reads on the main thread.
+        let Some(title_bar) = (unsafe { close.superview().and_then(|v| v.superview()) }) else {
+            return;
+        };
+        let close_frame = close.frame();
+        let height = close_frame.size.height + y;
+        let mut bar = title_bar.frame();
+        bar.size.height = height;
+        bar.origin.y = ns_window.frame().size.height - height;
+        title_bar.setFrame(bar);
+        let step = minimize.frame().origin.x - close_frame.origin.x;
+        for (i, button) in buttons.iter().enumerate() {
+            if let Some(button) = button {
+                let mut origin = button.frame().origin;
+                origin.x = x + i as f64 * step;
+                button.setFrameOrigin(origin);
+            }
+        }
+    });
 }
