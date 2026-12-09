@@ -6,6 +6,34 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const MAIN: &str = "main";
 
+/// A build that isn't a plain release: it says so, and has the developer tools.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Flavor {
+    /// `pnpm desktop` / a debug build.
+    Dev,
+    /// A prerelease (`1.1.0-beta.1`, `-rc.1`): what the Beta update channel offers.
+    Beta,
+}
+
+impl Flavor {
+    pub fn badge(self) -> &'static str {
+        match self {
+            Flavor::Dev => "DEV",
+            Flavor::Beta => "BETA",
+        }
+    }
+}
+
+pub fn flavor() -> Option<Flavor> {
+    if cfg!(debug_assertions) {
+        Some(Flavor::Dev)
+    } else if env!("CARGO_PKG_VERSION").contains('-') {
+        Some(Flavor::Beta)
+    } else {
+        None
+    }
+}
+
 /// Opens the main window, or brings it forward if it's open.
 pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
@@ -17,13 +45,15 @@ pub fn show_main(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
-        .title(if cfg!(debug_assertions) {
-            "Raptr Dev"
-        } else {
-            "Raptr"
+        .title(match flavor() {
+            Some(Flavor::Dev) => "Raptr Dev",
+            Some(Flavor::Beta) => "Raptr Beta",
+            None => "Raptr",
         })
         .inner_size(1180.0, 760.0)
         .min_inner_size(900.0, 600.0)
+        // The Web Inspector only in development and beta builds.
+        .devtools(flavor().is_some())
         .visible(true);
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -32,9 +62,11 @@ pub fn show_main(app: &AppHandle) {
     match builder.build() {
         Ok(window) => {
             let _ = window.set_focus();
-            // Development builds wear a badge on the Dock icon.
-            #[cfg(all(debug_assertions, target_os = "macos"))]
-            let _ = window.set_badge_label(Some("DEV".into()));
+            // Development and beta builds wear a badge on the Dock icon.
+            #[cfg(target_os = "macos")]
+            if let Some(flavor) = flavor() {
+                let _ = window.set_badge_label(Some(flavor.badge().into()));
+            }
         }
         Err(e) => tracing::error!("couldn't open the window: {e}"),
     }

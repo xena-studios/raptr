@@ -23,7 +23,8 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender.workspace = true
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+# devtools: the Web Inspector in beta builds too (debug builds always have it).
+tauri = { version = "2", features = ["tray-icon", "image-png", "devtools"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-notification = "2"

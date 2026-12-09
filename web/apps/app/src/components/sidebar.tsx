@@ -46,6 +46,8 @@ export function Sidebar() {
   const checks = useQuery(q.settings()).data?.settings.check_for_updates !== false;
   const update = useAppUpdate(checks);
   const fullscreen = useFullscreen();
+  const version = useQuery(q.hello()).data?.version;
+  const flavor = import.meta.env.DEV ? "DEV" : version?.includes("-") ? "BETA" : null;
 
   return (
     <nav aria-label="Servers" className="flex h-full w-60 shrink-0 flex-col border-r bg-sunken">
@@ -54,7 +56,7 @@ export function Sidebar() {
         <Link to="/" aria-label="Raptr home" className="rounded-md">
           <Wordmark />
         </Link>
-        {import.meta.env.DEV && <DevBadge />}
+        {flavor && <FlavorBadge label={flavor} />}
       </div>
 
       <div className="px-2 pb-2">
@@ -127,19 +129,19 @@ export function Sidebar() {
   );
 }
 
-/** Development builds say so, and say when they're on the test servers. */
-function DevBadge() {
+/** Development and beta builds say so, and say when they're on the test servers. */
+function FlavorBadge({ label }: { label: string }) {
   return (
     <span
       className="ml-auto flex flex-col items-end gap-0.5"
       title={
         usingFake
-          ? "Development build, on made-up test servers (Develop → Use Real Servers)"
-          : "Development build, on your real servers"
+          ? `${label === "DEV" ? "Development" : "Beta"} build, on made-up test servers (Develop → Use Real Servers)`
+          : `${label === "DEV" ? "Development" : "Beta"} build: Develop menu has the Web Inspector`
       }
     >
       <span className="rounded border border-brand/50 bg-brand-wash px-1.5 py-px font-mono text-[0.6rem] font-semibold tracking-[0.2em] text-brand">
-        DEV
+        {label}
       </span>
       {inDesktop && usingFake && (
         <span className="font-mono text-[0.55rem] tracking-wider text-muted-foreground uppercase">
