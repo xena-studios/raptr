@@ -281,7 +281,8 @@ async fn update_claimed(
     }
 
     inner.say(id, "Backing up before the update…".into());
-    let saved = backup::run_backup(inner, id, true).await;
+    let saved =
+        backup::run_backup_labeled(inner, id, true, Some(format!("Before update to {to}"))).await;
     inner.emit(Event::BackupsChanged { id: id.into() });
     let saved = match saved {
         Ok(saved) => saved,
@@ -293,10 +294,6 @@ async fn update_claimed(
             return Err(e);
         }
     };
-    let label = format!("Before update to {to}");
-    if let Err(e) = backup::set_label(&inner.paths, id, &saved.name, &label) {
-        tracing::warn!("couldn't label the backup: {e}");
-    }
 
     let verdict = match install_new(inner, id, to, installer).await {
         Ok(()) => start_and_watch(inner, id, watch).await,

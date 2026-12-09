@@ -1,21 +1,30 @@
 //! Backups: incremental, deduplicated snapshots of the server's folder in
 //! `<data>/backups/<id>/`.
 //!
-//! - `objects/<2 hex>/<sha256>`: each distinct file content once, zstd-compressed.
+//! - `chunks/<2 hex>/<blake3>`: pieces of files, each stored once, zstd-compressed.
+//!   Files are cut with content-defined chunking (FastCDC), so when part of a large
+//!   file changes (a Minecraft region file) only the pieces around the change are new.
 //! - `snapshots/<name>.json`: one manifest per backup listing every file and folder
-//!   (path, size, modified time, mode, and the content's hash).
+//!   (path, size, modified time, mode, and the file's chunks in order).
+//! - `objects/<2 hex>/<sha256>`: whole files, from backups made before chunking
+//!   (manifest version 1). Still read, never written.
+//! - `remote/`: what Raptr knows about the copies at each destination (see [`remote`]).
 //!
 //! A new backup only reads files whose size or modified time changed since the last
-//! one, and only stores content the store doesn't have yet. Deleting a backup removes
-//! the objects no other backup uses.
+//! one, and only stores chunks the store doesn't have yet. Deleting a backup removes
+//! the chunks and objects no other backup uses.
 //!
 //! Names are `2026-12-06_21-30-05` (made by hand) or `…-auto` (scheduled). Only
-//! automatic ones are pruned. Older versions of Raptr made `.zip` backups;
-//! those are still listed, browsed and restored. `raptr.toml` and `raptr.pid` are
-//! never included, so restoring never changes the server's settings.
+//! automatic ones are pruned, by [`retention`]. Older versions of Raptr made `.zip`
+//! backups; those are still listed, browsed and restored. `raptr.toml` and `raptr.pid`
+//! are never included, so restoring never changes the server's settings.
 
+pub(crate) mod api;
+mod chunks;
 mod create;
+pub(crate) mod remote;
 mod restore;
+pub(crate) mod retention;
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -29,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use crate::storage::paths::Paths;
 use crate::{Error, Result};
 
-pub(crate) use create::{create, run_backup, zip_folder};
+pub(crate) use create::{create, create_labeled, run_backup_labeled, zip_folder};
 #[cfg(feature = "fuzzing")]
 pub(crate) use restore::clean_entry_path;
 pub use restore::{BackupEntry, entries};
@@ -38,11 +47,12 @@ pub(crate) use restore::{restore, restore_all};
 /// Never backed up or restored: the server's own settings and PID file (and Raptr
 /// Desktop's names for them, in servers imported from it).
 pub(crate) const SKIP: &[&str] = &["raptr.toml", "raptr.pid"];
-const MANIFEST_VERSION: u32 = 1;
+/// 1: whole files in `objects/`. 2: chunks in `chunks/`.
+const MANIFEST_VERSION: u32 = 2;
 const ZSTD_LEVEL: i32 = 3;
 
-/// Writing to a server's object store and collecting its garbage never overlap, so a
-/// collection can't remove an object a backup in progress just stored. One lock per
+/// Writing to a server's store and collecting its garbage never overlap, so a
+/// collection can't remove a chunk a backup in progress just stored. One lock per
 /// server: a backup of one never holds up another's.
 fn store_lock(id: &str) -> Arc<Mutex<()>> {
     static LOCKS: Mutex<Option<HashMap<String, Arc<Mutex<()>>>>> = Mutex::new(None);
@@ -75,7 +85,7 @@ pub struct BackupInfo {
 // Manifests -------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Manifest {
+pub(crate) struct Manifest {
     version: u32,
     created: DateTime<Local>,
     automatic: bool,
@@ -89,7 +99,7 @@ struct Manifest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct ManifestEntry {
+pub(crate) struct ManifestEntry {
     path: String,
     is_dir: bool,
     #[serde(default)]
@@ -99,19 +109,70 @@ struct ManifestEntry {
     mtime: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mode: Option<u32>,
+    /// Version 1: the whole file's content, in `objects/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sha256: Option<String>,
+    /// Version 2: the file's chunks in order, in `chunks/` (empty for an empty file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chunks: Option<Vec<String>>,
+}
+
+impl Manifest {
+    /// Whether every file is stored as chunks, so the backup can be copied to a
+    /// destination.
+    fn is_chunked(&self) -> bool {
+        self.entries.iter().all(|e| {
+            e.is_dir
+                || e.chunks
+                    .as_ref()
+                    .is_some_and(|c| c.iter().all(|h| is_hash(h)))
+        })
+    }
+
+    /// Every chunk it uses, once each.
+    fn chunk_set(&self) -> HashSet<String> {
+        self.entries
+            .iter()
+            .filter_map(|e| e.chunks.as_ref())
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    fn header(&self) -> ManifestHeader {
+        ManifestHeader {
+            created: self.created,
+            automatic: self.automatic,
+            size: self.size,
+            new_bytes: self.new_bytes,
+            label: self.label.clone(),
+        }
+    }
 }
 
 /// Just the top of a manifest, for listing without keeping every entry.
-#[derive(Deserialize)]
-struct ManifestHeader {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ManifestHeader {
     created: DateTime<Local>,
     automatic: bool,
     size: u64,
     new_bytes: u64,
     #[serde(default)]
     label: Option<String>,
+}
+
+impl ManifestHeader {
+    fn info(&self, name: &str) -> BackupInfo {
+        BackupInfo {
+            name: name.to_string(),
+            created: self.created,
+            size: self.size,
+            new_bytes: self.new_bytes,
+            automatic: self.automatic,
+            legacy: false,
+            label: self.label.clone(),
+        }
+    }
 }
 
 fn snapshots_dir(paths: &Paths, id: &str) -> PathBuf {
@@ -122,18 +183,46 @@ fn objects_dir(paths: &Paths, id: &str) -> PathBuf {
     paths.backups(id).join("objects")
 }
 
+fn chunks_dir(paths: &Paths, id: &str) -> PathBuf {
+    paths.backups(id).join("chunks")
+}
+
+fn manifest_path(paths: &Paths, id: &str, name: &str) -> PathBuf {
+    snapshots_dir(paths, id).join(format!("{name}.json"))
+}
+
+/// A SHA-256 or BLAKE3 hash in lowercase hex.
 fn is_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn object_path(objects: &Path, hash: &str) -> PathBuf {
-    objects.join(&hash[..2]).join(hash)
+/// `<dir>/<first 2 hex>/<hash>`, for objects and chunks alike.
+fn object_path(dir: &Path, hash: &str) -> PathBuf {
+    dir.join(&hash[..2]).join(hash)
 }
 
 fn read_manifest(path: &Path) -> Result<Manifest> {
     let file = File::open(path).map_err(Error::io("open", path))?;
     serde_json::from_reader(std::io::BufReader::new(file))
         .map_err(|e| Error::Other(format!("the backup is damaged: {e}")))
+}
+
+/// Writes a manifest through a temporary file, so it appears complete or not at all.
+fn write_manifest(path: &Path, manifest: &Manifest) -> Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let part = path.with_file_name(format!(".{name}.part"));
+    {
+        let file = File::create(&part).map_err(Error::io("create", &part))?;
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer(&mut writer, manifest)
+            .map_err(|e| Error::Other(format!("couldn't write the backup: {e}")))?;
+        writer
+            .into_inner()
+            .map_err(|e| Error::io("write", &part)(e.into_error()))?
+            .sync_all()
+            .map_err(Error::io("write", &part))?;
+    }
+    std::fs::rename(&part, path).map_err(Error::io("move", path))
 }
 
 fn mtime_nanos(meta: &std::fs::Metadata) -> Option<i64> {
@@ -198,15 +287,7 @@ pub fn list(paths: &Paths, id: &str) -> Vec<BackupInfo> {
                 tracing::warn!("skipping an unreadable backup manifest: {file}");
                 continue;
             };
-            list.push(BackupInfo {
-                name: name.to_string(),
-                created: header.created,
-                size: header.size,
-                new_bytes: header.new_bytes,
-                automatic: header.automatic,
-                legacy: false,
-                label: header.label,
-            });
+            list.push(header.info(name));
         }
     }
     list.sort_by_key(|b| std::cmp::Reverse(b.created));
@@ -244,45 +325,58 @@ pub fn delete(paths: &Paths, id: &str, name: &str) -> Result<()> {
         let path = paths.backups(id).join(name);
         return std::fs::remove_file(&path).map_err(Error::io("delete", &path));
     }
-    let path = snapshots_dir(paths, id).join(format!("{name}.json"));
+    let path = manifest_path(paths, id, name);
     std::fs::remove_file(&path).map_err(Error::io("delete", &path))?;
     collect_garbage(paths, id)?;
     Ok(())
 }
 
-/// Gives a backup a label ("Before update to build 130"), shown next to its date.
+/// Gives a backup a label ("Before update to build 130"), shown next to its date. An
+/// empty label removes it.
 pub(crate) fn set_label(paths: &Paths, id: &str, name: &str, label: &str) -> Result<()> {
     let name = checked_name(name)?;
-    let path = snapshots_dir(paths, id).join(format!("{name}.json"));
+    if is_legacy(name) {
+        return Err(Error::InvalidState(
+            "Backups from older versions of Raptr can't have a note.".into(),
+        ));
+    }
+    let path = manifest_path(paths, id, name);
     let mut manifest = read_manifest(&path)?;
-    manifest.label = Some(label.to_string());
-    let part = path.with_extension("json.part");
-    let json = serde_json::to_vec(&manifest)
-        .map_err(|e| Error::Other(format!("couldn't write the backup: {e}")))?;
-    std::fs::write(&part, json).map_err(Error::io("write", &part))?;
-    std::fs::rename(&part, &path).map_err(Error::io("move", &path))
+    let label = label.trim();
+    manifest.label = (!label.is_empty()).then(|| label.chars().take(200).collect());
+    write_manifest(&path, &manifest)
 }
 
-/// Removes objects no snapshot uses. Returns how many bytes it freed. Does nothing
-/// if a manifest can't be read, so a damaged one never costs other backups data.
+/// Removes chunks and objects no snapshot uses. Returns how many bytes it freed. Does
+/// nothing if a manifest can't be read, so a damaged one never costs other backups data.
 pub(crate) fn collect_garbage(paths: &Paths, id: &str) -> Result<u64> {
     let lock = store_lock(id);
     let _lock = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let mut used: HashSet<String> = HashSet::new();
+    let mut objects_used: HashSet<String> = HashSet::new();
+    let mut chunks_used: HashSet<String> = HashSet::new();
     if let Ok(entries) = std::fs::read_dir(snapshots_dir(paths, id)) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_none_or(|e| e != "json") {
+            let hidden = entry.file_name().to_string_lossy().starts_with('.');
+            if hidden || path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
             let manifest = read_manifest(&path)?;
-            used.extend(manifest.entries.into_iter().filter_map(|e| e.sha256));
+            for e in manifest.entries {
+                objects_used.extend(e.sha256);
+                chunks_used.extend(e.chunks.into_iter().flatten());
+            }
         }
     }
-    let objects = objects_dir(paths, id);
+    Ok(sweep(&objects_dir(paths, id), &objects_used) + sweep(&chunks_dir(paths, id), &chunks_used))
+}
+
+/// Deletes the files in `<dir>/<shard>/` that aren't in `used` (leftovers from an
+/// interrupted backup too). Call it holding the store lock.
+fn sweep(dir: &Path, used: &HashSet<String>) -> u64 {
     let mut freed = 0;
-    let Ok(shards) = std::fs::read_dir(&objects) else {
-        return Ok(0);
+    let Ok(shards) = std::fs::read_dir(dir) else {
+        return 0;
     };
     for shard in shards.flatten() {
         let Ok(files) = std::fs::read_dir(shard.path()) else {
@@ -290,7 +384,6 @@ pub(crate) fn collect_garbage(paths: &Paths, id: &str) -> Result<u64> {
         };
         for file in files.flatten() {
             let name = file.file_name().to_string_lossy().into_owned();
-            // Leftovers from an interrupted backup go too (nothing writes meanwhile).
             if used.contains(&name) {
                 continue;
             }
@@ -301,10 +394,8 @@ pub(crate) fn collect_garbage(paths: &Paths, id: &str) -> Result<u64> {
         }
         let _ = std::fs::remove_dir(shard.path()); // only when empty
     }
-    Ok(freed)
+    freed
 }
-
-// Making a backup -------------------------------------------------------------------
 
 // Reading a backup ------------------------------------------------------------------
 

@@ -41,7 +41,6 @@ pub const METHODS: &[&str] = &[
     "trash_purge",
     "trash_empty",
     "open_path",
-    "backup_delete",
     "addon_update",
     "addon_set_enabled",
     "addon_remove",
@@ -300,20 +299,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             open_path(core, q).await
         }
 
-        // Backups and add-ons ----------------------------------------------------------
-        "backup_delete" => {
-            let q: p::BackupDelete = parse(params)?;
-            server(core, &q.id)?;
-            if !core.backups(&q.id).iter().any(|b| b.name == q.name) {
-                return Err(RpcError::params(format!(
-                    "no backup {:?}; call backups_list",
-                    q.name
-                )));
-            }
-            confirm(q.confirm, &format!("This deletes the backup {}.", q.name))?;
-            core.delete_backup(&q.id, &q.name).await?;
-            done(format!("Deleted the backup {}.", q.name))
-        }
+        // Add-ons (backups are in `backups.rs`) ----------------------------------------
         "addon_update" => {
             let q: p::AddonFile = parse(params)?;
             server(core, &q.id)?;
@@ -544,7 +530,7 @@ pub(super) fn server_settings(core: &Core, s: &ServerInfo) -> p::ServerSettings 
         counts_players: core.reports_players(&c.id),
         auto_update: core.auto_update(&c.id),
         backup_every_hours: c.backups.every_hours,
-        backups_keep: c.backups.keep,
+        backups_keep: c.backups.keep.last,
         group: c.group.clone(),
         runtime: c.backend.into(),
         runtimes: recipe
@@ -613,7 +599,12 @@ fn set_server_settings(
                     Some(h) => Some(h),
                     None => now.every_hours,
                 },
-                keep: q.backups_keep.unwrap_or(now.keep),
+                // The old single number is the "newest N" rule; the others stay.
+                keep: p::Retention {
+                    last: q.backups_keep.unwrap_or(now.keep.last),
+                    ..now.keep
+                },
+                ..now
             },
         )?;
     }

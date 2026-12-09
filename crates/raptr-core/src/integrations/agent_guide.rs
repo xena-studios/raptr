@@ -100,7 +100,9 @@ fn guide(paths: &Paths, config: &ServerConfig, recipe: &Recipe, file: &str) -> S
          - `send_command`: type a console command\n\
          - `console_tail`: recent console output; pass the returned `cursor` as `since` for only new lines\n\
          - `list_files`, `read_file`, `write_file`, `delete_file` (paths are relative to this folder)\n\
-         - `backups_list`, `backup_create`, `backup_restore`\n\
+         - `backups_list`, `backup_create` (with an optional `label`), `backup_restore`\n\
+         - `backup_files` and `backup_restore_files`: look inside a backup and put back only some files\n\
+         - `backups_overview`: space used, which backups are kept, and copies to destinations\n\
          - `addons_search`, `addons_install`, `addons_list` (Modrinth)\n"
     );
     let _ = writeln!(
@@ -156,7 +158,8 @@ fn guide(paths: &Paths, config: &ServerConfig, recipe: &Recipe, file: &str) -> S
     }
     let _ = writeln!(
         s,
-        "- Backups are kept outside this folder, in `{}`.\n",
+        "- Backups are kept outside this folder, in `{}` (and copied to any destinations \
+         set up in the Backups tab).\n",
         paths.backups(id).display()
     );
 
@@ -180,7 +183,8 @@ fn guide(paths: &Paths, config: &ServerConfig, recipe: &Recipe, file: &str) -> S
     }
     s.push_str(
         "- Make a backup first (`backup_create`) before big changes. Restoring replaces every \
-         file in this folder.\n\
+         file in this folder; to undo one mistake, restore just those files \
+         (`backup_restore_files`).\n\
          - Deleting through Raptr moves files to its trash for 7 days; deleting with `rm` doesn't.\n\
          - Ask before deleting the server, restoring a backup or deleting files: those tools \
          need `\"confirm\": true`.\n",

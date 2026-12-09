@@ -1,4 +1,4 @@
-//! Making a backup: snapshotting the folder into the object store, pruning old
+//! Making a backup: snapshotting the folder into the chunk store, pruning old
 //! automatic backups, and zipping a folder for export.
 
 use std::collections::HashMap;
@@ -9,37 +9,50 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Local;
-use sha2::{Digest, Sha256};
 
+use crate::protocol::Retention;
 use crate::server::Inner;
 use crate::storage::paths::Paths;
 use crate::{Error, Event, Result};
 
 use super::{
-    BackupInfo, MANIFEST_VERSION, Manifest, ManifestEntry, SKIP, ZSTD_LEVEL, collect_garbage,
-    delete, human_size, is_hash, list, mode_of, mtime_nanos, object_path, objects_dir,
-    read_manifest, snapshots_dir, store_lock,
+    BackupInfo, MANIFEST_VERSION, Manifest, ManifestEntry, SKIP, chunks, chunks_dir,
+    collect_garbage, delete, human_size, list, manifest_path, mode_of, mtime_nanos, object_path,
+    read_manifest, snapshots_dir, store_lock, write_manifest,
 };
 
 /// Makes a backup. If the server runs, its recipe's pause commands (`save-off`,
 /// `save-all flush`) go first and its resume commands after, so the world on disk is
 /// consistent while it's copied.
 pub(crate) async fn create(inner: &Arc<Inner>, id: &str, automatic: bool) -> Result<BackupInfo> {
+    create_labeled(inner, id, automatic, None).await
+}
+
+/// [`create`], with a note shown next to it.
+pub(crate) async fn create_labeled(
+    inner: &Arc<Inner>,
+    id: &str,
+    automatic: bool,
+    label: Option<String>,
+) -> Result<BackupInfo> {
     inner.set_busy(id, Some("Backing up…".into()))?;
-    let result = run_backup(inner, id, automatic).await;
+    let result = run_backup_labeled(inner, id, automatic, label).await;
     let _ = inner.set_busy(id, None);
     inner.emit(Event::BackupsChanged { id: id.into() });
     result
 }
 
-/// A backup, with its console lines and activity entry. The caller holds the busy state.
-pub(crate) async fn run_backup(
+/// A backup, with a note, its console lines and activity entry. The caller holds the
+/// busy state. Once it's made, it's copied to the server's destinations in the
+/// background.
+pub(crate) async fn run_backup_labeled(
     inner: &Arc<Inner>,
     id: &str,
     automatic: bool,
+    label: Option<String>,
 ) -> Result<BackupInfo> {
     inner.say(id, "Backing up…".into());
-    let result = create_inner(inner, id, automatic).await;
+    let result = create_inner(inner, id, automatic, label).await;
     match &result {
         Ok(info) => {
             let sizes = format!(
@@ -56,6 +69,7 @@ pub(crate) async fn run_backup(
                     if automatic { "Automatic" } else { "Manual" },
                 ),
             );
+            super::remote::copy::after_backup(inner, id, &info.name);
         }
         Err(e) => {
             inner.say(id, format!("Backup failed: {e}"));
@@ -69,7 +83,12 @@ pub(crate) async fn run_backup(
     result
 }
 
-async fn create_inner(inner: &Arc<Inner>, id: &str, automatic: bool) -> Result<BackupInfo> {
+async fn create_inner(
+    inner: &Arc<Inner>,
+    id: &str,
+    automatic: bool,
+    label: Option<String>,
+) -> Result<BackupInfo> {
     let config = inner.config(id)?;
     let recipe = inner.recipe(&config.recipe);
     let process = inner
@@ -108,10 +127,12 @@ async fn create_inner(inner: &Arc<Inner>, id: &str, automatic: bool) -> Result<B
     let made = {
         let (paths, id) = (inner.paths.clone(), id.to_string());
         let source = inner.paths.server(&id);
-        tokio::task::spawn_blocking(move || snapshot(&paths, &id, &source, automatic))
-            .await
-            .map_err(|e| Error::Other(format!("backup task failed: {e}")))
-            .and_then(|r| r)
+        tokio::task::spawn_blocking(move || {
+            snapshot_labeled(&paths, &id, &source, automatic, label)
+        })
+        .await
+        .map_err(|e| Error::Other(format!("backup task failed: {e}")))
+        .and_then(|r| r)
     };
 
     if let (Some(process), Some(pause)) = (&process, &pause) {
@@ -124,34 +145,45 @@ async fn create_inner(inner: &Arc<Inner>, id: &str, automatic: bool) -> Result<B
     if automatic {
         // Deleting old backups reads manifests and removes files: not on an async worker.
         let (paths, id, keep) = (inner.paths.clone(), id.to_string(), config.backups.keep);
-        let _ = tokio::task::spawn_blocking(move || prune(&paths, &id, keep)).await;
+        let _ = tokio::task::spawn_blocking(move || prune(&paths, &id, &keep)).await;
     }
     Ok(info)
 }
 
-/// The newest snapshot's manifest, to reuse hashes of files that didn't change.
+/// The newest snapshot's manifest, to reuse the chunks of files that didn't change.
 fn latest_manifest(paths: &Paths, id: &str) -> Option<Manifest> {
     let latest = list(paths, id).into_iter().find(|b| !b.legacy)?;
-    read_manifest(&snapshots_dir(paths, id).join(format!("{}.json", latest.name))).ok()
+    read_manifest(&manifest_path(paths, id, &latest.name)).ok()
 }
 
 /// Copies the server's folder into the store as a new snapshot.
+#[cfg(test)]
 pub(crate) fn snapshot(
     paths: &Paths,
     id: &str,
     source: &Path,
     automatic: bool,
 ) -> Result<BackupInfo> {
+    snapshot_labeled(paths, id, source, automatic, None)
+}
+
+fn snapshot_labeled(
+    paths: &Paths,
+    id: &str,
+    source: &Path,
+    automatic: bool,
+    label: Option<String>,
+) -> Result<BackupInfo> {
     let snapshots = snapshots_dir(paths, id);
-    let objects = objects_dir(paths, id);
+    let chunk_dir = chunks_dir(paths, id);
     std::fs::create_dir_all(&snapshots).map_err(Error::io("create folder", &snapshots))?;
-    std::fs::create_dir_all(&objects).map_err(Error::io("create folder", &objects))?;
+    std::fs::create_dir_all(&chunk_dir).map_err(Error::io("create folder", &chunk_dir))?;
 
     let previous: HashMap<String, ManifestEntry> = latest_manifest(paths, id)
         .map(|m| {
             m.entries
                 .into_iter()
-                .filter(|e| !e.is_dir)
+                .filter(|e| !e.is_dir && e.chunks.is_some())
                 .map(|e| (e.path.clone(), e))
                 .collect()
         })
@@ -159,9 +191,54 @@ pub(crate) fn snapshot(
 
     let lock = store_lock(id);
     let _lock = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (entries, size, new_bytes) = walk(source, |rel_name, path, meta| {
+        let mtime = mtime_nanos(meta);
+        let reused = previous.get(rel_name).and_then(|prev| {
+            let names = prev.chunks.as_ref()?;
+            (prev.size == meta.len()
+                && mtime.is_some()
+                && prev.mtime == mtime
+                && names
+                    .iter()
+                    .all(|n| super::is_hash(n) && object_path(&chunk_dir, n).is_file()))
+            .then(|| names.clone())
+        });
+        Ok(match reused {
+            Some(names) => (FileContent::Chunks(names), meta.len(), 0),
+            None => {
+                let (names, size, added) = chunks::store_file(path, &chunk_dir)?;
+                (FileContent::Chunks(names), size, added)
+            }
+        })
+    })?;
+    finish(
+        paths,
+        id,
+        automatic,
+        label,
+        entries,
+        size,
+        new_bytes,
+        MANIFEST_VERSION,
+    )
+}
+
+/// How a file's content is stored.
+enum FileContent {
+    Chunks(Vec<String>),
+    #[cfg(test)]
+    Object(String),
+}
+
+/// Walks the server's folder (minus what's never backed up), storing each file with
+/// `store`, which returns (content, size, bytes added). Returns (entries, total size,
+/// bytes added).
+fn walk(
+    source: &Path,
+    mut store: impl FnMut(&str, &Path, &std::fs::Metadata) -> Result<(FileContent, u64, u64)>,
+) -> Result<(Vec<ManifestEntry>, u64, u64)> {
     let mut entries = Vec::new();
     let (mut size, mut new_bytes) = (0u64, 0u64);
-    let mut buf = vec![0u8; 256 * 1024];
     for entry in walkdir::WalkDir::new(source)
         .min_depth(1)
         .sort_by_file_name()
@@ -195,38 +272,44 @@ pub(crate) fn snapshot(
                 mtime: mtime_nanos(&meta),
                 mode: mode_of(&meta),
                 sha256: None,
+                chunks: None,
             });
             continue;
         }
-        let mtime = mtime_nanos(&meta);
-        let reused = previous.get(&rel_name).and_then(|prev| {
-            let hash = prev.sha256.as_ref()?;
-            (prev.size == meta.len()
-                && mtime.is_some()
-                && prev.mtime == mtime
-                && is_hash(hash)
-                && object_path(&objects, hash).is_file())
-            .then(|| hash.clone())
-        });
-        let (hash, file_size) = match reused {
-            Some(hash) => (hash, meta.len()),
-            None => {
-                let (hash, file_size, stored) = store_file(entry.path(), &objects, &mut buf)?;
-                new_bytes += stored;
-                (hash, file_size)
-            }
-        };
+        let (content, file_size, added) = store(&rel_name, entry.path(), &meta)?;
+        new_bytes += added;
         size += file_size;
+        let (sha256, chunks) = match content {
+            FileContent::Chunks(names) => (None, Some(names)),
+            #[cfg(test)]
+            FileContent::Object(hash) => (Some(hash), None),
+        };
         entries.push(ManifestEntry {
             path: rel_name,
             is_dir: false,
             size: file_size,
-            mtime,
+            mtime: mtime_nanos(&meta),
             mode: mode_of(&meta),
-            sha256: Some(hash),
+            sha256,
+            chunks,
         });
     }
+    Ok((entries, size, new_bytes))
+}
 
+/// Names the snapshot and writes its manifest.
+#[allow(clippy::too_many_arguments)]
+fn finish(
+    paths: &Paths,
+    id: &str,
+    automatic: bool,
+    label: Option<String>,
+    entries: Vec<ManifestEntry>,
+    size: u64,
+    new_bytes: u64,
+    version: u32,
+) -> Result<BackupInfo> {
+    let snapshots = snapshots_dir(paths, id);
     let stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
     let suffix = if automatic { "-auto" } else { "" };
     let name = (1..)
@@ -240,29 +323,19 @@ pub(crate) fn snapshot(
         .find(|name| !snapshots.join(format!("{name}.json")).exists())
         .expect("some name is free");
     let created = Local::now();
+    let label = label
+        .map(|l| l.trim().chars().take(200).collect::<String>())
+        .filter(|l| !l.is_empty());
     let manifest = Manifest {
-        version: MANIFEST_VERSION,
+        version,
         created,
         automatic,
         size,
         new_bytes,
-        label: None,
+        label: label.clone(),
         entries,
     };
-    let dest = snapshots.join(format!("{name}.json"));
-    let part = snapshots.join(format!(".{name}.json.part"));
-    {
-        let file = File::create(&part).map_err(Error::io("create", &part))?;
-        let mut writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(&mut writer, &manifest)
-            .map_err(|e| Error::Other(format!("couldn't write the backup: {e}")))?;
-        writer
-            .into_inner()
-            .map_err(|e| Error::io("write", &part)(e.into_error()))?
-            .sync_all()
-            .map_err(Error::io("write", &part))?;
-    }
-    std::fs::rename(&part, &dest).map_err(Error::io("move", &dest))?;
+    write_manifest(&snapshots.join(format!("{name}.json")), &manifest)?;
     Ok(BackupInfo {
         name,
         created,
@@ -270,89 +343,72 @@ pub(crate) fn snapshot(
         new_bytes,
         automatic,
         legacy: false,
-        label: None,
+        label,
     })
 }
 
-/// Hashes and compresses a file in one read, keeping the result if the store doesn't
-/// have that content yet. Returns (hash, size, bytes newly stored).
-fn store_file(path: &Path, objects: &Path, buf: &mut [u8]) -> Result<(String, u64, u64)> {
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let tmp_dir = objects.join("tmp");
-    std::fs::create_dir_all(&tmp_dir).map_err(Error::io("create folder", &tmp_dir))?;
-    let tmp = tmp_dir.join(format!(
-        "{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let written = (|| {
-        let mut input = File::open(path).map_err(Error::io("read", path))?;
-        let out = File::create(&tmp).map_err(Error::io("create", &tmp))?;
-        let mut encoder = zstd::stream::Encoder::new(std::io::BufWriter::new(out), ZSTD_LEVEL)
-            .map_err(Error::io("compress", path))?;
-        let mut hasher = Sha256::new();
-        let mut size = 0u64;
-        loop {
-            let n = input.read(buf).map_err(Error::io("read", path))?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-            encoder
-                .write_all(&buf[..n])
-                .map_err(Error::io("write", &tmp))?;
-            size += n as u64;
-        }
-        encoder
-            .finish()
-            .map_err(Error::io("write", &tmp))?
-            .into_inner()
-            .map_err(|e| Error::io("write", &tmp)(e.into_error()))?
-            .sync_all()
-            .map_err(Error::io("write", &tmp))?;
-        Ok((hex::encode(hasher.finalize()), size))
-    })();
-    let (hash, size) = match written {
-        Ok(done) => done,
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-    };
-    let dest = object_path(objects, &hash);
-    if dest.is_file() {
-        let _ = std::fs::remove_file(&tmp);
-        return Ok((hash, size, 0));
-    }
-    let shard = dest.parent().expect("objects have a shard folder");
-    std::fs::create_dir_all(shard).map_err(Error::io("create folder", shard))?;
-    let stored = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
-    std::fs::rename(&tmp, &dest).map_err(Error::io("move", &dest))?;
-    Ok((hash, size, stored))
+/// A snapshot in the old format (version 1: whole files in `objects/`), as older
+/// versions of Raptr made them. For tests of reading old backups.
+#[cfg(test)]
+pub(crate) fn snapshot_v1(
+    paths: &Paths,
+    id: &str,
+    source: &Path,
+    automatic: bool,
+) -> Result<BackupInfo> {
+    let objects = super::objects_dir(paths, id);
+    std::fs::create_dir_all(snapshots_dir(paths, id)).unwrap();
+    std::fs::create_dir_all(&objects).unwrap();
+    let (entries, size, new_bytes) = walk(source, |_, path, _| {
+        use sha2::{Digest, Sha256};
+        let data = std::fs::read(path).map_err(Error::io("read", path))?;
+        let hash = hex::encode(Sha256::digest(&data));
+        let dest = object_path(&objects, &hash);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let compressed = zstd::bulk::compress(&data, super::ZSTD_LEVEL).unwrap();
+        std::fs::write(&dest, &compressed).unwrap();
+        Ok((
+            FileContent::Object(hash),
+            data.len() as u64,
+            compressed.len() as u64,
+        ))
+    })?;
+    finish(paths, id, automatic, None, entries, size, new_bytes, 1)
 }
 
-/// Deletes the oldest automatic backups beyond `keep`.
-pub(super) fn prune(paths: &Paths, id: &str, keep: u32) {
-    let automatic: Vec<BackupInfo> = list(paths, id)
-        .into_iter()
-        .filter(|b| b.automatic)
-        .collect();
+/// Deletes the automatic backups `keep` doesn't keep. Manual backups always stay.
+/// Returns the names deleted.
+pub(super) fn prune(paths: &Paths, id: &str, keep: &Retention) -> Vec<String> {
+    let backups = list(paths, id);
+    let kept = super::retention::keep(
+        backups
+            .iter()
+            .filter(|b| b.automatic)
+            .map(|b| (b.name.as_str(), b.created)),
+        keep,
+    );
     let mut removed_snapshot = false;
-    for old in automatic.iter().skip(keep as usize) {
+    let mut deleted = Vec::new();
+    for old in backups
+        .iter()
+        .filter(|b| b.automatic && !kept.contains(b.name.as_str()))
+    {
         let removed = if old.legacy {
             delete(paths, id, &old.name)
         } else {
             removed_snapshot = true;
-            let path = snapshots_dir(paths, id).join(format!("{}.json", old.name));
+            let path = manifest_path(paths, id, &old.name);
             std::fs::remove_file(&path).map_err(Error::io("delete", &path))
         };
-        if let Err(e) = removed {
-            tracing::warn!("couldn't delete old backup {}: {e}", old.name);
+        match removed {
+            Ok(()) => deleted.push(old.name.clone()),
+            Err(e) => tracing::warn!("couldn't delete old backup {}: {e}", old.name),
         }
     }
     if removed_snapshot && let Err(e) = collect_garbage(paths, id) {
         tracing::warn!("couldn't clean up old backup data: {e}");
     }
+    deleted
 }
 
 /// Zips a folder (used for exporting a server). Writes `dest.zip.part` first.
