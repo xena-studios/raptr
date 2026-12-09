@@ -4,21 +4,23 @@ import { PanelLeft, PanelLeftClose } from "lucide-react";
 import { type CSSProperties, useEffect } from "react";
 import { CrashNotice } from "@/components/crash-notice";
 import { SettingsModal } from "@/components/settings-modal";
-import { Sidebar, sidebarOrder } from "@/components/sidebar";
+import { Sidebar } from "@/components/sidebar";
 import { Tip } from "@/components/tip";
 import {
   isMac,
   modKey,
   TOPBAR,
+  titleContentLeft,
   toggleSidebar,
   useControlsLeft,
   useSidebarOpen,
 } from "@/lib/chrome";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
+import { sidebarOrder } from "@/lib/servers";
 import { openSettings } from "@/lib/settings-modal";
 import { type ThemeChoice, type ThemeStyle, useTheme } from "@/lib/theme";
-import { checkForUpdate } from "@/lib/updates";
+import { appUpdateQuery } from "@/lib/updates";
 
 /** The window: the sidebar and the screen beside it. */
 export function AppShell() {
@@ -40,7 +42,9 @@ export function AppShell() {
         // With the sidebar folded away, the window buttons and the toggle sit over the
         // page's top left: title rows make room with --titlebar-inset, so nothing moves
         // down (the .title-row utility).
-        style={{ "--titlebar-inset": open ? "0px" : `${left + 28 + 12}px` } as CSSProperties}
+        style={
+          { "--titlebar-inset": open ? "0px" : `${titleContentLeft(left)}px` } as CSSProperties
+        }
         className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
       >
         <CrashNotice />
@@ -66,7 +70,6 @@ function SidebarToggle() {
           type="button"
           onClick={toggleSidebar}
           aria-label={open ? "Hide the sidebar" : "Show the sidebar"}
-          aria-pressed={open}
           className="grid size-7 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
         >
           {open ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
@@ -109,9 +112,7 @@ function useShortcuts() {
           return openSettings();
         case "updates":
           openSettings("general");
-          return void queryClient
-            .fetchQuery({ queryKey: ["app-update"], queryFn: checkForUpdate, retry: false })
-            .catch(() => {});
+          return void queryClient.fetchQuery(appUpdateQuery).catch(() => {});
         case "text-bigger":
           return setSize(size + 1);
         case "text-smaller":
@@ -128,6 +129,12 @@ function useShortcuts() {
     };
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      // The editors, the console and text fields keep their own ⌘[ and ⌘] (and the menu
+      // bar mustn't take them either).
+      if ((e.key === "[" || e.key === "]") && typing(e.target)) {
+        e.preventDefault();
+        return;
+      }
       if (menuBar && /^[n,=\-0b[\]]$/.test(e.key)) return;
       if (e.key === "b" && !e.shiftKey) {
         e.preventDefault();

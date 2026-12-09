@@ -196,7 +196,7 @@ pub fn set_open_at_login(on: bool) -> Result<()> {
     }
 }
 
-/// What runs at login: the desktop app (this process, or the one beside `raptr`) with
+/// What runs at login: the desktop app (this process, or an installed one) with
 /// `--background`, or else `raptr serve`.
 fn login_command() -> Result<(std::path::PathBuf, Vec<&'static str>)> {
     let exe = std::env::current_exe().map_err(|e| Error::Other(e.to_string()))?;
@@ -204,7 +204,7 @@ fn login_command() -> Result<(std::path::PathBuf, Vec<&'static str>)> {
     let desktop = if exe.file_name().is_some_and(|n| n == desktop_name.as_str()) {
         Some(exe.clone())
     } else {
-        Some(exe.with_file_name(&desktop_name)).filter(|p| p.is_file())
+        crate::integrations::tools::desktop_app()
     };
     let Some(desktop) = desktop else {
         return Ok((exe, vec!["serve"]));

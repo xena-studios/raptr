@@ -1,8 +1,37 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
+import { inDesktop } from "@/lib/raptr";
 
-/** A screen's heading: an eyebrow, a title, what it's for, and its actions on the right.
- *  In the desktop app it also moves the window (its buttons and links still click). */
+/** The top of a screen, shaped like a server's header: its title, a line about it, and
+ *  its actions on the right, over a rule. It moves the window, and its title row makes
+ *  room for the window buttons while the sidebar is folded away. */
+export function ScreenHeader({
+  title,
+  children,
+  actions,
+}: {
+  title: ReactNode;
+  children?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <header
+      data-tauri-drag-region="deep"
+      className={cn("shrink-0 border-b px-6 pb-4", inDesktop ? "pt-3" : "pt-5")}
+    >
+      <div className="title-row flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>
+          {children && <p className="mt-0.5 text-sm text-muted-foreground">{children}</p>}
+        </div>
+        {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
+      </div>
+    </header>
+  );
+}
+
+/** A heading inside a screen's content: an eyebrow, a title, what it's for, and its actions on the right.
+ */
 export function PageHeader({
   eyebrow,
   title,

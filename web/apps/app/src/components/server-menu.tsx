@@ -36,7 +36,7 @@ import {
 import { toast } from "@/components/ui/toast";
 import { usePower } from "@/lib/actions";
 import { message } from "@/lib/errors";
-import { isUp } from "@/lib/format";
+import { canStart, isUp } from "@/lib/format";
 import { q, queryClient } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import type { ServerSummary } from "@/lib/types";
@@ -52,7 +52,7 @@ async function setGroup(id: string, group: string): Promise<void> {
   refreshServers(id);
 }
 
-const stoppedLike = (s: ServerSummary) =>
+const canDelete = (s: ServerSummary) =>
   s.state === "stopped" || s.state === "crashed" || s.state === "install_failed";
 
 /** A server's menu on right-click. */
@@ -175,7 +175,7 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
 
   return (
     <>
-      {!up && !busy && (
+      {canStart(server.state) && (
         <DropdownMenuItem onClick={() => power.mutate("start")}>
           <Play /> Start
         </DropdownMenuItem>
@@ -244,10 +244,10 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
       <DropdownMenuSeparator />
       <DropdownMenuItem
         variant="destructive"
-        disabled={!stoppedLike(server)}
+        disabled={!canDelete(server)}
         onClick={() => void remove()}
       >
-        <Trash2 /> {stoppedLike(server) ? "Delete…" : "Delete (stop it first)"}
+        <Trash2 /> {canDelete(server) ? "Delete…" : "Delete (stop it first)"}
       </DropdownMenuItem>
     </>
   );
@@ -265,7 +265,7 @@ export function GroupContextMenu({
   children: ReactNode;
 }) {
   const { confirm, prompt } = useConfirm();
-  const canStart = servers.filter((s) => stoppedLike(s));
+  const startable = servers.filter((s) => canStart(s.state));
   const canStop = servers.filter((s) => s.state === "running");
 
   const all = async (action: "start" | "stop", list: ServerSummary[]) => {
@@ -321,7 +321,7 @@ export function GroupContextMenu({
     <ContextMenu>
       <ContextMenuTrigger className="block">{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-52">
-        <DropdownMenuItem disabled={!canStart.length} onClick={() => void all("start", canStart)}>
+        <DropdownMenuItem disabled={!startable.length} onClick={() => void all("start", startable)}>
           <Play /> Start all
         </DropdownMenuItem>
         <DropdownMenuItem disabled={!canStop.length} onClick={() => void all("stop", canStop)}>

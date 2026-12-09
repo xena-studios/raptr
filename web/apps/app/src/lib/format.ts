@@ -66,6 +66,11 @@ export function stateTone(state: ServerState): Tone {
   }
 }
 
+/** Whether a server can be started now (the engine's rule: stopped or crashed). */
+export function canStart(state: ServerState): boolean {
+  return state === "stopped" || state === "crashed";
+}
+
 export function isUp(state: ServerState): boolean {
   return state === "running" || state === "starting";
 }

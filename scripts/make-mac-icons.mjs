@@ -50,23 +50,23 @@ const layer = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024
   <g transform="translate(117 93) scale(1.53)">${glyph(INK)}</g>
 </svg>`;
 
-const p3 = (hex, a = 1) => {
+const srgb = (hex, a = 1) => {
   const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
   return `srgb:${[r, g, b, a].map((v) => v.toFixed(5)).join(",")}`;
 };
 const iconJson = {
-  fill: { "automatic-gradient": p3(RED) },
+  fill: { "automatic-gradient": srgb(RED) },
   "fill-specializations": [
-    { value: { "automatic-gradient": p3(RED) } },
-    { appearance: "dark", value: { "automatic-gradient": p3("#2A1413") } },
+    { value: { "automatic-gradient": srgb(RED) } },
+    { appearance: "dark", value: { "automatic-gradient": srgb("#2A1413") } },
   ],
   groups: [
     {
       layers: [
         {
           "fill-specializations": [
-            { value: { solid: p3(INK) } },
-            { appearance: "dark", value: { solid: p3(RED) } },
+            { value: { solid: srgb(INK) } },
+            { appearance: "dark", value: { solid: srgb(RED) } },
           ],
           glass: true,
           "image-name": "claw.svg",

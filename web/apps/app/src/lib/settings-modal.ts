@@ -16,10 +16,15 @@ export function useSettingsOpen(): boolean {
   return useSettingsSection() !== undefined;
 }
 
+// Whether the popup was opened here (a history entry of its own), so closing it can go
+// back to where you were instead of adding another entry.
+let pushed = false;
+
 /** Opens the settings (at a section), or moves to another section while they're open. */
 export function openSettings(section = "general"): void {
   void import("@/router").then(({ router }) => {
     const open = (router.state.location.search as { settings?: unknown }).settings;
+    if (typeof open !== "string") pushed = true;
     void router.navigate({
       to: ".",
       search: (prev: Record<string, unknown>) => ({ ...prev, settings: section }),
@@ -31,12 +36,23 @@ export function openSettings(section = "general"): void {
 
 export function closeSettings(): void {
   void import("@/router").then(({ router }) => {
+    if (pushed) {
+      pushed = false;
+      router.history.back();
+      return;
+    }
     void router.navigate({
       to: ".",
       search: (prev: Record<string, unknown>) => {
         const { settings: _, ...rest } = prev;
         return rest;
       },
+      replace: true,
     } as never);
   });
+}
+
+/** The popup closed some other way (back, a link): the next close starts afresh. */
+export function settingsClosed(): void {
+  pushed = false;
 }

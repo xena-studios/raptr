@@ -33,12 +33,12 @@ import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
 import { openSettings } from "@/lib/settings-modal";
 import { applyTheme, type ThemeChoice, type ThemeStyle } from "@/lib/theme";
-import { checkForUpdate } from "@/lib/updates";
+import { appUpdateQuery } from "@/lib/updates";
 import { useAction } from "@/lib/use-action";
 
 type AppSettings = Record<string, unknown>;
 
-export const SECTIONS: {
+const SECTIONS: {
   id: string;
   label: string;
   icon: ComponentType<{ className?: string }>;
@@ -229,7 +229,7 @@ function General({ s }: { s: AppSettings }) {
                   // Another channel offers other versions: ask again.
                   {
                     onSuccess: () =>
-                      void queryClient.invalidateQueries({ queryKey: ["app-update"] }),
+                      void queryClient.invalidateQueries({ queryKey: appUpdateQuery.queryKey }),
                   },
                 )
               }
@@ -245,12 +245,7 @@ function General({ s }: { s: AppSettings }) {
 }
 
 function UpdateNow() {
-  const update = useQuery({
-    queryKey: ["app-update"],
-    queryFn: checkForUpdate,
-    enabled: false,
-    retry: false,
-  });
+  const update = useQuery({ ...appUpdateQuery, enabled: false });
   const { install, busy, status } = useInstallUpdate();
   if (!inDesktop) {
     return <p className="py-3 text-sm text-muted-foreground">Updates are for the desktop app.</p>;

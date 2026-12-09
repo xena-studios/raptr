@@ -911,3 +911,38 @@ fn write_prompt_file(dir: &Path, prompt: &str) -> Result<PathBuf> {
 pub fn reveal(path: &Path) -> Result<()> {
     reveal_command(path).spawn()
 }
+
+/// The desktop app's executable: next to this `raptr` (inside `Raptr.app`, the install
+/// folder, `/usr/bin`), or where the installers put it.
+pub fn desktop_app() -> Option<PathBuf> {
+    let name = format!("raptr-desktop{}", std::env::consts::EXE_SUFFIX);
+    let mut candidates = Vec::new();
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(PathBuf::from))
+    {
+        candidates.push(dir.join(&name));
+    }
+    if cfg!(target_os = "macos") {
+        let app = "Raptr.app/Contents/MacOS";
+        candidates.push(PathBuf::from("/Applications").join(app).join(&name));
+        if let Some(home) = std::env::var_os("HOME") {
+            candidates.push(
+                PathBuf::from(home)
+                    .join("Applications")
+                    .join(app)
+                    .join(&name),
+            );
+        }
+    } else if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(local).join("Raptr").join(&name));
+        }
+        if let Some(programs) = std::env::var_os("ProgramFiles") {
+            candidates.push(PathBuf::from(programs).join("Raptr").join(&name));
+        }
+    } else {
+        candidates.push(PathBuf::from("/usr/bin").join(&name));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}

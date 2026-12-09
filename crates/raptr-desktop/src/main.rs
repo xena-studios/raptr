@@ -94,7 +94,12 @@ fn main() {
             // Keep the login item pointing at this copy of the app (it may have moved, or
             // been registered by an older version). Not from development builds.
             if !cfg!(debug_assertions) && handle.state::<Engine>().core.settings().open_at_login {
-                std::thread::spawn(|| {
+                let app = handle.clone();
+                std::thread::spawn(move || {
+                    // Unless it was turned off in the meantime.
+                    if !app.state::<Engine>().core.settings().open_at_login {
+                        return;
+                    }
                     if let Err(e) = raptr_core::storage::settings::set_open_at_login(true) {
                         tracing::warn!("{e}");
                     }
@@ -149,7 +154,12 @@ fn main() {
         // menu: stop the servers so they save before the process goes.
         RunEvent::Exit => {
             if !QUITTING.swap(true, Ordering::SeqCst) {
-                app.state::<Engine>().core.shutdown(Duration::from_secs(20));
+                let core = &app.state::<Engine>().core;
+                let running = core.running_count();
+                if running > 0 {
+                    tracing::info!("Raptr is being ended: stopping {running} server(s) first");
+                    core.shutdown(Duration::from_secs(20));
+                }
             }
             raptr_core::crash::clean_exit();
         }
