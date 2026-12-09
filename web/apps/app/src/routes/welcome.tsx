@@ -6,7 +6,10 @@ import { buttonVariants } from "@/components/ui/button";
 /** No servers yet: what Raptr does, and the first step. */
 export function Welcome() {
   return (
-    <div data-tauri-drag-region className="grid h-full place-items-center overflow-y-auto p-8">
+    <div
+      data-tauri-drag-region="deep"
+      className="grid h-full place-items-center overflow-y-auto p-8"
+    >
       <div className="max-w-lg text-center">
         <Logo className="mx-auto size-14 text-brand" />
         <p className="mt-6 font-mono text-[0.7rem] tracking-[0.32em] text-brand">RAPTR</p>
