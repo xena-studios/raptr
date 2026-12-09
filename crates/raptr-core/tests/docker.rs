@@ -26,6 +26,19 @@ fn docker_backend_runs_a_container() {
         eprintln!("No container engine is running; skipping");
         return;
     }
+    // Eggs are Linux containers. Docker on GitHub's Windows runners runs Windows ones only.
+    let os = probe.block_on(async {
+        let (docker, _) = raptr_core::runtime::docker::engine::connect_any().await?;
+        docker.info().await.ok()?.os_type
+    });
+    if os.as_deref() != Some("linux") {
+        assert!(
+            std::env::var_os("RAPTR_REQUIRE_CONTAINERS").is_none(),
+            "the container engine runs {os:?} containers, not Linux ones"
+        );
+        eprintln!("The container engine runs {os:?} containers, not Linux ones; skipping");
+        return;
+    }
     drop(probe);
     // An egg, run the way every egg runs in a container: the image's entrypoint
     // evaluates STARTUP (Pterodactyl's Debian yolk; Raptr's aren't published yet).
