@@ -1,0 +1,305 @@
+// The sidebar's right-click menus: one for a server (power, its tabs, its folder, its
+// group, rename, delete) and one for a group (start or stop them all, rename, ungroup).
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate, useParams } from "@tanstack/react-router";
+import {
+  Archive,
+  Check,
+  Folder,
+  FolderInput,
+  FolderMinus,
+  FolderPlus,
+  OctagonX,
+  Pencil,
+  Play,
+  RotateCw,
+  Square,
+  SquareTerminal,
+  Terminal,
+  Trash2,
+  Ungroup,
+} from "lucide-react";
+import type { ReactNode } from "react";
+import { useConfirm } from "@/components/confirm";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+} from "@/components/ui/dropdown-menu";
+import { toast } from "@/components/ui/toast";
+import { usePower } from "@/lib/actions";
+import { message } from "@/lib/errors";
+import { isUp } from "@/lib/format";
+import { q, queryClient } from "@/lib/queries";
+import { raptr } from "@/lib/raptr";
+import type { ServerSummary } from "@/lib/types";
+
+const refreshServers = (id?: string) => {
+  void queryClient.invalidateQueries({ queryKey: ["servers"] });
+  if (id) void queryClient.invalidateQueries({ queryKey: ["server", id] });
+};
+
+/** Moves a server into a group ("" takes it out). */
+async function setGroup(id: string, group: string): Promise<void> {
+  await raptr.call("server_settings_set", { id, group });
+  refreshServers(id);
+}
+
+const stoppedLike = (s: ServerSummary) =>
+  s.state === "stopped" || s.state === "crashed" || s.state === "install_failed";
+
+export function ServerContextMenu({
+  server,
+  groups,
+  children,
+}: {
+  server: ServerSummary;
+  groups: string[];
+  children: ReactNode;
+}) {
+  const navigate = useNavigate();
+  const params = useParams({ strict: false }) as { id?: string };
+  const power = usePower(server.id);
+  const { confirm, prompt } = useConfirm();
+  const fileManager = useQuery(q.tools()).data?.file_manager ?? "the file manager";
+  const id = server.id;
+  const up = isUp(server.state);
+  const busy = server.state === "starting" || server.state === "stopping";
+  const goTo = (tab: string) => void navigate({ to: "/servers/$id/$tab", params: { id, tab } });
+
+  const open = async (w: "editor" | "terminal" | "reveal") => {
+    try {
+      const r = await raptr.call("open_path", { id, path: "", with: w });
+      toast.success(`Opened in ${r.opened}`);
+    } catch (e) {
+      toast.error("Couldn't open it", message(e));
+    }
+  };
+
+  const move = async (group: string) => {
+    try {
+      await setGroup(id, group);
+    } catch (e) {
+      toast.error("Couldn't move it", message(e));
+    }
+  };
+
+  const newGroup = async () => {
+    const name = await prompt({
+      title: "New group",
+      description: `${server.name} goes in it. Right-click a server to move it into a group.`,
+      label: "Group name",
+      confirm: "Make group",
+      maxLength: 40,
+    });
+    if (name?.trim()) await move(name.trim());
+  };
+
+  const rename = async () => {
+    const name = await prompt({
+      title: "Rename server",
+      label: "Name",
+      initial: server.name,
+      confirm: "Rename",
+      maxLength: 60,
+    });
+    if (!name?.trim() || name.trim() === server.name) return;
+    try {
+      await raptr.call("server_settings_set", { id, name: name.trim() });
+      refreshServers(id);
+    } catch (e) {
+      toast.error("Couldn't rename it", message(e));
+    }
+  };
+
+  const remove = async () => {
+    const ok = await confirm({
+      title: `Delete ${server.name}?`,
+      description:
+        "The server's folder, worlds included, is deleted. Its backups stay in Raptr's backups folder.",
+      confirm: "Delete it",
+      destructive: true,
+      typeToConfirm: server.name,
+    });
+    if (!ok) return;
+    try {
+      await raptr.call("delete_server", { id, confirm: true });
+      toast.success(`Deleted ${server.name}`);
+      if (params.id === id) void navigate({ to: "/" });
+      refreshServers();
+    } catch (e) {
+      toast.error("Couldn't delete it", message(e));
+    }
+  };
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger className="block">{children}</ContextMenuTrigger>
+      <ContextMenuContent className="min-w-56">
+        {!up && !busy && (
+          <DropdownMenuItem onClick={() => power.mutate("start")}>
+            <Play /> Start
+          </DropdownMenuItem>
+        )}
+        {up && !busy && (
+          <>
+            <DropdownMenuItem onClick={() => power.mutate("stop")}>
+              <Square /> Stop
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => power.mutate("restart")}>
+              <RotateCw /> Restart
+            </DropdownMenuItem>
+          </>
+        )}
+        {busy && (
+          <DropdownMenuItem variant="destructive" onClick={() => power.mutate("kill")}>
+            <OctagonX /> Force stop
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => goTo("console")}>
+          <Terminal /> Console
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => goTo("files")}>
+          <Folder /> Files
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => goTo("backups")}>
+          <Archive /> Backups
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => void open("reveal")}>
+          <Folder /> Show in {fileManager}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => void open("editor")}>
+          <Pencil /> Open in your editor
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => void open("terminal")}>
+          <SquareTerminal /> Open a terminal here
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <FolderInput /> Move to group
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="min-w-44">
+            {groups.map((g) => (
+              <DropdownMenuItem key={g} onClick={() => void move(g)} disabled={server.group === g}>
+                {server.group === g ? <Check /> : <span className="size-4" />}
+                <span className="truncate">{g}</span>
+              </DropdownMenuItem>
+            ))}
+            {groups.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem onClick={() => void newGroup()}>
+              <FolderPlus /> New group…
+            </DropdownMenuItem>
+            {server.group && (
+              <DropdownMenuItem onClick={() => void move("")}>
+                <FolderMinus /> Remove from group
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuItem onClick={() => void rename()}>
+          <Pencil /> Rename…
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          variant="destructive"
+          disabled={!stoppedLike(server)}
+          onClick={() => void remove()}
+        >
+          <Trash2 /> {stoppedLike(server) ? "Delete…" : "Delete (stop it first)"}
+        </DropdownMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+export function GroupContextMenu({
+  group,
+  servers,
+  collapsed,
+  children,
+}: {
+  group: string;
+  servers: ServerSummary[];
+  collapsed: string[];
+  children: ReactNode;
+}) {
+  const { confirm, prompt } = useConfirm();
+  const canStart = servers.filter((s) => stoppedLike(s));
+  const canStop = servers.filter((s) => s.state === "running");
+
+  const all = async (action: "start" | "stop", list: ServerSummary[]) => {
+    const failed: string[] = [];
+    await Promise.all(
+      list.map((s) => raptr.call(action, { id: s.id }).catch(() => failed.push(s.name))),
+    );
+    refreshServers();
+    if (failed.length) toast.error(`Couldn't ${action} ${failed.join(", ")}`);
+  };
+
+  const rename = async () => {
+    const name = (
+      await prompt({
+        title: "Rename group",
+        label: "Group name",
+        initial: group,
+        confirm: "Rename",
+        maxLength: 40,
+      })
+    )?.trim();
+    if (!name || name === group) return;
+    try {
+      for (const s of servers) await raptr.call("server_settings_set", { id: s.id, group: name });
+      if (collapsed.includes(group)) {
+        const r = await raptr.call("settings_set", {
+          collapsed_groups: collapsed.map((g) => (g === group ? name : g)),
+        });
+        queryClient.setQueryData(q.settings().queryKey, r);
+      }
+    } catch (e) {
+      toast.error("Couldn't rename the group", message(e));
+    }
+    refreshServers();
+  };
+
+  const ungroup = async () => {
+    const ok = await confirm({
+      title: `Ungroup ${group}?`,
+      description: "Its servers stay; they just aren't grouped any more.",
+      confirm: "Ungroup",
+    });
+    if (!ok) return;
+    try {
+      for (const s of servers) await raptr.call("server_settings_set", { id: s.id, group: "" });
+    } catch (e) {
+      toast.error("Couldn't ungroup it", message(e));
+    }
+    refreshServers();
+  };
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger className="block">{children}</ContextMenuTrigger>
+      <ContextMenuContent className="min-w-52">
+        <DropdownMenuItem disabled={!canStart.length} onClick={() => void all("start", canStart)}>
+          <Play /> Start all
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!canStop.length} onClick={() => void all("stop", canStop)}>
+          <Square /> Stop all
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => void rename()}>
+          <Pencil /> Rename group…
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => void ungroup()}>
+          <Ungroup /> Ungroup
+        </DropdownMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}

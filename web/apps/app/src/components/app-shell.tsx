@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { CrashNotice } from "@/components/crash-notice";
-import { Sidebar } from "@/components/sidebar";
+import { Sidebar, sidebarOrder } from "@/components/sidebar";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
 import { type ThemeChoice, type ThemeStyle, useTheme } from "@/lib/theme";
@@ -35,7 +35,7 @@ export function AppShell() {
 // them here as `raptr:menu` events (crates/raptr-desktop/src/menu.rs).
 const menuBar = inDesktop && typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
-/** ⌘N new server, ⌘, settings, ⌘1–9 the servers in the sidebar's order, ⌘+ ⌘− ⌘0
+/** ⌘N new server, ⌘, settings, ⌘1–9 the servers in the sidebar's order (groups too), ⌘+ ⌘− ⌘0
  *  text size; and the same from the macOS menu bar. */
 function useShortcuts() {
   const navigate = useNavigate();
@@ -95,7 +95,7 @@ function useShortcuts() {
         e.preventDefault();
         void navigate({ to: "/settings/$section", params: { section: "general" } });
       } else if (/^[1-9]$/.test(e.key)) {
-        const server = servers?.[Number(e.key) - 1];
+        const server = sidebarOrder(servers ?? []).flat[Number(e.key) - 1];
         if (!server) return;
         e.preventDefault();
         void navigate({ to: "/servers/$id", params: { id: server.id } });

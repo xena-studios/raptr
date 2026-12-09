@@ -161,6 +161,8 @@ pub struct ServerSummary {
     /// The port players join on.
     pub port: Option<u16>,
     pub players: Option<PlayerCount>,
+    /// The sidebar group it's in, if any.
+    pub group: Option<String>,
 }
 
 /// A crash or failed install, explained.
