@@ -16,6 +16,9 @@ import { ServerTab } from "@/routes/server/tab";
 
 const root = createRootRoute({
   component: AppShell,
+  // `?settings=<section>` opens the settings popup over any screen (lib/settings-modal.ts).
+  validateSearch: (search: Record<string, unknown>): { settings?: string } =>
+    typeof search.settings === "string" && search.settings ? { settings: search.settings } : {},
   notFoundComponent: NotFound,
   errorComponent: Crashed,
 });
@@ -50,27 +53,29 @@ const serverIndex = createRoute({
 
 const serverTab = createRoute({ getParentRoute: () => server, path: "$tab", component: ServerTab });
 
+// The settings used to be a screen; their old addresses open the popup over Home.
 const settings = createRoute({
   getParentRoute: () => root,
   path: "/settings",
-  beforeLoad: ({ location }) => {
-    if (location.pathname === "/settings" || location.pathname === "/settings/") {
-      throw redirect({ to: "/settings/$section", params: { section: "general" }, replace: true });
-    }
+  beforeLoad: () => {
+    throw redirect({ to: "/", search: { settings: "general" }, replace: true });
   },
 });
 
 const settingsSection = createRoute({
-  getParentRoute: () => settings,
-  path: "$section",
-  component: lazyRouteComponent(() => import("@/routes/settings"), "Settings"),
+  getParentRoute: () => root,
+  path: "/settings/$section",
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: "/", search: { settings: params.section }, replace: true });
+  },
 });
 
 const tree = root.addChildren([
   home,
   newServer,
   server.addChildren([serverIndex, serverTab]),
-  settings.addChildren([settingsSection]),
+  settings,
+  settingsSection,
 ]);
 
 export const router = createRouter({

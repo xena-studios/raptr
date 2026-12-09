@@ -2,7 +2,6 @@
 // AI tools, alerts, checks, and about.
 import type { AiToolsListResult, SettingsSetParams } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
 import {
   Bell,
   Box,
@@ -11,16 +10,19 @@ import {
   Info,
   Monitor,
   Palette,
+  Search,
   Sparkles,
   Stethoscope,
   Wrench,
+  X,
 } from "lucide-react";
 import { type ComponentType, useRef, useState } from "react";
 import { useInstallUpdate } from "@/components/app-update";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field, Rows, Select, SwitchRow } from "@/components/form";
 import { Logo } from "@/components/logo";
-import { PageHeader, Section } from "@/components/page";
+import { Section } from "@/components/page";
+import { Tip } from "@/components/tip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,6 +31,7 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
+import { openSettings } from "@/lib/settings-modal";
 import { applyTheme, type ThemeChoice, type ThemeStyle } from "@/lib/theme";
 import { checkForUpdate } from "@/lib/updates";
 import { useAction } from "@/lib/use-action";
@@ -39,54 +42,100 @@ export const SECTIONS: {
   id: string;
   label: string;
   icon: ComponentType<{ className?: string }>;
+  group: string | null;
 }[] = [
-  { id: "general", label: "General", icon: Monitor },
-  { id: "appearance", label: "Appearance", icon: Palette },
-  { id: "containers", label: "Containers", icon: Box },
-  { id: "tools", label: "Editors & terminals", icon: Wrench },
-  { id: "ai", label: "AI tools", icon: Sparkles },
-  { id: "alerts", label: "Alerts", icon: Bell },
-  { id: "checks", label: "Checks", icon: Stethoscope },
-  { id: "about", label: "About", icon: Info },
+  { id: "general", label: "General", icon: Monitor, group: null },
+  { id: "appearance", label: "Appearance", icon: Palette, group: null },
+  { id: "alerts", label: "Alerts", icon: Bell, group: null },
+  { id: "tools", label: "Editors & terminals", icon: Wrench, group: "Your tools" },
+  { id: "ai", label: "AI tools", icon: Sparkles, group: "Your tools" },
+  { id: "containers", label: "Containers", icon: Box, group: "Your tools" },
+  { id: "checks", label: "Checks", icon: Stethoscope, group: "Help" },
+  { id: "about", label: "About", icon: Info, group: "Help" },
 ];
 
-export function Settings() {
-  const { section } = useParams({ from: "/settings/$section" });
+/** The settings popup's insides (components/settings-modal.tsx draws the frame): the
+ *  sections on the left, the chosen one on the right. */
+export function SettingsPanel({ section, onClose }: { section: string; onClose: () => void }) {
   const settings = useQuery(q.settings());
+  const [find, setFind] = useState("");
   const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
+  const needle = find.trim().toLowerCase();
+  const shown = SECTIONS.filter((s) => !needle || s.label.toLowerCase().includes(needle));
+  const groups = [...new Set(shown.map((s) => s.group))];
   return (
-    <div className="flex h-full">
-      <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-0.5 border-r p-3 pt-6">
-        <p className="px-2 pb-2 font-mono text-[0.65rem] tracking-[0.2em] text-muted-foreground uppercase">
-          Settings
-        </p>
-        {SECTIONS.map((s) => (
-          <Link
-            key={s.id}
-            to="/settings/$section"
-            params={{ section: s.id }}
-            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-            activeProps={{ className: "bg-muted text-foreground" }}
-          >
-            <s.icon className="size-4" /> {s.label}
-          </Link>
+    <div className="flex h-full min-h-0">
+      <nav
+        aria-label="Settings"
+        className="flex w-56 shrink-0 flex-col gap-4 border-r border-sidebar-border bg-sidebar p-2 pt-3 text-sidebar-foreground max-md:w-14"
+      >
+        <label className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-muted focus-within:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-ring/60 focus-within:ring-inset hover:bg-sidebar-row-hover max-md:hidden">
+          <Search className="size-4 shrink-0" />
+          <input
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+            placeholder="Search settings"
+            aria-label="Search settings"
+            className="min-w-0 flex-1 bg-transparent text-sidebar-foreground outline-none placeholder:text-sidebar-muted"
+          />
+        </label>
+        {groups.map((g) => (
+          <div key={g ?? "main"} className="flex flex-col gap-px">
+            {g && (
+              <p className="px-2 pb-1 text-xs font-medium text-sidebar-muted max-md:hidden">{g}</p>
+            )}
+            {shown
+              .filter((s) => s.group === g)
+              .map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => openSettings(s.id)}
+                  aria-current={s.id === current?.id ? "page" : undefined}
+                  title={s.label}
+                  className={cn(
+                    "flex h-8 items-center gap-2 rounded-lg px-2.5 text-left text-sm text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                    s.id === current?.id &&
+                      "bg-sidebar-row-active font-medium text-sidebar-foreground",
+                  )}
+                >
+                  <s.icon className="size-4 shrink-0" />
+                  <span className="truncate max-md:hidden">{s.label}</span>
+                </button>
+              ))}
+          </div>
         ))}
+        {shown.length === 0 && (
+          <p className="px-2 text-xs text-sidebar-muted">Nothing matches “{find.trim()}”.</p>
+        )}
       </nav>
-      <div className="min-w-0 flex-1 overflow-y-auto">
-        <div data-tauri-drag-region className="h-6" />
-        <div className="mx-auto flex max-w-2xl flex-col gap-8 px-8 pb-12">
-          <PageHeader eyebrow="Settings" title={current?.label} />
-          {settings.isPending && <Loading />}
-          {settings.isError && (
-            <Failed error={settings.error} retry={() => void settings.refetch()} />
-          )}
-          {settings.data && (
-            <Body
-              section={current?.id ?? "general"}
-              s={settings.data.settings}
-              dataDir={settings.data.data_dir}
-            />
-          )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+          <h1 className="min-w-0 flex-1 truncate text-sm">
+            <span className="text-muted-foreground">Settings</span>
+            <span className="px-1.5 text-muted-foreground/60">/</span>
+            <span className="font-medium">{current?.label}</span>
+          </h1>
+          <Tip label="Close (Esc)">
+            <Button variant="ghost" size="icon-sm" aria-label="Close settings" onClick={onClose}>
+              <X />
+            </Button>
+          </Tip>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex max-w-3xl flex-col gap-8 px-6 pt-6 pb-12">
+            {settings.isPending && <Loading />}
+            {settings.isError && (
+              <Failed error={settings.error} retry={() => void settings.refetch()} />
+            )}
+            {settings.data && (
+              <Body
+                section={current?.id ?? "general"}
+                s={settings.data.settings}
+                dataDir={settings.data.data_dir}
+              />
+            )}
+          </div>
         </div>
       </div>
     </div>

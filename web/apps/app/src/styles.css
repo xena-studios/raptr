@@ -54,6 +54,21 @@
   --color-terminal-dim: var(--raptr-terminal-dim);
   --color-terminal-rule: var(--raptr-terminal-rule);
 
+  /* State colours for small text: blended toward the text colour so they stay readable
+     on either theme's surfaces. */
+  --color-ok-text: color-mix(in oklab, var(--raptr-ok) 62%, var(--raptr-text));
+  --color-warn-text: color-mix(in oklab, var(--raptr-warn) 62%, var(--raptr-text));
+  --color-danger-text: color-mix(in oklab, var(--raptr-danger) 70%, var(--raptr-text));
+
+  /* The sidebar (and the settings' nav): a darker surface, rows lit by the text colour. */
+  --color-sidebar: var(--raptr-sunken);
+  --color-sidebar-foreground: var(--raptr-text);
+  --color-sidebar-muted: var(--raptr-text-muted);
+  --color-sidebar-border: color-mix(in oklab, var(--raptr-rule) 80%, transparent);
+  --color-sidebar-row-hover: color-mix(in oklab, var(--raptr-text) 6%, transparent);
+  --color-sidebar-row-active: color-mix(in oklab, var(--raptr-text) 10%, transparent);
+  --color-sidebar-control: color-mix(in oklab, var(--raptr-text) 8%, transparent);
+
   --font-sans: var(--raptr-font-sans);
   --font-heading: var(--raptr-font-sans);
   --font-mono: var(--raptr-font-mono);
@@ -152,4 +167,15 @@
   --raptr-text-muted: #5c5d63;
   --raptr-accent: #b2373a;
   --raptr-accent-wash: #f6e6e6;
+}
+
+/* A list that fades at its top and bottom edges instead of cutting off (the sidebar). */
+@utility scroll-fade {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 0.75rem,
+    #000 calc(100% - 0.75rem),
+    transparent
+  );
 }
