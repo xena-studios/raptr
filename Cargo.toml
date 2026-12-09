@@ -74,6 +74,14 @@ base64 = "0.22"
 # Importing files over SFTP. The ring backend, so no extra C toolchain (aws-lc) is needed.
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 russh-sftp = "4"
+# Backups: content-defined chunking, chunk hashes, S3-compatible destinations, and
+# password encryption for destinations. blake3 is pinned: newer releases are too fresh.
+fastcdc = "5.0.0"
+blake3 = "=1.8.7"
+object_store = { version = "0.14", default-features = false, features = ["aws"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
 # Checks the signature on Raptr's own update manifest (latest.json).
 # Tests only: makes a throwaway key pair to sign a test manifest.
 

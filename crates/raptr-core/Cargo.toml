@@ -51,6 +51,12 @@ regex.workspace = true
 base64.workspace = true
 russh.workspace = true
 russh-sftp.workspace = true
+fastcdc.workspace = true
+blake3.workspace = true
+object_store.workspace = true
+argon2.workspace = true
+chacha20poly1305.workspace = true
+getrandom.workspace = true
 
 # Packs the server library (library/) into one compressed blob (build.rs).
 [build-dependencies]
