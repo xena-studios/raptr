@@ -1,0 +1,3 @@
+# LF everywhere, Windows checkouts too: eggs' install scripts run in Linux containers,
+# and tests compare generated files (schemas, protocol.json) byte for byte.
+* text=auto eol=lf
