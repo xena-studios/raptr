@@ -15,6 +15,10 @@ export const ancestors = (path: string) =>
     .filter(Boolean)
     .map((_, i, parts) => parts.slice(0, i + 1).join("/"));
 
+/** What the engine opens as text, and as an image preview (crates: storage/files). */
+export const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
 export const isArchive = (name: string) => /\.(zip|tar|tar\.gz|tgz)$/i.test(name);
 export const isImage = (name: string) => /\.(png|jpe?g|gif|webp|bmp|ico|svg)$/i.test(name);
 /** Logs are shown read-only: the server writes them. */

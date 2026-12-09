@@ -54,6 +54,13 @@ export function LinkDialog({
   const [name, setName] = useState("");
   const edited = useRef(false);
   const [busy, setBusy] = useState(false);
+  // Each time it opens: empty, the name following the address again.
+  useEffect(() => {
+    if (!open) return;
+    setUrl("");
+    setName("");
+    edited.current = false;
+  }, [open]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -70,17 +77,7 @@ export function LinkDialog({
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        if (!o) onClose();
-        else {
-          setUrl("");
-          setName("");
-          edited.current = false;
-        }
-      }}
-    >
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
@@ -163,6 +160,12 @@ export function SftpDialog({
   const [form, setForm] = useState<SftpForm>(EMPTY);
   const [hostKey, setHostKey] = useState<{ algorithm: string; fingerprint: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Closing forgets everything typed, the password or key above all.
+  useEffect(() => {
+    if (open) return;
+    setForm(EMPTY);
+    setHostKey(null);
+  }, [open]);
   const set = (change: Partial<SftpForm>) => {
     setForm((f) => ({ ...f, ...change }));
     if ("host" in change || "port" in change) setHostKey(null);

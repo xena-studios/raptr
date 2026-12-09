@@ -9,7 +9,8 @@ import CssWorker from "monaco-editor/languages/features/css/css.worker.js?worker
 import HtmlWorker from "monaco-editor/languages/features/html/html.worker.js?worker";
 import JsonWorker from "monaco-editor/languages/features/json/json.worker.js?worker";
 import TsWorker from "monaco-editor/languages/features/typescript/ts.worker.js?worker";
-import { useEffect, useRef } from "react";
+import { type Ref, useEffect, useImperativeHandle, useRef } from "react";
+import { languageOf } from "@/lib/languages";
 
 self.MonacoEnvironment = {
   getWorker(_id: string, label: string) {
@@ -20,52 +21,6 @@ self.MonacoEnvironment = {
     return new EditorWorker();
   },
 };
-
-const BY_EXTENSION: Record<string, string> = {
-  properties: "ini",
-  cfg: "ini",
-  conf: "ini",
-  ini: "ini",
-  lang: "ini",
-  toml: "ini",
-  yml: "yaml",
-  yaml: "yaml",
-  json: "json",
-  json5: "json",
-  mcmeta: "json",
-  sh: "shell",
-  bash: "shell",
-  bat: "bat",
-  cmd: "bat",
-  ps1: "powershell",
-  js: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  ts: "typescript",
-  py: "python",
-  lua: "lua",
-  java: "java",
-  kt: "kotlin",
-  kts: "kotlin",
-  xml: "xml",
-  md: "markdown",
-  html: "html",
-  css: "css",
-  sql: "sql",
-  dockerfile: "dockerfile",
-};
-
-/** Monaco's language for a file, and the name people know it by. */
-export function languageOf(path: string): { id: string; label: string } {
-  const name = path.toLowerCase().split("/").at(-1) ?? "";
-  const ext = name === "dockerfile" ? "dockerfile" : (name.split(".").at(-1) ?? "");
-  const id = BY_EXTENSION[ext] ?? "plaintext";
-  const label =
-    id === "plaintext"
-      ? "Plain text"
-      : (monaco.languages.getLanguages().find((l) => l.id === id)?.aliases?.[0] ?? id);
-  return { id, label };
-}
 
 /** Raptr's colours, read from the page, as a Monaco theme. */
 function defineTheme(): string {
@@ -162,6 +117,12 @@ function defineTheme(): string {
   return "raptr";
 }
 
+/** What the pane can do to an open editor. */
+export interface EditorHandle {
+  /** Replaces the text (loading another version of the file). */
+  setValue: (text: string) => void;
+}
+
 export interface Cursor {
   line: number;
   column: number;
@@ -175,7 +136,9 @@ export default function MonacoEditor({
   onCursor,
   readOnly,
   wordWrap,
+  handle,
 }: {
+  handle?: Ref<EditorHandle>;
   path: string;
   value: string;
   onChange?: (value: string) => void;
@@ -234,6 +197,13 @@ export default function MonacoEditor({
     };
   }, [path]);
 
+  useImperativeHandle(handle, () => ({
+    setValue: (text) => {
+      const model = editor.current?.getModel();
+      if (model && model.getValue() !== text) model.setValue(text);
+    },
+  }));
+
   useEffect(() => {
     editor.current?.updateOptions({
       readOnly: Boolean(readOnly),
@@ -244,10 +214,4 @@ export default function MonacoEditor({
   // `monaco-component` carries the theme's colours, which Monaco's own popups (the
   // right-click menu, in a shadow root beside the editor) inherit from here.
   return <div ref={box} className="monaco-component h-full w-full" />;
-}
-
-/** Puts new text in an open editor (loading the file's latest version). */
-export function replaceText(next: string) {
-  const e = monaco.editor.getEditors()[0];
-  e?.getModel()?.setValue(next);
 }

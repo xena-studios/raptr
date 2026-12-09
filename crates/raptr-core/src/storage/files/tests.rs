@@ -425,9 +425,14 @@ fn writes_refuse_a_file_changed_since_it_was_read() {
         "motd=b\n"
     );
 
-    // Without a time, or for a new file, it just saves.
+    // Without a time it just saves.
     write_unless_changed(&paths, "s", "server.properties", "motd=d\n", None).unwrap();
-    write_unless_changed(&paths, "s", "new.txt", "x", Some(&stale)).unwrap();
+
+    // A file opened, then renamed or deleted, isn't quietly put back.
+    let gone = write_unless_changed(&paths, "s", "new.txt", "x", Some(&stale)).unwrap_err();
+    assert!(matches!(gone, Error::Conflict(_)), "{gone}");
+    assert!(!root.join("new.txt").exists());
+    write_unless_changed(&paths, "s", "new.txt", "x", None).unwrap();
     assert!(write_unless_changed(&paths, "s", "new.txt", "x", Some("yesterday")).is_err());
 }
 

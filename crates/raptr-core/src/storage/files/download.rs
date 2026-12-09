@@ -235,7 +235,18 @@ pub(crate) async fn download_url(
             builder = builder.resolve_to_addrs(host, &addrs);
         }
         let client = builder.build()?;
-        let r = client.get(url.clone()).send().await?;
+        // Waiting for the server to answer can take a while: keep checking for Stop.
+        let send = client.get(url.clone()).send();
+        tokio::pin!(send);
+        let r = loop {
+            if stopped() {
+                return Err(Error::InvalidState("Cancelled.".into()));
+            }
+            match tokio::time::timeout(std::time::Duration::from_millis(500), &mut send).await {
+                Ok(r) => break r?,
+                Err(_) => continue,
+            }
+        };
         if r.status().is_redirection() {
             let location = r
                 .headers()

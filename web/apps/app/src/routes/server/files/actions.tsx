@@ -3,7 +3,7 @@
 // their own (rendered by `dialogs`).
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Folder } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import {
@@ -87,7 +87,10 @@ export function useFileActions(id: string, onOpened?: (path: string) => void) {
     compress: (dir: string, items: FileEntry[]) => setDialog({ kind: "compress", dir, items }),
     moveTo: (items: FileEntry[]) => setDialog({ kind: "move", items }),
     move: (items: FileEntry[], to: string) => {
-      const paths = items.map((f) => f.path).filter((p) => parentOf(p) !== to && p !== to);
+      // Not where they already are, and a folder never into itself or its own folders.
+      const paths = items
+        .map((f) => f.path)
+        .filter((p) => parentOf(p) !== to && p !== to && !to.startsWith(`${p}/`));
       if (!paths.length) return;
       return run(
         () => raptr.call("files_move", { id, paths, to }),
@@ -105,14 +108,14 @@ export function useFileActions(id: string, onOpened?: (path: string) => void) {
         destructive: true,
       });
       if (!ok) return false;
-      await run(
+      const done = await run(
         () =>
           Promise.all(
             items.map((f) => raptr.call("delete_file", { id, path: f.path, confirm: true })),
           ),
         one ? `${one.name} is in the trash` : `${items.length} items are in the trash`,
       );
-      return true;
+      return done !== undefined;
     },
     copyPath: (path: string) =>
       void navigator.clipboard
@@ -179,18 +182,18 @@ function CompressDialog({
   const settings = useFileSettings();
   const [name, setName] = useState("");
   const [format, setFormat] = useState(settings.archive);
+  // Each time it opens: no name typed yet, the last format used.
+  useEffect(() => {
+    if (!state) return;
+    setName("");
+    setFormat(settings.archive);
+  }, [state, settings.archive]);
   const suggested =
     state?.items.length === 1
       ? (state.items[0]?.name.replace(/\.[^.]+$/, "") ?? "")
       : `archive-${stamp()}`;
   return (
-    <Dialog
-      open={state !== null}
-      onOpenChange={(o) => {
-        if (!o) onClose();
-        else setName("");
-      }}
-    >
+    <Dialog open={state !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
         <form
           className="flex flex-col gap-4"
@@ -274,18 +277,16 @@ function MoveDialog({
   onMove: (items: FileEntry[], to: string) => unknown;
 }) {
   const [at, setAt] = useState("");
+  // Each time it opens: in the folder the items are in.
+  useEffect(() => {
+    if (state) setAt(parentOf(state.items[0]?.path ?? ""));
+  }, [state]);
   const list = useQuery({ ...q.files(id, at), enabled: state !== null });
   const moving = new Set(state?.items.map((f) => f.path));
   const folders = sortEntries(list.data ?? []).filter((f) => f.is_dir && !moving.has(f.path));
   const parts = at ? at.split("/") : [];
   return (
-    <Dialog
-      open={state !== null}
-      onOpenChange={(o) => {
-        if (!o) onClose();
-        else setAt(parentOf(state?.items[0]?.path ?? ""));
-      }}
-    >
+    <Dialog open={state !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>

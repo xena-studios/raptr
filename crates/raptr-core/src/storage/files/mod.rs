@@ -240,12 +240,22 @@ pub fn write_unless_changed(
     if let Some(expected) = expected {
         let expected = DateTime::parse_from_rfc3339(expected.trim())
             .map_err(|_| Error::InvalidState("expected_modified isn't an RFC 3339 time.".into()))?;
-        if let Some(now) = modified(paths, id, rel)?
-            && now != expected
-        {
-            return Err(Error::Conflict(
-                "It changed since you opened it. Reload it, or save again to replace it.".into(),
-            ));
+        match modified(paths, id, rel)? {
+            Some(now) if now == expected => {}
+            Some(_) => {
+                return Err(Error::Conflict(
+                    "It changed since you opened it. Reload it, or save again to replace it."
+                        .into(),
+                ));
+            }
+            // Gone since it was opened (renamed, moved or deleted): saving would bring it
+            // back under its old name, so ask first.
+            None => {
+                return Err(Error::Conflict(
+                    "It was renamed, moved or deleted since you opened it. Save again to put it back."
+                        .into(),
+                ));
+            }
         }
     }
     write_text(paths, id, rel, text)?;

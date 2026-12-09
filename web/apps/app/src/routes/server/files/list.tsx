@@ -159,6 +159,7 @@ export function FileList({
           onKeyDown={key}
           aria-label="Files in this folder"
           aria-multiselectable
+          aria-activedescendant={visible[cursor] ? `file-row-${cursor}` : undefined}
           className="w-full table-fixed border-separate border-spacing-0 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
           <thead className="sticky top-0 z-10 bg-card">
@@ -257,6 +258,7 @@ const Row = memo(function Row({
 }) {
   return (
     <tr
+      id={`file-row-${i}`}
       data-row={i}
       data-path={f.path}
       data-drop-dir={f.is_dir ? f.path : undefined}

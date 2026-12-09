@@ -63,6 +63,7 @@ export function Tree(props: TreeProps) {
             <div
               role="tree"
               aria-label="Folders"
+              onKeyDown={(e) => treeKeys(e, props)}
               // The row right-clicked decides the menu (one menu for the whole tree).
               onContextMenuCapture={(e) => {
                 const row = (e.target as HTMLElement).closest<HTMLElement>("[data-tree-path]");
@@ -134,7 +135,7 @@ function Row(
       data-tree-dir={entry.is_dir ? "1" : "0"}
       aria-expanded={entry.is_dir ? isOpen : undefined}
       aria-selected={props.active}
-      tabIndex={-1}
+      tabIndex={root ? 0 : -1}
       draggable={!root}
       onDragStart={(e) => {
         e.dataTransfer.setData("application/x-raptr-paths", JSON.stringify([entry.path]));
@@ -170,7 +171,7 @@ function Row(
       {entry.is_dir && !root ? (
         <button
           type="button"
-          tabIndex={-1}
+          tabIndex={root ? 0 : -1}
           aria-label={isOpen ? `Close ${entry.name}` : `Open ${entry.name}`}
           onClick={(e) => {
             e.stopPropagation();
@@ -212,4 +213,34 @@ function Row(
       )}
     </>
   );
+}
+
+/** The keyboard in the tree: ↑↓ move, → opens a folder (or steps in), ← closes it
+ *  (or steps out), ↵ opens what's focused. */
+function treeKeys(e: React.KeyboardEvent<HTMLElement>, props: TreeProps) {
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=treeitem]")];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  if (at < 0) return;
+  const item = items[at];
+  const path = item?.dataset.treePath;
+  const isDir = item?.dataset.treeDir === "1";
+  const open = item?.getAttribute("aria-expanded") === "true";
+  const focus = (i: number) => items[Math.max(0, Math.min(items.length - 1, i))]?.focus();
+  if (e.key === "ArrowDown") focus(at + 1);
+  else if (e.key === "ArrowUp") focus(at - 1);
+  else if (e.key === "ArrowRight" && isDir && path) {
+    if (!open) props.toggle(path, true);
+    else focus(at + 1);
+  } else if (e.key === "ArrowLeft") {
+    if (isDir && open && path) props.toggle(path, false);
+    else {
+      // Out to the folder it's in.
+      const parent = path?.split("/").slice(0, -1).join("/");
+      const i = parent
+        ? items.findIndex((x) => x.dataset.treePath === parent)
+        : items.findIndex((x) => x.dataset.treePath === undefined);
+      if (i >= 0) focus(i);
+    }
+  } else return;
+  e.preventDefault();
 }
