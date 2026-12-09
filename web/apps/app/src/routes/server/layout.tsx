@@ -8,9 +8,9 @@ import { PowerButtons } from "@/components/power";
 import { StateLabel } from "@/components/state";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
-import { gameLine } from "@/lib/format";
 import { q } from "@/lib/queries";
 import { inDesktop } from "@/lib/raptr";
+import { serverLine } from "@/lib/servers";
 import type { ServerDetails } from "@/lib/types";
 import { DiagnosisBanner } from "./diagnosis";
 import { OpenMenu } from "./open-menu";
@@ -48,7 +48,7 @@ export function ServerLayout() {
               <StateLabel state={s.state} busy={s.busy} />
             </div>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
-              <span>{gameLine(s) || s.recipe_name || s.recipe}</span>
+              <span>{serverLine(s)}</span>
               {s.address && <Address address={s.address} />}
               {s.runtime === "container" && (
                 <span className="font-mono text-[0.65rem] tracking-wider uppercase">container</span>
