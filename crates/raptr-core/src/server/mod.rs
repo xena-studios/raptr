@@ -89,7 +89,7 @@ const MAX_QUEUED_LOSSY: usize = 20_000;
 
 pub(crate) struct Inner {
     /// For spawning from any thread, including the UI's.
-    rt: tokio::runtime::Handle,
+    pub(crate) rt: tokio::runtime::Handle,
     pub paths: Paths,
     pub http: reqwest::Client,
     recipes: std::sync::RwLock<Vec<Recipe>>,

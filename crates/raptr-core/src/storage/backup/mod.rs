@@ -19,8 +19,10 @@
 //! backups; those are still listed, browsed and restored. `raptr.toml` and `raptr.pid`
 //! are never included, so restoring never changes the server's settings.
 
+pub(crate) mod api;
 mod chunks;
 mod create;
+pub(crate) mod remote;
 mod restore;
 pub(crate) mod retention;
 

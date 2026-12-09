@@ -43,7 +43,8 @@ pub(crate) async fn create_labeled(
 }
 
 /// A backup, with a note, its console lines and activity entry. The caller holds the
-/// busy state.
+/// busy state. Once it's made, it's copied to the server's destinations in the
+/// background.
 pub(crate) async fn run_backup_labeled(
     inner: &Arc<Inner>,
     id: &str,
@@ -68,6 +69,7 @@ pub(crate) async fn run_backup_labeled(
                     if automatic { "Automatic" } else { "Manual" },
                 ),
             );
+            super::remote::copy::after_backup(inner, id, &info.name);
         }
         Err(e) => {
             inner.say(id, format!("Backup failed: {e}"));
