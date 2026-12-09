@@ -51,7 +51,16 @@ const serverIndex = createRoute({
   },
 });
 
-const serverTab = createRoute({ getParentRoute: () => server, path: "$tab", component: ServerTab });
+// Files: `?file=` opens a file in the editor, `?dir=` a folder (from the Config tab).
+const serverTab = createRoute({
+  getParentRoute: () => server,
+  path: "$tab",
+  component: ServerTab,
+  validateSearch: (search: Record<string, unknown>): { file?: string; dir?: string } => ({
+    ...(typeof search.file === "string" && search.file ? { file: search.file } : {}),
+    ...(typeof search.dir === "string" && search.dir ? { dir: search.dir } : {}),
+  }),
+});
 
 // The settings used to be a screen; their old addresses open the popup over Home.
 const settings = createRoute({

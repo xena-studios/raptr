@@ -33,6 +33,7 @@ interface FakeServer {
   transfers: FakeTransfer[];
   backups: Result<"backups_list">;
   online: string[];
+  people: { whitelist: string[]; ops: string[]; banned: [string, string][]; whitelistOn: boolean };
   error: string | null;
   diagnosis: Result<"server_status">["diagnosis"];
   busy: string | null;
@@ -98,6 +99,115 @@ const FAKE_SIZES: [string, number][] = [
   ["backups/old-spawn.zip", 182_452_224],
 ];
 
+/** A vanilla server.properties, as Minecraft writes it. */
+function properties(port: number, name: string): string {
+  return `#Minecraft server properties
+#Mon Dec 07 09:00:00 UTC 2026
+accepts-transfers=false
+allow-flight=false
+allow-nether=true
+broadcast-console-to-ops=true
+difficulty=easy
+enable-command-block=false
+enable-query=false
+enable-rcon=false
+enable-status=true
+enforce-secure-profile=true
+enforce-whitelist=false
+entity-broadcast-range-percentage=100
+force-gamemode=false
+gamemode=survival
+generate-structures=true
+hardcore=false
+hide-online-players=false
+level-name=world
+level-seed=
+level-type=minecraft\\:normal
+max-players=20
+max-tick-time=60000
+motd=${name}
+network-compression-threshold=256
+online-mode=true
+op-permission-level=4
+pause-when-empty-seconds=60
+player-idle-timeout=0
+pvp=true
+rcon.password=
+rcon.port=25575
+server-ip=
+server-port=${port}
+simulation-distance=10
+spawn-protection=16
+sync-chunk-writes=true
+view-distance=10
+white-list=true
+`;
+}
+
+const BUKKIT_YML = `settings:
+  allow-end: true
+  warn-on-overload: true
+spawn-limits:
+  monsters: 70
+  animals: 10
+  water-animals: 5
+  water-ambient: 20
+  water-underground-creature: 5
+  axolotls: 5
+  ambient: 15
+ticks-per:
+  animal-spawns: 400
+  monster-spawns: 1
+  autosave: 6000
+`;
+
+const SPIGOT_YML = `# This is the main configuration file for Spigot.
+settings:
+  debug: false
+  bungeecord: false
+world-settings:
+  default:
+    view-distance: default
+    simulation-distance: default
+    mob-spawn-range: 8
+    merge-radius:
+      item: 2.5
+      exp: 3.0
+    entity-activation-range:
+      animals: 32
+      monsters: 32
+      raiders: 64
+      misc: 16
+      water: 16
+      villagers: 32
+      flying-monsters: 32
+    entity-tracking-range:
+      players: 128
+      animals: 96
+`;
+
+const PAPER_WORLD_YML = `# This is the world defaults configuration file for Paper.
+_version: 31
+chunks:
+  max-auto-save-chunks-per-tick: 24
+  prevent-moving-into-unloaded-chunks: false
+collisions:
+  max-entity-collisions: 8
+entities:
+  armor-stands:
+    do-collision-entity-lookups: true
+    tick: true
+  spawning:
+    monster-spawn-max-light-level: 0
+environment:
+  optimize-explosions: false
+misc:
+  redstone-implementation: VANILLA
+tick-rates:
+  grass-spread: 1
+  mob-spawner: 1
+`;
+
 /** A believable server folder: nested folders, configs, jars, an image, logs and a zip. */
 function fakeFiles(port: number, name: string): Map<string, string> {
   const log: string[] = [];
@@ -111,18 +221,16 @@ function fakeFiles(port: number, name: string): Map<string, string> {
     );
   }
   const files = new Map<string, string>([
-    ["server.properties", `server-port=${port}\nmotd=${name}\nmax-players=20\n`],
+    ["server.properties", properties(port, name)],
     ["eula.txt", "eula=true\n"],
     [
       "ops.json",
       '[\n  { "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5", "name": "Steve", "level": 4 }\n]\n',
     ],
-    ["bukkit.yml", "settings:\n  allow-end: true\n  warn-on-overload: true\n"],
+    ["bukkit.yml", BUKKIT_YML],
+    ["spigot.yml", SPIGOT_YML],
     ["config/paper-global.yml", "chunk-loading-basic:\n  player-max-chunk-load-rate: 100.0\n"],
-    [
-      "config/paper-world-defaults.yml",
-      "entities:\n  spawning:\n    monster-spawn-max-light-level: 0\n",
-    ],
+    ["config/paper-world-defaults.yml", PAPER_WORLD_YML],
     ["plugins/LuckPerms/config.yml", "server: global\nstorage-method: h2\n"],
     ["plugins/Essentials/config.yml", "nickname-prefix: '~'\nteleport-cooldown: 0\n"],
     ["logs/latest.log", `${log.join("\n")}\n`],
@@ -255,6 +363,12 @@ export class FakeEngine implements Transport {
         },
       ],
       online: [],
+      people: {
+        whitelist: ["Steve", "Alex", "Notch"],
+        ops: ["Steve"],
+        banned: [["Griefer42", "Burned down spawn"]],
+        whitelistOn: true,
+      },
       error: null,
       diagnosis: null,
       busy: null,
@@ -831,22 +945,45 @@ export class FakeEngine implements Transport {
     settings_get: () => ({ data_dir: "/fake/Raptr", settings: { ...this.appSettings } }),
     players_list: ({ id }) => {
       const s = this.server(id);
+      const p = s.people;
       return {
         edition: "java",
         running: s.state === "running",
         online: s.online,
         online_count: s.online.length,
         max: 20,
-        whitelist_on: true,
-        whitelist: [{ name: "Steve" }, { name: "Alex" }],
-        ops: [{ name: "Steve", level: 4 }],
-        banned: [],
+        whitelist_on: p.whitelistOn,
+        whitelist: p.whitelist.map((name) => ({ name })),
+        ops: p.ops.map((name) => ({ name, level: 4 })),
+        banned: p.banned.map(([name, reason]) => ({ name, reason })),
       };
     },
-    player_action: ({ action, player }) => ({
-      outcome: "done",
-      message: `${action} ${player ?? ""}`.trim(),
-    }),
+    player_action: ({ id, action, player, reason }) => {
+      const p = this.server(id).people;
+      const name = player ?? "";
+      const drop = (list: string[]) => list.filter((n) => n.toLowerCase() !== name.toLowerCase());
+      if (action === "whitelist_on" || action === "whitelist_off")
+        p.whitelistOn = action === "whitelist_on";
+      else if (action === "whitelist_add") p.whitelist = [...drop(p.whitelist), name];
+      else if (action === "whitelist_remove") p.whitelist = drop(p.whitelist);
+      else if (action === "op") p.ops = [...drop(p.ops), name];
+      else if (action === "deop") p.ops = drop(p.ops);
+      else if (action === "ban")
+        p.banned = [...p.banned.filter(([n]) => n !== name), [name, reason ?? "Banned"]];
+      else if (action === "unban") p.banned = p.banned.filter(([n]) => n !== name);
+      const words: Record<string, string> = {
+        whitelist_on: "Whitelist turned on",
+        whitelist_off: "Whitelist turned off",
+        whitelist_add: `Added ${name} to the whitelist`,
+        whitelist_remove: `Removed ${name} from the whitelist`,
+        op: `Made ${name} a server operator`,
+        deop: `Made ${name} no longer a server operator`,
+        ban: `Banned ${name}: ${reason ?? "Banned"}`,
+        unban: `Unbanned ${name}`,
+        kick: `Kicked ${name}`,
+      };
+      return { outcome: "done", message: words[action] ?? action };
+    },
     worlds_list: ({ id }) => ({
       edition: "java",
       active: "world",
@@ -859,6 +996,13 @@ export class FakeEngine implements Transport {
           active: true,
           size: 312_000_000,
           last_played: "2026-12-07T09:00:00Z",
+        },
+        {
+          name: "creative_build",
+          folders: ["creative_build"],
+          active: false,
+          size: 48_000_000,
+          last_played: "2026-11-21T18:30:00Z",
         },
       ],
     }),
