@@ -41,7 +41,6 @@ pub const METHODS: &[&str] = &[
     "trash_purge",
     "trash_empty",
     "open_path",
-    "backup_delete",
     "addon_update",
     "addon_set_enabled",
     "addon_remove",
@@ -300,20 +299,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             open_path(core, q).await
         }
 
-        // Backups and add-ons ----------------------------------------------------------
-        "backup_delete" => {
-            let q: p::BackupDelete = parse(params)?;
-            server(core, &q.id)?;
-            if !core.backups(&q.id).iter().any(|b| b.name == q.name) {
-                return Err(RpcError::params(format!(
-                    "no backup {:?}; call backups_list",
-                    q.name
-                )));
-            }
-            confirm(q.confirm, &format!("This deletes the backup {}.", q.name))?;
-            core.delete_backup(&q.id, &q.name).await?;
-            done(format!("Deleted the backup {}.", q.name))
-        }
+        // Add-ons (backups are in `backups.rs`) ----------------------------------------
         "addon_update" => {
             let q: p::AddonFile = parse(params)?;
             server(core, &q.id)?;
