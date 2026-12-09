@@ -298,10 +298,10 @@ fn docker_problems_say_how_to_fix_them() {
             .unwrap()
             .contains("Install")
     );
+    // "not running" on macOS and Windows, "not answering" on Linux (a socket to start).
+    let not_running = DockerStatus::NotRunning.problem().unwrap();
     assert!(
-        DockerStatus::NotRunning
-            .problem()
-            .unwrap()
-            .contains("not running")
+        not_running.contains("not running") || not_running.contains("not answering"),
+        "{not_running}"
     );
 }
