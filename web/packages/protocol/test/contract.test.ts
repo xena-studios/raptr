@@ -20,10 +20,16 @@ describe.skipIf(!bin || !unix)("the real engine", () => {
 
   beforeAll(async () => {
     // Short: Unix socket paths are limited to about 100 bytes.
+    if (!existsSync(bin as string)) {
+      throw new Error(
+        `RAPTR_BIN is ${bin}, which doesn't exist: build it with \`cargo build -p raptr-cli\``,
+      );
+    }
     home = mkdtempSync(join(unix ? "/tmp" : tmpdir(), "raptr-contract-"));
+    // The engine's errors show up in the test output.
     engine = spawn(bin as string, ["serve"], {
       env: { ...process.env, RAPTR_HOME: home },
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "inherit"],
     });
     const path = join(home, "control.sock");
     for (let i = 0; i < 200 && !existsSync(path); i++) await new Promise((r) => setTimeout(r, 50));

@@ -465,6 +465,14 @@ pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     let folder = folder
         .canonicalize()
         .unwrap_or_else(|_| folder.to_path_buf());
+    // Windows canonicalizes to `\\?\C:\…`, but disks are mounted at `C:\`.
+    #[cfg(windows)]
+    let folder = folder
+        .to_str()
+        .and_then(|s| s.strip_prefix(r"\\?\"))
+        .filter(|s| !s.starts_with("UNC"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or(folder);
     let disks = sysinfo::Disks::new_with_refreshed_list();
     disks
         .list()

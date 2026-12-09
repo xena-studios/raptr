@@ -22,6 +22,8 @@ pub enum Flavor {
 }
 
 impl Flavor {
+    /// The Dock badge (macOS only).
+    #[cfg(target_os = "macos")]
     pub fn badge(self) -> &'static str {
         match self {
             Flavor::Dev => "DEV",
