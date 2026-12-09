@@ -1,20 +1,24 @@
 // The open file, beside the tree: its name and state, Open in your editor, Save, the
 // editor (Monaco), and a status bar. Unsaved text is kept as a draft on this computer, so
 // leaving and coming back offers it again; logs are read-only (the server writes them).
-import { useQuery } from "@tanstack/react-query";
-import { ExternalLink, FolderOpen, Keyboard, Save, X } from "lucide-react";
+import { RpcError } from "@raptr/protocol";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Download, ExternalLink, FileWarning, FolderOpen, Keyboard, Save, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
 import type { Cursor } from "@/components/monaco";
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { message } from "@/lib/errors";
+import { bytes } from "@/lib/format";
 import { openWith } from "@/lib/open";
 import { q, queryClient } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
-import { useAction } from "@/lib/use-action";
+import { exportFiles } from "./export";
 import { FileIcon } from "./icons";
-import { isLog, nameOf, refreshFiles } from "./model";
+import { isImage, isLog, nameOf, refreshFiles } from "./model";
 import { useFileSettings } from "./settings";
 import { ShortcutsDialog } from "./shortcuts";
 
@@ -76,33 +80,49 @@ export default function EditorPane({
     if (!readOnly && text !== null) writeDraft(id, path, dirty ? text : null);
   }, [text, dirty, id, path, readOnly]);
 
-  const save = useAction({
-    run: (content: string) => raptr.call("write_file", { id, path, content }),
-    done: (_r, _c) => (auto.current ? undefined : `Saved ${nameOf(path)}`),
-    failed: "Couldn't save it",
-    onDone: (_, content) => {
-      queryClient.setQueryData(q.file(id, path).queryKey, { path, content });
+  const [conflict, setConflict] = useState(false);
+  /** Whether the save under way was automatic (no toast for those). */
+  const auto = useRef(false);
+  const save = useMutation({
+    // Sent with the version it was opened at: if the server changed it since, the
+    // engine refuses and the person picks (unless they already chose "keep mine").
+    mutationFn: ({ content, force }: { content: string; force?: boolean }) =>
+      raptr.call("write_file", {
+        id,
+        path,
+        content,
+        expected_modified: force ? null : (file.data?.modified ?? null),
+      }),
+    onSuccess: (r, { content }) => {
+      queryClient.setQueryData(q.file(id, path).queryKey, (old) =>
+        old ? { ...old, content, modified: r.modified, size: r.bytes } : old,
+      );
       writeDraft(id, path, null);
       setRestored(false);
+      setConflict(false);
+      if (!auto.current) toast.success(`Saved ${nameOf(path)}`);
       refreshFiles(id);
     },
+    onError: (e) => {
+      if (e instanceof RpcError && e.isConflict) setConflict(true);
+      else toast.error("Couldn't save it", message(e));
+    },
   });
-  const auto = useRef(false);
   const doSave = useCallback(
     (byHand: boolean) => {
       if (!dirty || readOnly || save.isPending || text === null) return;
       auto.current = !byHand;
-      save.mutate(text);
+      save.mutate({ content: text });
     },
     [dirty, readOnly, save, text],
   );
 
   // Saving as you type: a moment after the last key.
   useEffect(() => {
-    if (!settings.autoSave || !dirty) return;
+    if (!settings.autoSave || !dirty || conflict) return;
     const t = setTimeout(() => doSave(false), 1500);
     return () => clearTimeout(t);
-  }, [settings.autoSave, dirty, doSave]);
+  }, [settings.autoSave, dirty, doSave, conflict]);
 
   const status = readOnly ? "Read-only" : save.isPending ? "Saving…" : dirty ? "Unsaved" : "Saved";
 
@@ -170,13 +190,51 @@ export default function EditorPane({
         </div>
       )}
 
-      {file.isPending && <Loading />}
-      {file.isError && (
-        <div className="p-6">
-          <Failed error={file.error} retry={() => void file.refetch()} />
+      {conflict && (
+        <div className="flex shrink-0 items-center gap-3 border-b bg-danger/10 px-3 py-1.5 text-sm">
+          <span className="flex-1">
+            {nameOf(path)} changed on disk since you opened it (the server may have written it).
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              setConflict(false);
+              writeDraft(id, path, null);
+              setText(null);
+              setStart(null);
+              void file.refetch();
+            }}
+          >
+            Load theirs
+          </Button>
+          <Button
+            size="xs"
+            variant="destructive"
+            onClick={() => text !== null && save.mutate({ content: text, force: true })}
+          >
+            Keep mine
+          </Button>
         </div>
       )}
-      {file.isSuccess && start !== null && (
+
+      {file.isPending && <Loading />}
+      {file.isError &&
+        (/up to \d+ KB/.test(message(file.error)) ? (
+          <NotHere id={id} path={path} why="It's too big to edit here." />
+        ) : (
+          <div className="p-6">
+            <Failed error={file.error} retry={() => void file.refetch()} />
+          </div>
+        ))}
+      {file.isSuccess &&
+        file.data.binary &&
+        (isImage(path) ? (
+          <ImagePreview id={id} path={path} size={file.data.size} />
+        ) : (
+          <NotHere id={id} path={path} why="It isn't a text file, so it can't be edited here." />
+        ))}
+      {file.isSuccess && !file.data.binary && start !== null && (
         <div className="min-h-0 flex-1">
           <Suspense fallback={<Loading label="Opening the editor" />}>
             <Monaco
@@ -223,4 +281,51 @@ function LanguageName({ path }: { path: string }) {
     };
   }, [path]);
   return <span>{label}</span>;
+}
+
+/** A file that can't be edited here: why, and where it can be opened. */
+function NotHere({ id, path, why }: { id: string; path: string; why: string }) {
+  return (
+    <div className="grid min-h-0 flex-1 place-items-center p-8">
+      <div className="max-w-sm text-center">
+        <FileWarning className="mx-auto size-8 text-muted-foreground" />
+        <p className="mt-3 font-medium">{nameOf(path)}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{why}</p>
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => void openWith(id, path, "reveal")}>
+            <FolderOpen data-icon="inline-start" /> Show in Finder
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void exportFiles(id, [path])}>
+            <Download data-icon="inline-start" /> Save a copy…
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** An image, shown as it is (small ones; big ones say so). */
+function ImagePreview({ id, path, size }: { id: string; path: string; size: number }) {
+  const image = useQuery({
+    queryKey: ["file-image", id, path],
+    queryFn: () => raptr.call("read_file", { id, path, as_base64: true }),
+    gcTime: 0,
+    retry: false,
+  });
+  if (image.isError) return <NotHere id={id} path={path} why="It's too big to preview here." />;
+  if (!image.data) return <Loading />;
+  const ext = path.split(".").at(-1)?.toLowerCase() ?? "png";
+  const type = ext === "svg" ? "svg+xml" : ext === "jpg" ? "jpeg" : ext;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto bg-[conic-gradient(var(--color-muted)_25%,transparent_0_50%,var(--color-muted)_0_75%,transparent_0)] bg-[length:16px_16px] p-8">
+      <img
+        src={`data:image/${type};base64,${image.data.content}`}
+        alt={nameOf(path)}
+        className="max-h-full max-w-full rounded border bg-card object-contain shadow-sm [image-rendering:pixelated]"
+      />
+      <span className="rounded bg-card px-2 py-0.5 font-mono text-xs text-muted-foreground">
+        {bytes(size)}
+      </span>
+    </div>
+  );
 }

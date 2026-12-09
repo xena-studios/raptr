@@ -157,7 +157,7 @@ export function FileList({
               const isSelected = selected.has(f.path);
               const menu =
                 isSelected && chosen.length > 1 ? (
-                  <SelectionMenu dir={dir} items={chosen} actions={actions} />
+                  <SelectionMenu id={id} dir={dir} items={chosen} actions={actions} />
                 ) : (
                   <EntryMenu id={id} entry={f} actions={actions} open={open} />
                 );
@@ -202,7 +202,8 @@ export function FileList({
                         className={cn(
                           "group cursor-default transition-colors hover:bg-muted/60 data-over:bg-brand-wash data-popup-open:outline-2 data-popup-open:-outline-offset-2 data-popup-open:outline-brand/60",
                           isSelected && "bg-brand-wash/60 hover:bg-brand-wash",
-                          i === cursor && "shadow-[inset_2px_0_0_var(--color-brand)]",
+                          i === cursor &&
+                            "in-focus-visible:shadow-[inset_2px_0_0_var(--color-brand)]",
                         )}
                       />
                     }

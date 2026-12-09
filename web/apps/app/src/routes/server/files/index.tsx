@@ -7,12 +7,14 @@ import {
   ChevronRight,
   FilePlus,
   FolderPlus,
+  Link2,
   Maximize2,
   Minimize2,
   PanelLeft,
   Plus,
   RefreshCw,
   Search,
+  Server,
   Settings2,
   Upload,
   X,
@@ -26,6 +28,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -41,7 +44,6 @@ import { FileList } from "./list";
 import {
   ancestors,
   type FileEntry,
-  isBinary,
   join,
   nameOf,
   parentOf,
@@ -49,6 +51,7 @@ import {
   sortEntries,
 } from "./model";
 import { type FileSettings, setFileSettings, useFileSettings } from "./settings";
+import { LinkDialog, SftpDialog, TransfersStrip } from "./transfers";
 import { Tree } from "./tree";
 
 const EditorPane = lazy(() => import("./editor-pane"));
@@ -66,6 +69,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
   const [full, setFull] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [dropping, setDropping] = useState<string | null>(null);
+  const [bring, setBring] = useState<"link" | "sftp" | null>(null);
 
   const listing = useQuery(q.files(id, dir));
   const trashCount = useQuery(q.trash(id)).data?.length ?? 0;
@@ -264,11 +268,18 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
               <DropdownMenuItem onClick={() => void actions.create(dir, true)}>
                 <FolderPlus /> Folder
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
               {canPick && (
                 <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
                   <Upload /> Add files from your Mac…
                 </DropdownMenuItem>
               )}
+              <DropdownMenuItem onClick={() => setBring("link")}>
+                <Link2 /> Download from a link…
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setBring("sftp")}>
+                <Server /> Copy from another server (SFTP)…
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <Tip label="Refresh">
@@ -344,6 +355,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
               </Suspense>
             ) : (
               <>
+                <TransfersStrip id={id} />
                 {selected.size > 0 && (
                   <SelectionBar
                     count={selected.size}
@@ -375,7 +387,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
                     entries={entries}
                     selected={selected}
                     setSelected={setSelected}
-                    open={(f) => (f.is_dir || !isBinary(f.name) ? open(f) : undefined)}
+                    open={open}
                     actions={actions}
                     singleClick={settings.singleClick}
                     refresh={() => refreshFiles(id)}
@@ -402,6 +414,8 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
         </div>
       </div>
       {dialogs}
+      <LinkDialog id={id} dir={dir} open={bring === "link"} onClose={() => setBring(null)} />
+      <SftpDialog id={id} dir={dir} open={bring === "sftp"} onClose={() => setBring(null)} />
     </div>
   );
 }
