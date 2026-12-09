@@ -11,7 +11,6 @@ use crate::protocol as p;
 use crate::{Core, NewServer, ServerInfo, ServerState};
 
 use super::{CONSOLE_KEEP, Ctx, RpcError, RpcResult};
-use crate::storage::files;
 
 /// Every method's name, for `hello`.
 pub fn method_names() -> Vec<String> {
@@ -219,27 +218,6 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         "read_file" => {
             let q: p::ReadFile = parse(params)?;
             server(core, &q.id)?;
-            let full = core.file_path(&q.id, &q.path)?;
-            let limit = files::read_limit(q.as_base64);
-            if let Ok(meta) = std::fs::metadata(&full)
-                && meta.is_file()
-                && meta.len() > limit
-            {
-                return Err(RpcError::new(
-                    RpcError::FAILED,
-                    format!(
-                        "{} is {} KB; read_file returns {} up to {} KB",
-                        q.path,
-                        meta.len() / 1024,
-                        if q.as_base64 {
-                            "files as base64"
-                        } else {
-                            "text files"
-                        },
-                        limit / 1024
-                    ),
-                ));
-            }
             let read = core.read_file(&q.id, &q.path, q.as_base64)?;
             reply(p::FileText {
                 path: q.path,

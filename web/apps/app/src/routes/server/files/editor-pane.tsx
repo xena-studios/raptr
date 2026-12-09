@@ -1,33 +1,51 @@
-// The open file, beside the tree: its name and state, Open in your editor, Save, the
-// editor (Monaco), and a status bar. Unsaved text is kept as a draft on this computer, so
-// leaving and coming back offers it again; logs are read-only (the server writes them).
+// The open file, beside the tree: its name and state, Show in the file manager, Open in
+// your editor, Save, the editor (Monaco), and a status bar.
+//
+// One editor per file, made once: new text (dropping a draft, loading the server's
+// version) goes into it, never by remaking it. What the server has is the baseline
+// (`saved`); what's in the editor is `text`; unsaved text is kept as a draft on this
+// computer (a moment after typing stops, for two weeks). Saving sends the version the
+// file was opened at: if the server changed it since, a bar offers theirs or yours.
+// Logs are read-only (the server writes them); images show as a preview; other binary
+// files and ones too big to edit get a screen saying where they can be opened.
 import { RpcError } from "@raptr/protocol";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Download, ExternalLink, FileWarning, FolderOpen, Keyboard, Save, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
-import type { Cursor } from "@/components/monaco";
+import type { Cursor, EditorHandle } from "@/components/monaco";
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { bytes } from "@/lib/format";
-import { openWith } from "@/lib/open";
+import { languageOf } from "@/lib/languages";
+import { openWith, useFileManagerName } from "@/lib/open";
 import { q, queryClient } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import { exportFiles } from "./export";
 import { FileIcon } from "./icons";
-import { isImage, isLog, nameOf, refreshFiles } from "./model";
+import { isImage, isLog, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, nameOf, parentOf } from "./model";
 import { useFileSettings } from "./settings";
 import { ShortcutsDialog } from "./shortcuts";
 
 const Monaco = lazy(() => import("@/components/monaco"));
 
+// Drafts: kept on this computer, forgotten after two weeks.
+const DRAFT_DAYS = 14;
 const draftKey = (id: string, path: string) => `raptr.draft:${id}:${path}`;
 function readDraft(id: string, path: string): string | null {
   try {
-    return localStorage.getItem(draftKey(id, path));
+    const raw = localStorage.getItem(draftKey(id, path));
+    if (!raw) return null;
+    const d = JSON.parse(raw) as { text?: unknown; at?: unknown };
+    if (typeof d.text !== "string" || typeof d.at !== "number") return null;
+    if (Date.now() - d.at > DRAFT_DAYS * 86_400_000) {
+      localStorage.removeItem(draftKey(id, path));
+      return null;
+    }
+    return d.text;
   } catch {
     return null;
   }
@@ -35,9 +53,9 @@ function readDraft(id: string, path: string): string | null {
 function writeDraft(id: string, path: string, text: string | null) {
   try {
     if (text === null) localStorage.removeItem(draftKey(id, path));
-    else localStorage.setItem(draftKey(id, path), text);
+    else localStorage.setItem(draftKey(id, path), JSON.stringify({ text, at: Date.now() }));
   } catch {
-    // Not kept.
+    // Not kept (private storage, or it's full).
   }
 }
 
@@ -52,40 +70,104 @@ export default function EditorPane({
   onDirty: (dirty: boolean) => void;
   onClose: () => void;
 }) {
+  const fileManager = useFileManagerName();
+  // What the folder's listing says about it, to skip reading what can't be shown.
+  const entry = queryClient
+    .getQueryData(q.files(id, parentOf(path)).queryKey)
+    ?.find((f) => f.path === path);
+  const image = isImage(path);
+  const tooBig = entry ? entry.size > (image ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES) : false;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {image || tooBig ? (
+        <>
+          <Header id={id} path={path} status="" onClose={onClose} fileManager={fileManager} />
+          {tooBig ? (
+            <NotHere
+              id={id}
+              path={path}
+              fileManager={fileManager}
+              why={image ? "It's too big to preview here." : "It's too big to edit here."}
+            />
+          ) : (
+            <ImagePreview id={id} path={path} fileManager={fileManager} />
+          )}
+        </>
+      ) : (
+        <TextFile
+          id={id}
+          path={path}
+          onDirty={onDirty}
+          onClose={onClose}
+          fileManager={fileManager}
+        />
+      )}
+    </div>
+  );
+}
+
+function TextFile({
+  id,
+  path,
+  onDirty,
+  onClose,
+  fileManager,
+}: {
+  id: string;
+  path: string;
+  onDirty: (dirty: boolean) => void;
+  onClose: () => void;
+  fileManager: string;
+}) {
   const settings = useFileSettings();
   const file = useQuery(q.file(id, path));
   const saved = file.data?.content;
+  const readOnly = isLog(path);
+  const editor = useRef<EditorHandle>(null);
+  const [initial, setInitial] = useState<string | null>(null);
   const [text, setText] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const [cursor, setCursor] = useState<Cursor>({ line: 1, column: 1 });
   const [shortcuts, setShortcuts] = useState(false);
-  const readOnly = isLog(path);
   const dirty = text !== null && saved !== undefined && text !== saved;
 
-  // A draft from last time starts the editor, with a banner to drop it.
-  const [start, setStart] = useState<string | null>(null);
+  // Where the editor starts, once: last time's draft if there is one, else the file.
   useEffect(() => {
-    if (saved === undefined || start !== null) return;
+    if (saved === undefined || initial !== null || file.data?.binary) return;
     const draft = readOnly ? null : readDraft(id, path);
-    if (draft !== null && draft !== saved) {
-      setStart(draft);
-      setText(draft);
-      setRestored(true);
-    } else setStart(saved);
-  }, [saved, start, id, path, readOnly]);
+    const start = draft !== null && draft !== saved ? draft : saved;
+    setInitial(start);
+    setText(start);
+    setRestored(start !== saved);
+  }, [saved, initial, file.data?.binary, readOnly, id, path]);
 
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
-  useEffect(() => {
-    if (!readOnly && text !== null) writeDraft(id, path, dirty ? text : null);
-  }, [text, dirty, id, path, readOnly]);
 
-  const [conflict, setConflict] = useState(false);
+  // The draft follows the text, a moment after typing stops.
+  useEffect(() => {
+    if (readOnly || text === null) return;
+    const t = setTimeout(() => writeDraft(id, path, dirty ? text : null), 600);
+    return () => clearTimeout(t);
+  }, [text, dirty, readOnly, id, path]);
+
+  /** Puts a version in the editor and makes it the baseline. */
+  const load = useCallback(
+    (next: string) => {
+      editor.current?.setValue(next);
+      setText(next);
+      writeDraft(id, path, null);
+      setRestored(false);
+    },
+    [id, path],
+  );
+
   /** Whether the save under way was automatic (no toast for those). */
   const auto = useRef(false);
   const save = useMutation({
-    // Sent with the version it was opened at: if the server changed it since, the
-    // engine refuses and the person picks (unless they already chose "keep mine").
+    // Sent with the version it was opened at; "keep mine" sends without one.
     mutationFn: ({ content, force }: { content: string; force?: boolean }) =>
       raptr.call("write_file", {
         id,
@@ -101,13 +183,15 @@ export default function EditorPane({
       setRestored(false);
       setConflict(false);
       if (!auto.current) toast.success(`Saved ${nameOf(path)}`);
-      refreshFiles(id);
+      // Only its folder's listing (size and date) changed.
+      void queryClient.invalidateQueries({ queryKey: q.files(id, parentOf(path)).queryKey });
     },
     onError: (e) => {
       if (e instanceof RpcError && e.isConflict) setConflict(true);
       else toast.error("Couldn't save it", message(e));
     },
   });
+
   const doSave = useCallback(
     (byHand: boolean) => {
       if (!dirty || readOnly || save.isPending || text === null) return;
@@ -117,94 +201,55 @@ export default function EditorPane({
     [dirty, readOnly, save, text],
   );
 
-  // Saving as you type: a moment after the last key.
+  // Saving as you type: a moment after the last key (not while a conflict waits).
   useEffect(() => {
     if (!settings.autoSave || !dirty || conflict) return;
     const t = setTimeout(() => doSave(false), 1500);
     return () => clearTimeout(t);
-  }, [settings.autoSave, dirty, doSave, conflict]);
+  }, [settings.autoSave, dirty, conflict, doSave]);
 
   const status = readOnly ? "Read-only" : save.isPending ? "Saving…" : dirty ? "Unsaved" : "Saved";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
-        <FileIcon name={path} dir={false} />
-        <span className="truncate text-sm font-medium">{nameOf(path)}</span>
-        <span
-          className={cn(
-            "rounded px-1.5 py-0.5 font-mono text-[0.6rem] tracking-wider uppercase",
-            dirty ? "bg-warn/15 text-warn-text" : "text-muted-foreground",
-          )}
-        >
-          {status}
-        </span>
-        <span className="flex-1" />
-        <Tip label="Show in Finder">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Show in Finder"
-            onClick={() => void openWith(id, path, "reveal")}
-          >
-            <FolderOpen />
-          </Button>
-        </Tip>
-        <Tip label="Open in your editor">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Open in your editor"
-            onClick={() => void openWith(id, path, "editor")}
-          >
-            <ExternalLink />
-          </Button>
-        </Tip>
-        {!readOnly && (
+    <>
+      <Header
+        id={id}
+        path={path}
+        status={status}
+        dirty={dirty}
+        onClose={onClose}
+        fileManager={fileManager}
+      >
+        {!readOnly && !file.data?.binary && (
           <Button size="sm" onClick={() => doSave(true)} disabled={!dirty || save.isPending}>
             <Save data-icon="inline-start" /> Save
           </Button>
         )}
-        <Tip label="Close">
-          <Button size="icon-sm" variant="ghost" aria-label="Close the file" onClick={onClose}>
-            <X />
-          </Button>
-        </Tip>
-      </div>
+      </Header>
 
       {restored && (
-        <div className="flex shrink-0 items-center gap-3 border-b bg-warn/10 px-3 py-1.5 text-sm">
+        <Bar tone="warn">
           <span className="flex-1">Your unsaved changes from last time are back.</span>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => {
-              writeDraft(id, path, null);
-              setRestored(false);
-              setText(null);
-              setStart(null);
-            }}
-          >
+          <Button size="xs" variant="ghost" onClick={() => saved !== undefined && load(saved)}>
             Discard them
           </Button>
-        </div>
+        </Bar>
       )}
-
       {conflict && (
-        <div className="flex shrink-0 items-center gap-3 border-b bg-danger/10 px-3 py-1.5 text-sm">
+        <Bar tone="danger">
           <span className="flex-1">
-            {nameOf(path)} changed on disk since you opened it (the server may have written it).
+            {nameOf(path)} changed on disk since you opened it (the server may have written it, or
+            it was renamed or moved).
           </span>
           <Button
             size="xs"
             variant="outline"
-            onClick={() => {
-              setConflict(false);
-              writeDraft(id, path, null);
-              setText(null);
-              setStart(null);
-              void file.refetch();
-            }}
+            onClick={() =>
+              void file.refetch().then((r) => {
+                setConflict(false);
+                if (r.data && !r.data.binary) load(r.data.content);
+              })
+            }
           >
             Load theirs
           </Button>
@@ -215,32 +260,30 @@ export default function EditorPane({
           >
             Keep mine
           </Button>
-        </div>
+        </Bar>
       )}
 
       {file.isPending && <Loading />}
-      {file.isError &&
-        (/up to \d+ KB/.test(message(file.error)) ? (
-          <NotHere id={id} path={path} why="It's too big to edit here." />
-        ) : (
-          <div className="p-6">
-            <Failed error={file.error} retry={() => void file.refetch()} />
-          </div>
-        ))}
-      {file.isSuccess &&
-        file.data.binary &&
-        (isImage(path) ? (
-          <ImagePreview id={id} path={path} size={file.data.size} />
-        ) : (
-          <NotHere id={id} path={path} why="It isn't a text file, so it can't be edited here." />
-        ))}
-      {file.isSuccess && !file.data.binary && start !== null && (
+      {file.isError && (
+        <div className="p-6">
+          <Failed error={file.error} retry={() => void file.refetch()} />
+        </div>
+      )}
+      {file.data?.binary && (
+        <NotHere
+          id={id}
+          path={path}
+          fileManager={fileManager}
+          why="It isn't a text file, so it can't be edited here."
+        />
+      )}
+      {initial !== null && (
         <div className="min-h-0 flex-1">
           <Suspense fallback={<Loading label="Opening the editor" />}>
             <Monaco
-              key={start === saved ? "saved" : "draft"}
+              handle={editor}
               path={path}
-              value={start}
+              value={initial}
               onChange={setText}
               onSave={() => doSave(true)}
               onCursor={setCursor}
@@ -252,7 +295,7 @@ export default function EditorPane({
       )}
 
       <div className="flex h-7 shrink-0 items-center gap-4 border-t px-3 font-mono text-[0.65rem] text-muted-foreground">
-        <LanguageName path={path} />
+        <span>{languageOf(path).label}</span>
         <span className="tabular-nums">
           Ln {cursor.line}, Col {cursor.column}
         </span>
@@ -266,25 +309,97 @@ export default function EditorPane({
         </button>
       </div>
       <ShortcutsDialog open={shortcuts} onClose={() => setShortcuts(false)} />
+    </>
+  );
+}
+
+function Header({
+  id,
+  path,
+  status,
+  dirty,
+  onClose,
+  fileManager,
+  children,
+}: {
+  id: string;
+  path: string;
+  status: string;
+  dirty?: boolean;
+  onClose: () => void;
+  fileManager: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
+      <FileIcon name={path} dir={false} />
+      <span className="truncate text-sm font-medium">{nameOf(path)}</span>
+      {status && (
+        <span
+          className={cn(
+            "rounded px-1.5 py-0.5 font-mono text-[0.6rem] tracking-wider uppercase",
+            dirty ? "bg-warn/15 text-warn-text" : "text-muted-foreground",
+          )}
+        >
+          {status}
+        </span>
+      )}
+      <span className="flex-1" />
+      <Tip label={`Show in ${fileManager}`}>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`Show in ${fileManager}`}
+          onClick={() => void openWith(id, path, "reveal")}
+        >
+          <FolderOpen />
+        </Button>
+      </Tip>
+      <Tip label="Open in your editor">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Open in your editor"
+          onClick={() => void openWith(id, path, "editor")}
+        >
+          <ExternalLink />
+        </Button>
+      </Tip>
+      {children}
+      <Tip label="Close">
+        <Button size="icon-sm" variant="ghost" aria-label="Close the file" onClick={onClose}>
+          <X />
+        </Button>
+      </Tip>
     </div>
   );
 }
 
-/** The file's language, once the editor (which knows them) has loaded. */
-function LanguageName({ path }: { path: string }) {
-  const [label, setLabel] = useState("");
-  useEffect(() => {
-    let gone = false;
-    void import("@/components/monaco").then((m) => !gone && setLabel(m.languageOf(path).label));
-    return () => {
-      gone = true;
-    };
-  }, [path]);
-  return <span>{label}</span>;
+function Bar({ tone, children }: { tone: "warn" | "danger"; children: React.ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-3 border-b px-3 py-1.5 text-sm",
+        tone === "warn" ? "bg-warn/10" : "bg-danger/10",
+      )}
+    >
+      {children}
+    </div>
+  );
 }
 
 /** A file that can't be edited here: why, and where it can be opened. */
-function NotHere({ id, path, why }: { id: string; path: string; why: string }) {
+function NotHere({
+  id,
+  path,
+  why,
+  fileManager,
+}: {
+  id: string;
+  path: string;
+  why: string;
+  fileManager: string;
+}) {
   return (
     <div className="grid min-h-0 flex-1 place-items-center p-8">
       <div className="max-w-sm text-center">
@@ -293,7 +408,7 @@ function NotHere({ id, path, why }: { id: string; path: string; why: string }) {
         <p className="mt-1 text-sm text-muted-foreground">{why}</p>
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           <Button size="sm" variant="outline" onClick={() => void openWith(id, path, "reveal")}>
-            <FolderOpen data-icon="inline-start" /> Show in Finder
+            <FolderOpen data-icon="inline-start" /> Show in {fileManager}
           </Button>
           <Button size="sm" variant="outline" onClick={() => void exportFiles(id, [path])}>
             <Download data-icon="inline-start" /> Save a copy…
@@ -304,27 +419,36 @@ function NotHere({ id, path, why }: { id: string; path: string; why: string }) {
   );
 }
 
-/** An image, shown as it is (small ones; big ones say so). */
-function ImagePreview({ id, path, size }: { id: string; path: string; size: number }) {
+/** An image, as it is, on a checkerboard (for transparency). */
+function ImagePreview({
+  id,
+  path,
+  fileManager,
+}: {
+  id: string;
+  path: string;
+  fileManager: string;
+}) {
   const image = useQuery({
     queryKey: ["file-image", id, path],
     queryFn: () => raptr.call("read_file", { id, path, as_base64: true }),
     gcTime: 0,
     retry: false,
   });
-  if (image.isError) return <NotHere id={id} path={path} why="It's too big to preview here." />;
+  if (image.isError)
+    return <NotHere id={id} path={path} fileManager={fileManager} why={message(image.error)} />;
   if (!image.data) return <Loading />;
   const ext = path.split(".").at(-1)?.toLowerCase() ?? "png";
   const type = ext === "svg" ? "svg+xml" : ext === "jpg" ? "jpeg" : ext;
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto bg-[conic-gradient(var(--color-muted)_25%,transparent_0_50%,var(--color-muted)_0_75%,transparent_0)] bg-[length:16px_16px] p-8">
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto bg-[conic-gradient(var(--color-muted)_25%,transparent_0_50%,var(--color-muted)_0_75%,transparent_0)] bg-size-[16px_16px] p-8">
       <img
         src={`data:image/${type};base64,${image.data.content}`}
         alt={nameOf(path)}
         className="max-h-full max-w-full rounded border bg-card object-contain shadow-sm [image-rendering:pixelated]"
       />
       <span className="rounded bg-card px-2 py-0.5 font-mono text-xs text-muted-foreground">
-        {bytes(size)}
+        {bytes(image.data.size)}
       </span>
     </div>
   );

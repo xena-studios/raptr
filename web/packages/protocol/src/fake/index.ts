@@ -742,7 +742,12 @@ export class FakeEngine implements Transport {
     write_file: ({ id, path, content, expected_modified }) => {
       const s = this.server(id);
       const before = s.modified.get(path) ?? FILES_MODIFIED;
-      if (expected_modified && s.files.has(path) && before !== expected_modified) {
+      if (expected_modified && !s.files.has(path))
+        throw new RpcError(
+          ErrorCode.Conflict,
+          "It was renamed, moved or deleted since you opened it. Save again to put it back.",
+        );
+      if (expected_modified && before !== expected_modified) {
         throw new RpcError(
           ErrorCode.Conflict,
           "It changed since you opened it. Reload it, or save again to replace it.",

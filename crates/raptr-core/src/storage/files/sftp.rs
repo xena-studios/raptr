@@ -292,6 +292,7 @@ pub(super) fn local_name(remote_path: &str) -> Result<String> {
 async fn plan(
     sftp: &russh_sftp::client::SftpSession,
     remote_path: &str,
+    stopped: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(Vec<Item>, u64)> {
     let failed = |e: russh_sftp::client::error::Error| {
         Error::InvalidState(format!("Couldn't read {remote_path}: {e}"))
@@ -314,6 +315,10 @@ async fn plan(
     let mut total = 0u64;
     let mut folders = vec![(remote_path.trim_end_matches('/').to_string(), vec![name])];
     while let Some((remote, parts)) = folders.pop() {
+        // A big tree takes a while to walk: Stop works here too.
+        if stopped() {
+            return Err(cancelled());
+        }
         items.push(Item {
             remote: remote.clone(),
             parts: parts.clone(),
@@ -477,7 +482,7 @@ async fn copy_all(
     remote_path: &str,
     job: &Job,
 ) -> Result<Imported> {
-    let (items, unusable) = plan(sftp, remote_path).await?;
+    let (items, unusable) = plan(sftp, remote_path, &|| job.cancelled()).await?;
     let total: u64 = items.iter().map(|i| i.size).sum();
     let mut done = 0u64;
     let mut imported = Imported {

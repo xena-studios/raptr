@@ -22,7 +22,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
-import { openWith } from "@/lib/open";
+import { openWith, useFileManagerName } from "@/lib/open";
 import { canPick } from "@/lib/pick";
 import type { useFileActions } from "./actions";
 import { exportFiles } from "./export";
@@ -41,6 +41,7 @@ export function EntryMenu({
   actions: Actions;
   open: (f: FileEntry) => void;
 }) {
+  const fileManager = useFileManagerName();
   return (
     <>
       <DropdownMenuItem onClick={() => open(entry)}>
@@ -50,7 +51,7 @@ export function EntryMenu({
         <ExternalLink /> Open in your editor
       </DropdownMenuItem>
       <DropdownMenuItem onClick={() => void openWith(id, entry.path, "reveal")}>
-        <Folder /> Show in Finder
+        <Folder /> Show in {fileManager}
       </DropdownMenuItem>
       {entry.is_dir && (
         <>
@@ -152,6 +153,7 @@ export function FolderMenu({
   actions: Actions;
   refresh: () => void;
 }) {
+  const fileManager = useFileManagerName();
   return (
     <>
       <DropdownMenuItem onClick={() => void actions.create(dir, false)}>
@@ -162,12 +164,12 @@ export function FolderMenu({
       </DropdownMenuItem>
       {canPick && (
         <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
-          <Upload /> Add files…
+          <Upload /> Add files from this computer…
         </DropdownMenuItem>
       )}
       <DropdownMenuSeparator />
       <DropdownMenuItem onClick={() => void openWith(id, dir, "reveal")}>
-        <Folder /> Show in Finder
+        <Folder /> Show in {fileManager}
       </DropdownMenuItem>
       <DropdownMenuItem onClick={() => actions.copyPath(dir)}>
         <ClipboardCopy /> Copy folder path

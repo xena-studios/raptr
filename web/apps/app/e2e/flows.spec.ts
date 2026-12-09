@@ -168,6 +168,28 @@ test("files: preview an image, download from a link, check an SFTP host", async 
   expect(errors).toEqual([]);
 });
 
+test("editing keeps what was saved: save twice, reopen, both are there", async ({ page }) => {
+  await page.goto("/#/servers/smp/files");
+  await page.getByRole("grid").getByText("bukkit.yml", { exact: true }).click();
+  const lines = page.locator(".monaco-editor .view-lines");
+  await lines.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("\n# first");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved bukkit.yml")).toBeVisible();
+  await expect(lines).toContainText("# first");
+  await lines.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("\n# second");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(lines).toContainText("# second");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close the file" }).click();
+  await page.getByRole("grid").getByText("bukkit.yml", { exact: true }).click();
+  await expect(lines).toContainText("# first");
+  await expect(lines).toContainText("# second");
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();

@@ -3,7 +3,7 @@
 // same menu as the list.
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Loader2, PanelLeftClose, Trash2 } from "lucide-react";
-import type { DragEvent } from "react";
+import { type DragEvent, useState } from "react";
 import { Tip } from "@/components/tip";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { cn } from "@/lib/cn";
@@ -38,6 +38,7 @@ export interface TreeProps {
 
 export function Tree(props: TreeProps) {
   const { id, dir, file, actions, trashCount, trashOpen } = props;
+  const [menuFor, setMenuFor] = useState<FileEntry | null>(null);
   return (
     <div className="flex w-60 shrink-0 flex-col border-r bg-sunken/40">
       <div className="flex h-9 items-center justify-between border-b pr-1.5 pl-3">
@@ -55,20 +56,47 @@ export function Tree(props: TreeProps) {
           </button>
         </Tip>
       </div>
-      <ContextMenu>
+      <ContextMenu onOpenChange={(o) => !o && setMenuFor(null)}>
         <ContextMenuTrigger
           className="min-h-0 flex-1 overflow-y-auto py-1"
-          render={<div role="tree" aria-label="Folders" />}
+          render={
+            <div
+              role="tree"
+              aria-label="Folders"
+              onKeyDown={(e) => treeKeys(e, props)}
+              // The row right-clicked decides the menu (one menu for the whole tree).
+              onContextMenuCapture={(e) => {
+                const row = (e.target as HTMLElement).closest<HTMLElement>("[data-tree-path]");
+                const path = row?.dataset.treePath ?? "";
+                setMenuFor(
+                  path
+                    ? {
+                        name: path.split("/").at(-1) ?? path,
+                        path,
+                        is_dir: row?.dataset.treeDir === "1",
+                        size: 0,
+                        modified: null,
+                      }
+                    : null,
+                );
+              }}
+            />
+          }
         >
           <Row
             {...props}
+            menuFor={menuFor?.path ?? null}
             entry={{ name: "Files", path: "", is_dir: true, size: 0, modified: null }}
             depth={0}
             active={dir === "" && !file && !trashOpen}
           />
         </ContextMenuTrigger>
         <ContextMenuContent className="min-w-52">
-          <FolderMenu id={id} dir="" actions={actions} refresh={props.refresh} />
+          {menuFor ? (
+            <EntryMenu id={id} entry={menuFor} actions={actions} open={props.open} />
+          ) : (
+            <FolderMenu id={id} dir="" actions={actions} refresh={props.refresh} />
+          )}
         </ContextMenuContent>
       </ContextMenu>
       <button
@@ -88,7 +116,9 @@ export function Tree(props: TreeProps) {
   );
 }
 
-function Row(props: TreeProps & { entry: FileEntry; depth: number; active: boolean }) {
+function Row(
+  props: TreeProps & { entry: FileEntry; depth: number; active: boolean; menuFor: string | null },
+) {
   const { id, entry, depth, expanded, toggle, dir, file, showHidden, trashOpen } = props;
   const root = depth === 0;
   // The server's folder itself is always open.
@@ -101,9 +131,11 @@ function Row(props: TreeProps & { entry: FileEntry; depth: number; active: boole
   const row = (
     <div
       role="treeitem"
+      data-tree-path={root ? undefined : entry.path}
+      data-tree-dir={entry.is_dir ? "1" : "0"}
       aria-expanded={entry.is_dir ? isOpen : undefined}
       aria-selected={props.active}
-      tabIndex={-1}
+      tabIndex={root ? 0 : -1}
       draggable={!root}
       onDragStart={(e) => {
         e.dataTransfer.setData("application/x-raptr-paths", JSON.stringify([entry.path]));
@@ -131,14 +163,15 @@ function Row(props: TreeProps & { entry: FileEntry; depth: number; active: boole
       }}
       style={{ paddingLeft: depth * 12 + 6 }}
       className={cn(
-        "group flex h-7 cursor-default items-center gap-1.5 rounded-md pr-2 text-sm transition-colors hover:bg-muted data-over:bg-brand-wash data-over:ring-1 data-over:ring-brand/50 data-popup-open:ring-1 data-popup-open:ring-brand/50",
+        "group flex h-7 cursor-default items-center gap-1.5 rounded-md pr-2 text-sm transition-colors hover:bg-muted data-over:bg-brand-wash data-over:ring-1 data-over:ring-brand/50",
         props.active && "bg-muted font-medium",
+        props.menuFor === entry.path && !root && "ring-1 ring-brand/50",
       )}
     >
       {entry.is_dir && !root ? (
         <button
           type="button"
-          tabIndex={-1}
+          tabIndex={root ? 0 : -1}
           aria-label={isOpen ? `Close ${entry.name}` : `Open ${entry.name}`}
           onClick={(e) => {
             e.stopPropagation();
@@ -162,16 +195,7 @@ function Row(props: TreeProps & { entry: FileEntry; depth: number; active: boole
 
   return (
     <>
-      {root ? (
-        row
-      ) : (
-        <ContextMenu>
-          <ContextMenuTrigger render={row} />
-          <ContextMenuContent className="min-w-52">
-            <EntryMenu id={id} entry={entry} actions={props.actions} open={props.open} />
-          </ContextMenuContent>
-        </ContextMenu>
-      )}
+      {row}
       {isOpen &&
         kids.map((k) => (
           <Row
@@ -189,4 +213,34 @@ function Row(props: TreeProps & { entry: FileEntry; depth: number; active: boole
       )}
     </>
   );
+}
+
+/** The keyboard in the tree: ↑↓ move, → opens a folder (or steps in), ← closes it
+ *  (or steps out), ↵ opens what's focused. */
+function treeKeys(e: React.KeyboardEvent<HTMLElement>, props: TreeProps) {
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=treeitem]")];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  if (at < 0) return;
+  const item = items[at];
+  const path = item?.dataset.treePath;
+  const isDir = item?.dataset.treeDir === "1";
+  const open = item?.getAttribute("aria-expanded") === "true";
+  const focus = (i: number) => items[Math.max(0, Math.min(items.length - 1, i))]?.focus();
+  if (e.key === "ArrowDown") focus(at + 1);
+  else if (e.key === "ArrowUp") focus(at - 1);
+  else if (e.key === "ArrowRight" && isDir && path) {
+    if (!open) props.toggle(path, true);
+    else focus(at + 1);
+  } else if (e.key === "ArrowLeft") {
+    if (isDir && open && path) props.toggle(path, false);
+    else {
+      // Out to the folder it's in.
+      const parent = path?.split("/").slice(0, -1).join("/");
+      const i = parent
+        ? items.findIndex((x) => x.dataset.treePath === parent)
+        : items.findIndex((x) => x.dataset.treePath === undefined);
+      if (i >= 0) focus(i);
+    }
+  } else return;
+  e.preventDefault();
 }

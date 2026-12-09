@@ -36,7 +36,7 @@ build (`pnpm tauri build --bundles app`) and an empty data folder (`RAPTR_HOME`)
 | `Raptr.app` (macOS arm64, with the `raptr` sidecar) | 42 MB |
 | `raptr-desktop` | 25 MB |
 | `raptr` (the CLI and sidecar) | 17 MB |
-| The web app's first chunk | 595 KB (191 KB gzipped); the console, editor and each tab load when opened |
+| The web app's first chunk | 656 KB (212 KB gzipped); the console, the file manager, Monaco (its own 4 MB chunk with its workers) and each tab load when opened |
 
 ## Still to measure
 

@@ -34,6 +34,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/cn";
+import { useFileManagerName } from "@/lib/open";
 import { canPick } from "@/lib/pick";
 import { q } from "@/lib/queries";
 import { inDesktop } from "@/lib/raptr";
@@ -59,6 +60,7 @@ const EditorPane = lazy(() => import("./editor-pane"));
 export default function FilesTab({ server }: { server: ServerDetails }) {
   const id = server.id;
   const settings = useFileSettings();
+  const fileManager = useFileManagerName();
   const { confirm } = useConfirm();
   const [dir, setDir] = useState("");
   const [file, setFile] = useState<string | null>(null);
@@ -84,6 +86,16 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
     );
   }, [listing.data, filter, settings.showHidden]);
 
+  // What's selected, from the whole folder (a filter doesn't hide it from the bar's
+  // actions); anything that's gone (moved, renamed, trashed) drops out.
+  const chosen = useMemo(
+    () => (listing.data ?? []).filter((f) => selected.has(f.path)),
+    [listing.data, selected],
+  );
+  useEffect(() => {
+    if (chosen.length !== selected.size) setSelected(new Set(chosen.map((f) => f.path)));
+  }, [chosen, selected.size]);
+
   // The way to the current folder or file stays open in the tree.
   useEffect(() => {
     const way = ancestors(file ? parentOf(file) : dir);
@@ -92,7 +104,15 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
 
   useEffect(() => {
     if (!full) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !file && setFull(false);
+    // Escape leaves full screen only when nothing else takes it (a menu, a dialog, a
+    // field, the editor).
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || file) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest("input, textarea, [role=menu], [role=dialog], .monaco-editor")) return;
+      if (document.querySelector("[role=menu], [role=dialog]")) return;
+      setFull(false);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [full, file]);
@@ -121,6 +141,8 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
     setTrash(false);
     setDir(parentOf(path));
     setFile(path);
+    setSelected(new Set());
+    setFilter("");
   }
 
   function open(f: FileEntry) {
@@ -271,7 +293,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
               <DropdownMenuSeparator />
               {canPick && (
                 <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
-                  <Upload /> Add files from your Mac…
+                  <Upload /> Add files from this computer…
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onClick={() => setBring("link")}>
@@ -339,6 +361,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
             />
           )}
           <div className="relative flex min-w-0 flex-1 flex-col" data-drop-dir={dir}>
+            <TransfersStrip id={id} />
             {trash ? (
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <TrashView id={id} onClose={() => setTrash(false)} />
@@ -355,21 +378,13 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
               </Suspense>
             ) : (
               <>
-                <TransfersStrip id={id} />
                 {selected.size > 0 && (
                   <SelectionBar
-                    count={selected.size}
-                    onMove={() => actions.moveTo(entries.filter((f) => selected.has(f.path)))}
-                    onCompress={() =>
-                      actions.compress(
-                        dir,
-                        entries.filter((f) => selected.has(f.path)),
-                      )
-                    }
+                    count={chosen.length}
+                    onMove={() => actions.moveTo(chosen)}
+                    onCompress={() => actions.compress(dir, chosen)}
                     onDelete={() =>
-                      void actions
-                        .remove(entries.filter((f) => selected.has(f.path)))
-                        .then((done) => done && setSelected(new Set()))
+                      void actions.remove(chosen).then((done) => done && setSelected(new Set()))
                     }
                     onClear={() => setSelected(new Set())}
                   />
@@ -397,7 +412,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
                         {filter
                           ? `Nothing here matches “${filter.trim()}”.`
                           : canPick
-                            ? "This folder is empty. Drop files here from Finder to copy them in."
+                            ? `This folder is empty. Drop files here from ${fileManager} to copy them in.`
                             : "This folder is empty."}
                       </p>
                     }
