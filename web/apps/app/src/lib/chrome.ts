@@ -11,6 +11,15 @@ export const modKey = isMac ? "⌘" : "Ctrl+";
  *  (crates/raptr-desktop/src/window.rs places them). */
 export const TOPBAR = 52;
 
+/** The toggle's width; the title strip's content starts this far after it. */
+const TOGGLE = 28;
+const AFTER_TOGGLE = 10;
+
+/** Where a title strip's own content starts: past the window buttons and the toggle. */
+export function titleContentLeft(controlsLeft: number): number {
+  return controlsLeft + TOGGLE + AFTER_TOGGLE;
+}
+
 /** A tiny store: a value, who's listening, and a way to change it. */
 function store<T>(initial: T) {
   let value = initial;
@@ -120,6 +129,7 @@ export function setSidebarWidth(next: number): void {
 
 // Back and forward: where this window is in its own history, and how far it went.
 type HistoryLike = {
+  location: { state: unknown };
   subscribe: (cb: (o: { action: { type: string; index?: number } }) => void) => () => void;
   back: () => void;
   forward: () => void;
@@ -128,6 +138,9 @@ const position = store({ at: 0, end: 0 });
 
 /** Follows the router's history (called once, with the router's). */
 export function trackHistory(history: HistoryLike): () => void {
+  // After a reload the router's own index says how far back there is to go.
+  const index = (history.location.state as { __TSR_index?: unknown } | null)?.__TSR_index;
+  if (typeof index === "number" && index > 0) position.set({ at: index, end: index });
   return history.subscribe(({ action }) => {
     const { at, end } = position.get();
     switch (action.type) {

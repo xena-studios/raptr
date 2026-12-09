@@ -1,6 +1,6 @@
 // Raptr updating itself (the desktop app's updater). In a browser there's nothing to
 // update.
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { inDesktop } from "./raptr";
 
 export interface AppUpdate {
@@ -33,14 +33,19 @@ export async function installUpdate(
   await invoke("app_update_install", { version, progress: channel });
 }
 
+/** The one query for Raptr's update (the sidebar, Settings and the menu bar share it). */
+export const appUpdateQuery = queryOptions({
+  queryKey: ["app-update"],
+  queryFn: checkForUpdate,
+  retry: false,
+});
+
 /** The update on offer, checked at start and twice a day while checks are on. */
 export function useAppUpdate(enabled: boolean) {
   return useQuery({
-    queryKey: ["app-update"],
-    queryFn: checkForUpdate,
+    ...appUpdateQuery,
     enabled: enabled && inDesktop,
     staleTime: 12 * 60 * 60_000,
     refetchInterval: 12 * 60 * 60_000,
-    retry: false,
   });
 }

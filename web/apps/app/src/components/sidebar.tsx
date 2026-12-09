@@ -31,6 +31,7 @@ import {
   SIDEBAR_MIN,
   setSidebarWidth,
   TOPBAR,
+  titleContentLeft,
   toggleSidebar,
   useControlsLeft,
   useHistoryPosition,
@@ -38,42 +39,12 @@ import {
 } from "@/lib/chrome";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
-import { isUp } from "@/lib/format";
+import { canStart, isUp } from "@/lib/format";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr, usingFake } from "@/lib/raptr";
+import { serverLine, sidebarOrder } from "@/lib/servers";
 import { openSettings, useSettingsOpen } from "@/lib/settings-modal";
 import type { ServerSummary } from "@/lib/types";
-
-/** The servers as the sidebar lists them: ungrouped first, then each group by name.
- *  ⌘1–9 follow this order. */
-export function sidebarOrder(list: ServerSummary[]): {
-  loose: ServerSummary[];
-  groups: [string, ServerSummary[]][];
-  flat: ServerSummary[];
-} {
-  const loose = list.filter((s) => !s.group);
-  const byGroup = new Map<string, ServerSummary[]>();
-  for (const s of list) if (s.group) byGroup.set(s.group, [...(byGroup.get(s.group) ?? []), s]);
-  const groups = [...byGroup.entries()].sort(([a], [b]) =>
-    a.localeCompare(b, undefined, { sensitivity: "base" }),
-  );
-  return { loose, groups, flat: [...loose, ...groups.flatMap(([, g]) => g)] };
-}
-
-/** The second line of a server: for Minecraft its loader and version ("Paper 1.21.4"),
- *  otherwise the game and its version. */
-export function serverLine(s: ServerSummary): string {
-  const game = s.game ?? "";
-  if (/^minecraft/i.test(game) && s.recipe.startsWith("minecraft-")) {
-    const loader = s.recipe
-      .slice("minecraft-".length)
-      .split("-")
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(" ");
-    return [loader, s.version].filter(Boolean).join(" ");
-  }
-  return [game || s.recipe, s.version].filter(Boolean).join(" ");
-}
 
 const LOOSE = "\u0000servers";
 
@@ -101,7 +72,7 @@ export function Sidebar() {
   return (
     <nav
       aria-label="Servers"
-      style={{ width }}
+      style={{ width: clampSidebarWidth(width) }}
       className="relative flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
     >
       <TitleStrip />
@@ -202,7 +173,7 @@ function TitleStrip() {
   return (
     <div
       data-tauri-drag-region="deep"
-      style={{ height: TOPBAR, paddingLeft: left + 28 + 10 }}
+      style={{ height: TOPBAR, paddingLeft: titleContentLeft(left) }}
       className="flex shrink-0 items-center gap-2 pr-2"
     >
       <Link
@@ -308,7 +279,7 @@ function ServerRow({
 }) {
   const power = usePower(s.id);
   const up = s.state === "running";
-  const canStart = s.state === "stopped" || s.state === "crashed";
+  const startable = canStart(s.state);
   const quick =
     "grid size-6 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-control hover:text-sidebar-foreground";
   return (
@@ -337,7 +308,7 @@ function ServerRow({
         </Link>
       </ServerContextMenu>
       <div className="pointer-events-none absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100">
-        {canStart && (
+        {startable && (
           <Tip label="Start">
             <button
               type="button"
@@ -446,6 +417,7 @@ function Rail() {
     const up = () => {
       rail.removeEventListener("pointermove", move);
       rail.removeEventListener("pointerup", up);
+      rail.removeEventListener("pointercancel", up);
       document.body.style.cursor = "";
       if (last < SIDEBAR_MIN * 0.6) {
         setSidebarWidth(SIDEBAR_MIN);
@@ -455,6 +427,7 @@ function Rail() {
     document.body.style.cursor = "col-resize";
     rail.addEventListener("pointermove", move);
     rail.addEventListener("pointerup", up);
+    rail.addEventListener("pointercancel", up);
   };
   return (
     <div

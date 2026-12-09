@@ -11,7 +11,6 @@
 mod tools;
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -74,7 +73,7 @@ fn connect_or_launch(paths: &Paths) -> Result<Client, ControlError> {
 /// Starts the desktop app with `--background` if it's installed, else `raptr serve`,
 /// detached from us. Says which.
 fn launch_owner() -> std::io::Result<&'static str> {
-    let (mut command, what) = match desktop_app() {
+    let (mut command, what) = match raptr_core::integrations::tools::desktop_app() {
         Some(app) => {
             let mut c = Command::new(app);
             c.arg("--background");
@@ -109,41 +108,6 @@ fn detach(command: &mut Command) {
             DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
         );
     }
-}
-
-/// The desktop app's executable: next to this `raptr` (inside `Raptr.app`, the install
-/// folder, `/usr/bin`), or where the installers put it.
-fn desktop_app() -> Option<PathBuf> {
-    let name = format!("raptr-desktop{}", std::env::consts::EXE_SUFFIX);
-    let mut candidates = Vec::new();
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(PathBuf::from))
-    {
-        candidates.push(dir.join(&name));
-    }
-    if cfg!(target_os = "macos") {
-        let app = "Raptr.app/Contents/MacOS";
-        candidates.push(PathBuf::from("/Applications").join(app).join(&name));
-        if let Some(home) = std::env::var_os("HOME") {
-            candidates.push(
-                PathBuf::from(home)
-                    .join("Applications")
-                    .join(app)
-                    .join(&name),
-            );
-        }
-    } else if cfg!(windows) {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            candidates.push(PathBuf::from(local).join("Raptr").join(&name));
-        }
-        if let Some(programs) = std::env::var_os("ProgramFiles") {
-            candidates.push(PathBuf::from(programs).join("Raptr").join(&name));
-        }
-    } else {
-        candidates.push(PathBuf::from("/usr/bin").join(&name));
-    }
-    candidates.into_iter().find(|p| p.is_file())
 }
 
 /// Answers MCP messages from `input` on `output`. `connect(launch)` opens the control

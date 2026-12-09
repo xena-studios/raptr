@@ -8,14 +8,15 @@ import { AlertTriangle, FolderInput, Play, Plus, Server, Square, Users } from "l
 import { Failed, Loading } from "@/components/empty";
 import { ScreenHeader, Section } from "@/components/page";
 import { ServerContextMenu } from "@/components/server-menu";
-import { serverLine, sidebarOrder } from "@/components/sidebar";
 import { Stat } from "@/components/stat";
 import { StateLabel } from "@/components/state";
 import { Tip } from "@/components/tip";
 import { buttonVariants } from "@/components/ui/button";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
+import { canStart, isUp } from "@/lib/format";
 import { q } from "@/lib/queries";
+import { serverLine, sidebarOrder } from "@/lib/servers";
 import type { ServerSummary } from "@/lib/types";
 import { Welcome } from "./welcome";
 
@@ -38,7 +39,7 @@ export function Home() {
   const list = servers.data;
   if (list.length === 0) return <Welcome />;
 
-  const running = list.filter((s) => s.state === "running");
+  const running = list.filter((s) => isUp(s.state));
   const players = running.reduce((n, s) => n + (s.players?.online ?? 0), 0);
   const trouble = list.filter(failed);
   const { loose, groups } = sidebarOrder(list);
@@ -103,7 +104,7 @@ export function Home() {
  *  button. The whole card opens it; right-click for everything else. */
 function ServerCard({ server: s, groups }: { server: ServerSummary; groups: string[] }) {
   const power = usePower(s.id);
-  const canStart = s.state === "stopped" || failed(s);
+  const startable = canStart(s.state);
   const canStop = s.state === "running";
   return (
     <li>
@@ -125,16 +126,16 @@ function ServerCard({ server: s, groups }: { server: ServerSummary; groups: stri
               </Link>
               <p className="truncate text-sm text-muted-foreground">{serverLine(s)}</p>
             </div>
-            {(canStart || canStop) && (
-              <Tip label={canStart ? "Start" : "Stop"}>
+            {(startable || canStop) && (
+              <Tip label={startable ? "Start" : "Stop"}>
                 <button
                   type="button"
-                  aria-label={`${canStart ? "Start" : "Stop"} ${s.name}`}
-                  onClick={() => power.mutate(canStart ? "start" : "stop")}
+                  aria-label={`${startable ? "Start" : "Stop"} ${s.name}`}
+                  onClick={() => power.mutate(startable ? "start" : "stop")}
                   disabled={power.isPending}
                   className="relative z-10 grid size-8 shrink-0 place-items-center rounded-md border text-muted-foreground transition-colors hover:border-brand/50 hover:text-foreground disabled:opacity-50"
                 >
-                  {canStart ? <Play className="size-3.5" /> : <Square className="size-3.5" />}
+                  {startable ? <Play className="size-3.5" /> : <Square className="size-3.5" />}
                 </button>
               </Tip>
             )}
