@@ -15,7 +15,7 @@ const isMinecraft = (s: ServerDetails) =>
 
 export const TABS: Tab[] = [
   { id: "console", label: "Console", component: lazy(() => import("./console-tab")) },
-  { id: "files", label: "Files", component: lazy(() => import("./files-tab")) },
+  { id: "files", label: "Files", component: lazy(() => import("./files")) },
   {
     id: "players",
     label: "Players",

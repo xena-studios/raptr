@@ -1,0 +1,192 @@
+// The folder tree on the left: folders load as they open, the way to the current folder
+// or file is open, folders take drops (moving files there), and right-click has the
+// same menu as the list.
+import { useQuery } from "@tanstack/react-query";
+import { ChevronRight, Loader2, PanelLeftClose, Trash2 } from "lucide-react";
+import type { DragEvent } from "react";
+import { Tip } from "@/components/tip";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { cn } from "@/lib/cn";
+import { q } from "@/lib/queries";
+import type { useFileActions } from "./actions";
+import { FileIcon } from "./icons";
+import { EntryMenu, FolderMenu } from "./menus";
+import { type FileEntry, sortEntries } from "./model";
+
+type Actions = ReturnType<typeof useFileActions>["actions"];
+
+export interface TreeProps {
+  id: string;
+  /** The folder the list shows. */
+  dir: string;
+  /** The open file, if any. */
+  file: string | null;
+  expanded: Set<string>;
+  toggle: (path: string, open?: boolean) => void;
+  open: (f: FileEntry) => void;
+  goTo: (dir: string) => void;
+  actions: Actions;
+  showHidden: boolean;
+  trashCount: number;
+  trashOpen: boolean;
+  showTrash: () => void;
+  hide: () => void;
+  refresh: () => void;
+  /** Drop paths dragged from the list onto a folder. */
+  dropInto: (e: DragEvent, dir: string) => void;
+}
+
+export function Tree(props: TreeProps) {
+  const { id, dir, file, actions, trashCount, trashOpen } = props;
+  return (
+    <div className="flex w-60 shrink-0 flex-col border-r bg-sunken/40">
+      <div className="flex h-9 items-center justify-between border-b pr-1.5 pl-3">
+        <span className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+          Folders
+        </span>
+        <Tip label="Hide the folders">
+          <button
+            type="button"
+            onClick={props.hide}
+            aria-label="Hide the folders"
+            className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <PanelLeftClose className="size-3.5" />
+          </button>
+        </Tip>
+      </div>
+      <ContextMenu>
+        <ContextMenuTrigger
+          className="min-h-0 flex-1 overflow-y-auto py-1"
+          render={<div role="tree" aria-label="Folders" />}
+        >
+          <Row
+            {...props}
+            entry={{ name: "Files", path: "", is_dir: true, size: 0, modified: null }}
+            depth={0}
+            active={dir === "" && !file && !trashOpen}
+          />
+        </ContextMenuTrigger>
+        <ContextMenuContent className="min-w-52">
+          <FolderMenu id={id} dir="" actions={actions} refresh={props.refresh} />
+        </ContextMenuContent>
+      </ContextMenu>
+      <button
+        type="button"
+        onClick={props.showTrash}
+        className={cn(
+          "flex h-9 items-center gap-2 border-t px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+          trashOpen && "bg-muted text-foreground",
+        )}
+      >
+        <Trash2 className="size-4" /> Trash
+        {trashCount > 0 && (
+          <span className="ml-auto font-mono text-xs tabular-nums">{trashCount}</span>
+        )}
+      </button>
+    </div>
+  );
+}
+
+function Row(props: TreeProps & { entry: FileEntry; depth: number; active: boolean }) {
+  const { id, entry, depth, expanded, toggle, dir, file, showHidden, trashOpen } = props;
+  const root = depth === 0;
+  // The server's folder itself is always open.
+  const isOpen = entry.is_dir && (root || expanded.has(entry.path));
+  const children = useQuery({ ...q.files(id, entry.path), enabled: isOpen });
+  const kids = sortEntries(children.data ?? []).filter(
+    (f) => showHidden || !f.name.startsWith("."),
+  );
+
+  const row = (
+    <div
+      role="treeitem"
+      aria-expanded={entry.is_dir ? isOpen : undefined}
+      aria-selected={props.active}
+      tabIndex={-1}
+      draggable={!root}
+      onDragStart={(e) => {
+        e.dataTransfer.setData("application/x-raptr-paths", JSON.stringify([entry.path]));
+        e.dataTransfer.effectAllowed = "move";
+      }}
+      onDragOver={(e) => {
+        if (entry.is_dir && e.dataTransfer.types.includes("application/x-raptr-paths")) {
+          e.preventDefault();
+          e.currentTarget.dataset.over = "";
+        }
+      }}
+      onDragLeave={(e) => delete e.currentTarget.dataset.over}
+      onDrop={(e) => {
+        delete e.currentTarget.dataset.over;
+        if (entry.is_dir) props.dropInto(e, entry.path);
+      }}
+      onClick={() => {
+        if (entry.is_dir) {
+          props.goTo(entry.path);
+          if (!root) toggle(entry.path, true);
+        } else props.open(entry);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.click();
+      }}
+      style={{ paddingLeft: depth * 12 + 6 }}
+      className={cn(
+        "group flex h-7 cursor-default items-center gap-1.5 rounded-md pr-2 text-sm transition-colors hover:bg-muted data-over:bg-brand-wash data-over:ring-1 data-over:ring-brand/50 data-popup-open:ring-1 data-popup-open:ring-brand/50",
+        props.active && "bg-muted font-medium",
+      )}
+    >
+      {entry.is_dir && !root ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={isOpen ? `Close ${entry.name}` : `Open ${entry.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggle(entry.path);
+          }}
+          className="grid size-4 place-items-center rounded text-muted-foreground hover:text-foreground"
+        >
+          {isOpen && children.isPending ? (
+            <Loader2 className="size-3 animate-spin" />
+          ) : (
+            <ChevronRight className={cn("size-3 transition-transform", isOpen && "rotate-90")} />
+          )}
+        </button>
+      ) : (
+        <span className="size-4 shrink-0" />
+      )}
+      <FileIcon name={entry.name} dir={entry.is_dir} open={isOpen} />
+      <span className="truncate">{entry.name}</span>
+    </div>
+  );
+
+  return (
+    <>
+      {root ? (
+        row
+      ) : (
+        <ContextMenu>
+          <ContextMenuTrigger render={row} />
+          <ContextMenuContent className="min-w-52">
+            <EntryMenu id={id} entry={entry} actions={props.actions} open={props.open} />
+          </ContextMenuContent>
+        </ContextMenu>
+      )}
+      {isOpen &&
+        kids.map((k) => (
+          <Row
+            key={k.path}
+            {...props}
+            entry={k}
+            depth={depth + 1}
+            active={!trashOpen && (k.is_dir ? dir === k.path && !file : file === k.path)}
+          />
+        ))}
+      {isOpen && children.isError && (
+        <p style={{ paddingLeft: (depth + 1) * 12 + 26 }} className="py-1 text-xs text-danger-text">
+          Couldn't list this folder
+        </p>
+      )}
+    </>
+  );
+}

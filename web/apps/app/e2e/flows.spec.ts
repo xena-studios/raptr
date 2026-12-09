@@ -134,7 +134,7 @@ test("change an existing schedule", async ({ page }) => {
 
 test("edit and save a file", async ({ page }) => {
   await page.goto("/#/servers/smp/files");
-  await page.getByRole("button", { name: "server.properties", exact: true }).click();
+  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
   await page.locator(".cm-content").click();
   await page.keyboard.type("# edited\n");
   await page.getByRole("button", { name: "Save" }).click();

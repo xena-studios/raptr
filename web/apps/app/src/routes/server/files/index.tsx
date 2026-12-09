@@ -1,0 +1,482 @@
+// A server's files: a folder tree on the left; on the right the folder's contents, the
+// open file in the editor, or the trash. A toolbar with where you are, New and Add,
+// a filter, the settings and full screen; files dropped from Finder go into the folder
+// under the pointer.
+import { useQuery } from "@tanstack/react-query";
+import {
+  ChevronRight,
+  FilePlus,
+  FolderPlus,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  Upload,
+  X,
+} from "lucide-react";
+import { type DragEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { useConfirm } from "@/components/confirm";
+import { Failed, Loading } from "@/components/empty";
+import { Tip } from "@/components/tip";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/cn";
+import { canPick } from "@/lib/pick";
+import { q } from "@/lib/queries";
+import { inDesktop } from "@/lib/raptr";
+import type { ServerDetails } from "@/lib/types";
+import { TrashView } from "../trash";
+import { useFileActions } from "./actions";
+import { FileList } from "./list";
+import {
+  ancestors,
+  type FileEntry,
+  isBinary,
+  join,
+  nameOf,
+  parentOf,
+  refreshFiles,
+  sortEntries,
+} from "./model";
+import { type FileSettings, setFileSettings, useFileSettings } from "./settings";
+import { Tree } from "./tree";
+
+const EditorPane = lazy(() => import("./editor-pane"));
+
+export default function FilesTab({ server }: { server: ServerDetails }) {
+  const id = server.id;
+  const settings = useFileSettings();
+  const { confirm } = useConfirm();
+  const [dir, setDir] = useState("");
+  const [file, setFile] = useState<string | null>(null);
+  const [trash, setTrash] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [filter, setFilter] = useState("");
+  const [full, setFull] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [dropping, setDropping] = useState<string | null>(null);
+
+  const listing = useQuery(q.files(id, dir));
+  const trashCount = useQuery(q.trash(id)).data?.length ?? 0;
+  const { actions, dialogs } = useFileActions(id, (path) => openPath(path));
+
+  const entries = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    return sortEntries(listing.data ?? []).filter(
+      (f) =>
+        (settings.showHidden || !f.name.startsWith(".")) &&
+        (!needle || f.name.toLowerCase().includes(needle)),
+    );
+  }, [listing.data, filter, settings.showHidden]);
+
+  // The way to the current folder or file stays open in the tree.
+  useEffect(() => {
+    const way = ancestors(file ? parentOf(file) : dir);
+    if (way.length) setExpanded((e) => (way.every((p) => e.has(p)) ? e : new Set([...e, ...way])));
+  }, [dir, file]);
+
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !file && setFull(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [full, file]);
+
+  /** Leaving an edited file asks first. */
+  async function leave(): Promise<boolean> {
+    if (!dirty) return true;
+    return confirm({
+      title: "Leave without saving?",
+      description: "Your changes stay as a draft: open the file again to get them back.",
+      confirm: "Leave",
+    });
+  }
+
+  async function goTo(next: string) {
+    if (!(await leave())) return;
+    setFile(null);
+    setTrash(false);
+    setDir(next);
+    setSelected(new Set());
+    setFilter("");
+  }
+
+  async function openPath(path: string) {
+    if (path === file || !(await leave())) return;
+    setTrash(false);
+    setDir(parentOf(path));
+    setFile(path);
+  }
+
+  function open(f: FileEntry) {
+    if (f.is_dir) void goTo(f.path);
+    else void openPath(f.path);
+  }
+
+  function dropInto(e: DragEvent, to: string) {
+    const raw = e.dataTransfer.getData("application/x-raptr-paths");
+    if (!raw) return;
+    e.preventDefault();
+    const paths: string[] = JSON.parse(raw);
+    const items = paths.map((p) => ({
+      name: nameOf(p),
+      path: p,
+      is_dir: false,
+      size: 0,
+      modified: null,
+    }));
+    void actions.move(items, to);
+    setSelected(new Set());
+  }
+
+  // Files dropped from Finder (the desktop app hands over their paths) go into the
+  // folder under the pointer, or the one shown.
+  useEffect(() => {
+    if (!inDesktop) return;
+    let stop: (() => void) | undefined;
+    let gone = false;
+    const target = (x: number, y: number) => {
+      const r = window.devicePixelRatio || 1;
+      const el = document.elementFromPoint(x / r, y / r)?.closest<HTMLElement>("[data-drop-dir]");
+      return el?.dataset.dropDir ?? dir;
+    };
+    void import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
+      const un = await getCurrentWebview().onDragDropEvent((e) => {
+        const p = e.payload;
+        if (p.type === "enter" || p.type === "over")
+          setDropping(target(p.position.x, p.position.y));
+        else if (p.type === "leave") setDropping(null);
+        else if (p.type === "drop") {
+          setDropping(null);
+          if (p.paths.length) void actions.importPaths(target(p.position.x, p.position.y), p.paths);
+        }
+      });
+      if (gone) un();
+      else stop = un;
+    });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, [dir, actions.importPaths]);
+
+  const crumbs = ancestors(file ?? dir);
+  const tool =
+    "grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+
+  return (
+    <div className={cn("flex h-full flex-col p-4", full && "fixed inset-0 z-40 bg-background p-3")}>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
+        <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-2">
+          {!settings.treeOpen && (
+            <Tip label="Show the folders">
+              <button
+                type="button"
+                className={tool}
+                aria-label="Show the folders"
+                onClick={() => setFileSettings({ treeOpen: true })}
+              >
+                <PanelLeft className="size-4" />
+              </button>
+            </Tip>
+          )}
+          <nav
+            aria-label="Where you are"
+            className="flex min-w-0 flex-1 items-center gap-0.5 text-sm"
+          >
+            <button
+              type="button"
+              onClick={() => void goTo("")}
+              className="shrink-0 rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              Files
+            </button>
+            {crumbs.map((c, i) => {
+              const last = i === crumbs.length - 1;
+              const isFile = last && file !== null;
+              return (
+                <span
+                  key={c}
+                  className={cn("flex items-center gap-0.5", last ? "shrink-0" : "min-w-0")}
+                >
+                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/60" />
+                  <button
+                    type="button"
+                    disabled={isFile}
+                    onClick={() => void goTo(c)}
+                    className={cn(
+                      "truncate rounded-md px-2 py-1 hover:bg-muted",
+                      last
+                        ? "font-medium text-foreground disabled:hover:bg-transparent"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {nameOf(c)}
+                  </button>
+                </span>
+              );
+            })}
+            {trash && (
+              <span className="flex items-center gap-0.5">
+                <ChevronRight className="size-3.5 text-muted-foreground/60" />
+                <span className="px-2 py-1 font-medium">Trash</span>
+              </span>
+            )}
+          </nav>
+
+          {!file && !trash && (
+            <label className="hidden h-7 w-44 items-center gap-1.5 rounded-md border px-2 text-sm focus-within:border-brand/60 sm:flex">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setFilter("")}
+                placeholder="Filter this folder"
+                aria-label="Filter this folder"
+                className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+              />
+              {filter && (
+                <button type="button" aria-label="Clear the filter" onClick={() => setFilter("")}>
+                  <X className="size-3 text-muted-foreground" />
+                </button>
+              )}
+            </label>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button size="sm" variant="outline" />}>
+              <Plus data-icon="inline-start" /> New
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-48">
+              <DropdownMenuItem onClick={() => void actions.create(dir, false)}>
+                <FilePlus /> File
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void actions.create(dir, true)}>
+                <FolderPlus /> Folder
+              </DropdownMenuItem>
+              {canPick && (
+                <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
+                  <Upload /> Add files from your Mac…
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Tip label="Refresh">
+            <button
+              type="button"
+              className={tool}
+              aria-label="Refresh"
+              onClick={() => refreshFiles(id)}
+            >
+              <RefreshCw className={cn("size-4", listing.isFetching && "animate-spin")} />
+            </button>
+          </Tip>
+          <SettingsPopover settings={settings} tool={tool} />
+          <Tip label={full ? "Leave full screen" : "Full screen"}>
+            <button
+              type="button"
+              className={tool}
+              aria-label={full ? "Leave full screen" : "Full screen"}
+              onClick={() => setFull(!full)}
+            >
+              {full ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+            </button>
+          </Tip>
+        </div>
+
+        <div className="flex min-h-0 flex-1">
+          {settings.treeOpen && (
+            <Tree
+              id={id}
+              dir={dir}
+              file={file}
+              expanded={expanded}
+              toggle={(path, open) =>
+                setExpanded((e) => {
+                  const next = new Set(e);
+                  if (open ?? !e.has(path)) next.add(path);
+                  else next.delete(path);
+                  return next;
+                })
+              }
+              open={open}
+              goTo={(d) => void goTo(d)}
+              actions={actions}
+              showHidden={settings.showHidden}
+              trashCount={trashCount}
+              trashOpen={trash}
+              showTrash={() =>
+                void leave().then((ok) => {
+                  if (!ok) return;
+                  setFile(null);
+                  setTrash(true);
+                })
+              }
+              hide={() => setFileSettings({ treeOpen: false })}
+              refresh={() => refreshFiles(id)}
+              dropInto={dropInto}
+            />
+          )}
+          <div className="relative flex min-w-0 flex-1 flex-col" data-drop-dir={dir}>
+            {trash ? (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <TrashView id={id} onClose={() => setTrash(false)} />
+              </div>
+            ) : file ? (
+              <Suspense fallback={<Loading label="Opening" />}>
+                <EditorPane
+                  key={file}
+                  id={id}
+                  path={file}
+                  onDirty={setDirty}
+                  onClose={() => void leave().then((ok) => ok && setFile(null))}
+                />
+              </Suspense>
+            ) : (
+              <>
+                {selected.size > 0 && (
+                  <SelectionBar
+                    count={selected.size}
+                    onMove={() => actions.moveTo(entries.filter((f) => selected.has(f.path)))}
+                    onCompress={() =>
+                      actions.compress(
+                        dir,
+                        entries.filter((f) => selected.has(f.path)),
+                      )
+                    }
+                    onDelete={() =>
+                      void actions
+                        .remove(entries.filter((f) => selected.has(f.path)))
+                        .then((done) => done && setSelected(new Set()))
+                    }
+                    onClear={() => setSelected(new Set())}
+                  />
+                )}
+                {listing.isPending && <Loading />}
+                {listing.isError && (
+                  <div className="p-6">
+                    <Failed error={listing.error} retry={() => void listing.refetch()} />
+                  </div>
+                )}
+                {listing.isSuccess && (
+                  <FileList
+                    id={id}
+                    dir={dir}
+                    entries={entries}
+                    selected={selected}
+                    setSelected={setSelected}
+                    open={(f) => (f.is_dir || !isBinary(f.name) ? open(f) : undefined)}
+                    actions={actions}
+                    singleClick={settings.singleClick}
+                    refresh={() => refreshFiles(id)}
+                    dropInto={dropInto}
+                    empty={
+                      <p className="px-6 py-12 text-center text-sm text-muted-foreground">
+                        {filter
+                          ? `Nothing here matches “${filter.trim()}”.`
+                          : canPick
+                            ? "This folder is empty. Drop files here from Finder to copy them in."
+                            : "This folder is empty."}
+                      </p>
+                    }
+                  />
+                )}
+              </>
+            )}
+            {dropping !== null && (
+              <div className="pointer-events-none absolute inset-3 grid place-items-center rounded-xl border-2 border-dashed border-brand bg-brand-wash/80 text-sm font-medium text-brand">
+                Drop to copy into {dropping ? join("", dropping) : "the server's folder"}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      {dialogs}
+    </div>
+  );
+}
+
+function SelectionBar({
+  count,
+  onMove,
+  onCompress,
+  onDelete,
+  onClear,
+}: {
+  count: number;
+  onMove: () => void;
+  onCompress: () => void;
+  onDelete: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="flex h-10 shrink-0 items-center gap-1.5 border-b bg-brand-wash/40 px-3 text-sm">
+      <span className="font-medium tabular-nums">{count} selected</span>
+      <span className="flex-1" />
+      <Button size="xs" variant="outline" onClick={onMove}>
+        Move to…
+      </Button>
+      <Button size="xs" variant="outline" onClick={onCompress}>
+        Compress…
+      </Button>
+      <Button size="xs" variant="destructive" onClick={onDelete}>
+        Move to trash
+      </Button>
+      <Button size="xs" variant="ghost" onClick={onClear}>
+        Clear
+      </Button>
+    </div>
+  );
+}
+
+const OPTIONS: { key: keyof FileSettings; label: string; hint: string }[] = [
+  {
+    key: "singleClick",
+    label: "Open with one click",
+    hint: "Else double-click; one click selects.",
+  },
+  { key: "showHidden", label: "Show hidden files", hint: "Names that start with a dot." },
+  { key: "wordWrap", label: "Wrap long lines", hint: "In the editor." },
+  { key: "autoSave", label: "Save as you type", hint: "A moment after you stop." },
+];
+
+function SettingsPopover({ settings, tool }: { settings: FileSettings; tool: string }) {
+  return (
+    <Popover>
+      <Tip label="File settings">
+        <PopoverTrigger className={tool} aria-label="File settings">
+          <Settings2 className="size-4" />
+        </PopoverTrigger>
+      </Tip>
+      <PopoverContent align="end" className="w-72 p-1">
+        {OPTIONS.map((o) => (
+          // biome-ignore lint/a11y/noLabelWithoutControl: the switch inside is the control
+          <label
+            key={o.key}
+            className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-muted"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm">{o.label}</span>
+              <span className="block text-xs text-muted-foreground">{o.hint}</span>
+            </span>
+            <Switch
+              checked={Boolean(settings[o.key])}
+              onCheckedChange={(on) => setFileSettings({ [o.key]: on })}
+              className="mt-0.5"
+            />
+          </label>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}

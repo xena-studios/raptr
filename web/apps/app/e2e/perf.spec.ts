@@ -40,7 +40,7 @@ test("a console flood keeps the window responsive", async ({ page }, info) => {
   expect(worst).toBeLessThan(500);
   // And it still answers: switching tabs works right after.
   await page.getByRole("link", { name: "Files" }).click();
-  await expect(page.getByRole("button", { name: "server.properties", exact: true })).toBeVisible({
+  await expect(page.getByRole("grid").getByText("server.properties", { exact: true })).toBeVisible({
     timeout: 2000,
   });
 });
