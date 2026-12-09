@@ -323,7 +323,15 @@ pub async fn probe(candidate: &Candidate) -> Option<(Docker, Engine)> {
     if !present(&candidate.address) {
         return None;
     }
-    let docker = open(&candidate.address)?;
+    // Bollard asks for the newest API it knows, and engines refuse a version newer than
+    // their own ("client version 1.57 is too new"): settle on the one both speak.
+    let docker = tokio::time::timeout(
+        Duration::from_secs(5),
+        open(&candidate.address)?.negotiate_version(),
+    )
+    .await
+    .ok()?
+    .ok()?;
     let version = tokio::time::timeout(Duration::from_secs(5), docker.version())
         .await
         .ok()?
