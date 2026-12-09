@@ -62,6 +62,11 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let view = SubmenuBuilder::new(app, "View")
+        .item(&item("sidebar", "Toggle Sidebar", Some("CmdOrCtrl+B"))?)
+        .separator()
+        .item(&item("back", "Back", Some("CmdOrCtrl+["))?)
+        .item(&item("forward", "Forward", Some("CmdOrCtrl+]"))?)
+        .separator()
         .item(&item("text-bigger", "Bigger Text", Some("CmdOrCtrl+="))?)
         .item(&item("text-smaller", "Smaller Text", Some("CmdOrCtrl+-"))?)
         .item(&item("text-reset", "Actual Size", Some("CmdOrCtrl+0"))?)
@@ -169,7 +174,7 @@ pub fn on_event(app: &AppHandle, event: &MenuEvent) {
         "website" => open_url(WEBSITE),
         "issues" => open_url(ISSUES),
         "source" => open_url(SOURCE),
-        // updates, settings, new, text-*: the screen handles them.
+        // updates, settings, new, text-*, sidebar, back, forward: the screen handles them.
         other => {
             crate::window::show_main(app);
             if let Some(window) = app.get_webview_window(crate::window::MAIN) {

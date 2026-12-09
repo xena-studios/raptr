@@ -58,7 +58,9 @@ pub fn show_main(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
+        .hidden_title(true)
+        // Centred in the 52px title strip the web view draws (lib/chrome.ts).
+        .traffic_light_position(tauri::LogicalPosition::new(16.0, 20.0));
     match builder.build() {
         Ok(window) => {
             let _ = window.set_focus();

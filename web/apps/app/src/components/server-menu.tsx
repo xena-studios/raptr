@@ -9,6 +9,7 @@ import {
   FolderInput,
   FolderMinus,
   FolderPlus,
+  MoreHorizontal,
   OctagonX,
   Pencil,
   Play,
@@ -23,11 +24,14 @@ import type { ReactNode } from "react";
 import { useConfirm } from "@/components/confirm";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import { usePower } from "@/lib/actions";
@@ -51,6 +55,7 @@ async function setGroup(id: string, group: string): Promise<void> {
 const stoppedLike = (s: ServerSummary) =>
   s.state === "stopped" || s.state === "crashed" || s.state === "install_failed";
 
+/** A server's menu on right-click. */
 export function ServerContextMenu({
   server,
   groups,
@@ -60,6 +65,43 @@ export function ServerContextMenu({
   groups: string[];
   children: ReactNode;
 }) {
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger className="block">{children}</ContextMenuTrigger>
+      <ContextMenuContent className="min-w-56">
+        <ServerMenuItems server={server} groups={groups} />
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+/** The same menu from a "…" button (keyboards reach it here). */
+export function ServerMoreButton({
+  server,
+  groups,
+  className,
+}: {
+  server: ServerSummary;
+  groups: string[];
+  className?: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`More for ${server.name}`}
+        className={className}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <MoreHorizontal className="size-3.5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="right" className="min-w-56">
+        <ServerMenuItems server={server} groups={groups} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: string[] }) {
   const navigate = useNavigate();
   const params = useParams({ strict: false }) as { id?: string };
   const power = usePower(server.id);
@@ -136,85 +178,82 @@ export function ServerContextMenu({
   };
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger className="block">{children}</ContextMenuTrigger>
-      <ContextMenuContent className="min-w-56">
-        {!up && !busy && (
-          <DropdownMenuItem onClick={() => power.mutate("start")}>
-            <Play /> Start
+    <>
+      {!up && !busy && (
+        <DropdownMenuItem onClick={() => power.mutate("start")}>
+          <Play /> Start
+        </DropdownMenuItem>
+      )}
+      {up && !busy && (
+        <>
+          <DropdownMenuItem onClick={() => power.mutate("stop")}>
+            <Square /> Stop
           </DropdownMenuItem>
-        )}
-        {up && !busy && (
-          <>
-            <DropdownMenuItem onClick={() => power.mutate("stop")}>
-              <Square /> Stop
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => power.mutate("restart")}>
-              <RotateCw /> Restart
-            </DropdownMenuItem>
-          </>
-        )}
-        {busy && (
-          <DropdownMenuItem variant="destructive" onClick={() => power.mutate("kill")}>
-            <OctagonX /> Force stop
+          <DropdownMenuItem onClick={() => power.mutate("restart")}>
+            <RotateCw /> Restart
           </DropdownMenuItem>
-        )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => goTo("console")}>
-          <Terminal /> Console
+        </>
+      )}
+      {busy && (
+        <DropdownMenuItem variant="destructive" onClick={() => power.mutate("kill")}>
+          <OctagonX /> Force stop
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => goTo("files")}>
-          <Folder /> Files
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => goTo("backups")}>
-          <Archive /> Backups
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void open("reveal")}>
-          <Folder /> Show in {fileManager}
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void open("editor")}>
-          <Pencil /> Open in your editor
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void open("terminal")}>
-          <SquareTerminal /> Open a terminal here
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <FolderInput /> Move to group
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-44">
-            {groups.map((g) => (
-              <DropdownMenuItem key={g} onClick={() => void move(g)} disabled={server.group === g}>
-                {server.group === g ? <Check /> : <span className="size-4" />}
-                <span className="truncate">{g}</span>
-              </DropdownMenuItem>
-            ))}
-            {groups.length > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuItem onClick={() => void newGroup()}>
-              <FolderPlus /> New group…
+      )}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onClick={() => goTo("console")}>
+        <Terminal /> Console
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => goTo("files")}>
+        <Folder /> Files
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => goTo("backups")}>
+        <Archive /> Backups
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onClick={() => void open("reveal")}>
+        <Folder /> Show in {fileManager}
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => void open("editor")}>
+        <Pencil /> Open in your editor
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => void open("terminal")}>
+        <SquareTerminal /> Open a terminal here
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>
+          <FolderInput /> Move to group
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="min-w-44">
+          {groups.map((g) => (
+            <DropdownMenuItem key={g} onClick={() => void move(g)} disabled={server.group === g}>
+              {server.group === g ? <Check /> : <span className="size-4" />}
+              <span className="truncate">{g}</span>
             </DropdownMenuItem>
-            {server.group && (
-              <DropdownMenuItem onClick={() => void move("")}>
-                <FolderMinus /> Remove from group
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuItem onClick={() => void rename()}>
-          <Pencil /> Rename…
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          variant="destructive"
-          disabled={!stoppedLike(server)}
-          onClick={() => void remove()}
-        >
-          <Trash2 /> {stoppedLike(server) ? "Delete…" : "Delete (stop it first)"}
-        </DropdownMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+          ))}
+          {groups.length > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuItem onClick={() => void newGroup()}>
+            <FolderPlus /> New group…
+          </DropdownMenuItem>
+          {server.group && (
+            <DropdownMenuItem onClick={() => void move("")}>
+              <FolderMinus /> Remove from group
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuItem onClick={() => void rename()}>
+        <Pencil /> Rename…
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        variant="destructive"
+        disabled={!stoppedLike(server)}
+        onClick={() => void remove()}
+      >
+        <Trash2 /> {stoppedLike(server) ? "Delete…" : "Delete (stop it first)"}
+      </DropdownMenuItem>
+    </>
   );
 }
 

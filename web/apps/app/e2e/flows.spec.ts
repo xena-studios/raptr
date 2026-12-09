@@ -52,6 +52,39 @@ test("group servers from the sidebar's right-click menu", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("hide the sidebar, and go back and forward", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/");
+  const nav = page.getByRole("navigation", { name: "Servers" });
+  await nav.getByText("Vikings").click();
+  await page.waitForURL(/servers\/valheim/);
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("heading", { name: "Your servers" })).toBeVisible();
+  await page.getByRole("button", { name: "Forward" }).click();
+  await page.waitForURL(/servers\/valheim/);
+  await expect(page.getByRole("button", { name: "Forward" })).toBeDisabled();
+
+  await page.getByRole("button", { name: "Hide the sidebar" }).click();
+  await expect(nav).toBeHidden();
+  await page.getByRole("button", { name: "Show the sidebar" }).click();
+  await expect(nav).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("settings open over the screen you're on, and close back to it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/valheim/console");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Appearance" }).click();
+  await expect(dialog.getByRole("heading", { name: /Appearance/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/servers\/valheim\/console$/);
+  expect(errors).toEqual([]);
+});
+
 test("make a server from the library", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/new");
@@ -68,7 +101,7 @@ test("make a server from the library", async ({ page }) => {
 
 test("start and stop from the server page", async ({ page }) => {
   await page.goto("/#/servers/valheim/console");
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByText("Stopped", { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -144,6 +177,8 @@ for (const scheme of ["dark", "light"] as const) {
         // xterm's hidden helper textarea and its measure element aren't for people.
         .exclude(".xterm-helper-textarea")
         .exclude(".xterm-accessibility")
+        // A dialog's focus-trap sentinels (Base UI): invisible, and focus never rests there.
+        .exclude("[data-base-ui-focus-guard]")
         .analyze();
       expect(
         results.violations.map(
