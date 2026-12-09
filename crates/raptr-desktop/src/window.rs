@@ -59,8 +59,10 @@ pub fn show_main(app: &AppHandle) {
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        // Centred in the 52px title strip the web view draws (lib/chrome.ts).
-        .traffic_light_position(tauri::LogicalPosition::new(16.0, 20.0));
+        // Centred in the 52px title strip the web view draws (lib/chrome.ts). AppKit's `y`
+        // here is the title bar's height above the buttons' own offset, not their top:
+        // 28 puts their centres at 26pt, measured on macOS 26.
+        .traffic_light_position(tauri::LogicalPosition::new(16.0, 28.0));
     match builder.build() {
         Ok(window) => {
             let _ = window.set_focus();
