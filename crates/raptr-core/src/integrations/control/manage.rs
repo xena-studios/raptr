@@ -544,7 +544,7 @@ pub(super) fn server_settings(core: &Core, s: &ServerInfo) -> p::ServerSettings 
         counts_players: core.reports_players(&c.id),
         auto_update: core.auto_update(&c.id),
         backup_every_hours: c.backups.every_hours,
-        backups_keep: c.backups.keep,
+        backups_keep: c.backups.keep.last,
         group: c.group.clone(),
         runtime: c.backend.into(),
         runtimes: recipe
@@ -613,7 +613,12 @@ fn set_server_settings(
                     Some(h) => Some(h),
                     None => now.every_hours,
                 },
-                keep: q.backups_keep.unwrap_or(now.keep),
+                // The old single number is the "newest N" rule; the others stay.
+                keep: p::Retention {
+                    last: q.backups_keep.unwrap_or(now.keep.last),
+                    ..now.keep
+                },
+                ..now
             },
         )?;
     }

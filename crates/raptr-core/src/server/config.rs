@@ -175,13 +175,14 @@ impl Core {
         settings::save(&self.inner.paths, new)
     }
 
-    /// How many automatic backups to keep.
-    pub fn set_backup_settings(&self, id: &str, settings: BackupSettings) -> Result<()> {
+    /// Which automatic backups to keep, and where backups are copied. Keeping nothing
+    /// reads as keeping the newest one.
+    pub fn set_backup_settings(&self, id: &str, mut settings: BackupSettings) -> Result<()> {
         let mut config = self.inner.config(id)?;
-        config.backups = BackupSettings {
-            keep: settings.keep.max(1),
-            ..settings
-        };
+        if crate::storage::backup::retention::keeps_nothing(&settings.keep) {
+            settings.keep.last = 1;
+        }
+        config.backups = settings;
         self.inner.update_config(config)
     }
 }
