@@ -1,0 +1,119 @@
+// How much room the server takes on its disk, and the things that can't be undone
+// easily: reinstalling and deleting.
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { Trash2, Wrench } from "lucide-react";
+import { useConfirm } from "@/components/confirm";
+import { Button } from "@/components/ui/button";
+import { bytes } from "@/lib/format";
+import { q } from "@/lib/queries";
+import { raptr } from "@/lib/raptr";
+import type { ServerDetails } from "@/lib/types";
+import { useAction } from "@/lib/use-action";
+import { Part, Row } from "./shared";
+
+export function Storage({ server }: { server: ServerDetails }) {
+  const disk = useQuery(q.diskUsage(server.id)).data;
+  const total = disk ? disk.used + disk.free : 0;
+  const share = disk && total ? disk.used / total : 0;
+  return (
+    <Part id="storage" title="Storage">
+      <div className="flex flex-col gap-2.5 rounded-lg border bg-card p-4">
+        {disk ? (
+          <>
+            <div className="flex items-baseline justify-between gap-4 text-sm">
+              <span>
+                <span className="font-semibold">{bytes(disk.used)}</span>{" "}
+                <span className="text-muted-foreground">used by this server</span>
+              </span>
+              <span className="text-muted-foreground">{bytes(disk.free)} free on the disk</span>
+            </div>
+            <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-sunken">
+              <div
+                className="h-full rounded-full bg-brand"
+                style={{ width: `${Math.max(share * 100, 1)}%` }}
+              />
+            </div>
+            {disk.free < 5 * 1024 ** 3 && (
+              <p className="text-xs text-warn-text">
+                The disk is nearly full. Backups and updates need room; delete old backups or move
+                things off it.
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground">Measuring…</p>
+        )}
+      </div>
+    </Part>
+  );
+}
+
+export function Danger({ server, stopped }: { server: ServerDetails; stopped: boolean }) {
+  const id = server.id;
+  const navigate = useNavigate();
+  const { confirm } = useConfirm();
+  const reinstall = useAction({
+    run: () => raptr.call("reinstall", { id }),
+    done: (r) => r.message,
+    failed: "Couldn't reinstall it",
+  });
+  const remove = useAction({
+    run: () => raptr.call("delete_server", { id, confirm: true }),
+    done: `Deleted ${server.name}`,
+    failed: "Couldn't delete it",
+    refresh: [["servers"]],
+    onDone: () => void navigate({ to: "/" }),
+  });
+  const stopFirst = stopped ? undefined : "Stop the server first.";
+
+  return (
+    <Part id="danger" title="Danger zone">
+      <div className="divide-y rounded-lg border border-danger/30 bg-card">
+        <Row
+          label="Reinstall"
+          help={
+            stopFirst ??
+            "Downloads its files again, for when something's broken. Worlds and settings stay."
+          }
+        >
+          <Button
+            variant="outline"
+            disabled={!stopped || reinstall.isPending}
+            onClick={async () => {
+              const ok = await confirm({
+                title: `Reinstall ${server.name}?`,
+                confirm: "Reinstall",
+              });
+              if (ok) reinstall.mutate();
+            }}
+          >
+            <Wrench data-icon="inline-start" /> Reinstall
+          </Button>
+        </Row>
+        <Row
+          label="Delete this server"
+          help={stopFirst ?? "Its folder and worlds are deleted. Backups are kept."}
+        >
+          <Button
+            variant="destructive"
+            disabled={!stopped || remove.isPending}
+            onClick={async () => {
+              const ok = await confirm({
+                title: `Delete ${server.name}?`,
+                description:
+                  "The server's folder, worlds included, is deleted. Its backups stay in Raptr's backups folder.",
+                confirm: "Delete it",
+                destructive: true,
+                typeToConfirm: server.name,
+              });
+              if (ok) remove.mutate();
+            }}
+          >
+            <Trash2 data-icon="inline-start" /> Delete
+          </Button>
+        </Row>
+      </div>
+    </Part>
+  );
+}

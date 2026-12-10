@@ -2259,6 +2259,23 @@ export interface ServerSettingsResult {
    * Whether the version can change (the egg lists versions).
    */
   has_versions: boolean;
+  /**
+   * How much memory to give it, for servers with a MEMORY setting.
+   */
+  memory: {
+    /**
+     * What Raptr suggests, in MB: what the game needs, within half this computer's memory.
+     */
+    recommended_mb: number;
+    /**
+     * This computer's memory, in MB.
+     */
+    total_mb: number;
+    /**
+     * What the other running servers are set to use, in MB.
+     */
+    others_mb: number;
+  } | null;
 }
 
 /** Change a server's settings: pass only what changes. Egg settings (values) need the server stopped and apply on its next start; the toggles apply at once. */
@@ -2423,6 +2440,23 @@ export interface ServerSettingsSetResult {
    * Whether the version can change (the egg lists versions).
    */
   has_versions: boolean;
+  /**
+   * How much memory to give it, for servers with a MEMORY setting.
+   */
+  memory: {
+    /**
+     * What Raptr suggests, in MB: what the game needs, within half this computer's memory.
+     */
+    recommended_mb: number;
+    /**
+     * This computer's memory, in MB.
+     */
+    total_mb: number;
+    /**
+     * What the other running servers are set to use, in MB.
+     */
+    others_mb: number;
+  } | null;
 }
 
 /** Move a stopped server to another game version (from versions): it's backed up first, then reinstalled. Going back to an older version can break worlds; tell the user. */

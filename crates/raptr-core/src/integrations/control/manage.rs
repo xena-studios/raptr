@@ -632,6 +632,14 @@ pub(super) fn server_settings(core: &Core, s: &ServerInfo) -> p::ServerSettings 
         },
         version: c.version.clone(),
         has_versions: recipe.as_ref().is_some_and(|r| r.provider.has_versions()),
+        memory: recipe
+            .as_ref()
+            .and_then(|r| core.memory_guide(r, c.modpack.is_some(), Some(&c.id)))
+            .map(|g| p::MemoryAdvice {
+                recommended_mb: g.recommended_mb,
+                total_mb: g.total_mb,
+                others_mb: g.others_mb,
+            }),
     }
 }
 
