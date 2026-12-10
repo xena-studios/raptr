@@ -56,6 +56,9 @@ pub struct ServerConfig {
     /// count Raptr can read (Minecraft Java, Steam games); `None` is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_when_empty_minutes: Option<u32>,
+    /// The person's own domain players join with ("play.example.com").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
 }
 
 /// How a server runs: as a normal process, or in a Docker container.

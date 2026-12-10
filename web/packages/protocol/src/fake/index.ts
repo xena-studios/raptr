@@ -2,9 +2,19 @@
 // believable servers, consoles, stats and players, so every screen can be built, tested
 // and screenshotted without Rust. `new FakeEngine({ speed: 0 })` makes every delay
 // immediate (tests).
+
 import type { Event, MethodName, Methods, SubscribeParams } from "../gen/protocol";
 import { ErrorCode, RpcError, type Transport, type Unsubscribe } from "../transport";
 import { CATALOG } from "./catalog";
+import {
+  type EntryIn,
+  fakeDomain,
+  fakeHistory,
+  fill,
+  filterActivity,
+  step,
+  summarize,
+} from "./network";
 
 type Result<M extends MethodName> = Methods[M]["result"];
 type Handler<M extends MethodName> = (
@@ -46,6 +56,9 @@ interface FakeServer {
   activity: Result<"activity_list">;
   trash: Result<"trash_list">;
   shared: boolean;
+  domain: string | null;
+  /** The router forwards its ports (UPnP), while it runs. */
+  forwarded: boolean;
 }
 
 const APP_SETTINGS = {
@@ -387,6 +400,8 @@ export class FakeEngine implements Transport {
     this.add("valheim", "Vikings", "steam/valheim", "Valheim", "", 2456, "container");
     this.add("kuma", "Uptime Kuma", "software/uptime-kuma", "Uptime Kuma", "", 3001, "container");
     const smp = this.server("smp");
+    smp.activity = fakeHistory(smp.game, smp.version);
+    smp.domain = "play.example.com";
     smp.backups = fakeBackups();
     smp.copyTo = ["b2"];
     smp.copyKeep = { b2: { ...REMOTE_KEEP } };
@@ -516,6 +531,19 @@ export class FakeEngine implements Transport {
             value: String(port),
             kind: "port",
           },
+          ...(egg.startsWith("minecraft")
+            ? [
+                {
+                  key: "RCON_PORT",
+                  label: "RCON port",
+                  default: String(port + 10),
+                  help: "For remote admin tools. Off unless RCON is on.",
+                  value: String(port + 10),
+                  kind: "port" as const,
+                  advanced: true,
+                },
+              ]
+            : []),
           {
             key: "MAX_PLAYERS",
             label: "Max players",
@@ -583,12 +611,36 @@ export class FakeEngine implements Transport {
         },
       ],
       activity: [
-        { time: minutesAgo(3), kind: "power", text: "Started" },
-        { time: minutesAgo(90), kind: "backup", text: "Backed up automatically" },
-        { time: minutesAgo(60 * 20), kind: "schedule", text: "Ran Nightly restart" },
-        { time: minutesAgo(60 * 26), kind: "settings", text: "Changed settings" },
-        { time: minutesAgo(60 * 50), kind: "install", text: `Installed ${game} ${version}`.trim() },
-      ],
+        { time: minutesAgo(3), kind: "power", text: "Started", actor: "you", event: "start" },
+        {
+          time: minutesAgo(90),
+          kind: "backup",
+          text: "Backed up automatically",
+          actor: "auto",
+          event: "backup",
+          tab: "backups",
+        },
+        {
+          time: minutesAgo(60 * 20),
+          kind: "schedule",
+          text: "Ran Nightly restart",
+          actor: "schedule",
+          tab: "schedules",
+        },
+        {
+          time: minutesAgo(60 * 26),
+          kind: "settings",
+          text: "Changed settings",
+          actor: "you",
+          tab: "settings",
+        },
+        {
+          time: minutesAgo(60 * 50),
+          kind: "install",
+          text: `Installed ${game} ${version}`.trim(),
+          actor: "you",
+        },
+      ].map(fill),
       trash: [
         {
           entry: "t1",
@@ -600,6 +652,8 @@ export class FakeEngine implements Transport {
         },
       ],
       shared: false,
+      domain: null,
+      forwarded: false,
     };
     this.servers.set(id, server);
     return server;
@@ -773,8 +827,108 @@ export class FakeEngine implements Transport {
     for (let n = 2; ; n++) if (!s.files.has(`${stem} (${n})${ext}`)) return `${stem} (${n})${ext}`;
   }
 
+  private recordFull(id: string, entry: Omit<EntryIn, "time">): void {
+    this.server(id).activity.unshift(fill({ time: new Date().toISOString(), ...entry }));
+    this.emit({ type: "activity", id });
+  }
+
+  private playitShare(s: FakeServer): Result<"network_info">["playit"] {
+    if (!s.shared) return { phase: "off", address: null, message: null };
+    return s.state === "running"
+      ? { phase: "online", address: "lucky-fox.joinmc.link", message: null }
+      : { phase: "waiting", address: null, message: "It goes online when the server starts." };
+  }
+
+  private networkCheck(s: FakeServer): Result<"network_check"> {
+    const steps: Result<"network_check">["steps"] = [];
+    const running = s.state === "running";
+    steps.push(
+      running
+        ? step("running", "The server is running", "ok", "It's running.")
+        : step(
+            "running",
+            "The server is running",
+            "fail",
+            "It's stopped, so nothing can join.",
+            "start",
+          ),
+    );
+    const go = running;
+    steps.push(
+      go
+        ? step(
+            "local",
+            "Answers on this computer",
+            "ok",
+            `It answered on 127.0.0.1:${s.port} in 2 ms.`,
+          )
+        : step("local", "Answers on this computer", "skipped", "Start it first."),
+    );
+    steps.push(
+      go
+        ? step("lan", "Answers on your network", "ok", `It answered on 192.168.1.24:${s.port}.`)
+        : step("lan", "Answers on your network", "skipped", "Start it first."),
+    );
+    steps.push(step("firewall", "The firewall lets it in", "ok", "The macOS firewall is off."));
+    steps.push(
+      step(
+        "router",
+        "The router can forward",
+        "ok",
+        "The router answers UPnP and has a public address (203.0.113.9).",
+      ),
+    );
+    steps.push(
+      !go
+        ? step("forwarded", "The port is forwarded", "skipped", "Start it first.")
+        : s.forwarded
+          ? step(
+              "forwarded",
+              "The port is forwarded",
+              "ok",
+              `The router forwards ${s.port} to this computer.`,
+            )
+          : step(
+              "forwarded",
+              "The port is forwarded",
+              "fail",
+              `The router doesn't forward port ${s.port} to this computer.`,
+              s.settings.upnp ? "forward_now" : "upnp_on",
+            ),
+    );
+    steps.push(
+      !go || !s.forwarded
+        ? step(
+            "internet",
+            "Reachable from the internet",
+            "skipped",
+            "Needs the port forwarded first.",
+          )
+        : step(
+            "internet",
+            "Reachable from the internet",
+            "ok",
+            `It answered at 203.0.113.9:${s.port}.`,
+          ),
+    );
+    const share = this.playitShare(s);
+    steps.push(
+      share.phase === "off"
+        ? step("playit", "playit.gg tunnel", "skipped", "Not shared through playit.gg.", "playit")
+        : share.phase === "online"
+          ? step("playit", "playit.gg tunnel", "ok", `Online at ${share.address}.`)
+          : step("playit", "playit.gg tunnel", "warn", share.message ?? "Not online yet."),
+    );
+    const join_address =
+      share.address ??
+      (go && s.forwarded ? `203.0.113.9${s.port === 25565 ? "" : `:${s.port}`}` : null);
+    return { steps, join_address };
+  }
+
   private record(id: string, kind: string, text: string): void {
-    this.server(id).activity.unshift({ time: new Date().toISOString(), kind, text });
+    this.server(id).activity.unshift(
+      fill({ time: new Date().toISOString(), kind, text, actor: "you" }),
+    );
     this.emit({ type: "activity", id });
   }
 
@@ -852,6 +1006,8 @@ export class FakeEngine implements Transport {
     this.later(150 * (boot.length + 1), () => {
       if (server.state !== "starting") return;
       this.setState(id, "running");
+      if (server.settings.upnp) server.forwarded = true;
+      this.recordFull(id, { kind: "power", text: "Started", actor: "you", event: "start" });
       this.tick(id, 0);
     });
   }
@@ -882,6 +1038,13 @@ export class FakeEngine implements Transport {
   private stopNow(id: string, killed: boolean): void {
     const server = this.server(id);
     server.online = [];
+    server.forwarded = false;
+    this.recordFull(id, {
+      kind: "power",
+      text: killed ? "Killed" : "Stopped",
+      actor: "you",
+      event: "stop",
+    });
     if (killed) {
       this.setState(id, "stopped");
     } else {
@@ -1422,6 +1585,12 @@ export class FakeEngine implements Transport {
           throw new RpcError(ErrorCode.Failed, "stop the server before changing its settings");
         for (const v of s.settings.values)
           if (values[v.key] !== undefined) v.value = values[v.key] ?? "";
+        const port = Number(values.SERVER_PORT);
+        if (values.SERVER_PORT !== undefined && port > 0) s.port = port;
+      }
+      if (rest.domain !== undefined) {
+        s.domain = rest.domain?.trim() || null;
+        delete rest.domain;
       }
       const set = s.settings as Record<string, unknown>;
       for (const [key, value] of Object.entries(rest)) {
@@ -1770,7 +1939,15 @@ export class FakeEngine implements Transport {
     },
 
     // Activity, fixes and Ask AI
-    activity_list: ({ id, limit }) => this.server(id).activity.slice(0, limit ?? 200),
+    activity_list: ({ id, ...q }) => filterActivity(this.server(id).activity, q),
+    activity_summary: ({ id, days }) => {
+      const s = this.server(id);
+      return summarize(s.activity, s.state === "running", Math.min(days ?? 7, 90), (date) =>
+        s.activity.some((e) => e.event === "join" && e.time.startsWith(date))
+          ? 1 + (date.charCodeAt(9) % 4)
+          : null,
+      );
+    },
     apply_fix: ({ id }) => {
       const s = this.server(id);
       if (!s.diagnosis?.fix) throw new RpcError(ErrorCode.Failed, "there's no fix to apply");
@@ -1783,27 +1960,134 @@ export class FakeEngine implements Transport {
     // Network
     network_info: ({ id }) => {
       const s = this.server(id);
+      const minecraft = s.egg.startsWith("minecraft");
       return {
         lan_address: `192.168.1.24:${s.port}`,
         lan_ip: "192.168.1.24",
-        ports: [{ key: "SERVER_PORT", label: "Port", port: s.port, protocol: "tcp" }],
+        ports: s.settings.values
+          .filter((v) => v.kind === "port")
+          .map((v) => ({
+            key: v.key,
+            label: v.key === "SERVER_PORT" ? "Game" : v.label.replace(/ port$/i, ""),
+            port: Number(v.value),
+            protocol: s.egg.startsWith("steam") ? "udp" : "tcp",
+          })),
         upnp: Boolean(s.settings.upnp),
-        playit: s.shared
-          ? {
-              phase: s.state === "running" ? "online" : "waiting",
-              address: s.state === "running" ? "lucky-fox.joinmc.link" : null,
-              message: s.state === "running" ? null : "It goes online when the server starts.",
-            }
-          : { phase: "off", address: null, message: null },
+        playit: this.playitShare(s),
+        domain: s.domain,
+        minecraft,
+        bedrock_port: minecraft && s.files.has("plugins/Geyser-Spigot.jar") ? 19132 : null,
       };
     },
-    connection_test: ({ id }) => ({
-      reachable: false,
-      address: `203.0.113.9:${this.server(id).port}`,
-      detail:
-        "Nothing answered from the internet. Forward the port on your router, or use playit.gg.",
-    }),
-    router_info: () => ({ public_ip: "203.0.113.9", behind_cgnat: false }),
+    connection_test: ({ id }) => {
+      const s = this.server(id);
+      return s.forwarded
+        ? {
+            reachable: true,
+            address: `203.0.113.9:${s.port}`,
+            detail: "It answered from the internet.",
+          }
+        : {
+            reachable: false,
+            address: `203.0.113.9:${s.port}`,
+            detail:
+              "Nothing answered from the internet. Forward the port on your router, or use playit.gg.",
+          };
+    },
+    router_info: () => ({ public_ip: "203.0.113.9", behind_cgnat: false, gateway: "192.168.1.1" }),
+    network_check: ({ id }) => this.networkCheck(this.server(id)),
+    port_check: ({ id, port, key }) => {
+      const taken = (p: number): string | null => {
+        for (const other of this.servers.values())
+          for (const v of other.settings.values)
+            if (v.kind === "port" && Number(v.value) === p && !(other.id === id && v.key === key))
+              return `${other.name} (${v.label.toLowerCase()})`;
+        return [3000, 5432, 8080].includes(p) ? "another app" : null;
+      };
+      const used_by = taken(port);
+      let suggestion: number | null = null;
+      if (used_by)
+        for (let p = port + 1; p < 65536; p++)
+          if (!taken(p)) {
+            suggestion = p;
+            break;
+          }
+      return { port, free: !used_by, used_by, suggestion };
+    },
+    upnp_mappings: () => [
+      ...[...this.servers.values()]
+        .filter((s) => s.forwarded)
+        .map((s) => ({
+          external_port: s.port,
+          protocol: s.egg.startsWith("steam") ? "udp" : "tcp",
+          internal_client: "192.168.1.24",
+          internal_port: s.port,
+          description: `Raptr ${s.name}`,
+          lease_secs: 3120,
+          this_computer: true,
+          server: s.id,
+        })),
+      {
+        external_port: 3074,
+        protocol: "udp",
+        internal_client: "192.168.1.31",
+        internal_port: 3074,
+        description: "Xbox",
+        lease_secs: 0,
+        this_computer: false,
+        server: null,
+      },
+    ],
+    upnp_forward: ({ id }) => {
+      const s = this.server(id);
+      if (s.state !== "running")
+        throw new RpcError(
+          ErrorCode.Failed,
+          "Start the server first; ports are forwarded while it runs.",
+        );
+      s.forwarded = true;
+      this.recordFull(id, {
+        kind: "network",
+        text: `Forwarded port ${s.port} on the router`,
+        actor: "you",
+        event: "forward",
+        tab: "network",
+      });
+      return { message: `Port ${s.port} is forwarded to this computer.` };
+    },
+    upnp_unforward: ({ id }) => {
+      const s = this.server(id);
+      s.forwarded = false;
+      this.recordFull(id, {
+        kind: "network",
+        text: "Removed the port forward",
+        actor: "you",
+        event: "unforward",
+        tab: "network",
+      });
+      return { message: "The router no longer forwards its ports." };
+    },
+    domain_check: ({ id, domain }) => {
+      const s = this.server(id);
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+\.?$/i.test(domain.trim()))
+        throw new RpcError(
+          ErrorCode.Failed,
+          "That doesn't look like a domain (like play.example.com).",
+        );
+      return fakeDomain(domain, s.port, "203.0.113.9", this.playitShare(s).address);
+    },
+    server_list_ping: ({ id }) => {
+      const s = this.server(id);
+      if (s.state !== "running") throw new RpcError(ErrorCode.Failed, "Start the server first.");
+      return {
+        motd: `§a${s.settings.motd ?? s.name}§r\n§7Survival · ${s.version}`,
+        online: s.online.length,
+        max: 20,
+        version: `Paper ${s.version}`,
+        favicon: null,
+        latency_ms: 2,
+      };
+    },
     playit_share: ({ id }) => {
       if (this.playit.state !== "linked")
         throw new RpcError(ErrorCode.Failed, "Link a playit.gg account first.");

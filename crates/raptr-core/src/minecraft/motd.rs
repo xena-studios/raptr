@@ -22,6 +22,136 @@ pub fn component_text(value: &serde_json::Value) -> String {
     }
 }
 
+/// A chat component as text with `§` codes, the way older clients and the server list
+/// show it: colours and styles (inherited from parent components) become codes; text
+/// that already has codes keeps them.
+pub fn component_codes(value: &serde_json::Value) -> String {
+    let mut out = String::new();
+    let mut last = Style::default();
+    walk_codes(value, &Style::default(), &mut last, &mut out);
+    out
+}
+
+/// A component's style, as legacy codes.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Style {
+    color: Option<char>,
+    bold: bool,
+    italic: bool,
+    underlined: bool,
+    strikethrough: bool,
+    obfuscated: bool,
+}
+
+impl Style {
+    fn codes(&self) -> String {
+        let mut out = String::new();
+        out.push('§');
+        out.push(self.color.unwrap_or('r'));
+        for (on, code) in [
+            (self.obfuscated, 'k'),
+            (self.bold, 'l'),
+            (self.strikethrough, 'm'),
+            (self.underlined, 'n'),
+            (self.italic, 'o'),
+        ] {
+            if on {
+                out.push('§');
+                out.push(code);
+            }
+        }
+        out
+    }
+}
+
+const COLORS: [(&str, char, u32); 16] = [
+    ("black", '0', 0x000000),
+    ("dark_blue", '1', 0x0000AA),
+    ("dark_green", '2', 0x00AA00),
+    ("dark_aqua", '3', 0x00AAAA),
+    ("dark_red", '4', 0xAA0000),
+    ("dark_purple", '5', 0xAA00AA),
+    ("gold", '6', 0xFFAA00),
+    ("gray", '7', 0xAAAAAA),
+    ("dark_gray", '8', 0x555555),
+    ("blue", '9', 0x5555FF),
+    ("green", 'a', 0x55FF55),
+    ("aqua", 'b', 0x55FFFF),
+    ("red", 'c', 0xFF5555),
+    ("light_purple", 'd', 0xFF55FF),
+    ("yellow", 'e', 0xFFFF55),
+    ("white", 'f', 0xFFFFFF),
+];
+
+/// A colour name or `#rrggbb` as the nearest of the 16 colour codes.
+fn color_code(name: &str) -> Option<char> {
+    if let Some(hex) = name.strip_prefix('#') {
+        let rgb = u32::from_str_radix(hex, 16)
+            .ok()
+            .filter(|_| hex.len() == 6)?;
+        let channel = |v: u32, shift: u32| ((v >> shift) & 0xFF) as i64;
+        return COLORS
+            .iter()
+            .min_by_key(|(_, _, c)| {
+                [16, 8, 0]
+                    .iter()
+                    .map(|s| (channel(rgb, *s) - channel(*c, *s)).pow(2))
+                    .sum::<i64>()
+            })
+            .map(|(_, code, _)| *code);
+    }
+    COLORS
+        .iter()
+        .find(|(n, _, _)| *n == name)
+        .map(|(_, code, _)| *code)
+}
+
+fn walk_codes(value: &serde_json::Value, parent: &Style, last: &mut Style, out: &mut String) {
+    fn emit(text: &str, style: &Style, last: &mut Style, out: &mut String) {
+        if text.is_empty() {
+            return;
+        }
+        if style != last {
+            out.push_str(&style.codes());
+            *last = style.clone();
+        }
+        out.push_str(text);
+    }
+    match value {
+        serde_json::Value::String(s) => emit(s, parent, last, out),
+        serde_json::Value::Array(parts) => {
+            for part in parts {
+                walk_codes(part, parent, last, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            let flag = |key: &str, inherited: bool| {
+                map.get(key).and_then(|v| v.as_bool()).unwrap_or(inherited)
+            };
+            let style = Style {
+                color: map
+                    .get("color")
+                    .and_then(|c| c.as_str())
+                    .map_or(parent.color, |c| color_code(c).or(parent.color)),
+                bold: flag("bold", parent.bold),
+                italic: flag("italic", parent.italic),
+                underlined: flag("underlined", parent.underlined),
+                strikethrough: flag("strikethrough", parent.strikethrough),
+                obfuscated: flag("obfuscated", parent.obfuscated),
+            };
+            if let Some(text) = map.get("text").and_then(|t| t.as_str()) {
+                emit(text, &style, last, out);
+            }
+            if let Some(serde_json::Value::Array(extra)) = map.get("extra") {
+                for part in extra {
+                    walk_codes(part, &style, last, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Removes `§` formatting codes.
 pub fn strip_codes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -105,6 +235,25 @@ pub fn styled_lines(text: &str) -> Vec<Vec<Styled>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn components_become_section_codes() {
+        let plain = serde_json::json!("§aHello §lthere");
+        assert_eq!(component_codes(&plain), "§aHello §lthere");
+        let component = serde_json::json!({
+            "text": "A ",
+            "extra": [
+                {"text": "green", "color": "green", "bold": true},
+                {"text": " plain"},
+                {"text": "!", "color": "#FF0000"}
+            ]
+        });
+        assert_eq!(component_codes(&component), "A §a§lgreen§r plain§4!");
+        // Children inherit their parent's style.
+        let nested = serde_json::json!({"text": "", "color": "gold", "extra": ["x", {"text": "y", "italic": true}]});
+        assert_eq!(component_codes(&nested), "§6x§6§oy");
+        assert_eq!(strip_codes(&component_codes(&component)), "A green plain!");
+    }
     #[test]
     fn motd_text_and_styles() {
         let v: serde_json::Value =

@@ -541,10 +541,14 @@ impl crate::Core {
         };
         config.schedules.push(schedule.clone());
         self.inner.update_config(config)?;
-        self.inner.record(
+        self.inner.log(
             id,
-            Kind::Schedule,
-            format!("Added schedule \"{}\"", schedule.name),
+            crate::storage::activity::Event::new(
+                Kind::Schedule,
+                format!("Added schedule \"{}\"", schedule.name),
+            )
+            .event("schedule_added")
+            .subject(schedule.name.as_str()),
         );
         Ok(schedule)
     }
@@ -565,8 +569,15 @@ impl crate::Core {
         };
         let name = slot.name.clone();
         self.inner.update_config(config)?;
-        self.inner
-            .record(id, Kind::Schedule, format!("Changed schedule \"{name}\""));
+        self.inner.log(
+            id,
+            crate::storage::activity::Event::new(
+                Kind::Schedule,
+                format!("Changed schedule \"{name}\""),
+            )
+            .event("schedule_changed")
+            .subject(name.as_str()),
+        );
         Ok(())
     }
 
@@ -589,10 +600,14 @@ impl crate::Core {
         };
         let removed = config.schedules.remove(at);
         self.inner.update_config(config)?;
-        self.inner.record(
+        self.inner.log(
             id,
-            Kind::Schedule,
-            format!("Deleted schedule \"{}\"", removed.name),
+            crate::storage::activity::Event::new(
+                Kind::Schedule,
+                format!("Deleted schedule \"{}\"", removed.name),
+            )
+            .event("schedule_deleted")
+            .subject(removed.name.as_str()),
         );
         Ok(())
     }

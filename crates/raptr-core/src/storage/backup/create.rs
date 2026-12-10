@@ -61,22 +61,29 @@ pub(crate) async fn run_backup_labeled(
                 human_size(info.new_bytes)
             );
             inner.say(id, format!("Backup made: {sizes}"));
-            inner.record(
+            inner.log(
                 id,
-                crate::storage::activity::Kind::Backup,
-                format!(
-                    "{} backup made ({sizes})",
-                    if automatic { "Automatic" } else { "Manual" },
-                ),
+                crate::storage::activity::Event::new(
+                    crate::storage::activity::Kind::Backup,
+                    format!(
+                        "{} backup made ({sizes})",
+                        if automatic { "Automatic" } else { "Manual" },
+                    ),
+                )
+                .event("backup")
+                .subject(info.name.as_str()),
             );
             super::remote::copy::after_backup(inner, id, &info.name);
         }
         Err(e) => {
             inner.say(id, format!("Backup failed: {e}"));
-            inner.record(
+            inner.log(
                 id,
-                crate::storage::activity::Kind::Backup,
-                format!("Backup failed: {e}"),
+                crate::storage::activity::Event::new(
+                    crate::storage::activity::Kind::Backup,
+                    format!("Backup failed: {e}"),
+                )
+                .event("backup_failed"),
             );
         }
     }

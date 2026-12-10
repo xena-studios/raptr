@@ -29,6 +29,9 @@ After start/stop/restart, poll server_status for the state and read console_tail
 backup_restore or delete_file; they need \"confirm\": true. Stop a server before editing \
 its world files, and make a backup first.";
 
+/// Who this is on the control socket: the activity log credits its changes to an AI tool.
+const AS: &str = "mcp";
+
 /// How long a freshly started owner gets to answer.
 const LAUNCH_WAIT: Duration = Duration::from_secs(20);
 
@@ -40,7 +43,7 @@ pub fn run(paths: Paths) -> i32 {
         if launch {
             connect_or_launch(&paths)
         } else {
-            Client::connect(&paths)
+            Client::connect_as(&paths, AS)
         }
     });
     0
@@ -48,7 +51,7 @@ pub fn run(paths: Paths) -> i32 {
 
 /// Connects to the owner, starting one in the background if nothing is listening.
 fn connect_or_launch(paths: &Paths) -> Result<Client, ControlError> {
-    match Client::connect(paths) {
+    match Client::connect_as(paths, AS) {
         Err(ControlError::NotRunning(_)) => {}
         other => return other,
     }
@@ -57,7 +60,7 @@ fn connect_or_launch(paths: &Paths) -> Result<Client, ControlError> {
     let deadline = Instant::now() + LAUNCH_WAIT;
     loop {
         std::thread::sleep(Duration::from_millis(250));
-        match Client::connect(paths) {
+        match Client::connect_as(paths, AS) {
             Err(ControlError::NotRunning(why)) if Instant::now() >= deadline => {
                 return Err(ControlError::NotRunning(format!(
                     "started {what}, but it didn't answer within {} seconds: {why}",

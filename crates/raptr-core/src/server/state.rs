@@ -11,6 +11,15 @@ use crate::{ConsoleLine, Error, Event, LineSource, Result, ServerConfig, ServerS
 
 use super::{Inner, MAX_QUEUED_LOSSY};
 
+/// Who asked for a start or stop, until its activity entry is written.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PowerNote {
+    pub actor: Option<crate::storage::activity::Actor>,
+    /// "kill" or "restart"; a plain start or stop when `None`.
+    pub event: Option<&'static str>,
+    pub detail: Option<String>,
+}
+
 impl Inner {
     /// Cancels a running install (Stop and Kill do this). Returns whether there was one.
     pub fn cancel_install(&self, id: &str) -> bool {
@@ -354,38 +363,66 @@ impl Inner {
     ) {
         crate::integrations::playit::on_state(self, id, now);
         use crate::integrations::alerts::AlertEvent;
-        use crate::storage::activity::Kind;
+        use crate::storage::activity::{self, Kind};
         let name = self
             .config(id)
             .map(|c| c.name)
             .unwrap_or_else(|_| id.to_string());
-        let (kind, text, alert) = match (before, now) {
-            (ServerState::Starting, ServerState::Running) => (
-                Kind::Power,
-                "Started".to_string(),
-                Some(AlertEvent::Started),
-            ),
-            (ServerState::Stopping, ServerState::Offline) => (
-                Kind::Power,
-                "Stopped".to_string(),
-                Some(AlertEvent::Stopped),
-            ),
-            (_, ServerState::Crashed) => (
-                Kind::Crash,
-                format!("Crashed: {}", error.unwrap_or("it stopped unexpectedly")),
-                Some(AlertEvent::Crashed),
-            ),
-            (ServerState::Installing, ServerState::Offline) => {
-                (Kind::Install, "Installed".to_string(), None)
+        let (event, alert) = match (before, now) {
+            (ServerState::Starting, ServerState::Running) => {
+                let note = self.take_power_note(id);
+                (
+                    activity::Event::new(Kind::Power, "Started")
+                        .event("start")
+                        .actor(note.actor)
+                        .maybe_detail(note.detail),
+                    Some(AlertEvent::Started),
+                )
             }
+            (ServerState::Stopping | ServerState::Running, ServerState::Offline) => {
+                let note = self.take_power_note(id);
+                let event = note.event.unwrap_or("stop");
+                let text = match event {
+                    "kill" => "Killed",
+                    "restart" => "Stopped to restart",
+                    _ => "Stopped",
+                };
+                (
+                    activity::Event::new(Kind::Power, text)
+                        .event(event)
+                        .actor(note.actor)
+                        .maybe_detail(note.detail),
+                    Some(AlertEvent::Stopped),
+                )
+            }
+            (_, ServerState::Crashed) => {
+                self.take_power_note(id);
+                (
+                    activity::Event::new(
+                        Kind::Crash,
+                        format!("Crashed: {}", error.unwrap_or("it stopped unexpectedly")),
+                    )
+                    .event("crash")
+                    .actor(None),
+                    Some(AlertEvent::Crashed),
+                )
+            }
+            (ServerState::Installing, ServerState::Offline) => (
+                activity::Event::new(Kind::Install, "Installed").event("install"),
+                None,
+            ),
             (_, ServerState::InstallFailed) => (
-                Kind::Install,
-                format!("Install failed: {}", error.unwrap_or("unknown error")),
+                activity::Event::new(
+                    Kind::Install,
+                    format!("Install failed: {}", error.unwrap_or("unknown error")),
+                )
+                .event("install_failed"),
                 None,
             ),
             _ => return,
         };
-        self.record(id, kind, text.clone());
+        let text = event.clone().into_entry().text;
+        self.log(id, event);
         if let Some(event) = alert {
             let settings = crate::storage::settings::load(&self.paths);
             if crate::integrations::alerts::wanted(&settings, event) {
@@ -398,10 +435,41 @@ impl Inner {
         }
     }
 
-    /// Adds a line to the server's activity log.
-    pub fn record(&self, id: &str, kind: crate::storage::activity::Kind, text: impl Into<String>) {
-        crate::storage::activity::record(&self.paths, id, kind, text);
+    /// Adds an entry to the server's activity log.
+    pub fn log(&self, id: &str, event: crate::storage::activity::Event) {
+        event.record(&self.paths, id);
         self.emit(Event::Activity { id: id.into() });
+    }
+
+    /// Remembers who asked for the start or stop that's coming (and how: "kill",
+    /// "restart"), for its activity entry.
+    pub(crate) fn note_power(&self, id: &str, event: Option<&'static str>) {
+        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+            entry.power_note = Some(PowerNote {
+                actor: crate::storage::activity::current_actor(),
+                event,
+                detail: None,
+            });
+        }
+    }
+
+    /// Adds why to the coming start or stop's activity entry.
+    pub(crate) fn note_power_detail(&self, id: &str, detail: String) {
+        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+            entry
+                .power_note
+                .get_or_insert_with(PowerNote::default)
+                .detail = Some(detail);
+        }
+    }
+
+    fn take_power_note(&self, id: &str) -> PowerNote {
+        self.servers
+            .lock()
+            .unwrap()
+            .get_mut(id)
+            .and_then(|e| e.power_note.take())
+            .unwrap_or_default()
     }
 
     pub fn set_players(&self, id: &str, players: Option<Players>) {

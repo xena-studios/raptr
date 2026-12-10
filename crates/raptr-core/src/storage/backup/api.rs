@@ -403,7 +403,12 @@ async fn delete_from(
         ));
     }
     let text = format!("Deleted the backup {name} from {}", done.join(" and "));
-    inner.record(id, crate::storage::activity::Kind::Backup, text.clone());
+    inner.log(
+        id,
+        crate::storage::activity::Event::new(crate::storage::activity::Kind::Backup, text.clone())
+            .event("backup_deleted")
+            .subject(name),
+    );
     Ok(format!("{text}."))
 }
 

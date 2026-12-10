@@ -75,6 +75,7 @@ config:
         modpack: None,
         loader_version: None,
         stop_when_empty_minutes: None,
+        domain: None,
         backups: Default::default(),
     };
     store::save(&paths, &config).unwrap();

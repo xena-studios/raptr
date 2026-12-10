@@ -29,6 +29,8 @@ pub struct RouterInfo {
     /// The router's own address is private, so the internet provider shares one public
     /// address between customers (CGNAT) and forwarding can't reach this computer.
     pub behind_cgnat: bool,
+    /// The router's own address on the network.
+    pub gateway: IpAddr,
 }
 
 fn is_shared_or_private(ip: IpAddr) -> bool {
@@ -67,6 +69,174 @@ pub async fn router_info() -> Result<RouterInfo> {
     Ok(RouterInfo {
         behind_cgnat: is_shared_or_private(external_ip),
         external_ip,
+        gateway: gateway.addr.ip(),
+    })
+}
+
+/// One of the router's port forwards.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mapping {
+    pub external_port: u16,
+    /// "tcp" or "udp".
+    pub protocol: &'static str,
+    /// The address on the network it goes to.
+    pub internal_client: String,
+    pub internal_port: u16,
+    pub description: String,
+    /// Seconds left; 0 is permanent.
+    pub lease_secs: u32,
+    pub enabled: bool,
+}
+
+/// The router's port forwards (UPnP), as it lists them.
+pub async fn mappings() -> Result<Vec<Mapping>> {
+    use igd_next::GetGenericPortMappingEntryError as E;
+    let gateway = search_gateway(options()).await.map_err(no_router)?;
+    let mut out = Vec::new();
+    // Routers list them by index until the index runs out; some never say it ran out.
+    for index in 0..1024u32 {
+        let entry = tokio::time::timeout(
+            Duration::from_secs(3),
+            gateway.get_generic_port_mapping_entry(index),
+        )
+        .await;
+        match entry {
+            Ok(Ok(e)) => out.push(Mapping {
+                external_port: e.external_port,
+                protocol: match e.protocol {
+                    PortMappingProtocol::TCP => "tcp",
+                    PortMappingProtocol::UDP => "udp",
+                },
+                internal_client: e.internal_client,
+                internal_port: e.internal_port,
+                description: e.port_mapping_description,
+                lease_secs: e.lease_duration,
+                enabled: e.enabled,
+            }),
+            Ok(Err(E::ActionNotAuthorized)) if index == 0 => {
+                return Err(Error::Other(
+                    "The router doesn't let Raptr list its port forwards.".into(),
+                ));
+            }
+            Ok(Err(E::RequestError(e))) if index == 0 => {
+                return Err(Error::Other(format!(
+                    "The router didn't list its port forwards: {e}"
+                )));
+            }
+            Ok(Err(_)) | Err(_) => break,
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `client` (a mapping's internal client) is this computer.
+pub fn is_this_computer(client: &str) -> bool {
+    let Ok(ip) = client.trim().parse::<IpAddr>() else {
+        return false;
+    };
+    lan_ip() == Some(ip) || ip.is_loopback()
+}
+
+/// Whether something answers TCP connections at `addr` within `wait`.
+pub async fn tcp_answers(addr: SocketAddr, wait: Duration) -> bool {
+    matches!(
+        tokio::time::timeout(wait, tokio::net::TcpStream::connect(addr)).await,
+        Ok(Ok(_))
+    )
+}
+
+/// RakNet's "unconnected ping", what Bedrock's server list sends. Returns the server's
+/// answer (its MOTD line) when it answers within `wait`.
+pub async fn bedrock_answers(addr: SocketAddr, wait: Duration) -> Option<String> {
+    const MAGIC: [u8; 16] = [
+        0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe, 0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56,
+        0x78,
+    ];
+    let bind = if addr.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    let socket = tokio::net::UdpSocket::bind(bind).await.ok()?;
+    let mut ping = vec![0x01];
+    ping.extend_from_slice(&1i64.to_be_bytes());
+    ping.extend_from_slice(&MAGIC);
+    ping.extend_from_slice(&7i64.to_be_bytes());
+    socket.send_to(&ping, addr).await.ok()?;
+    let mut buf = [0u8; 2048];
+    let (n, _) = tokio::time::timeout(wait, socket.recv_from(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
+    // 0x1c, time (8), server guid (8), magic (16), string length (2), string.
+    if n < 35 || buf[0] != 0x1c {
+        return None;
+    }
+    let len = u16::from_be_bytes([buf[33], buf[34]]) as usize;
+    let text = buf.get(35..35 + len.min(n.saturating_sub(35)))?;
+    Some(String::from_utf8_lossy(text).into_owned())
+}
+
+/// Whether TCP and UDP can be bound on every address at `port` (nothing else has it).
+pub fn bindable(port: u16) -> (bool, bool) {
+    let tcp = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok();
+    let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok();
+    (tcp, udp)
+}
+
+/// The macOS firewall's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Firewall {
+    Off,
+    On,
+    /// On, and blocking every incoming connection.
+    BlockAll,
+}
+
+/// Reads the macOS application firewall's state (read-only). `None` elsewhere, or
+/// when it can't be read.
+pub async fn firewall() -> Option<Firewall> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    const TOOL: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
+    let run = |arg: &'static str| async move {
+        let out = tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::process::Command::new(TOOL)
+                .arg(arg)
+                .stdin(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let global = run("--getglobalstate").await?;
+    let block_all = run("--getblockall").await.unwrap_or_default();
+    parse_firewall(&global, &block_all)
+}
+
+/// Reads `socketfilterfw --getglobalstate` and `--getblockall`: "Firewall is enabled.
+/// (State = 1)", "Firewall has block all state set to enabled." (older: "Block all
+/// ENABLED!").
+fn parse_firewall(global: &str, block_all: &str) -> Option<Firewall> {
+    let on = |text: &str| {
+        let t = text.to_lowercase();
+        t.contains("enabled") && !t.contains("disabled")
+    };
+    let g = global.to_lowercase();
+    if !g.contains("enabled") && !g.contains("disabled") {
+        return None;
+    }
+    Some(if !on(global) {
+        Firewall::Off
+    } else if on(block_all) {
+        Firewall::BlockAll
+    } else {
+        Firewall::On
     })
 }
 
@@ -117,5 +287,32 @@ mod tests {
         assert!(is_shared_or_private("100.72.1.2".parse().unwrap()));
         assert!(is_shared_or_private("192.168.1.1".parse().unwrap()));
         assert!(!is_shared_or_private("203.0.113.9".parse().unwrap()));
+    }
+
+    #[test]
+    fn firewall_states_are_read() {
+        assert_eq!(
+            parse_firewall("Firewall is disabled. (State = 0)", ""),
+            Some(Firewall::Off)
+        );
+        assert_eq!(
+            parse_firewall(
+                "Firewall is enabled. (State = 1)",
+                "Firewall has block all state set to disabled."
+            ),
+            Some(Firewall::On)
+        );
+        assert_eq!(
+            parse_firewall("Firewall is enabled. (State = 1)", "Block all ENABLED!"),
+            Some(Firewall::BlockAll)
+        );
+        assert_eq!(parse_firewall("something else", ""), None);
+    }
+
+    #[test]
+    fn a_taken_port_is_not_bindable() {
+        let held = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let port = held.local_addr().unwrap().port();
+        assert!(!bindable(port).0);
     }
 }

@@ -11,6 +11,9 @@
 //! - **Protocol.** JSON-RPC 2.0, one JSON object per line, in both directions:
 //!   `{"jsonrpc":"2.0","id":1,"method":"start","params":{"id":"my-smp"}}` →
 //!   `{"jsonrpc":"2.0","id":1,"result":{…}}` or `{…,"error":{"code":…,"message":…}}`.
+//! - **Who's asking.** `hello` may carry `"client"`: `"mcp"` for AI tools (`raptr mcp`).
+//!   Like the token, it belongs to the connection, not the method: the activity log
+//!   credits that connection's changes to an AI tool, and everything else to the person.
 //! - **Safety.** Destructive methods (`delete_server`, `backup_restore`, `delete_file`)
 //!   need `"confirm": true`. Files are confined to the server's folder by
 //!   [`crate::storage::files`].
@@ -191,7 +194,8 @@ impl Server {
     /// Calls a method in this process, exactly as a client on the socket would (the
     /// desktop app's window uses this).
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, CallError> {
-        dispatch(&self.ctx, method, &params)
+        let call = dispatch(&self.ctx, method, &params);
+        crate::storage::activity::acting_as(crate::storage::activity::Actor::You, call)
             .await
             .map_err(|e| CallError {
                 code: e.code,
@@ -409,6 +413,8 @@ struct Ctx {
 /// One connection's state.
 struct Conn {
     authed: bool,
+    /// Who the connection's requests are for, from `hello`'s `client`.
+    actor: crate::storage::activity::Actor,
     /// Lines to write: replies, and events once it subscribed.
     out: mpsc::Sender<Vec<u8>>,
     subscription: Option<tokio::task::JoinHandle<()>>,
@@ -429,6 +435,7 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream: 
     let mut reader = tokio::io::BufReader::new(read);
     let mut conn = Conn {
         authed: ctx.token.is_none(),
+        actor: crate::storage::activity::Actor::You,
         out,
         subscription: None,
     };
@@ -557,7 +564,13 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
         Err(reply) => return reply,
     };
     let method = method.as_str();
+    let mut params = params;
     if method == "hello" {
+        let client = params
+            .as_object_mut()
+            .and_then(|fields| fields.remove("client"));
+        conn.actor =
+            crate::storage::activity::Actor::of_client(client.as_ref().and_then(Value::as_str));
         if let Some(token) = &ctx.token {
             if params.get("token").and_then(Value::as_str) != Some(token.as_str()) {
                 return reply(
@@ -577,7 +590,6 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
         );
     }
     // The token is the connection's, not the method's.
-    let mut params = params;
     if let Some(fields) = params.as_object_mut() {
         fields.remove("token");
     }
@@ -598,7 +610,11 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
         });
         return reply(id, result);
     }
-    reply(id, dispatch(ctx, method, &params).await)
+    let call = dispatch(ctx, method, &params);
+    reply(
+        id,
+        crate::storage::activity::acting_as(conn.actor, call).await,
+    )
 }
 
 // Params --------------------------------------------------------------------------

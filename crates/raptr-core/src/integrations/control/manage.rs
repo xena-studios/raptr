@@ -11,6 +11,7 @@ use crate::integrations::{network, tools};
 use crate::model::BackupSettings;
 use crate::protocol as p;
 use crate::schedules::{Schedule, Step, When};
+use crate::storage::activity;
 use crate::storage::files::{ArchiveFormat, sftp};
 use crate::{Core, ServerInfo};
 
@@ -58,6 +59,14 @@ pub const METHODS: &[&str] = &[
     "router_info",
     "playit_share",
     "playit_unshare",
+    "network_check",
+    "port_check",
+    "upnp_mappings",
+    "upnp_forward",
+    "upnp_unforward",
+    "domain_check",
+    "server_list_ping",
+    "activity_summary",
 ];
 
 static CONFIG_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -406,19 +415,27 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             let q: p::ActivityQuery = parse(params)?;
             server(core, &q.id)?;
             let limit = q.limit.unwrap_or(200).clamp(1, 5000);
+            let filter = activity_filter(&q)?;
             reply(
-                core.activity(&q.id, limit)
+                core.activity_where(&q.id, &filter, limit)
                     .into_iter()
                     .map(|e| p::ActivityEntry {
                         time: e.time.to_rfc3339(),
-                        kind: serde_json::to_value(e.kind)
-                            .ok()
-                            .and_then(|v| v.as_str().map(str::to_string))
-                            .unwrap_or_default(),
+                        kind: e.kind.word().to_string(),
                         text: e.text,
+                        actor: e.actor,
+                        detail: e.detail,
+                        event: e.event,
+                        subject: e.subject,
+                        tab: e.tab,
                     })
                     .collect::<Vec<_>>(),
             )
+        }
+        "activity_summary" => {
+            let q: p::ActivitySummaryQuery = parse(params)?;
+            server(core, &q.id)?;
+            reply(core.activity_summary(&q.id, q.days.unwrap_or(7)))
         }
         "apply_fix" => {
             let q: p::ServerId = parse(params)?;
@@ -458,7 +475,45 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             reply(p::RouterView {
                 public_ip: r.external_ip.to_string(),
                 behind_cgnat: r.behind_cgnat,
+                gateway: Some(r.gateway.to_string()),
             })
+        }
+        "network_check" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(core.network_check(&q.id).await?)
+        }
+        "port_check" => {
+            let q: p::PortCheckQuery = parse(params)?;
+            server(core, &q.id)?;
+            if q.port == 0 {
+                return Err(RpcError::params("\"port\": pick one from 1 to 65535"));
+            }
+            reply(core.port_check(&q.id, q.port, q.key.as_deref())?)
+        }
+        "upnp_mappings" => {
+            parse::<p::NoParams>(params)?;
+            reply(core.upnp_mappings().await?)
+        }
+        "upnp_forward" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            done(core.upnp_forward(&q.id).await?)
+        }
+        "upnp_unforward" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            done(core.upnp_unforward(&q.id).await?)
+        }
+        "domain_check" => {
+            let q: p::DomainCheckQuery = parse(params)?;
+            server(core, &q.id)?;
+            reply(core.domain_check(&q.id, &q.domain).await?)
+        }
+        "server_list_ping" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(core.server_list_ping(&q.id).await?)
         }
         "playit_share" => {
             let q: p::ServerId = parse(params)?;
@@ -617,7 +672,104 @@ fn set_server_settings(
     if let Some(motd) = &q.motd {
         core.set_motd(id, motd)?;
     }
+    if let Some(domain) = &q.domain {
+        core.set_domain(id, domain)?;
+    }
+    // The switches above don't write to the activity log themselves: one entry for all.
+    if let Some(after) = core.server(id) {
+        let changes = switch_changes(&s.config, &after.config);
+        if !changes.is_empty() {
+            core.log_activity(
+                id,
+                activity::Event::new(activity::Kind::Settings, "Changed settings")
+                    .event("settings")
+                    .detail(changes.join("\n")),
+            );
+        }
+    }
     Ok(())
+}
+
+/// "Restart after a crash: off → on" for each switch that changed.
+fn switch_changes(before: &crate::ServerConfig, after: &crate::ServerConfig) -> Vec<String> {
+    use crate::server::change_line;
+    let on = |b: bool| if b { "on" } else { "off" };
+    let minutes = |m: Option<u32>| m.map_or("off".to_string(), |m| format!("{m} minutes"));
+    let hours = |h: Option<u32>| h.map_or("off".to_string(), |h| format!("every {h} hours"));
+    let mut out = Vec::new();
+    let mut flag = |label: &str, a: bool, b: bool| {
+        if a != b {
+            out.push(change_line(label, on(a), on(b)));
+        }
+    };
+    flag("Start with Raptr", before.autostart, after.autostart);
+    flag(
+        "Restart after a crash",
+        before.auto_restart,
+        after.auto_restart,
+    );
+    flag("Port forwarding (UPnP)", before.upnp, after.upnp);
+    if before.stop_when_empty_minutes != after.stop_when_empty_minutes {
+        out.push(change_line(
+            "Stop when empty",
+            &minutes(before.stop_when_empty_minutes),
+            &minutes(after.stop_when_empty_minutes),
+        ));
+    }
+    if before.backups.every_hours != after.backups.every_hours {
+        out.push(change_line(
+            "Automatic backups",
+            &hours(before.backups.every_hours),
+            &hours(after.backups.every_hours),
+        ));
+    }
+    if before.backups.keep.last != after.backups.keep.last {
+        out.push(change_line(
+            "Backups kept",
+            &before.backups.keep.last.to_string(),
+            &after.backups.keep.last.to_string(),
+        ));
+    }
+    if before.group != after.group {
+        out.push(change_line(
+            "Group",
+            before.group.as_deref().unwrap_or(""),
+            after.group.as_deref().unwrap_or(""),
+        ));
+    }
+    out
+}
+
+/// The activity list's filter from the query.
+fn activity_filter(q: &p::ActivityQuery) -> Result<activity::Filter, RpcError> {
+    let before = q
+        .before
+        .as_deref()
+        .map(chrono::DateTime::parse_from_rfc3339)
+        .transpose()
+        .map_err(|e| RpcError::params(format!("\"before\": not an RFC 3339 time ({e})")))?;
+    let kinds = q
+        .kinds
+        .as_ref()
+        .map(|kinds| {
+            kinds
+                .iter()
+                .map(|k| {
+                    activity::Kind::parse(k).ok_or_else(|| {
+                        RpcError::params(format!(
+                            "\"kinds\": no kind {k:?}; use {}",
+                            activity::Kind::ALL.map(|k| k.word()).join(", ")
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    Ok(activity::Filter {
+        before,
+        kinds,
+        search: q.search.clone(),
+    })
 }
 
 // Files ------------------------------------------------------------------------------------
@@ -853,5 +1005,10 @@ fn network_info(core: &Core, s: &ServerInfo) -> p::NetworkInfo {
             address: share.address,
             message: share.message,
         },
+        domain: c.domain.clone(),
+        minecraft: core
+            .recipe(&c.recipe)
+            .is_some_and(|r| crate::server::tools::is_minecraft(&r)),
+        bedrock_port: core.bedrock_port(&c.id),
     }
 }

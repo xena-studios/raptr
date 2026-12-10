@@ -335,6 +335,59 @@ test("config: edit a setting, open a config file", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("network: check the connection, fix it, set a domain", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/network");
+  await expect(page.getByText("People join with")).toBeVisible();
+  await expect(page.getByText("Running", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Run the check" }).click();
+  await expect(page.getByText("nobody outside can yet")).toBeVisible();
+  // The router doesn't forward it: Raptr turns UPnP on and forwards it now.
+  await page.getByRole("button", { name: "Turn on UPnP" }).click();
+  await expect(page.getByText("People can join from anywhere.")).toBeVisible();
+  await page.getByText("Everything the router forwards").click();
+  await expect(page.getByRole("cell", { name: /This computer · Survival SMP/ })).toBeVisible();
+
+  await page.getByLabel("Domain").fill("mc.example.org");
+  await page.getByRole("button", { name: "Save and check" }).click();
+  await expect(page.getByText("_minecraft._tcp.mc.example.org")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy mc.example.org" }).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("network: a taken port suggests a free one", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/valheim/network");
+  const port = page.getByLabel("Game");
+  await port.fill("25565");
+  await expect(page.getByText("In use by Survival SMP")).toBeVisible();
+  await page.getByRole("button", { name: "Use 25566" }).click();
+  await expect(port).toHaveValue("25566");
+  await expect(page.getByText("Free", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Port changed")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("activity: the week, folded repeats, a crash's details, search", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/activity");
+  await expect(page.getByText("Uptime", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Crashed: ran out of memory/ })).toBeVisible();
+  await expect(page.getByText("Java heap space")).toBeVisible();
+  const folded = page.getByRole("button", { name: /came and went/ }).first();
+  await folded.click();
+  await expect(folded).toHaveAttribute("aria-expanded", "true");
+
+  await page.getByRole("button", { name: /^Players/ }).click();
+  await expect(page.getByText("Ran Nightly restart").first()).toBeHidden();
+  await page.getByRole("button", { name: /^All/ }).click();
+  await page.getByLabel("Search the activity").fill("griefer");
+  await expect(page.getByText("Banned Griefer42")).toBeVisible();
+  await expect(page.getByText("Ran Nightly restart")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();
@@ -355,6 +408,7 @@ const SCREENS = [
   "/#/?settings=backups",
   "/#/servers/smp/schedules",
   "/#/servers/smp/network",
+  "/#/servers/smp/activity",
   "/#/servers/smp/settings",
   "/#/servers/kuma/console",
   "/#/settings/general",

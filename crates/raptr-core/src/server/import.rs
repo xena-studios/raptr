@@ -233,10 +233,13 @@ impl Core {
             addons: Vec::new(),
         };
         let id = self.create_with(new, extras)?;
-        self.inner.record(
+        self.inner.log(
             &id,
-            crate::storage::activity::Kind::Install,
-            format!("Imported from {}", plan.picked.display()),
+            crate::storage::activity::Event::new(
+                crate::storage::activity::Kind::Install,
+                format!("Imported from {}", plan.picked.display()),
+            )
+            .event("imported"),
         );
         Ok(id)
     }

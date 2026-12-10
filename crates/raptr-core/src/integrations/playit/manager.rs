@@ -136,6 +136,28 @@ impl Playit {
 }
 
 impl Shared {
+    /// The share went online or offline: one activity entry per change.
+    fn note_online(&self, id: &str, online: bool, address: Option<&str>, why: Option<&str>) {
+        use crate::storage::activity::{Event as Activity, Kind};
+        let entry = if online {
+            Activity::new(
+                Kind::Network,
+                match address {
+                    Some(a) => format!("Online on playit.gg at {a}"),
+                    None => "Online on playit.gg".to_string(),
+                },
+            )
+            .event("playit_online")
+            .subject(address.unwrap_or_default())
+        } else {
+            Activity::new(Kind::Network, "Offline on playit.gg")
+                .event("playit_offline")
+                .maybe_detail(why.map(str::to_string))
+        };
+        entry.actor(None).record(&self.paths, id);
+        let _ = self.events.try_send(Event::Activity { id: id.into() });
+    }
+
     fn say(&self, id: &str, text: String) {
         let _ = self.events.try_send(Event::Console {
             id: id.into(),
@@ -363,6 +385,15 @@ async fn reconcile(
             continue; // stopped or unshared meanwhile
         }
         let announced = st.live.get(id).and_then(|l| l.announced.clone());
+        let was_online = st.live.get(id).is_some_and(|l| l.online);
+        if live.online != was_online {
+            s.note_online(
+                id,
+                live.online,
+                live.address.as_deref(),
+                live.message.as_deref(),
+            );
+        }
         let announce = live.online && live.address != announced;
         let mut live = live;
         live.announced = if announce {

@@ -150,7 +150,13 @@ pub(super) async fn run_claimed(
     schedule: Schedule,
     guard: RunGuard,
 ) {
-    run(&inner, &id, &schedule).await;
+    // Raptr's own automatic backups and updates are "auto"; the rest are schedules.
+    let actor = if schedule.name.starts_with("Automatic ") {
+        crate::storage::activity::Actor::Auto
+    } else {
+        crate::storage::activity::Actor::Schedule
+    };
+    crate::storage::activity::acting_as(actor, run(&inner, &id, &schedule)).await;
     // The run is over: release it, then say so, so a list fetched now shows it idle.
     drop(guard);
     inner.emit(crate::Event::ServersChanged);
@@ -177,12 +183,22 @@ async fn run(inner: &Arc<Inner>, id: &str, schedule: &Schedule) {
                 step.summary()
             );
             inner.say(id, text.clone());
-            inner.record(id, Kind::Schedule, text);
+            inner.log(
+                id,
+                crate::storage::activity::Event::new(Kind::Schedule, text)
+                    .event("schedule_failed")
+                    .subject(name.as_str()),
+            );
             return;
         }
     }
     inner.say(id, format!("Schedule \"{name}\" is done."));
-    inner.record(id, Kind::Schedule, format!("Ran schedule \"{name}\""));
+    inner.log(
+        id,
+        crate::storage::activity::Event::new(Kind::Schedule, format!("Ran schedule \"{name}\""))
+            .event("schedule")
+            .subject(name.as_str()),
+    );
 }
 
 async fn run_step(inner: &Arc<Inner>, id: &str, step: &Step) -> Result<()> {

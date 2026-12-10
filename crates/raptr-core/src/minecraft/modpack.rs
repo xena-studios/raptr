@@ -635,10 +635,14 @@ pub(crate) async fn install(inner: &Arc<Inner>, id: &str, config: &ServerConfig)
         format!("{} {}", pack.title, pack.version_number)
     };
     inner.say(id, format!("Installed the modpack {label}."));
-    inner.record(
+    inner.log(
         id,
-        crate::storage::activity::Kind::Install,
-        format!("Installed modpack {label}"),
+        crate::storage::activity::Event::new(
+            crate::storage::activity::Kind::Install,
+            format!("Installed modpack {label}"),
+        )
+        .event("modpack")
+        .subject(label.as_str()),
     );
     Ok(())
 }

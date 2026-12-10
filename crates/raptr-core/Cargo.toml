@@ -34,6 +34,7 @@ walkdir.workspace = true
 auto-launch.workspace = true
 bollard.workspace = true
 igd-next.workspace = true
+hickory-resolver.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

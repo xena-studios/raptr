@@ -12,6 +12,7 @@ pub mod import;
 mod install;
 mod lifecycle;
 pub mod memory;
+mod network;
 mod players;
 mod presets;
 mod state;
@@ -38,6 +39,7 @@ use crate::{Error, Event, Result, ServerConfig, ServerInfo, ServerState, USER_AG
 
 use install::find_orphan_containers;
 
+pub(crate) use config::change_line;
 pub use idle::STOP_WHEN_EMPTY_CHOICES;
 pub(crate) use install::ensure_java;
 
@@ -129,6 +131,8 @@ struct Entry {
     install_task: Option<tokio::task::AbortHandle>,
     /// Since when it's had no players, for "stop when empty".
     empty_since: Option<Instant>,
+    /// Who asked for the coming start or stop, for the activity log.
+    power_note: Option<state::PowerNote>,
 }
 
 impl Entry {
@@ -147,6 +151,7 @@ impl Entry {
             leftover: false,
             install_task: None,
             empty_since: None,
+            power_note: None,
         }
     }
 }
@@ -287,7 +292,9 @@ impl Core {
         &self,
         future: impl Future<Output = T> + Send + 'static,
     ) -> impl Future<Output = T> + 'static {
-        let handle = self.runtime.spawn(future);
+        let handle = self
+            .runtime
+            .spawn(crate::storage::activity::keep_actor(future));
         async move {
             handle.await.unwrap_or_else(|e| {
                 T::failed(Error::Other(format!("a background task failed: {e}")))

@@ -67,6 +67,7 @@ native:
         loader_version: None,
         backups: Default::default(),
         stop_when_empty_minutes: None,
+        domain: None,
     };
     store::save(&paths, &config).unwrap();
     std::fs::write(

@@ -48,9 +48,23 @@ impl Core {
         let http = self.inner.http.clone();
         let target = self.addon_target(id, kind);
         let project_id = project_id.to_string();
+        let (inner, id) = (self.inner.clone(), id.to_string());
         self.spawn(async move {
             let (addons, version, server) = target?;
-            modrinth::install(&http, &addons, &version, &project_id, &server).await
+            let files = modrinth::install(&http, &addons, &version, &project_id, &server).await?;
+            if let Some(first) = files.first() {
+                let mut event = crate::storage::activity::Event::new(
+                    crate::storage::activity::Kind::Addons,
+                    format!("Installed {}", files.join(", ")),
+                )
+                .event("addon_installed")
+                .subject(first.as_str());
+                if files.len() > 1 {
+                    event = event.detail(format!("With what it needs: {}", files[1..].join(", ")));
+                }
+                inner.log(&id, event);
+            }
+            Ok(files)
         })
     }
 
@@ -79,9 +93,21 @@ impl Core {
         let (http, paths) = (self.inner.http.clone(), self.inner.paths.clone());
         let target = self.addon_target(id, kind);
         let (id, file) = (id.to_string(), file.to_string());
+        let inner = self.inner.clone();
         self.spawn(async move {
             let (addons, version, _) = target?;
-            modrinth::update(&http, &paths, &id, &addons, &version, &file).await
+            let new = modrinth::update(&http, &paths, &id, &addons, &version, &file).await?;
+            inner.log(
+                &id,
+                crate::storage::activity::Event::new(
+                    crate::storage::activity::Kind::Addons,
+                    format!("Updated {file}"),
+                )
+                .event("addon_updated")
+                .subject(new.as_str())
+                .detail(format!("{file} → {new}")),
+            );
+            Ok(new)
         })
     }
 
@@ -95,10 +121,19 @@ impl Core {
         let (addons, _, server) = self.addon_target(id, kind)?;
         let renamed = modrinth::set_enabled(&addons, &server, file, enabled)?;
         let verb = if enabled { "Turned on" } else { "Turned off" };
-        self.inner.record(
+        let name = file.trim_end_matches(".disabled");
+        self.inner.log(
             id,
-            crate::storage::activity::Kind::Addons,
-            format!("{verb} {}", file.trim_end_matches(".disabled")),
+            crate::storage::activity::Event::new(
+                crate::storage::activity::Kind::Addons,
+                format!("{verb} {name}"),
+            )
+            .event(if enabled {
+                "addon_enabled"
+            } else {
+                "addon_disabled"
+            })
+            .subject(name),
         );
         Ok(renamed)
     }
@@ -107,10 +142,14 @@ impl Core {
     pub fn remove_addon(&self, id: &str, kind: recipe::AddonKind, file: &str) -> Result<()> {
         let (addons, _, _) = self.addon_target(id, kind)?;
         modrinth::remove(&self.inner.paths, id, &addons, file)?;
-        self.inner.record(
+        self.inner.log(
             id,
-            crate::storage::activity::Kind::Addons,
-            format!("Removed {file}"),
+            crate::storage::activity::Event::new(
+                crate::storage::activity::Kind::Addons,
+                format!("Removed {file}"),
+            )
+            .event("addon_removed")
+            .subject(file),
         );
         Ok(())
     }

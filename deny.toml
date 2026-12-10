@@ -11,6 +11,12 @@ ignore = [
   # chrono is unmaintained, with no replacement crate yet. No known vulnerability; we use
   # it for local times in schedules and the activity log, and the desktop's dependencies use it too.
   { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no known vulnerability or safe successor" },
+  # ecdsa 0.17.0 and p521 0.14.0 were yanked for a P-521 prehash bug. The fixes (ecdsa
+  # 0.17.1, 2026-12-09; p521 0.14.1, 2026-12-10) are newer than the two weeks new versions
+  # wait, so take them on or after 2026-12-24 and drop these lines. Until then the SFTP import (the only user, through
+  # russh) refuses P-521 host keys, so the bug can't be reached.
+  { crate = "ecdsa@0.17.0", reason = "yanked for a P-521 bug; P-521 disabled in the SFTP client until 0.17.1 is two weeks old (2026-12-23)" },
+  { crate = "p521@0.14.0", reason = "yanked for the same P-521 bug; P-521 disabled in the SFTP client until 0.14.1 is two weeks old (2026-12-24)" },
 ]
 
 [licenses]

@@ -29,7 +29,8 @@ pub(crate) async fn run(inner: Arc<Inner>) {
         tokio::time::sleep(INTERVAL).await;
         tick += 1;
         inner.awake.update(inner.any_running());
-        // Player counts every 10 seconds, for running Minecraft Java and Steam servers.
+        // Player counts every 10 seconds, for running Minecraft Java and Steam servers
+        // (each day's most is kept for the activity summary).
         if tick.is_multiple_of(5) {
             for (id, port) in inner.minecraft_ports() {
                 let players = crate::minecraft::ping::ping("127.0.0.1", port)
@@ -41,6 +42,9 @@ pub(crate) async fn run(inner: Arc<Inner>) {
                         names: p.names,
                     });
                 if inner.is_running(&id) {
+                    if let Some(p) = &players {
+                        crate::storage::activity::note_players(&inner.paths, &id, p.online);
+                    }
                     inner.set_players(&id, players);
                 }
             }
@@ -55,6 +59,9 @@ pub(crate) async fn run(inner: Arc<Inner>) {
                         names: Vec::new(),
                     });
                 if inner.is_running(&id) {
+                    if let Some(p) = &players {
+                        crate::storage::activity::note_players(&inner.paths, &id, p.online);
+                    }
                     inner.set_players(&id, players);
                 }
             }

@@ -42,7 +42,7 @@ export const TABS: Tab[] = [
   },
   { id: "backups", label: "Backups", component: lazy(() => import("./backups")) },
   { id: "schedules", label: "Schedules", component: lazy(() => import("./schedules-tab")) },
-  { id: "network", label: "Network", component: lazy(() => import("./network-tab")) },
+  { id: "network", label: "Network", component: lazy(() => import("./network")) },
   { id: "activity", label: "Activity", component: lazy(() => import("./activity-tab")) },
   { id: "settings", label: "Settings", component: lazy(() => import("./settings-tab")) },
 ];

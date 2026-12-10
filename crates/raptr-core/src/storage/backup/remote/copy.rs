@@ -260,7 +260,9 @@ pub(crate) fn spawn_copy(
     let (inner2, id, dest) = (inner.clone(), id.to_string(), dest.to_string());
     inner
         .rt
-        .spawn(async move { copy(&inner2, &id, &dest, names, verify).await });
+        .spawn(crate::storage::activity::keep_actor(async move {
+            copy(&inner2, &id, &dest, names, verify).await
+        }));
 }
 
 async fn copy(inner: &Arc<Inner>, id: &str, dest: &str, names: Vec<String>, verify: bool) {
@@ -322,7 +324,16 @@ async fn copy(inner: &Arc<Inner>, id: &str, dest: &str, names: Vec<String>, veri
             });
             if !todo.is_empty() {
                 inner.say(id, format!("Copied to {}", saved.name));
-                inner.record(id, Kind::Backup, format!("Copied to {}", saved.name));
+                inner.log(
+                    id,
+                    crate::storage::activity::Event::new(
+                        Kind::Backup,
+                        format!("Copied to {}", saved.name),
+                    )
+                    .event("backup_copied")
+                    .subject(saved.name.as_str())
+                    .detail(todo.join("\n")),
+                );
             }
         }
         Err(e) => {
@@ -337,10 +348,14 @@ async fn copy(inner: &Arc<Inner>, id: &str, dest: &str, names: Vec<String>, veri
                 }
             });
             inner.say(id, format!("Copying to {} failed: {message}", saved.name));
-            inner.record(
+            inner.log(
                 id,
-                Kind::Backup,
-                format!("Copying to {} failed: {message}", saved.name),
+                crate::storage::activity::Event::new(
+                    Kind::Backup,
+                    format!("Copying to {} failed: {message}", saved.name),
+                )
+                .event("backup_copy_failed")
+                .subject(saved.name.as_str()),
             );
         }
     }

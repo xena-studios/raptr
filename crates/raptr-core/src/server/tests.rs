@@ -23,6 +23,7 @@ fn core_with_server() -> (tempfile::TempDir, Core) {
         modpack: None,
         loader_version: None,
         stop_when_empty_minutes: None,
+        domain: None,
         backups: Default::default(),
     };
     store::save(&paths, &config).unwrap();
@@ -133,10 +134,13 @@ fn an_empty_server_stops_after_its_limit_and_says_why() {
     assert_eq!(core.server("s").unwrap().state, ServerState::Stopping);
     assert_eq!(typed.try_recv().unwrap(), "stop");
     assert_eq!(core.stops_when_empty_in("s"), None);
+    // Once it has stopped, the log says why, and that Raptr did it.
+    core.inner.set_state("s", ServerState::Offline, None);
     let log = core.activity("s", 10);
     assert!(
-        log.iter()
-            .any(|e| e.text == "Stopped: no players for 15 minutes"),
+        log.iter().any(|e| e.event.as_deref() == Some("stop")
+            && e.actor.as_deref() == Some("auto")
+            && e.detail.as_deref() == Some("No players for 15 minutes")),
         "{log:?}"
     );
 }
