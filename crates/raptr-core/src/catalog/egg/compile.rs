@@ -596,6 +596,7 @@ pub fn compile(
         id,
         name: egg.name,
         game,
+        features: crate::catalog::recipe::Feature::listed(&features),
         description,
         provider: ProviderKind::None,
         runtime: RuntimeKind::None,

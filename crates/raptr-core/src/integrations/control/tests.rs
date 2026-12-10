@@ -56,8 +56,8 @@ fn long_lines_are_cut_on_a_char_boundary() {
     assert!(servers["s"].lines[0].2.len() <= MAX_CONSOLE_LINE + 3);
 }
 
-/// Each egg's pages: Minecraft servers have players and worlds, Java ones the
-/// optimizer too; proxies, Bedrock-protocol look-alikes and other games have none.
+/// Each egg's pages are what its `features:` lists, as far as Raptr can do them for its
+/// game; an egg that lists none (from Pterodactyl) gets what its game has.
 #[test]
 fn features_follow_the_egg() {
     use crate::catalog::library;
@@ -72,25 +72,33 @@ fn features_follow_the_egg() {
         assert_eq!(of(id), [Players, Worlds, Properties, Tuning], "{id}");
     }
     assert_eq!(of("minecraft/bedrock"), [Players, Worlds, Properties]);
+    assert_eq!(of("minecraft/nukkit"), [Properties]);
     for id in [
         "minecraft/velocity",
         "minecraft/bungeecord",
         "minecraft/geyser",
-        "minecraft/nukkit",
-        "minecraft/pocketmine-mp",
         "steam/valheim",
         "standalone/terraria",
         "software/grafana",
     ] {
         assert!(of(id).is_empty(), "{id}: {:?}", of(id));
     }
+    // The built-in (native) ones read the same list.
     for native in library::natives() {
+        let java = native.game.ends_with("Java Edition") && native.eula.is_some();
         let f = super::methods::features(native);
-        assert_eq!(
-            f.contains(&Players),
-            native.eula.is_some() || native.game.contains("Bedrock"),
-            "{}",
-            native.id
-        );
+        assert_eq!(f.contains(&Tuning), java, "{}", native.id);
     }
+
+    // From Pterodactyl, listing none: worked out from the game.
+    let mut paper = library::recipe("minecraft/paper").unwrap();
+    paper.features.clear();
+    assert_eq!(
+        super::methods::features(&paper),
+        [Players, Worlds, Properties, Tuning]
+    );
+    // Listing what the game can't have: left out.
+    let mut valheim = library::recipe("steam/valheim").unwrap();
+    valheim.features = vec![Players, Worlds, Properties, Tuning];
+    assert_eq!(super::methods::features(&valheim), [Properties]);
 }
