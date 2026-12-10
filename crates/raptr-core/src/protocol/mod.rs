@@ -10,6 +10,7 @@
 mod app;
 mod backups;
 mod manage;
+mod network;
 mod types;
 
 use schemars::JsonSchema;
@@ -19,6 +20,7 @@ use serde_json::Value;
 pub use app::*;
 pub use backups::*;
 pub use manage::*;
+pub use network::*;
 pub use types::*;
 
 /// The protocol's version, in `hello`. Clients that know an older one are told to update.
@@ -499,6 +501,44 @@ pub static METHODS: &[Method] = &[
         "Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account.",
     ),
     method::<ServerId, Done>("playit_unshare", "Stop sharing a server through playit.gg."),
+    method::<ServerId, NetworkCheck>(
+        "network_check",
+        "Check step by step why people might not be able to join: the server runs, answers on this computer and on the network, the firewall, the router and its forwards, the internet and playit.gg. Each step says what it found and a fix.",
+    )
+    .read_only(),
+    method::<PortCheckQuery, PortCheck>(
+        "port_check",
+        "Whether a port is free for a server: not used by another Raptr server or another app. Suggests the nearest free one. Change a port with server_settings_set values.",
+    )
+    .read_only(),
+    method::<NoParams, Vec<UpnpMapping>>(
+        "upnp_mappings",
+        "The port forwards the router has (via UPnP): which go to this computer and which Raptr server each is for.",
+    )
+    .read_only(),
+    method::<ServerId, Done>(
+        "upnp_forward",
+        "Forward a running server's ports on the router now (via UPnP), without restarting it.",
+    ),
+    method::<ServerId, Done>(
+        "upnp_unforward",
+        "Remove a server's port forwards from the router.",
+    ),
+    method::<DomainCheckQuery, DomainCheck>(
+        "domain_check",
+        "The DNS records a domain needs to lead to a server (A or CNAME, and SRV for a port other than the default), and whether each is there. Save the domain with server_settings_set.",
+    )
+    .read_only(),
+    method::<ServerId, ListPing>(
+        "server_list_ping",
+        "How a running Minecraft Java server looks in the multiplayer list: its description, players, version, icon and latency.",
+    )
+    .read_only(),
+    method::<ActivitySummaryQuery, ActivitySummary>(
+        "activity_summary",
+        "A server's recent days: uptime, starts, crashes, backups and the most players on, with how many activity entries there are of each kind.",
+    )
+    .read_only(),
     method::<NoParams, PlayitAccount>(
         "playit_account",
         "Whether a playit.gg account is linked to Raptr.",

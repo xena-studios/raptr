@@ -112,6 +112,9 @@ pub struct ServerSettingsSet {
     /// The message in the server list (Minecraft only).
     #[serde(default)]
     pub motd: Option<String>,
+    /// The person's own domain people join with ("play.example.com"); "" clears it.
+    #[serde(default)]
+    pub domain: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -576,14 +579,40 @@ pub struct ActivityQuery {
     /// At most this many, newest first (default 200).
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Only entries older than this (RFC 3339): the last entry's time, for the next page.
+    #[serde(default)]
+    pub before: Option<String>,
+    /// Only these kinds (power, crash, install, settings, backup, files, addons, schedule,
+    /// players, network).
+    #[serde(default)]
+    pub kinds: Option<Vec<String>>,
+    /// Only entries whose text or detail has this (any case).
+    #[serde(default)]
+    pub search: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ActivityEntry {
     pub time: String,
-    /// power, crash, install, settings, backup, files, addons or schedule.
+    /// power, crash, install, settings, backup, files, addons, schedule, players or network.
     pub kind: String,
     pub text: String,
+    /// Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto
+    /// (automatic backups, updates, restart after a crash, stop when empty) or raptr.
+    #[serde(default)]
+    pub actor: Option<String>,
+    /// More about it: the settings changed (old → new), the files, a crash's diagnosis.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// What happened, for grouping: start, stop, crash, join, leave, backup, restore…
+    #[serde(default)]
+    pub event: Option<String>,
+    /// Who or what it was about: a player's name, a file, an add-on, a backup's name.
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// The server tab it belongs to (backups, files, addons, players, config, network…).
+    #[serde(default)]
+    pub tab: Option<String>,
 }
 
 // Fixes and Ask AI -------------------------------------------------------------------
@@ -625,6 +654,15 @@ pub struct NetworkInfo {
     /// Ports are forwarded on the router (UPnP) while it runs.
     pub upnp: bool,
     pub playit: PlayitShare,
+    /// The person's own domain for it ("play.example.com"), when they set one.
+    #[serde(default)]
+    pub domain: Option<String>,
+    /// It's a Minecraft Java or Bedrock server (the checks and the list preview work).
+    #[serde(default)]
+    pub minecraft: bool,
+    /// It takes Bedrock players: a Bedrock server, or Java with Geyser.
+    #[serde(default)]
+    pub bedrock_port: Option<u16>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -651,4 +689,7 @@ pub struct RouterView {
     /// The internet provider shares one address between customers (CGNAT), so port
     /// forwarding can't reach this computer; use playit.gg instead.
     pub behind_cgnat: bool,
+    /// The router's address on the network, for its admin page.
+    #[serde(default)]
+    pub gateway: Option<String>,
 }

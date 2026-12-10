@@ -4848,6 +4848,14 @@
               "null"
             ],
             "default": null
+          },
+          "domain": {
+            "description": "The person's own domain people join with (\"play.example.com\"); \"\" clears it.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -7364,6 +7372,33 @@
             "format": "uint",
             "minimum": 0,
             "default": null
+          },
+          "before": {
+            "description": "Only entries older than this (RFC 3339): the last entry's time, for the next page.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "kinds": {
+            "description": "Only these kinds (power, crash, install, settings, backup, files, addons, schedule,\nplayers, network).",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          },
+          "search": {
+            "description": "Only entries whose text or detail has this (any case).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -7375,17 +7410,62 @@
               "type": "string"
             },
             "kind": {
-              "description": "power, crash, install, settings, backup, files, addons or schedule.",
+              "description": "power, crash, install, settings, backup, files, addons, schedule, players or network.",
               "type": "string"
             },
             "text": {
               "type": "string"
+            },
+            "actor": {
+              "description": "Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto\n(automatic backups, updates, restart after a crash, stop when empty) or raptr.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "detail": {
+              "description": "More about it: the settings changed (old → new), the files, a crash's diagnosis.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "event": {
+              "description": "What happened, for grouping: start, stop, crash, join, leave, backup, restore…",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "subject": {
+              "description": "Who or what it was about: a player's name, a file, an add-on, a backup's name.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "tab": {
+              "description": "The server tab it belongs to (backups, files, addons, players, config, network…).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
             }
           },
           "required": [
             "time",
             "kind",
-            "text"
+            "text",
+            "actor",
+            "detail",
+            "event",
+            "subject",
+            "tab"
           ]
         },
         "type": "array"
@@ -7482,7 +7562,10 @@
           "lan_ip",
           "ports",
           "upnp",
-          "playit"
+          "playit",
+          "domain",
+          "minecraft",
+          "bedrock_port"
         ],
         "properties": {
           "lan_address": {
@@ -7559,6 +7642,30 @@
               "address",
               "message"
             ]
+          },
+          "domain": {
+            "description": "The person's own domain for it (\"play.example.com\"), when they set one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "minecraft": {
+            "description": "It's a Minecraft Java or Bedrock server (the checks and the list preview work).",
+            "type": "boolean",
+            "default": false
+          },
+          "bedrock_port": {
+            "description": "It takes Bedrock players: a Bedrock server, or Java with Geyser.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "default": null
           }
         },
         "type": "object"
@@ -7614,7 +7721,8 @@
       "result": {
         "required": [
           "public_ip",
-          "behind_cgnat"
+          "behind_cgnat",
+          "gateway"
         ],
         "properties": {
           "public_ip": {
@@ -7624,6 +7732,14 @@
           "behind_cgnat": {
             "description": "The internet provider shares one address between customers (CGNAT), so port\nforwarding can't reach this computer; use playit.gg instead.",
             "type": "boolean"
+          },
+          "gateway": {
+            "description": "The router's address on the network, for its admin page.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "type": "object"
@@ -7684,6 +7800,525 @@
           "message": {
             "description": "What happened, in a sentence.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "network_check": {
+      "description": "Check step by step why people might not be able to join: the server runs, answers on this computer and on the network, the firewall, the router and its forwards, the internet and playit.gg. Each step says what it found and a fix.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "steps",
+          "join_address"
+        ],
+        "properties": {
+          "steps": {
+            "description": "In order: running, local, lan, firewall, router, forwarded, internet, playit.\nLater steps are \"skipped\" once one fails that they depend on.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "description": "running, local, lan, firewall, router, forwarded, internet or playit.",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "What was checked, in a few words (\"Answers on this computer\").",
+                  "type": "string"
+                },
+                "status": {
+                  "description": "ok, warn, fail or skipped.",
+                  "type": "string"
+                },
+                "detail": {
+                  "description": "What was found, in plain words.",
+                  "type": "string"
+                },
+                "fix": {
+                  "description": "A fix Raptr can do itself: start, upnp_on, forward_now, playit or open_firewall\n(opens the system settings). None when the person has to do it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "status",
+                "detail",
+                "fix"
+              ]
+            }
+          },
+          "join_address": {
+            "description": "The address people outside should use, when one works (public or playit.gg).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "port_check": {
+      "description": "Whether a port is free for a server: not used by another Raptr server or another app. Suggests the nearest free one. Change a port with server_settings_set values.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "port"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "port": {
+            "description": "The port to check, 1-65535.",
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "key": {
+            "description": "The setting this port is for (its key in the server's settings), so the server's\nown use of it doesn't count.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "port",
+          "free",
+          "used_by",
+          "suggestion"
+        ],
+        "properties": {
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "free": {
+            "type": "boolean"
+          },
+          "used_by": {
+            "description": "Who has it: another Raptr server (\"Survival (game port)\") or \"another app\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suggestion": {
+            "description": "The nearest free port at or above it, when it isn't free.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "type": "object"
+      }
+    },
+    "upnp_mappings": {
+      "description": "The port forwards the router has (via UPnP): which go to this computer and which Raptr server each is for.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "external_port": {
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "protocol": {
+              "description": "tcp or udp.",
+              "type": "string"
+            },
+            "internal_client": {
+              "description": "The address on the network it goes to.",
+              "type": "string"
+            },
+            "internal_port": {
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "description": {
+              "type": "string"
+            },
+            "lease_secs": {
+              "description": "Seconds left; 0 is permanent.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "this_computer": {
+              "description": "It goes to this computer.",
+              "type": "boolean"
+            },
+            "server": {
+              "description": "The Raptr server it's for, when it's one of Raptr's.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "external_port",
+            "protocol",
+            "internal_client",
+            "internal_port",
+            "description",
+            "lease_secs",
+            "this_computer",
+            "server"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "upnp_forward": {
+      "description": "Forward a running server's ports on the router now (via UPnP), without restarting it.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "upnp_unforward": {
+      "description": "Remove a server's port forwards from the router.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "domain_check": {
+      "description": "The DNS records a domain needs to lead to a server (A or CNAME, and SRV for a port other than the default), and whether each is there. Save the domain with server_settings_set.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "domain"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "domain": {
+            "description": "The domain people should join with (\"play.example.com\").",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "domain",
+          "records",
+          "works",
+          "join_with"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "records": {
+            "description": "The records to add at the domain's DNS provider, and whether each is there.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "description": "A, AAAA, CNAME or SRV.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "The record's name (\"play.example.com\" or \"_minecraft._tcp.play.example.com\").",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "What it should hold (\"203.0.113.9\", or \"0 5 25566 play.example.com\" for SRV).",
+                  "type": "string"
+                },
+                "found": {
+                  "description": "What it holds now, when it's there.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "description": "ok, missing or wrong.",
+                  "type": "string"
+                },
+                "optional": {
+                  "description": "Not needed for it to work, but nicer (an SRV record when the port is the default).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "name",
+                "value",
+                "found",
+                "status",
+                "optional"
+              ]
+            }
+          },
+          "works": {
+            "description": "The domain leads to the server.",
+            "type": "boolean"
+          },
+          "join_with": {
+            "description": "What people type in the game: the domain, with the port when no SRV record covers it.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "server_list_ping": {
+      "description": "How a running Minecraft Java server looks in the multiplayer list: its description, players, version, icon and latency.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "motd",
+          "online",
+          "max",
+          "version",
+          "favicon",
+          "latency_ms"
+        ],
+        "properties": {
+          "motd": {
+            "description": "The description with its § colour codes.",
+            "type": "string"
+          },
+          "online": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "max": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "version": {
+            "type": "string"
+          },
+          "favicon": {
+            "description": "The server icon as a data: URL, when it has one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latency_ms": {
+            "description": "Round trip on this computer, in milliseconds.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "activity_summary": {
+      "description": "A server's recent days: uptime, starts, crashes, backups and the most players on, with how many activity entries there are of each kind.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "days": {
+            "description": "How many days back, today included (default 7, at most 90).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "days",
+          "counts"
+        ],
+        "properties": {
+          "days": {
+            "description": "Oldest first, today last.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "description": "YYYY-MM-DD, local time.",
+                  "type": "string"
+                },
+                "uptime_secs": {
+                  "description": "Seconds the server was running that day.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "starts": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "crashes": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "backups": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "peak_players": {
+                  "description": "The most players on at once, when Raptr saw it running.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "date",
+                "uptime_secs",
+                "starts",
+                "crashes",
+                "backups",
+                "peak_players"
+              ]
+            }
+          },
+          "counts": {
+            "description": "Entries of each kind in the whole log.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
           }
         },
         "type": "object"

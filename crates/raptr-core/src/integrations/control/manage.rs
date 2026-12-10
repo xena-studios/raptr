@@ -416,6 +416,11 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                             .and_then(|v| v.as_str().map(str::to_string))
                             .unwrap_or_default(),
                         text: e.text,
+                        actor: None,
+                        detail: None,
+                        event: None,
+                        subject: None,
+                        tab: None,
                     })
                     .collect::<Vec<_>>(),
             )
@@ -458,6 +463,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             reply(p::RouterView {
                 public_ip: r.external_ip.to_string(),
                 behind_cgnat: r.behind_cgnat,
+                gateway: None,
             })
         }
         "playit_share" => {
@@ -853,5 +859,8 @@ fn network_info(core: &Core, s: &ServerInfo) -> p::NetworkInfo {
             address: share.address,
             message: share.message,
         },
+        domain: None,
+        minecraft: false,
+        bedrock_port: None,
     }
 }

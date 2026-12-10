@@ -2072,6 +2072,10 @@ export interface ServerSettingsSetParams {
    * The message in the server list (Minecraft only).
    */
   motd?: string | null;
+  /**
+   * The person's own domain people join with ("play.example.com"); "" clears it.
+   */
+  domain?: string | null;
 }
 
 export interface ServerSettingsSetResult {
@@ -3191,15 +3195,49 @@ export interface ActivityListParams {
    * At most this many, newest first (default 200).
    */
   limit?: number | null;
+  /**
+   * Only entries older than this (RFC 3339): the last entry's time, for the next page.
+   */
+  before?: string | null;
+  /**
+   * Only these kinds (power, crash, install, settings, backup, files, addons, schedule,
+   * players, network).
+   */
+  kinds?: string[] | null;
+  /**
+   * Only entries whose text or detail has this (any case).
+   */
+  search?: string | null;
 }
 
 export type ActivityListResult = {
   time: string;
   /**
-   * power, crash, install, settings, backup, files, addons or schedule.
+   * power, crash, install, settings, backup, files, addons, schedule, players or network.
    */
   kind: string;
   text: string;
+  /**
+   * Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto
+   * (automatic backups, updates, restart after a crash, stop when empty) or raptr.
+   */
+  actor: string | null;
+  /**
+   * More about it: the settings changed (old → new), the files, a crash's diagnosis.
+   */
+  detail: string | null;
+  /**
+   * What happened, for grouping: start, stop, crash, join, leave, backup, restore…
+   */
+  event: string | null;
+  /**
+   * Who or what it was about: a player's name, a file, an add-on, a backup's name.
+   */
+  subject: string | null;
+  /**
+   * The server tab it belongs to (backups, files, addons, players, config, network…).
+   */
+  tab: string | null;
 }[];
 
 /** Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). Start the server afterwards. */
@@ -3277,6 +3315,18 @@ export interface NetworkInfoResult {
     address: string | null;
     message: string | null;
   };
+  /**
+   * The person's own domain for it ("play.example.com"), when they set one.
+   */
+  domain: string | null;
+  /**
+   * It's a Minecraft Java or Bedrock server (the checks and the list preview work).
+   */
+  minecraft: boolean;
+  /**
+   * It takes Bedrock players: a Bedrock server, or Java with Geyser.
+   */
+  bedrock_port: number | null;
 }
 
 /** Test whether a running server can be reached from the internet at this network's public address. */
@@ -3312,6 +3362,10 @@ export interface RouterInfoResult {
    * forwarding can't reach this computer; use playit.gg instead.
    */
   behind_cgnat: boolean;
+  /**
+   * The router's address on the network, for its admin page.
+   */
+  gateway: string | null;
 }
 
 /** Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account. */
@@ -3342,6 +3396,260 @@ export interface PlayitUnshareResult {
    * What happened, in a sentence.
    */
   message: string;
+}
+
+/** Check step by step why people might not be able to join: the server runs, answers on this computer and on the network, the firewall, the router and its forwards, the internet and playit.gg. Each step says what it found and a fix. */
+export interface NetworkCheckParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface NetworkCheckResult {
+  /**
+   * In order: running, local, lan, firewall, router, forwarded, internet, playit.
+   * Later steps are "skipped" once one fails that they depend on.
+   */
+  steps: {
+    /**
+     * running, local, lan, firewall, router, forwarded, internet or playit.
+     */
+    key: string;
+    /**
+     * What was checked, in a few words ("Answers on this computer").
+     */
+    label: string;
+    /**
+     * ok, warn, fail or skipped.
+     */
+    status: string;
+    /**
+     * What was found, in plain words.
+     */
+    detail: string;
+    /**
+     * A fix Raptr can do itself: start, upnp_on, forward_now, playit or open_firewall
+     * (opens the system settings). None when the person has to do it.
+     */
+    fix: string | null;
+  }[];
+  /**
+   * The address people outside should use, when one works (public or playit.gg).
+   */
+  join_address: string | null;
+}
+
+/** Whether a port is free for a server: not used by another Raptr server or another app. Suggests the nearest free one. Change a port with server_settings_set values. */
+export interface PortCheckParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The port to check, 1-65535.
+   */
+  port: number;
+  /**
+   * The setting this port is for (its key in the server's settings), so the server's
+   * own use of it doesn't count.
+   */
+  key?: string | null;
+}
+
+export interface PortCheckResult {
+  port: number;
+  free: boolean;
+  /**
+   * Who has it: another Raptr server ("Survival (game port)") or "another app".
+   */
+  used_by: string | null;
+  /**
+   * The nearest free port at or above it, when it isn't free.
+   */
+  suggestion: number | null;
+}
+
+/** The port forwards the router has (via UPnP): which go to this computer and which Raptr server each is for. */
+/**
+ * No parameters.
+ */
+export interface UpnpMappingsParams {}
+
+export type UpnpMappingsResult = {
+  external_port: number;
+  /**
+   * tcp or udp.
+   */
+  protocol: string;
+  /**
+   * The address on the network it goes to.
+   */
+  internal_client: string;
+  internal_port: number;
+  description: string;
+  /**
+   * Seconds left; 0 is permanent.
+   */
+  lease_secs: number;
+  /**
+   * It goes to this computer.
+   */
+  this_computer: boolean;
+  /**
+   * The Raptr server it's for, when it's one of Raptr's.
+   */
+  server: string | null;
+}[];
+
+/** Forward a running server's ports on the router now (via UPnP), without restarting it. */
+export interface UpnpForwardParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface UpnpForwardResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Remove a server's port forwards from the router. */
+export interface UpnpUnforwardParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface UpnpUnforwardResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** The DNS records a domain needs to lead to a server (A or CNAME, and SRV for a port other than the default), and whether each is there. Save the domain with server_settings_set. */
+export interface DomainCheckParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The domain people should join with ("play.example.com").
+   */
+  domain: string;
+}
+
+export interface DomainCheckResult {
+  domain: string;
+  /**
+   * The records to add at the domain's DNS provider, and whether each is there.
+   */
+  records: {
+    /**
+     * A, AAAA, CNAME or SRV.
+     */
+    type: string;
+    /**
+     * The record's name ("play.example.com" or "_minecraft._tcp.play.example.com").
+     */
+    name: string;
+    /**
+     * What it should hold ("203.0.113.9", or "0 5 25566 play.example.com" for SRV).
+     */
+    value: string;
+    /**
+     * What it holds now, when it's there.
+     */
+    found: string | null;
+    /**
+     * ok, missing or wrong.
+     */
+    status: string;
+    /**
+     * Not needed for it to work, but nicer (an SRV record when the port is the default).
+     */
+    optional: boolean;
+  }[];
+  /**
+   * The domain leads to the server.
+   */
+  works: boolean;
+  /**
+   * What people type in the game: the domain, with the port when no SRV record covers it.
+   */
+  join_with: string;
+}
+
+/** How a running Minecraft Java server looks in the multiplayer list: its description, players, version, icon and latency. */
+export interface ServerListPingParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface ServerListPingResult {
+  /**
+   * The description with its § colour codes.
+   */
+  motd: string;
+  online: number;
+  max: number;
+  version: string;
+  /**
+   * The server icon as a data: URL, when it has one.
+   */
+  favicon: string | null;
+  /**
+   * Round trip on this computer, in milliseconds.
+   */
+  latency_ms: number;
+}
+
+/** A server's recent days: uptime, starts, crashes, backups and the most players on, with how many activity entries there are of each kind. */
+export interface ActivitySummaryParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * How many days back, today included (default 7, at most 90).
+   */
+  days?: number | null;
+}
+
+export interface ActivitySummaryResult {
+  /**
+   * Oldest first, today last.
+   */
+  days: {
+    /**
+     * YYYY-MM-DD, local time.
+     */
+    date: string;
+    /**
+     * Seconds the server was running that day.
+     */
+    uptime_secs: number;
+    starts: number;
+    crashes: number;
+    backups: number;
+    /**
+     * The most players on at once, when Raptr saw it running.
+     */
+    peak_players: number | null;
+  }[];
+  /**
+   * Entries of each kind in the whole log.
+   */
+  counts: {
+    [k: string]: number | undefined;
+  };
 }
 
 /** Whether a playit.gg account is linked to Raptr. */
@@ -3901,6 +4209,14 @@ export interface Methods {
   router_info: { params: RouterInfoParams; result: RouterInfoResult; readOnly: true; destructive: false };
   playit_share: { params: PlayitShareParams; result: PlayitShareResult; readOnly: false; destructive: false };
   playit_unshare: { params: PlayitUnshareParams; result: PlayitUnshareResult; readOnly: false; destructive: false };
+  network_check: { params: NetworkCheckParams; result: NetworkCheckResult; readOnly: true; destructive: false };
+  port_check: { params: PortCheckParams; result: PortCheckResult; readOnly: true; destructive: false };
+  upnp_mappings: { params: UpnpMappingsParams; result: UpnpMappingsResult; readOnly: true; destructive: false };
+  upnp_forward: { params: UpnpForwardParams; result: UpnpForwardResult; readOnly: false; destructive: false };
+  upnp_unforward: { params: UpnpUnforwardParams; result: UpnpUnforwardResult; readOnly: false; destructive: false };
+  domain_check: { params: DomainCheckParams; result: DomainCheckResult; readOnly: true; destructive: false };
+  server_list_ping: { params: ServerListPingParams; result: ServerListPingResult; readOnly: true; destructive: false };
+  activity_summary: { params: ActivitySummaryParams; result: ActivitySummaryResult; readOnly: true; destructive: false };
   playit_account: { params: PlayitAccountParams; result: PlayitAccountResult; readOnly: true; destructive: false };
   playit_link: { params: PlayitLinkParams; result: PlayitLinkResult; readOnly: false; destructive: false };
   playit_cancel_link: { params: PlayitCancelLinkParams; result: PlayitCancelLinkResult; readOnly: false; destructive: false };
@@ -3917,4 +4233,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
