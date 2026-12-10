@@ -189,31 +189,13 @@ pub(super) fn free_download_name(dir: &Path, name: &str) -> String {
     free_name(dir, name, |stem, n, ext| format!("{stem} ({}){ext}", n + 1))
 }
 
-/// Downloads `url` into `dir` of the server's files. Returns where it went. Setting
-/// `cancel` stops it (within half a second), removing what it had written.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn download_url(
+/// GETs a checked address (see [`check_download_url`]) from public hosts only,
+/// following redirects by hand and checking each hop's address the same way.
+pub(crate) async fn get_public(
+    mut url: reqwest::Url,
     http_timeout: std::time::Duration,
-    paths: &Paths,
-    id: &str,
-    dir: &str,
-    url: &str,
-    name: Option<&str>,
-    cancel: &AtomicBool,
-    on_progress: &(dyn Fn(UrlDownloadProgress) + Send + Sync),
-) -> Result<String> {
-    use futures_util::StreamExt;
-    use tokio::io::AsyncWriteExt;
-
-    let stopped = || cancel.load(Ordering::Relaxed);
-    let mut url = check_download_url(url)?;
-    let folder = resolve(paths, id, dir)?;
-    if !folder.is_dir() {
-        return Err(Error::InvalidState("Download into a folder.".into()));
-    }
-    let wanted = download_name(&url, name)?;
-
-    // Follow redirects by hand, checking each hop's address the same way.
+    stopped: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<reqwest::Response> {
     let mut response = None;
     for _ in 0..=MAX_REDIRECTS {
         if stopped() {
@@ -262,7 +244,34 @@ pub(crate) async fn download_url(
         response = Some(r.error_for_status()?);
         break;
     }
-    let response = response.ok_or_else(|| Error::InvalidState("Too many redirects.".into()))?;
+    response.ok_or_else(|| Error::InvalidState("Too many redirects.".into()))
+}
+
+/// Downloads `url` into `dir` of the server's files. Returns where it went. Setting
+/// `cancel` stops it (within half a second), removing what it had written.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn download_url(
+    http_timeout: std::time::Duration,
+    paths: &Paths,
+    id: &str,
+    dir: &str,
+    url: &str,
+    name: Option<&str>,
+    cancel: &AtomicBool,
+    on_progress: &(dyn Fn(UrlDownloadProgress) + Send + Sync),
+) -> Result<String> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    let stopped = || cancel.load(Ordering::Relaxed);
+    let url = check_download_url(url)?;
+    let folder = resolve(paths, id, dir)?;
+    if !folder.is_dir() {
+        return Err(Error::InvalidState("Download into a folder.".into()));
+    }
+    let wanted = download_name(&url, name)?;
+
+    let response = get_public(url, http_timeout, &stopped).await?;
     let total = response.content_length();
     if total.is_some_and(|t| t > MAX_DOWNLOAD_BYTES) {
         return Err(Error::InvalidState(
@@ -276,7 +285,10 @@ pub(crate) async fn download_url(
         std::process::id()
     ));
     let written = async {
-        let mut file = tokio::fs::File::create(&partial)
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)
             .await
             .map_err(Error::io("create", &partial))?;
         let mut done = 0u64;

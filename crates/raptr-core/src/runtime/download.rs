@@ -101,7 +101,12 @@ pub async fn download(
     let total = response.content_length();
     // However it fails, the half-written `.part` goes.
     let written = async {
-        let mut file = tokio::fs::File::create(&part)
+        // A new file only: never write through something already there (a symlink).
+        let _ = tokio::fs::remove_file(&part).await;
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
             .await
             .map_err(Error::io("create", &part))?;
         let mut hasher = Hasher::for_checksum(checksum);

@@ -290,6 +290,9 @@ pub struct DestinationInput {
     /// later). Without it, nobody can restore them: keep it safe.
     #[serde(default)]
     pub password: Option<String>,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

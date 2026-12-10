@@ -15,7 +15,7 @@ use crate::storage::activity;
 use crate::storage::files::{ArchiveFormat, sftp};
 use crate::{Core, ServerInfo};
 
-use super::methods::{confirm, parse, reply, server, settings_of};
+use super::methods::{confirm, confirm_if_ai, parse, reply, server, settings_of};
 use super::{RpcError, RpcResult};
 
 pub const METHODS: &[&str] = &[
@@ -220,6 +220,10 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         "files_pull" => {
             let q: p::FilesPull = parse(params)?;
             server(core, &q.id)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!("This downloads {} into the server {}.", q.url, q.id),
+            )?;
             reply(p::JobStarted {
                 job: core.start_download(&q.id, &q.dir, &q.url, q.name)?,
             })
@@ -519,8 +523,12 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             reply(core.upnp_mappings().await?)
         }
         "upnp_forward" => {
-            let q: p::ServerId = parse(params)?;
+            let q: p::ShareServer = parse(params)?;
             server(core, &q.id)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!("This opens the server {} to the internet.", q.id),
+            )?;
             done(core.upnp_forward(&q.id).await?)
         }
         "upnp_unforward" => {
@@ -539,8 +547,15 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             reply(core.server_list_ping(&q.id).await?)
         }
         "playit_share" => {
-            let q: p::ServerId = parse(params)?;
+            let q: p::ShareServer = parse(params)?;
             server(core, &q.id)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This gives the server {} an address anyone on the internet can join.",
+                    q.id
+                ),
+            )?;
             core.playit_share(&q.id)?;
             done("Shared: it gets its playit.gg address when it runs.")
         }

@@ -60,7 +60,7 @@ fn a_folder_is_copied_and_left_alone() {
         "chunks"
     );
     assert!(folder.join("plugins/Essentials.jar").exists());
-    assert!(folder.join("raptr.toml").exists());
+    assert!(core.paths().config(&id).is_file());
     let server = core.server(&id).unwrap();
     assert_eq!(server.config.values["PORT"], port.to_string());
     // The original is untouched.

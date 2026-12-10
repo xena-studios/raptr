@@ -27,11 +27,13 @@ pub async fn try_send(
     };
     // Discord reads "content", Slack reads "text"; each ignores the other.
     let body = serde_json::json!({ "content": text, "text": text, "username": "Raptr" });
+    // The address is a secret: keep it out of errors (and so out of the logs).
     http.post(url)
         .json(&body)
         .send()
         .await
-        .and_then(|r| r.error_for_status())?;
+        .and_then(|r| r.error_for_status())
+        .map_err(reqwest::Error::without_url)?;
     Ok(())
 }
 

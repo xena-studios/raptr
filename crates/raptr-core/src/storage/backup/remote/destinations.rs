@@ -707,6 +707,7 @@ mod tests {
             folder: Some(folder.into()),
             s3: None,
             password: password.map(str::to_string),
+            confirm: false,
         };
         // Absolute on every system ("/no/such" has no drive on Windows).
         let nowhere = drive.path().join("no").join("such").join("folder");

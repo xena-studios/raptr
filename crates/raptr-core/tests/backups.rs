@@ -80,6 +80,7 @@ fn backups_are_copied_to_a_folder_and_restored_from_it() {
             folder: Some(drive.path().to_string_lossy().into_owned()),
             s3: None,
             password: None,
+            confirm: false,
         }))
         .unwrap();
     assert_eq!(core.backup_destinations().len(), 1);
@@ -190,6 +191,7 @@ fn backups_are_copied_to_s3_encrypted_and_restored_from_it() {
             path_style: Some(true),
         }),
         password: password.map(Into::into),
+        confirm: false,
     };
 
     let checked = core

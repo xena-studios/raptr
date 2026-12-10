@@ -26,6 +26,16 @@ pub struct ServerId {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ShareServer {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Confirmed {
     /// The server's id, from list_servers.
     pub id: String,
@@ -258,6 +268,9 @@ pub struct ImportServer {
     /// The user read and accepted the EULA.
     #[serde(default)]
     pub accept_eula: bool,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -957,6 +970,9 @@ pub struct EggImport {
     /// An https address of an egg file.
     #[serde(default)]
     pub url: Option<String>,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

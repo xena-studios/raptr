@@ -365,9 +365,14 @@ impl Core {
                 ));
             }
             let source = inner.paths.server(&id);
-            tokio::task::spawn_blocking(move || backup::zip_folder(&source, &dest, &["raptr.pid"]))
-                .await
-                .map_err(|e| Error::Other(e.to_string()))?
+            let config = store::to_text(&inner.config(&id)?)?;
+            tokio::task::spawn_blocking(move || {
+                // The folder's files, and the settings (kept outside it) as `raptr.toml`.
+                backup::zip_folder(&source, &dest, backup::SKIP)?;
+                add_to_zip(&dest, store::CONFIG_FILE, config.as_bytes())
+            })
+            .await
+            .map_err(|e| Error::Other(e.to_string()))?
         })
     }
 
@@ -383,9 +388,12 @@ impl Core {
             let unpacked = staging.clone();
             let config = tokio::task::spawn_blocking(move || -> Result<ServerConfig> {
                 crate::runtime::java::extract(&archive, &unpacked)?;
-                store::load(&unpacked).map_err(|_| {
+                let settings = unpacked.join(store::CONFIG_FILE);
+                let config = store::read(&settings).map_err(|_| {
                     Error::InvalidState("That zip isn't a server exported from Raptr.".into())
-                })
+                })?;
+                let _ = std::fs::remove_file(&settings);
+                Ok(config)
             })
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
@@ -396,7 +404,9 @@ impl Core {
                     return Err(e);
                 }
             };
-            let recipe_known = inner.recipe(&config.recipe).is_some();
+            let recipe = inner.recipe(&config.recipe);
+            let recipe_known = recipe.is_some();
+            untrusted_import(&mut config, recipe.as_ref());
             config.id = store::unique_id(&inner.paths, &config.name);
             let folder = inner.paths.server(&config.id);
             std::fs::create_dir_all(inner.paths.servers())
@@ -475,4 +485,42 @@ impl Core {
             Ok(())
         })
     }
+}
+
+/// A server exported elsewhere may have been made by anyone: nothing in its settings
+/// runs by itself, opens it to the internet or adds to what starts the server, until
+/// the user turns it on here.
+pub(crate) fn untrusted_import(
+    config: &mut ServerConfig,
+    recipe: Option<&crate::catalog::recipe::Recipe>,
+) {
+    config.autostart = false;
+    config.upnp = false;
+    config.schedules.clear();
+    config.restart_at = None;
+    config.domain = None;
+    if let Some(installed) = &mut config.installed {
+        installed.jvm_flags.clear();
+    }
+    if let Some(recipe) = recipe
+        && !recipe.supports(config.backend)
+    {
+        config.backend = recipe.backends[0];
+    }
+}
+
+/// Adds one file to a finished zip.
+fn add_to_zip(zip_path: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(zip_path)
+        .map_err(Error::io("open", zip_path))?;
+    let mut zip = zip::ZipWriter::new_append(file).map_err(|e| Error::Other(e.to_string()))?;
+    zip.start_file(name, zip::write::SimpleFileOptions::default())
+        .map_err(|e| Error::Other(e.to_string()))?;
+    zip.write_all(bytes).map_err(Error::io("write", zip_path))?;
+    zip.finish().map_err(|e| Error::Other(e.to_string()))?;
+    Ok(())
 }

@@ -12,12 +12,12 @@ use common::*;
 
 #[test]
 fn settings_are_checked_and_saved() {
-    let (dir, core, id) = setup();
+    let (_dir, core, id) = setup();
     let bad = BTreeMap::from([("PORT".to_string(), "80".to_string())]);
     assert!(core.update_settings(&id, "Fake", &bad).is_err());
     let good = BTreeMap::from([("PORT".to_string(), "25600".to_string())]);
     core.update_settings(&id, "Renamed", &good).unwrap();
-    let saved = store::load(&dir.path().join("servers/fake")).unwrap();
+    let saved = store::load(core.paths(), "fake").unwrap();
     assert_eq!(saved.name, "Renamed");
     assert_eq!(saved.values["PORT"], "25600");
 }
@@ -66,11 +66,17 @@ fn delete_stops_sharing_and_forgets_the_tunnel() {
 fn export_and_import_round_trip() {
     let (dir, core, id) = setup();
     std::fs::write(dir.path().join("servers/fake/world.dat"), b"world").unwrap();
+    core.set_autostart(&id, true).unwrap();
+    core.set_upnp(&id, true).unwrap();
     let archive = dir.path().join("fake-export.zip");
     core.block_on(core.export_server(&id, &archive)).unwrap();
     let new_id = core.block_on(core.import_server(&archive)).unwrap();
     assert_eq!(new_id, "fake-2");
     let imported = core.server(&new_id).unwrap();
+    // Its settings came along, but nothing that runs by itself or opens it up.
+    assert!(!imported.config.autostart && !imported.config.upnp);
+    assert!(!dir.path().join("servers/fake-2/raptr.toml").exists());
+    assert!(core.paths().config(&new_id).is_file());
     assert_eq!(
         imported.config.values["PORT"],
         core.server(&id).unwrap().config.values["PORT"]
@@ -84,7 +90,7 @@ fn export_and_import_round_trip() {
 
 #[test]
 fn groups_rename_and_ungroup() {
-    let (dir, core, id) = setup();
+    let (_dir, core, id) = setup();
     core.set_group(&id, Some(" Survival ")).unwrap();
     assert_eq!(core.groups(), ["Survival"]);
     core.set_group_collapsed("Survival", true).unwrap();
@@ -95,7 +101,7 @@ fn groups_rename_and_ungroup() {
     );
     assert_eq!(core.settings().collapsed_groups, ["SMPs"]);
     core.rename(&id, "Main SMP").unwrap();
-    let saved = store::load(&dir.path().join("servers/fake")).unwrap();
+    let saved = store::load(core.paths(), "fake").unwrap();
     assert_eq!(
         (saved.name.as_str(), saved.group.as_deref()),
         ("Main SMP", Some("SMPs"))

@@ -1,6 +1,6 @@
 //! Multi-step schedules: "warn players → back up → restart", run at times of day (in
 //! the computer's time zone), every few minutes, monthly, once, on a cron expression,
-//! or when the server starts, crashes or empties. Saved in each server's `raptr.toml`.
+//! or when the server starts, crashes or empties. Saved in each server's settings.
 //! `run` has the scheduler that runs them; `cron` parses cron expressions.
 
 use std::future::Future;

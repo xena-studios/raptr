@@ -7,7 +7,7 @@ use crate::Core;
 use crate::protocol as p;
 use crate::storage::backup::api::to_protocol;
 
-use super::methods::{confirm, parse, reply, server};
+use super::methods::{confirm, confirm_if_ai, parse, reply, server};
 use super::{RpcError, RpcResult};
 
 pub const METHODS: &[&str] = &[
@@ -198,10 +198,21 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         }
         "backup_destination_test" => {
             let q: p::DestinationInput = parse(params)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!("This connects to the backup destination {}.", q.name),
+            )?;
             reply(core.test_backup_destination(q).await?)
         }
         "backup_destination_save" => {
             let q: p::DestinationInput = parse(params)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This saves the backup destination {}; backups can be copied there.",
+                    q.name
+                ),
+            )?;
             reply(core.save_backup_destination(q).await?)
         }
         "backup_destination_delete" => {

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// A server's saved settings: `raptr.toml` in the server's folder.
+/// A server's saved settings: `<data>/configs/<id>.toml` (`raptr.toml` in an export).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ServerConfig {
     /// Folder name and stable id, derived from the name when the server is created.

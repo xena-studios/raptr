@@ -29,7 +29,9 @@ impl Core {
     }
 
     /// Imports an egg: a Pterodactyl or Pelican egg file (JSON or YAML), or a Raptr
-    /// egg's folder. It's saved as `<data>/eggs/<id>/egg.yaml` and runs in Docker.
+    /// egg's folder. It's saved as `<data>/eggs/<id>/egg.yaml`. Its servers run in
+    /// Docker, or, if it has a `native:` block (`x-raptr.native`), on this computer:
+    /// that block's commands run as the user, so only import eggs you trust.
     /// Returns the recipe and what changed on the way in.
     pub fn import_egg(&self, path: &Path) -> Result<(Recipe, Vec<String>)> {
         let imported = eggs::read_any(path).map_err(Error::InvalidState)?;
@@ -44,18 +46,39 @@ impl Core {
         let core = self.clone();
         let url = url.trim().to_string();
         self.spawn(async move {
+            use futures_util::StreamExt;
+            const MAX_EGG_BYTES: usize = 1024 * 1024;
+            let too_big = || Error::InvalidState("That file is too big to be an egg.".into());
             if !url.starts_with("https://") {
                 return Err(Error::InvalidState(
                     "Egg addresses must start with https://".into(),
                 ));
             }
-            let response = core.inner.http.get(&url).send().await?.error_for_status()?;
-            if response.content_length().is_some_and(|n| n > 1024 * 1024) {
-                return Err(Error::InvalidState(
-                    "That file is too big to be an egg.".into(),
-                ));
+            // Public hosts only, as for "Download from URL".
+            let checked = crate::storage::files::check_download_url(&url)?;
+            let response = crate::storage::files::get_public(
+                checked,
+                std::time::Duration::from_secs(15),
+                &|| false,
+            )
+            .await?;
+            if response
+                .content_length()
+                .is_some_and(|n| n > MAX_EGG_BYTES as u64)
+            {
+                return Err(too_big());
             }
-            let text = response.text().await?;
+            // The size it claims may be wrong: stop reading past the limit.
+            let mut body = Vec::new();
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                body.extend_from_slice(&chunk?);
+                if body.len() > MAX_EGG_BYTES {
+                    return Err(too_big());
+                }
+            }
+            let text = String::from_utf8(body)
+                .map_err(|_| Error::InvalidState("That file isn't an egg.".into()))?;
             let imported = eggs::ptdl::import(&text).map_err(Error::InvalidState)?;
             core.save_imported(imported)
         })
@@ -85,6 +108,11 @@ impl Core {
         let native_id = crate::catalog::recipe::imported_native_id(&id);
         if let Some(native) = eggs::native::compile(&imported.egg, &native_id) {
             made.push(native.map_err(Error::InvalidState)?);
+            notes.push(
+                "This egg can also run on this computer, outside a container: its \
+                 commands run as you, so only use it if you trust where it came from."
+                    .into(),
+            );
         }
         if made.is_empty() {
             return Err(Error::InvalidState(

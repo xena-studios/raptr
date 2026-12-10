@@ -36,6 +36,10 @@ pub struct Method {
     pub read_only: bool,
     /// Needs `"confirm": true`: the caller must ask the user first.
     pub destructive: bool,
+    /// Can run code on this computer, open a server to the internet or send data
+    /// away: AI tools must ask the user and pass `"confirm": true` (the app's own
+    /// buttons needn't).
+    pub ask_first: bool,
     params: fn() -> Value,
     result: fn() -> Value,
 }
@@ -90,6 +94,7 @@ const fn method<P: JsonSchema, R: JsonSchema>(
         tool: true,
         read_only: false,
         destructive: false,
+        ask_first: false,
         params: schema_of::<P>,
         result: output_schema_of::<R>,
     }
@@ -103,6 +108,11 @@ impl Method {
 
     const fn destructive(mut self) -> Self {
         self.destructive = true;
+        self
+    }
+
+    const fn ask_first(mut self) -> Self {
+        self.ask_first = true;
         self
     }
 
@@ -147,12 +157,14 @@ pub static METHODS: &[Method] = &[
     ),
     method::<ImportServer, ImportStarted>(
         "import_server",
-        "Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree.",
-    ),
+        "Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. Its files can run on this computer: ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<EggImport, EggImported>(
         "egg_import",
-        "Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. Returns its egg id for create_server and anything that couldn't be translated.",
-    ),
+        "Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. Returns its egg id for create_server and anything that couldn't be translated. An egg can run commands on this computer: ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<EggExport, EggExported>(
         "egg_export",
         "An egg as Pterodactyl egg JSON (PTDL_v2), which imports into a Pterodactyl or Pelican panel. Raptr's own features ride along in an x-raptr key unless plain.",
@@ -200,7 +212,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<WriteFile, Written>(
         "write_file",
-        "Write a text file in a server's folder (replacing it). Config changes apply on the next start. Stop the server before editing world files.",
+        "Write a text file in a server's folder. An existing file is replaced whole, with no undo: read it first, and tell the user before replacing one they didn't ask you to change. Config changes apply on the next start. Stop the server before editing world files.",
     ),
     method::<DeleteFile, Trashed>(
         "delete_file",
@@ -273,12 +285,14 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DestinationInput, DestinationTest>(
         "backup_destination_test",
-        "Check a destination works (writes, reads and deletes a test file) before saving it, and list backups already there.",
-    ),
+        "Check a destination works (writes, reads and deletes a test file) before saving it, and list backups already there. It connects to the address given: ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<DestinationInput, Destination>(
         "backup_destination_save",
-        "Add a destination, or change one (leave the S3 secret out to keep it). It's checked first.",
-    ),
+        "Add a destination, or change one (leave the S3 secret out to keep it). It's checked first. Backups can be copied there: ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<DestinationDelete, Done>(
         "backup_destination_delete",
         "Remove a destination, optionally deleting the backups stored there. Destructive: ask the user first.",
@@ -385,8 +399,9 @@ pub static METHODS: &[Method] = &[
     .not_a_tool(),
     method::<FilesPull, JobStarted>(
         "files_pull",
-        "Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list.",
-    ),
+        "Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list. A plugin or mod runs on this computer: ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<ServerId, Vec<crate::storage::files::transfers::Transfer>>(
         "transfers_list",
         "A server's downloads and SFTP imports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes).",
@@ -511,10 +526,11 @@ pub static METHODS: &[Method] = &[
         "The router's internet address (via UPnP), and whether the provider shares it (CGNAT), which stops port forwarding.",
     )
     .read_only(),
-    method::<ServerId, Done>(
+    method::<ShareServer, Done>(
         "playit_share",
-        "Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account.",
-    ),
+        "Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<ServerId, Done>("playit_unshare", "Stop sharing a server through playit.gg."),
     method::<ServerId, NetworkCheck>(
         "network_check",
@@ -531,10 +547,11 @@ pub static METHODS: &[Method] = &[
         "The port forwards the router has (via UPnP): which go to this computer and which Raptr server each is for.",
     )
     .read_only(),
-    method::<ServerId, Done>(
+    method::<ShareServer, Done>(
         "upnp_forward",
-        "Forward a running server's ports on the router now (via UPnP), without restarting it.",
-    ),
+        "Forward a running server's ports on the router now (via UPnP), without restarting it. This opens it to the internet: ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<ServerId, Done>(
         "upnp_unforward",
         "Remove a server's port forwards from the router.",

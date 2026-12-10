@@ -10,7 +10,8 @@ fn method_names_are_unique() {
 }
 
 /// AI tools read these schemas: every parameter is described, unknown ones are refused,
-/// and only destructive methods (and all of them) take `confirm`, which must be true.
+/// and only destructive methods (and all of them) take `confirm`, which must be true;
+/// methods AI tools must ask about first take it too.
 #[test]
 fn tool_schemas_are_complete() {
     for m in METHODS {
@@ -31,9 +32,14 @@ fn tool_schemas_are_complete() {
             );
         }
         let confirm = properties.get("confirm");
-        assert_eq!(confirm.is_some(), m.destructive, "{}", m.name);
-        if let Some(confirm) = confirm {
-            assert_eq!(confirm["const"], true, "{}", m.name);
+        assert_eq!(
+            confirm.is_some(),
+            m.destructive || m.ask_first,
+            "{}",
+            m.name
+        );
+        if m.destructive {
+            assert_eq!(confirm.unwrap()["const"], true, "{}", m.name);
         }
         assert!(!m.description.is_empty());
         let _ = m.result_schema();

@@ -119,7 +119,7 @@ fn guide(paths: &Paths, config: &ServerConfig, recipe: &Recipe, file: &str) -> S
 
     s.push_str("## Files\n\n");
     s.push_str(
-        "- `raptr.toml`: Raptr's settings for this server. Change them in the app, not here.\n",
+        "- Raptr keeps this server's own settings outside this folder: change them in the app.\n",
     );
     let other = if file == CLAUDE_FILE {
         AGENTS_FILE

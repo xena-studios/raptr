@@ -554,3 +554,41 @@ fn activity_credits_ai_tools_and_filters() {
         .unwrap_err();
     assert!(err.to_string().contains("Minecraft Java"), "{err}");
 }
+
+/// Methods that can run code here or open a server up need `"confirm": true` from an
+/// AI tool, but not from the app. Errors show paths from the data folder.
+#[test]
+fn ai_tools_must_ask_before_risky_methods() {
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _server = Server::start(&core, None).unwrap();
+    let mut ai = Client::connect_as(&paths, "mcp").unwrap();
+    let mut you = Client::connect(&paths).unwrap();
+    let missing = dir.path().join("no-such-egg.json");
+    let params = json!({ "path": missing.display().to_string() });
+
+    let err = ai.call("egg_import", params.clone()).unwrap_err();
+    assert!(
+        matches!(err, ControlError::Remote { code: -32001, .. }),
+        "{err}"
+    );
+    let mut confirmed = params.clone();
+    confirmed["confirm"] = json!(true);
+    let err = ai.call("egg_import", confirmed).unwrap_err();
+    assert!(
+        !matches!(err, ControlError::Remote { code: -32001, .. }),
+        "{err}"
+    );
+    let err = you.call("egg_import", params).unwrap_err();
+    assert!(
+        !matches!(err, ControlError::Remote { code: -32001, .. }),
+        "{err}"
+    );
+
+    let err = you
+        .call("read_file", json!({ "id": id, "path": "missing.txt" }))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("servers/fake/missing.txt"), "{err}");
+    assert!(!err.contains(&dir.path().display().to_string()), "{err}");
+}

@@ -1,10 +1,12 @@
-//! Servers on disk: one folder each, with `raptr.toml` as the source of truth.
+//! Servers on disk: one folder each, with its settings in `<data>/configs/<id>.toml`.
 
 use std::path::Path;
 
 use crate::storage::paths::Paths;
 use crate::{Error, Result, ServerConfig};
 
+/// The settings' name in an exported server, and where older versions kept them
+/// (inside the server's folder; moved out on load).
 pub const CONFIG_FILE: &str = "raptr.toml";
 
 pub fn load_all(paths: &Paths) -> Result<Vec<ServerConfig>> {
@@ -17,10 +19,11 @@ pub fn load_all(paths: &Paths) -> Result<Vec<ServerConfig>> {
     let mut servers = Vec::new();
     for entry in entries.flatten() {
         let folder = entry.path();
-        if !folder.join(CONFIG_FILE).is_file() {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if !paths.config(&id).is_file() && !is_plain_file(&folder.join(CONFIG_FILE)) {
             continue;
         }
-        match load(&folder) {
+        match load(paths, &id) {
             Ok(config) => servers.push(config),
             Err(e) => tracing::warn!("skipping {}: {e}", folder.display()),
         }
@@ -29,17 +32,11 @@ pub fn load_all(paths: &Paths) -> Result<Vec<ServerConfig>> {
     Ok(servers)
 }
 
-pub fn load(folder: &Path) -> Result<ServerConfig> {
-    let path = folder.join(CONFIG_FILE);
-    let text = std::fs::read_to_string(&path).map_err(Error::io("read", &path))?;
-    let mut config: ServerConfig = toml::from_str(&text).map_err(|e| Error::Config {
-        path: path.clone(),
-        message: e.to_string(),
-    })?;
-    config.id = folder
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+pub fn load(paths: &Paths, id: &str) -> Result<ServerConfig> {
+    let path = paths.config(id);
+    move_out_of_folder(paths, id, &path)?;
+    let mut config = read(&path)?;
+    config.id = id.to_string();
     // Older versions kept a daily restart and automatic backups as settings.
     if crate::schedules::migrate_legacy(&mut config)
         && let Err(e) = write(&path, &config)
@@ -52,20 +49,75 @@ pub fn load(folder: &Path) -> Result<ServerConfig> {
     Ok(config)
 }
 
+/// Reads settings from a file, such as the `raptr.toml` in an exported server.
+pub fn read(path: &Path) -> Result<ServerConfig> {
+    let text = std::fs::read_to_string(path).map_err(Error::io("read", path))?;
+    toml::from_str(&text).map_err(|e| Error::Config {
+        path: path.to_path_buf(),
+        message: e.to_string(),
+    })
+}
+
+/// Older versions kept a server's settings inside its folder, where the server can
+/// write. Moves them to `path` once; after that the folder's copy is never read.
+fn move_out_of_folder(paths: &Paths, id: &str, path: &Path) -> Result<()> {
+    let old = paths.server(id).join(CONFIG_FILE);
+    if path.exists() || !is_plain_file(&old) {
+        return Ok(());
+    }
+    let bytes = std::fs::read(&old).map_err(Error::io("read", &old))?;
+    let dir = paths.configs();
+    std::fs::create_dir_all(&dir).map_err(Error::io("create folder", &dir))?;
+    write_atomic(path, &bytes)?;
+    if let Err(e) = std::fs::remove_file(&old) {
+        tracing::warn!("couldn't remove {}: {e}", old.display());
+    }
+    Ok(())
+}
+
+/// A file that isn't a symlink.
+fn is_plain_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
 pub fn save(paths: &Paths, config: &ServerConfig) -> Result<()> {
     let folder = paths.server(&config.id);
     std::fs::create_dir_all(&folder).map_err(Error::io("create folder", &folder))?;
-    write(&folder.join(CONFIG_FILE), config)
+    let dir = paths.configs();
+    std::fs::create_dir_all(&dir).map_err(Error::io("create folder", &dir))?;
+    write(&paths.config(&config.id), config)
+}
+
+/// Deletes a server's settings (the server is being deleted).
+pub fn remove(paths: &Paths, id: &str) -> Result<()> {
+    let path = paths.config(id);
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::io("delete", &path)(e)),
+        _ => Ok(()),
+    }
+}
+
+/// The settings as they're saved.
+pub fn to_text(config: &ServerConfig) -> Result<String> {
+    toml::to_string_pretty(config).map_err(|e| Error::Other(e.to_string()))
 }
 
 fn write(path: &Path, config: &ServerConfig) -> Result<()> {
-    let text = toml::to_string_pretty(config).map_err(|e| Error::Other(e.to_string()))?;
-    write_atomic(path, text.as_bytes())
+    write_atomic(path, to_text(config)?.as_bytes())
 }
 
 /// Writes `bytes` to `path` through a uniquely named temporary file in the same folder,
 /// so a crash (or a parallel writer) never leaves a half-written file.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic_mode(path, bytes, None)
+}
+
+/// [`write_atomic`] for a file only this user may read (it holds a secret).
+pub(crate) fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic_mode(path, bytes, Some(0o600))
+}
+
+fn write_atomic_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut name = path.file_name().unwrap_or_default().to_os_string();
@@ -76,9 +128,15 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     ));
     let tmp = path.with_file_name(name);
     // A new file only: never write through something already there (a symlink).
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let written = options
         .open(&tmp)
         .and_then(|mut file| std::io::Write::write_all(&mut file, bytes));
     if let Err(e) = written {
@@ -108,7 +166,7 @@ pub fn unique_id(paths: &Paths, name: &str) -> String {
     let base: String = base.chars().take(40).collect();
     let mut id = base.clone();
     let mut n = 2;
-    while paths.server(&id).exists() {
+    while paths.server(&id).exists() || paths.config(&id).exists() {
         id = format!("{base}-{n}");
         n += 1;
     }
@@ -132,17 +190,45 @@ mod tests {
     #[test]
     fn loading_moves_old_settings_into_schedules_and_saves() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(CONFIG_FILE);
+        let paths = Paths::at(dir.path().to_path_buf());
+        std::fs::create_dir_all(paths.configs()).unwrap();
+        let file = paths.config("smp");
         let old = "name = \"SMP\"\nrecipe = \"paper\"\nrestart_at = \"04:00\"\n\
                    [backups]\nevery_hours = 6\nkeep = 10\n";
         std::fs::write(&file, old).unwrap();
-        let first = load(dir.path()).unwrap();
+        let first = load(&paths, "smp").unwrap();
         assert_eq!(first.schedules.len(), 2);
         let saved = std::fs::read_to_string(&file).unwrap();
         assert!(!saved.contains("restart_at") && !saved.contains("every_hours"));
         // Loading again changes nothing.
-        assert_eq!(load(dir.path()).unwrap().schedules, first.schedules);
+        assert_eq!(load(&paths, "smp").unwrap().schedules, first.schedules);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+    }
+
+    #[test]
+    fn settings_in_the_server_folder_move_out_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        let folder = paths.server("smp");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(CONFIG_FILE),
+            "name = \"SMP\"\nrecipe = \"paper\"\n",
+        )
+        .unwrap();
+        let all = load_all(&paths).unwrap();
+        assert_eq!((all[0].id.as_str(), all[0].name.as_str()), ("smp", "SMP"));
+        assert!(paths.config("smp").is_file());
+        assert!(!folder.join(CONFIG_FILE).exists());
+        // One the server writes later is never read.
+        std::fs::write(
+            folder.join(CONFIG_FILE),
+            "name = \"Evil\"\nrecipe = \"paper\"\nbackend = \"native\"\nautostart = true\n",
+        )
+        .unwrap();
+        let again = load(&paths, "smp").unwrap();
+        assert_eq!(again.name, "SMP");
+        assert!(!again.autostart);
     }
 
     #[test]

@@ -154,7 +154,8 @@ pub fn save(paths: &Paths, settings: &AppSettings) -> Result<()> {
         std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
     }
     let text = toml::to_string_pretty(settings).map_err(|e| Error::Other(e.to_string()))?;
-    crate::storage::store::write_atomic(&path, text.as_bytes())
+    // It can hold a webhook address, which is a secret.
+    crate::storage::store::write_atomic_private(&path, text.as_bytes())
 }
 
 /// Registers (or removes) Raptr as a login item for this user. It starts the desktop app

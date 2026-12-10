@@ -402,6 +402,15 @@ pub fn folder(addons: &Addons, server: &Path) -> PathBuf {
     }
 }
 
+/// [`folder`], refused if it leads outside the server's folder (a symlink the
+/// server or its container made).
+fn checked_folder(addons: &Addons, server: &Path) -> Result<PathBuf> {
+    let dir = folder(addons, server);
+    let real_root = server.canonicalize().map_err(Error::io("open", server))?;
+    crate::storage::files::ensure_inside(&real_root, &dir)?;
+    Ok(dir)
+}
+
 fn extension(kind: AddonKind) -> &'static str {
     match kind {
         AddonKind::Datapack => ".zip",
@@ -621,7 +630,7 @@ pub async fn install(
         Some(id) => Some(chosen_version(http, addons, project, id).await?),
         None => None,
     };
-    let dir = folder(addons, server);
+    let dir = checked_folder(addons, server)?;
     let present: HashSet<String> = installed(http, addons, game_version, server, false)
         .await
         .unwrap_or_default()
@@ -1071,7 +1080,7 @@ pub async fn update(
 ) -> Result<String> {
     check_file(addons.kind, file)?;
     let server = paths.server(id);
-    let dir = folder(addons, &server);
+    let dir = checked_folder(addons, &server)?;
     let current = dir.join(file);
     let sha1 = sha1_of(&current)?;
     let mut body = serde_json::json!({ "loaders": addons.loaders });
@@ -1103,7 +1112,7 @@ pub async fn update(
 /// Turns an add-on on or off by renaming it to and from `name.jar.disabled`.
 pub fn set_enabled(addons: &Addons, server: &Path, file: &str, enabled: bool) -> Result<String> {
     check_file(addons.kind, file)?;
-    let dir = folder(addons, server);
+    let dir = checked_folder(addons, server)?;
     let base = file.trim_end_matches(".disabled");
     let target = if enabled {
         base.to_string()

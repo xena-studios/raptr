@@ -768,13 +768,13 @@ mod tests {
 
         core.set_motd("smp", "&6Gold\\n&fsecond").unwrap();
         assert_eq!(core.motd("smp").unwrap(), "§6Gold\\n§fsecond");
-        let saved = crate::storage::store::load(&paths.server("smp")).unwrap();
+        let saved = crate::storage::store::load(&paths, "smp").unwrap();
         assert_eq!(saved.values["MOTD"], "§6Gold\\n§fsecond");
         let props = std::fs::read_to_string(paths.server("smp").join("server.properties")).unwrap();
         assert!(props.contains("motd=§6Gold\\n§fsecond"), "{props}");
 
         core.set_java_version("smp", 17).unwrap();
-        let saved = crate::storage::store::load(&paths.server("smp")).unwrap();
+        let saved = crate::storage::store::load(&paths, "smp").unwrap();
         assert_eq!(saved.installed.unwrap().java_major, Some(17));
         assert!(core.set_java_version("smp", 7).is_err());
 
