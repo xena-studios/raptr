@@ -5,7 +5,6 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import { Select } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { toast } from "@/components/ui/toast";
 import { copyText } from "@/lib/hooks";
 import { openWith } from "@/lib/open";
 import { q } from "@/lib/queries";

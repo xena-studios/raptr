@@ -2,23 +2,66 @@
 // name (server.properties and TOML as INI, YAML, JSON and .mcmeta, scripts…), its
 // colours from Raptr's tokens (light or dark, following the theme), ⌘S to save.
 // Loaded only when a file is opened (its own chunk, with its workers).
-import "monaco-editor/editor/editor.main.js";
-import * as monaco from "monaco-editor";
+// Only what Raptr's files need: the editor, the everyday editing features, the languages
+// in lib/languages.ts (colours only) and JSON's checking. Not the TypeScript, CSS and HTML
+// language services (about 9 MB), which server files don't need.
+import * as monaco from "monaco-editor/editor/editor.api.js";
+import "monaco-editor/editor/browser/coreCommands.js";
+import "monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js";
+import "monaco-editor/editor/contrib/caretOperations/browser/caretOperations.js";
+import "monaco-editor/editor/contrib/caretOperations/browser/transpose.js";
+import "monaco-editor/editor/contrib/clipboard/browser/clipboard.js";
+import "monaco-editor/editor/contrib/comment/browser/comment.js";
+import "monaco-editor/editor/contrib/contextmenu/browser/contextmenu.js";
+import "monaco-editor/editor/contrib/cursorUndo/browser/cursorUndo.js";
+import "monaco-editor/editor/contrib/dnd/browser/dnd.js";
+import "monaco-editor/features/find/register.js";
+import "monaco-editor/editor/contrib/folding/browser/folding.js";
+import "monaco-editor/editor/contrib/fontZoom/browser/fontZoom.js";
+import "monaco-editor/editor/contrib/format/browser/formatActions.js";
+import "monaco-editor/editor/contrib/hover/browser/hoverContribution.js";
+import "monaco-editor/editor/contrib/indentation/browser/indentation.js";
+import "monaco-editor/editor/contrib/lineSelection/browser/lineSelection.js";
+import "monaco-editor/editor/contrib/linesOperations/browser/linesOperations.js";
+import "monaco-editor/editor/contrib/links/browser/links.js";
+import "monaco-editor/editor/contrib/multicursor/browser/multicursor.js";
+import "monaco-editor/editor/contrib/readOnlyMessage/browser/contribution.js";
+import "monaco-editor/editor/contrib/smartSelect/browser/smartSelect.js";
+import "monaco-editor/editor/contrib/snippet/browser/snippetController2.js";
+import "monaco-editor/editor/contrib/stickyScroll/browser/stickyScrollContribution.js";
+import "monaco-editor/editor/contrib/suggest/browser/suggestController.js";
+import "monaco-editor/editor/contrib/tokenization/browser/tokenization.js";
+import "monaco-editor/editor/contrib/wordHighlighter/browser/wordHighlighter.js";
+import "monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js";
+import "monaco-editor/editor/contrib/wordPartOperations/browser/wordPartOperations.js";
+import "monaco-editor/editor/standalone/browser/quickAccess/standaloneCommandsQuickAccess.js";
+import "monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoLineQuickAccess.js";
+import "monaco-editor/languages/features/json/register.js";
+import "monaco-editor/languages/definitions/ini/register.js";
+import "monaco-editor/languages/definitions/yaml/register.js";
+import "monaco-editor/languages/definitions/shell/register.js";
+import "monaco-editor/languages/definitions/bat/register.js";
+import "monaco-editor/languages/definitions/powershell/register.js";
+import "monaco-editor/languages/definitions/javascript/register.js";
+import "monaco-editor/languages/definitions/typescript/register.js";
+import "monaco-editor/languages/definitions/python/register.js";
+import "monaco-editor/languages/definitions/lua/register.js";
+import "monaco-editor/languages/definitions/java/register.js";
+import "monaco-editor/languages/definitions/kotlin/register.js";
+import "monaco-editor/languages/definitions/xml/register.js";
+import "monaco-editor/languages/definitions/markdown/register.js";
+import "monaco-editor/languages/definitions/html/register.js";
+import "monaco-editor/languages/definitions/css/register.js";
+import "monaco-editor/languages/definitions/sql/register.js";
+import "monaco-editor/languages/definitions/dockerfile/register.js";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
-import CssWorker from "monaco-editor/languages/features/css/css.worker.js?worker";
-import HtmlWorker from "monaco-editor/languages/features/html/html.worker.js?worker";
 import JsonWorker from "monaco-editor/languages/features/json/json.worker.js?worker";
-import TsWorker from "monaco-editor/languages/features/typescript/ts.worker.js?worker";
 import { type Ref, useEffect, useImperativeHandle, useRef } from "react";
 import { languageOf } from "@/lib/languages";
 
 self.MonacoEnvironment = {
   getWorker(_id: string, label: string) {
-    if (label === "json") return new JsonWorker();
-    if (label === "css" || label === "scss" || label === "less") return new CssWorker();
-    if (label === "html" || label === "handlebars" || label === "razor") return new HtmlWorker();
-    if (label === "typescript" || label === "javascript") return new TsWorker();
-    return new EditorWorker();
+    return label === "json" ? new JsonWorker() : new EditorWorker();
   },
 };
 

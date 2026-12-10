@@ -2,7 +2,7 @@
 // something happens, or a cron expression, with what it means and its next runs below.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CalendarClock, Plus, TriangleAlert, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { Select } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

@@ -8,7 +8,6 @@ import type React from "react";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";

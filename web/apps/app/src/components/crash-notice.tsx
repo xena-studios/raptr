@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Bug, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
 import { copyText } from "@/lib/hooks";
 import { queryClient } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";

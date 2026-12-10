@@ -2,6 +2,7 @@
 //! all, so a Raptr that only runs servers in the background costs the engine and the tray
 //! and nothing more.
 
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const MAIN: &str = "main";
@@ -42,6 +43,15 @@ pub fn flavor() -> Option<Flavor> {
     }
 }
 
+/// Opens a web address in the default browser.
+pub fn open_url(url: &str) {
+    let opened =
+        raptr_core::integrations::tools::system_open_command(std::path::Path::new(url)).spawn();
+    if let Err(e) = opened {
+        tracing::warn!("couldn't open {url}: {e}");
+    }
+}
+
 /// Opens the main window, or brings it forward if it's open.
 pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
@@ -62,6 +72,16 @@ pub fn show_main(app: &AppHandle) {
         .min_inner_size(900.0, 600.0)
         // The Web Inspector only in development and beta builds.
         .devtools(flavor().is_some())
+        // Links that open a new window (`target="_blank"`, `window.open`) go to the
+        // browser; anything that isn't a web address is refused.
+        .on_new_window(|url, _| {
+            if matches!(url.scheme(), "http" | "https") {
+                open_url(url.as_str());
+            } else {
+                tracing::warn!("refused to open {url}");
+            }
+            NewWindowResponse::Deny
+        })
         .visible(true);
     #[cfg(target_os = "macos")]
     let builder = builder

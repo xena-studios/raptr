@@ -3,7 +3,7 @@
 import type { NetworkInfoResult, UpnpMappingsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Wand2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Section } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

@@ -1,6 +1,5 @@
 // Small pieces the Network tab's sections share: copying an address, and a status mark.
 import { CheckCircle2, Circle, Copy, TriangleAlert, XCircle } from "lucide-react";
-import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/hooks";
 
