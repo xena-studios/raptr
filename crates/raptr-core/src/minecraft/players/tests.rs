@@ -275,3 +275,56 @@ fn lookups_come_from_the_cache_first() {
         ))
     );
 }
+
+#[test]
+fn joins_and_leaves_are_read_from_server_lines_only() {
+    let j = |l: &str| presence(Edition::Java, l);
+    assert_eq!(
+        j("[12:00:01] [Server thread/INFO]: Steve joined the game"),
+        Some(Presence::Joined("Steve".into()))
+    );
+    assert_eq!(
+        j("[12:00:01 INFO]: Alex_2 left the game"),
+        Some(Presence::Left("Alex_2".into()))
+    );
+    assert_eq!(
+        j(
+            "[12:00:01] [Server thread/INFO] [minecraft/MinecraftServer]: .BedrockGuy joined the game"
+        ),
+        Some(Presence::Joined(".BedrockGuy".into()))
+    );
+    assert_eq!(
+        j("[12:00:01] [Server thread/INFO]: Steve (formerly known as Bob) joined the game"),
+        Some(Presence::Joined("Steve".into()))
+    );
+    assert_eq!(
+        j("\x1b[0;33m[12:00:01 INFO]: Steve joined the game\x1b[m"),
+        Some(Presence::Joined("Steve".into()))
+    );
+    // Chat, and lines that aren't the server's.
+    assert_eq!(
+        j("[12:00:01] [Server thread/INFO]: <Alex> Steve joined the game"),
+        None
+    );
+    assert_eq!(
+        j("[12:00:01] [Async Chat Thread - #0/INFO]: [Not Secure] <Alex> Steve left the game"),
+        None
+    );
+    assert_eq!(j("Steve joined the game"), None);
+    assert_eq!(
+        j("[12:00:01] [Server thread/INFO]: Steve joined the game today"),
+        None
+    );
+    let b = |l: &str| presence(Edition::Bedrock, l);
+    assert_eq!(
+        b("[2026-12-09 12:00:00:123 INFO] Player connected: Steve Two, xuid: 2535412345"),
+        Some(Presence::Joined("Steve Two".into()))
+    );
+    assert_eq!(
+        b(
+            "[2026-12-09 12:00:00:123 INFO] Player disconnected: Steve Two, xuid: 2535412345, pfid: abc"
+        ),
+        Some(Presence::Left("Steve Two".into()))
+    );
+    assert_eq!(b("Player connected: Steve, xuid: 1"), None);
+}

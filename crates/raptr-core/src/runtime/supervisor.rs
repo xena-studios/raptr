@@ -395,6 +395,7 @@ fn spawn_reader(
     lines: broadcast::Sender<String>,
 ) -> tokio::task::JoinHandle<()> {
     let id = id.to_string();
+    let edition = crate::minecraft::players::Edition::of(&recipe);
     tokio::spawn(async move {
         let mut reader = BufReader::new(stream);
         let mut buf = Vec::with_capacity(256);
@@ -413,6 +414,12 @@ fn spawn_reader(
             if let Some(major) = needed_java(&text) {
                 inner.set_java_hint(&id, Some(major));
             }
+            if let Some(edition) = edition
+                && source != LineSource::Raptr
+                && let Some(presence) = crate::minecraft::players::presence(edition, &text)
+            {
+                note_presence(&inner, &id, presence);
+            }
             let _ = lines.send(text.clone());
             inner.emit(Event::Console {
                 id: id.clone(),
@@ -420,6 +427,23 @@ fn spawn_reader(
             });
         }
     })
+}
+
+/// A player joined or left: the activity log says so.
+fn note_presence(inner: &Inner, id: &str, presence: crate::minecraft::players::Presence) {
+    use crate::minecraft::players::Presence;
+    use crate::storage::activity::{Event, Kind};
+    let (event, name, text) = match presence {
+        Presence::Joined(name) => ("join", name.clone(), format!("{name} joined")),
+        Presence::Left(name) => ("leave", name.clone(), format!("{name} left")),
+    };
+    inner.log(
+        id,
+        Event::new(Kind::Players, text)
+            .event(event)
+            .subject(name)
+            .actor(None),
+    );
 }
 
 /// Forwards the ports while this run lasts, renewing before the router's lease ends.
@@ -433,7 +457,10 @@ async fn keep_forwarded(
         return;
     };
     let mut first = true;
+    // What the activity log last said, so it only hears about changes.
+    let mut last_ok: Option<bool> = None;
     while inner.is_same_process(&id, generation) {
+        let mut failure = None;
         for (port, protocol) in &ports {
             match crate::integrations::network::forward(*port, *protocol, &format!("Raptr: {name}"))
                 .await
@@ -442,8 +469,30 @@ async fn keep_forwarded(
                     inner.say(&id, format!("Port {port} is forwarded on your router."))
                 }
                 Ok(()) => {}
-                Err(e) => inner.say(&id, format!("Port forwarding failed: {e}")),
+                Err(e) => {
+                    inner.say(&id, format!("Port forwarding failed: {e}"));
+                    failure.get_or_insert(e.to_string());
+                }
             }
+        }
+        if last_ok != Some(failure.is_none()) {
+            last_ok = Some(failure.is_none());
+            use crate::storage::activity::{Actor, Event, Kind};
+            let event = match failure {
+                None => Event::new(Kind::Network, "Ports forwarded on the router")
+                    .event("forward")
+                    .detail(
+                        ports
+                            .iter()
+                            .map(|(p, _)| p.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                Some(e) => Event::new(Kind::Network, "Port forwarding failed")
+                    .event("forward_failed")
+                    .detail(e),
+            };
+            inner.log(&id, event.actor(Some(Actor::Auto)));
         }
         first = false;
         tokio::time::sleep(std::time::Duration::from_secs(30 * 60)).await;
@@ -472,7 +521,10 @@ fn maybe_restart(inner: &Arc<Inner>, id: &str) {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         // Only if nobody started, deleted or changed it meanwhile.
         if inner.state(&id).is_ok_and(|s| s == ServerState::Crashed)
-            && let Err(e) = inner.start(&id)
+            && let Err(e) = crate::storage::activity::acting_as_sync(
+                crate::storage::activity::Actor::Auto,
+                || inner.start(&id),
+            )
         {
             inner.say(&id, format!("Couldn't restart: {e}"));
         }

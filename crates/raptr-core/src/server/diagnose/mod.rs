@@ -316,6 +316,19 @@ impl Inner {
                 Some(entry) => entry.diagnosis = Some(diagnosis.clone()),
                 None => return,
             }
+            // The crash's activity entry gets what it was.
+            let event = if state == ServerState::Crashed {
+                "crash"
+            } else {
+                "install_failed"
+            };
+            let detail = format!(
+                "{}. {}",
+                diagnosis.title.trim_end_matches('.'),
+                diagnosis.explanation
+            );
+            crate::storage::activity::add_detail(&inner.paths, &id, event, detail.trim());
+            inner.emit(Event::Activity { id: id.clone() });
             inner.emit(Event::Diagnosis {
                 id,
                 diagnosis: Some(diagnosis),
@@ -477,9 +490,7 @@ impl Core {
                     project,
                     name,
                 } => {
-                    let files = core.install_addon(&id, kind, &project).await?;
-                    core.inner
-                        .record(&id, Kind::Addons, format!("Installed {}", files.join(", ")));
+                    core.install_addon(&id, kind, &project).await?;
                     Ok(format!("Installed {name}."))
                 }
                 Fix::DisableAddon { kind, file } => {
@@ -494,7 +505,11 @@ impl Core {
                     let mut config = core.inner.config(&id)?;
                     config.eula_accepted = true;
                     core.inner.update_config(config)?;
-                    core.inner.record(&id, Kind::Settings, "Accepted the EULA");
+                    core.inner.log(
+                        &id,
+                        crate::storage::activity::Event::new(Kind::Settings, "Accepted the EULA")
+                            .event("eula"),
+                    );
                     Ok("The EULA is accepted.".into())
                 }
                 Fix::RestoreBackup { name } => {

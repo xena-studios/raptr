@@ -43,10 +43,14 @@ impl Core {
                 .say(&id, format!("Couldn't apply all of the preset: {e}"));
         }
         self.spawn_install_with(&id, extras);
-        self.inner.record(
+        self.inner.log(
             &id,
-            crate::storage::activity::Kind::Settings,
-            format!("Made from the preset \"{}\"", preset.name),
+            crate::storage::activity::Event::new(
+                crate::storage::activity::Kind::Settings,
+                format!("Made from the preset \"{}\"", preset.name),
+            )
+            .event("created")
+            .subject(preset.name.as_str()),
         );
         Ok(id)
     }

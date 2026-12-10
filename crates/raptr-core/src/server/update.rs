@@ -247,7 +247,15 @@ async fn safe_update(
     let _ = inner.set_busy(id, None);
     if let Err(e) = &result {
         inner.say(id, format!("Update failed: {e}"));
-        inner.record(id, Kind::Install, format!("Update to {to} failed: {e}"));
+        inner.log(
+            id,
+            crate::storage::activity::Event::new(
+                Kind::Install,
+                format!("Update to {to} failed: {e}"),
+            )
+            .event("update_failed")
+            .subject(to.as_str()),
+        );
     }
     result
 }
@@ -267,7 +275,15 @@ async fn update_claimed(
         .unwrap_or_else(|| "the current build".into());
     let was_running = inner.state(id)?.can_stop();
     inner.say(id, format!("Updating from {from} to {to}…"));
-    inner.record(id, Kind::Install, format!("Updating from {from} to {to}"));
+    inner.log(
+        id,
+        crate::storage::activity::Event::new(
+            Kind::Install,
+            format!("Updating from {from} to {to}"),
+        )
+        .event("updating")
+        .subject(to),
+    );
 
     if was_running {
         let announce = inner
@@ -309,7 +325,13 @@ async fn update_claimed(
                 stop_and_wait(inner, id).await?;
             }
             inner.say(id, format!("Updated to {to}."));
-            inner.record(id, Kind::Install, format!("Updated to {to}"));
+            inner.log(
+                id,
+                crate::storage::activity::Event::new(Kind::Install, format!("Updated to {to}"))
+                    .event("update")
+                    .subject(to)
+                    .detail(format!("Build: {from} → {to}")),
+            );
             Ok(UpdateOutcome::Updated { to: to.into() })
         }
         Err(fail) => rollback(inner, id, &before, &saved.name, to, fail, was_running).await,
@@ -486,18 +508,26 @@ async fn rollback(
     }
     let outcome = match fail {
         Fail::Cancelled => {
-            inner.record(
+            inner.log(
                 id,
-                Kind::Install,
-                format!("Update to {to} cancelled; the old build was put back"),
+                crate::storage::activity::Event::new(
+                    Kind::Install,
+                    format!("Update to {to} cancelled; the old build was put back"),
+                )
+                .event("update_cancelled")
+                .subject(to),
             );
             UpdateOutcome::Cancelled
         }
         Fail::Broken(reason) => {
-            inner.record(
+            inner.log(
                 id,
-                Kind::Install,
-                format!("Update to {to} failed, rolled back: {reason}"),
+                crate::storage::activity::Event::new(
+                    Kind::Install,
+                    format!("Update to {to} failed, rolled back: {reason}"),
+                )
+                .event("update_failed")
+                .subject(to),
             );
             if was_running && let Err(e) = start_and_wait(inner, id).await {
                 inner.say(id, format!("The old build didn't start either: {e}"));

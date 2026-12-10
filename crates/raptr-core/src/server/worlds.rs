@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::minecraft::players::Edition;
 use crate::minecraft::worlds::{self as mw, World};
-use crate::storage::activity::Kind;
+use crate::storage::activity::{Event, Kind};
 use crate::storage::{backup, files, trash};
 use crate::{Error, Result};
 
@@ -127,7 +127,13 @@ impl Core {
         self.spawn(async move {
             let (inner2, id2) = (inner.clone(), id.clone());
             let name = blocking(move || upload(&inner2, &id2, &source)).await?;
-            inner.record(&id, Kind::Files, format!("Uploaded the world {name}"));
+            inner.log(
+                &id,
+                Event::new(Kind::Files, format!("Uploaded the world {name}"))
+                    .event("world_uploaded")
+                    .subject(name.as_str())
+                    .tab("worlds"),
+            );
             Ok(name)
         })
     }
@@ -138,8 +144,13 @@ impl Core {
         self.inner.world(id, name)?;
         self.inner
             .set_properties(id, &[("level-name", name.to_string())])?;
-        self.inner
-            .record(id, Kind::Settings, format!("Switched to the world {name}"));
+        self.inner.log(
+            id,
+            Event::new(Kind::Settings, format!("Switched to the world {name}"))
+                .event("world_switched")
+                .subject(name)
+                .tab("worlds"),
+        );
         Ok(())
     }
 
@@ -150,14 +161,18 @@ impl Core {
         let seed = check_seed(seed)?;
         self.inner
             .set_properties(id, &[("level-seed", seed.clone())])?;
-        self.inner.record(
+        self.inner.log(
             id,
-            Kind::Settings,
-            if seed.is_empty() {
-                "New worlds get a random seed".to_string()
-            } else {
-                format!("Set the seed for new worlds to {seed}")
-            },
+            Event::new(
+                Kind::Settings,
+                if seed.is_empty() {
+                    "New worlds get a random seed".to_string()
+                } else {
+                    format!("Set the seed for new worlds to {seed}")
+                },
+            )
+            .event("world_seed")
+            .tab("worlds"),
         );
         Ok(())
     }
@@ -198,10 +213,15 @@ impl Core {
             let result = reset(&inner, &id, world.map(|w| w.1), seed).await;
             let _ = inner.set_busy(&id, None);
             result?;
-            inner.record(
+            inner.log(
                 &id,
-                Kind::Files,
-                format!("Reset the world {name} (backed up first)"),
+                Event::new(
+                    Kind::Files,
+                    format!("Reset the world {name} (backed up first)"),
+                )
+                .event("world_reset")
+                .subject(name.as_str())
+                .tab("worlds"),
             );
             Ok(name)
         })

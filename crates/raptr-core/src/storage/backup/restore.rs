@@ -449,10 +449,14 @@ async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()>
     match &result {
         Ok(()) => {
             inner.say(id, "Restored.".into());
-            inner.record(
+            inner.log(
                 id,
-                crate::storage::activity::Kind::Backup,
-                format!("Restored the backup of {when}"),
+                crate::storage::activity::Event::new(
+                    crate::storage::activity::Kind::Backup,
+                    format!("Restored the backup of {when}"),
+                )
+                .event("restore")
+                .subject(name.as_str()),
             );
         }
         Err(e) => inner.say(id, format!("Restore failed: {e}")),
@@ -496,6 +500,7 @@ async fn restore_some(
         "Restoring files from a backup…",
         "Stop the server to restore files.",
     )?;
+    let chosen_list = (!chosen.is_empty()).then(|| chosen.join("\n"));
     let result = {
         let (paths, id, name) = (inner.paths.clone(), id.to_string(), name.to_string());
         tokio::task::spawn_blocking(move || restore_paths(&paths, &id, &name, &chosen))
@@ -510,6 +515,17 @@ async fn restore_some(
         Ok(n) => format!("Restored {n} items from the backup of {when}"),
         Err(e) => format!("Restoring files from the backup of {when} failed: {e}"),
     };
-    inner.record(id, crate::storage::activity::Kind::Backup, text);
+    let mut event =
+        crate::storage::activity::Event::new(crate::storage::activity::Kind::Backup, text)
+            .event(if result.is_ok() {
+                "restore_files"
+            } else {
+                "restore_failed"
+            })
+            .subject(name);
+    if let Some(chosen) = chosen_list {
+        event = event.detail(chosen);
+    }
+    inner.log(id, event);
     result
 }

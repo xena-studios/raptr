@@ -76,42 +76,47 @@ impl Core {
         let job = transfers::Job::start(id, transfers::TransferKind::Link, &url, dir);
         let number = job.job;
         let (inner, id, dir) = (self.inner.clone(), id.to_string(), dir.to_string());
-        self.runtime.spawn(async move {
-            let progress = {
-                let job = job.clone();
-                move |p: files::UrlDownloadProgress| {
-                    job.update(|t| {
-                        t.done = p.done;
-                        t.total = p.total;
-                        t.current = Some(p.name);
-                    })
+        self.runtime
+            .spawn(crate::storage::activity::keep_actor(async move {
+                let progress = {
+                    let job = job.clone();
+                    move |p: files::UrlDownloadProgress| {
+                        job.update(|t| {
+                            t.done = p.done;
+                            t.total = p.total;
+                            t.current = Some(p.name);
+                        })
+                    }
+                };
+                let result = files::download_url(
+                    std::time::Duration::from_secs(15),
+                    &inner.paths,
+                    &id,
+                    &dir,
+                    &url,
+                    name.as_deref(),
+                    job.cancel_flag(),
+                    &progress,
+                )
+                .await;
+                match result {
+                    Ok(rel) => {
+                        job.update(|t| t.path = Some(rel.clone()));
+                        job.finish(None);
+                        let host = parsed.host_str().unwrap_or_default();
+                        inner.log(
+                            &id,
+                            crate::storage::activity::Event::new(
+                                crate::storage::activity::Kind::Files,
+                                format!("Downloaded {rel} from {host}"),
+                            )
+                            .event("download")
+                            .subject(rel.as_str()),
+                        );
+                    }
+                    Err(e) => job.finish(Some(e.to_string())),
                 }
-            };
-            let result = files::download_url(
-                std::time::Duration::from_secs(15),
-                &inner.paths,
-                &id,
-                &dir,
-                &url,
-                name.as_deref(),
-                job.cancel_flag(),
-                &progress,
-            )
-            .await;
-            match result {
-                Ok(rel) => {
-                    job.update(|t| t.path = Some(rel.clone()));
-                    job.finish(None);
-                    let host = parsed.host_str().unwrap_or_default();
-                    inner.record(
-                        &id,
-                        crate::storage::activity::Kind::Files,
-                        format!("Downloaded {rel} from {host}"),
-                    );
-                }
-                Err(e) => job.finish(Some(e.to_string())),
-            }
-        });
+            }));
         Ok(number)
     }
 
@@ -157,30 +162,38 @@ impl Core {
             dir.to_string(),
             fingerprint.to_string(),
         );
-        self.runtime.spawn(async move {
-            let result = sftp::import(
-                &inner.paths,
-                &id,
-                &dir,
-                &login,
-                &remote_path,
-                &fingerprint,
-                &job,
-            )
-            .await;
-            match result {
-                Ok(done) => {
-                    job.finish(None);
-                    let host = login.host.trim();
-                    let text = match done.files {
-                        1 => format!("Imported 1 file from {host} over SFTP"),
-                        n => format!("Imported {n} files from {host} over SFTP"),
-                    };
-                    inner.record(&id, crate::storage::activity::Kind::Files, text);
+        self.runtime
+            .spawn(crate::storage::activity::keep_actor(async move {
+                let result = sftp::import(
+                    &inner.paths,
+                    &id,
+                    &dir,
+                    &login,
+                    &remote_path,
+                    &fingerprint,
+                    &job,
+                )
+                .await;
+                match result {
+                    Ok(done) => {
+                        job.finish(None);
+                        let host = login.host.trim();
+                        let text = match done.files {
+                            1 => format!("Imported 1 file from {host} over SFTP"),
+                            n => format!("Imported {n} files from {host} over SFTP"),
+                        };
+                        inner.log(
+                            &id,
+                            crate::storage::activity::Event::new(
+                                crate::storage::activity::Kind::Files,
+                                text,
+                            )
+                            .event("import"),
+                        );
+                    }
+                    Err(e) => job.finish(Some(e.to_string())),
                 }
-                Err(e) => job.finish(Some(e.to_string())),
-            }
-        });
+            }));
         Ok(number)
     }
 
@@ -212,11 +225,21 @@ impl Core {
             [one] => one.path.clone(),
             many => format!("{} items", many.len()),
         };
-        self.inner.record(
-            id,
+        let mut event = crate::storage::activity::Event::new(
             crate::storage::activity::Kind::Files,
             format!("Moved {what} to the trash"),
-        );
+        )
+        .event("delete");
+        event = match entries.as_slice() {
+            [one] => event.subject(one.path.as_str()),
+            many => event.detail(
+                many.iter()
+                    .map(|e| e.path.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+        };
+        self.inner.log(id, event);
         Ok(entries)
     }
 
@@ -226,30 +249,40 @@ impl Core {
 
     pub fn restore_from_trash(&self, id: &str, entry: &str) -> Result<String> {
         let to = trash::restore(&self.inner.paths, id, entry)?;
-        self.inner.record(
+        self.inner.log(
             id,
-            crate::storage::activity::Kind::Files,
-            format!("Restored {to} from the trash"),
+            crate::storage::activity::Event::new(
+                crate::storage::activity::Kind::Files,
+                format!("Restored {to} from the trash"),
+            )
+            .event("restore_file")
+            .subject(to.as_str()),
         );
         Ok(to)
     }
 
     pub fn purge_from_trash(&self, id: &str, entry: &str) -> Result<()> {
         trash::purge(&self.inner.paths, id, entry)?;
-        self.inner.record(
+        self.inner.log(
             id,
-            crate::storage::activity::Kind::Files,
-            "Deleted an item from the trash for good",
+            crate::storage::activity::Event::new(
+                crate::storage::activity::Kind::Files,
+                "Deleted an item from the trash for good",
+            )
+            .event("purge"),
         );
         Ok(())
     }
 
     pub fn empty_trash(&self, id: &str) -> Result<()> {
         trash::empty(&self.inner.paths, id)?;
-        self.inner.record(
+        self.inner.log(
             id,
-            crate::storage::activity::Kind::Files,
-            "Emptied the trash",
+            crate::storage::activity::Event::new(
+                crate::storage::activity::Kind::Files,
+                "Emptied the trash",
+            )
+            .event("purge"),
         );
         Ok(())
     }
@@ -433,10 +466,14 @@ impl Core {
         self.spawn(async move {
             let (paths, id2, name2) = (inner.paths.clone(), id.clone(), name.clone());
             blocking(move || backup::delete(&paths, &id2, &name2)).await?;
-            inner.record(
+            inner.log(
                 &id,
-                crate::storage::activity::Kind::Backup,
-                format!("Deleted the backup {name}"),
+                crate::storage::activity::Event::new(
+                    crate::storage::activity::Kind::Backup,
+                    format!("Deleted the backup {name}"),
+                )
+                .event("backup_deleted")
+                .subject(name.as_str()),
             );
             inner.emit(Event::BackupsChanged { id });
             Ok(())

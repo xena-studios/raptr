@@ -89,8 +89,15 @@ impl crate::Core {
         self.inner.update_config(config)?;
         self.inner.set_java_hint(id, None);
         if before != Some(major) {
-            self.inner
-                .record(id, Kind::Settings, format!("Set Java to {major}"));
+            self.inner.log(
+                id,
+                activity::Event::new(Kind::Settings, format!("Set Java to {major}"))
+                    .event("settings")
+                    .detail(match before {
+                        Some(old) => format!("Java: {old} → {major}"),
+                        None => format!("Java: {major}"),
+                    }),
+            );
         }
         Ok(())
     }
@@ -135,7 +142,10 @@ impl crate::Core {
             })
             .await
             .map_err(|e| Error::Other(format!("icon task failed: {e}")))??;
-            inner.record(&id, Kind::Settings, "Changed the server icon");
+            inner.log(
+                &id,
+                activity::Event::new(Kind::Settings, "Changed the server icon").event("icon"),
+            );
             Ok(())
         })
     }
@@ -144,8 +154,10 @@ impl crate::Core {
         let path = self.inner.paths.server(id).join(ICON_FILE);
         match std::fs::remove_file(&path) {
             Ok(()) => {
-                self.inner
-                    .record(id, Kind::Settings, "Removed the server icon");
+                self.inner.log(
+                    id,
+                    activity::Event::new(Kind::Settings, "Removed the server icon").event("icon"),
+                );
                 Ok(())
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -175,6 +187,7 @@ impl crate::Core {
         let mut config = self.inner.config(id)?;
         let recipe = self.inner.recipe(&config.recipe);
         let motd = normalize_motd(motd)?;
+        let old_motd = self.motd(id).ok().filter(|old| !old.is_empty());
         if let Some(recipe) = recipe
             .as_ref()
             .filter(|r| r.variables.iter().any(|v| v.key == "MOTD"))
@@ -185,10 +198,17 @@ impl crate::Core {
         let properties = self.inner.paths.server(id).join("server.properties");
         if properties.is_file() || recipe.as_ref().is_some_and(is_minecraft_java) {
             let folder = self.inner.paths.server(id);
-            crate::minecraft::properties::set(&folder, &properties, &[("motd", motd)])?;
+            crate::minecraft::properties::set(&folder, &properties, &[("motd", motd.clone())])?;
         }
-        self.inner
-            .record(id, Kind::Settings, "Changed the server list description");
+        self.inner.log(
+            id,
+            activity::Event::new(Kind::Settings, "Changed the server list description")
+                .event("settings")
+                .detail(match old_motd {
+                    Some(old) => format!("Description: {old} → {motd}"),
+                    None => format!("Description: {motd}"),
+                }),
+        );
         Ok(())
     }
 
@@ -232,7 +252,12 @@ impl crate::Core {
                 format!("{} {}", target.name, version.trim())
             };
             inner.say(&id, format!("Changing to {what}…"));
-            inner.record(&id, Kind::Install, format!("Changed to {what}"));
+            inner.log(
+                &id,
+                activity::Event::new(Kind::Install, format!("Changed to {what}"))
+                    .event("version")
+                    .subject(what.as_str()),
+            );
             Ok(())
         });
         async move {
@@ -289,41 +314,29 @@ impl crate::Core {
             let port = recipe
                 .main_port(&config.values)
                 .ok_or_else(|| Error::InvalidState("This server has no port to test.".into()))?;
-            let ip = inner
-                .http
-                .get(IPIFY_URL)
-                .timeout(Duration::from_secs(20))
-                .send()
-                .await?
-                .error_for_status()?
-                .text()
-                .await?;
-            let ip = parse_ip(&ip)?;
-            let address = match ip {
-                IpAddr::V4(v4) => format!("{v4}:{port}"),
-                IpAddr::V6(v6) => format!("[{v6}]:{port}"),
-            };
-            let url = if recipe.game == MINECRAFT_BEDROCK {
-                format!("https://api.mcsrvstat.us/bedrock/3/{address}")
-            } else {
-                format!("https://api.mcsrvstat.us/3/{address}")
-            };
-            let text = inner
-                .http
-                .get(url)
-                .timeout(Duration::from_secs(30))
-                .send()
-                .await?
-                .error_for_status()?
-                .text()
-                .await?;
-            parse_mcsrvstat(&text, &address)
+            reachable_from_internet(&inner.http, recipe.game == MINECRAFT_BEDROCK, port).await
         })
     }
 
     /// The server's activity log, newest first.
     pub fn activity(&self, id: &str, limit: usize) -> Vec<activity::Entry> {
         activity::list(&self.inner.paths, id, limit)
+    }
+
+    /// Adds an entry to the server's activity log.
+    pub fn log_activity(&self, id: &str, event: activity::Event) {
+        self.inner.log(id, event);
+    }
+
+    /// The server's activity log, newest first: the first `limit` entries that pass
+    /// `filter`.
+    pub fn activity_where(
+        &self,
+        id: &str,
+        filter: &activity::Filter,
+        limit: usize,
+    ) -> Vec<activity::Entry> {
+        activity::query(&self.inner.paths, id, filter, limit)
     }
 }
 
@@ -540,6 +553,46 @@ fn parse_mclogs(text: &str) -> Result<String> {
     }
 }
 
+/// This network's address on the internet, from api.ipify.org.
+pub(crate) async fn public_ip(http: &reqwest::Client) -> Result<IpAddr> {
+    let ip = http
+        .get(IPIFY_URL)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    parse_ip(&ip)
+}
+
+/// Whether a Minecraft server on `port` here can be reached from the internet:
+/// api.ipify.org for this network's public address, then mcsrvstat.us to connect.
+pub(crate) async fn reachable_from_internet(
+    http: &reqwest::Client,
+    bedrock: bool,
+    port: u16,
+) -> Result<Reachability> {
+    let address = match public_ip(http).await? {
+        IpAddr::V4(v4) => format!("{v4}:{port}"),
+        IpAddr::V6(v6) => format!("[{v6}]:{port}"),
+    };
+    let url = if bedrock {
+        format!("https://api.mcsrvstat.us/bedrock/3/{address}")
+    } else {
+        format!("https://api.mcsrvstat.us/3/{address}")
+    };
+    let text = http
+        .get(url)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    parse_mcsrvstat(&text, &address)
+}
+
 fn parse_ip(text: &str) -> Result<IpAddr> {
     text.trim()
         .parse()
@@ -634,6 +687,7 @@ mod tests {
             loader_version: Some("0.16.0".into()),
             backups: Default::default(),
             stop_when_empty_minutes: None,
+            domain: None,
         }
     }
 

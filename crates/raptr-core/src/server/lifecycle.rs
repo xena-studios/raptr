@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::model::BackendKind;
 use crate::runtime::docker;
 use crate::runtime::supervisor::{self, ProcessHandle};
-use crate::storage::trash;
+use crate::storage::{activity, trash};
 use crate::{ConsoleLine, Error, Event, LineSource, Result, ServerState};
 
 use super::install::{Extras, install};
@@ -23,7 +23,9 @@ impl Core {
         for server in self.servers() {
             let wanted = server.config.autostart || resume.contains(&server.config.id);
             if wanted && server.state.can_start() {
-                let _ = self.start(&server.config.id);
+                let _ = activity::acting_as_sync(activity::Actor::Auto, || {
+                    self.start(&server.config.id)
+                });
             }
         }
     }
@@ -51,13 +53,13 @@ impl Core {
         let id = id.to_string();
         let task = {
             let (inner, id) = (inner.clone(), id.clone());
-            self.runtime.spawn(async move {
+            self.runtime.spawn(activity::keep_actor(async move {
                 if let Err(e) = install(&inner, &id, &extras).await {
                     inner.say(&id, format!("Install failed: {e}"));
                     inner.set_state(&id, ServerState::InstallFailed, Some(e.to_string()));
                     inner.diagnose(&id, None);
                 }
-            })
+            }))
         };
         if let Some(entry) = inner.servers.lock().unwrap().get_mut(&id) {
             entry.install_task = Some(task.abort_handle());
@@ -163,6 +165,7 @@ impl Core {
             entry.state = ServerState::Stopping;
             process.kill.notify_one();
             drop(servers);
+            self.inner.note_power(id, Some("kill"));
             if changed {
                 self.inner.emit_state(id);
             }
@@ -215,6 +218,7 @@ impl Inner {
             entry.state = ServerState::Starting;
             entry.last_error = None;
         }
+        self.note_power(id, None);
         self.clear_diagnosis(id);
         self.emit(Event::StateChanged {
             id: id.into(),
@@ -239,6 +243,7 @@ impl Inner {
         if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
             entry.state = ServerState::Stopping;
         }
+        self.note_power(id, Some("restart"));
         self.emit_state(id);
         if let Some(process) = &process {
             if stop == "^C" {
@@ -249,7 +254,7 @@ impl Inner {
         }
         let inner = self.clone();
         let id = id.to_string();
-        self.rt.spawn(async move {
+        self.rt.spawn(activity::keep_actor(async move {
             let started = Instant::now();
             loop {
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -268,7 +273,7 @@ impl Inner {
             if let Err(e) = inner.start(&id) {
                 inner.say(&id, format!("Couldn't start again: {e}"));
             }
-        });
+        }));
         Ok(())
     }
 
@@ -288,6 +293,7 @@ impl Inner {
             entry.state = ServerState::Stopping;
             entry.process.clone()
         };
+        self.note_power(id, None);
         self.emit_state(id);
         // No process yet (still downloading Java, or spawning): the supervisor sees
         // Stopping before it spawns, or right after (see `attach_process`).
@@ -357,6 +363,7 @@ impl Inner {
             (process, stopping)
         };
         if stopping {
+            self.note_power(id, None);
             self.emit_state(id);
         }
         self.emit(Event::Console {

@@ -454,3 +454,103 @@ fn app_settings_round_trip() {
         .unwrap();
     assert_eq!(cleared["settings"]["webhook_url"], Value::Null);
 }
+
+/// The activity log says who did what: an AI tool (through `raptr mcp`) or the person,
+/// and the new list filters and summary work over the socket.
+#[test]
+fn activity_credits_ai_tools_and_filters() {
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _server = Server::start(&core, None).unwrap();
+    let mut ai = Client::connect_as(&paths, "mcp").unwrap();
+    let mut you = Client::connect(&paths).unwrap();
+
+    ai.start(&id).unwrap();
+    wait_state(&mut ai, &id, "running");
+    you.stop(&id).unwrap();
+    wait_state(&mut you, &id, "stopped");
+    you.call(
+        "server_settings_set",
+        json!({ "id": id, "auto_restart": true, "domain": "Play.Example.com" }),
+    )
+    .unwrap();
+
+    let all = you.call("activity_list", json!({ "id": id })).unwrap();
+    let entries = all.as_array().unwrap();
+    let find = |event: &str| {
+        entries
+            .iter()
+            .find(|e| e["event"] == event)
+            .unwrap_or_else(|| panic!("no {event}: {all}"))
+    };
+    assert_eq!(find("start")["actor"], "ai", "{all}");
+    assert_eq!(find("stop")["actor"], "you", "{all}");
+    let settings = find("settings");
+    assert_eq!(
+        settings["detail"], "Restart after a crash: off → on",
+        "{all}"
+    );
+    assert_eq!(find("domain")["subject"], "play.example.com", "{all}");
+
+    let power = you
+        .call(
+            "activity_list",
+            json!({ "id": id, "kinds": ["power"], "limit": 1 }),
+        )
+        .unwrap();
+    assert_eq!(power.as_array().unwrap().len(), 1);
+    assert_eq!(power[0]["event"], "stop");
+    let older = you
+        .call(
+            "activity_list",
+            json!({ "id": id, "kinds": ["power"], "before": power[0]["time"] }),
+        )
+        .unwrap();
+    assert!(
+        older
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["event"] != "stop")
+    );
+    let searched = you
+        .call("activity_list", json!({ "id": id, "search": "CRASH" }))
+        .unwrap();
+    assert_eq!(searched[0]["event"], "settings", "{searched}");
+    assert!(
+        you.call("activity_list", json!({ "id": id, "kinds": ["nope"] }))
+            .is_err()
+    );
+
+    let summary = you
+        .call("activity_summary", json!({ "id": id, "days": 3 }))
+        .unwrap();
+    let days = summary["days"].as_array().unwrap();
+    assert_eq!(days.len(), 3);
+    assert_eq!(days[2]["starts"], 1, "{summary}");
+    assert!(
+        summary["counts"]["power"].as_u64().unwrap() >= 2,
+        "{summary}"
+    );
+
+    let info = you.call("network_info", json!({ "id": id })).unwrap();
+    assert_eq!(info["domain"], "play.example.com");
+    assert_eq!(info["minecraft"], false);
+
+    // A port another app holds isn't free, and a free one is suggested.
+    let held = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+    let port = held.local_addr().unwrap().port();
+    let check = you
+        .call(
+            "port_check",
+            json!({ "id": id, "port": port, "key": "PORT" }),
+        )
+        .unwrap();
+    assert_eq!(check["free"], false, "{check}");
+    assert_eq!(check["used_by"], "another app");
+    assert!(check["suggestion"].as_u64().unwrap() > u64::from(port));
+    let err = you
+        .call("server_list_ping", json!({ "id": id }))
+        .unwrap_err();
+    assert!(err.to_string().contains("Minecraft Java"), "{err}");
+}

@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::catalog::recipe::Recipe;
-use crate::storage::activity::Kind;
 use crate::{Error, Result, ServerState};
 
 use super::{Core, Inner};
@@ -106,13 +105,13 @@ impl Inner {
                 &id,
                 format!("Nobody has played for {limit} minutes, so the server is stopping."),
             );
-            self.record(
-                &id,
-                Kind::Power,
-                format!("Stopped: no players for {limit} minutes"),
+            let stopped = crate::storage::activity::acting_as_sync(
+                crate::storage::activity::Actor::Auto,
+                || self.stop(&id),
             );
-            if let Err(e) = self.stop(&id) {
-                tracing::warn!("couldn't stop empty server {id}: {e}");
+            match stopped {
+                Ok(()) => self.note_power_detail(&id, format!("No players for {limit} minutes")),
+                Err(e) => tracing::warn!("couldn't stop empty server {id}: {e}"),
             }
         }
     }

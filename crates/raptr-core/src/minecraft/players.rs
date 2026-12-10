@@ -570,5 +570,61 @@ pub fn parse_online(lines: &[String]) -> Option<Vec<String>> {
     lines.get(at + 1).map(|next| split(&message_of(next)))
 }
 
+// Joins and leaves ----------------------------------------------------------------------------
+
+/// A player came or went, read from the server's console.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Presence {
+    Joined(String),
+    Left(String),
+}
+
+/// Reads a join or leave from a console line: Java's `[12:00:00] [Server thread/INFO]:
+/// Steve joined the game` (and Paper's, Forge's), Bedrock's `[… INFO] Player connected:
+/// Steve, xuid: …`. Only the server's own lines count: chat that says "joined the game"
+/// has the speaker's `<name>` first, so it doesn't match.
+pub fn presence(edition: Edition, line: &str) -> Option<Presence> {
+    use std::sync::LazyLock;
+    // Colours some consoles add.
+    static ANSI: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap());
+    // One or more [..] groups, then ":", then a name and nothing else.
+    static JAVA: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"^(?:\[[^\]]*\]\s*)+:\s*([.*]?[A-Za-z0-9_]{1,16})(?: \(formerly known as [A-Za-z0-9_]{1,16}\))? (joined|left) the game$",
+        )
+        .unwrap()
+    });
+    static BEDROCK: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"^(?:\[[^\]]*\]\s*)+Player (connected|disconnected): ([^,]{1,32}), xuid:",
+        )
+        .unwrap()
+    });
+    if !line.contains(" the game") && !line.contains("Player ") {
+        return None; // most lines: skip the regexes
+    }
+    let line = ANSI.replace_all(line, "");
+    let line = line.trim_end();
+    let (joined, name) = match edition {
+        Edition::Java => {
+            let caps = JAVA.captures(line)?;
+            (&caps[2] == "joined", caps[1].to_string())
+        }
+        Edition::Bedrock => {
+            let caps = BEDROCK.captures(line)?;
+            (&caps[1] == "connected", caps[2].trim().to_string())
+        }
+    };
+    if name.is_empty() {
+        return None;
+    }
+    Some(if joined {
+        Presence::Joined(name)
+    } else {
+        Presence::Left(name)
+    })
+}
+
 #[cfg(test)]
 mod tests;

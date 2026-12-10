@@ -131,7 +131,16 @@ impl Core {
         self.spawn(async move {
             let reply = player_action(&inner, &id, action, &name, reason.as_deref()).await?;
             if reply.outcome == Outcome::Done {
-                inner.record(&id, Kind::Settings, format!("Players: {}", reply.message));
+                let mut event =
+                    crate::storage::activity::Event::new(Kind::Players, reply.message.clone())
+                        .event(action.word());
+                if !matches!(action, Action::WhitelistOn | Action::WhitelistOff) {
+                    event = event.subject(name.as_str());
+                }
+                if let Some(reason) = &reason {
+                    event = event.detail(format!("Reason: {reason}"));
+                }
+                inner.log(&id, event);
             }
             Ok(reply)
         })

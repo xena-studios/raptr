@@ -55,6 +55,24 @@ impl Client {
         Ok(client)
     }
 
+    /// [`Self::connect`], saying who's asking: `"mcp"` for AI tools, so the activity
+    /// log credits their changes to an AI tool. An older Raptr that doesn't know
+    /// `client` gets a plain hello.
+    pub fn connect_as(paths: &Paths, client_name: &str) -> Result<Client, ControlError> {
+        let (stream, token) = open(paths)?;
+        let mut client = Client {
+            stream: BufReader::new(stream),
+            next_id: 0,
+            hello: Value::Null,
+        };
+        client.hello = match client.call("hello", json!({ "token": token, "client": client_name }))
+        {
+            Err(ControlError::Remote { .. }) => client.call("hello", json!({ "token": token }))?,
+            other => other?,
+        };
+        Ok(client)
+    }
+
     /// Calls `method` and returns its result.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, ControlError> {
         let io = |e: std::io::Error| match e.kind() {
@@ -87,6 +105,11 @@ impl Client {
                 | "backup_delete"
                 | "addon_update"
                 | "connection_test"
+                | "network_check"
+                | "domain_check"
+                | "upnp_mappings"
+                | "upnp_forward"
+                | "upnp_unforward"
                 | "doctor"
         ) {
             Duration::from_secs(15 * 60)

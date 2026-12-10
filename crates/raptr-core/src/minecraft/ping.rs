@@ -7,7 +7,7 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use super::motd::{component_text, strip_codes};
+use super::motd::{component_codes, component_text, strip_codes};
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -16,8 +16,16 @@ pub struct Ping {
     pub max: u32,
     /// Some servers list who's on (vanilla shows up to 12).
     pub names: Vec<String>,
+    /// The description as plain text, without `§` codes.
     pub motd: String,
     pub version: String,
+    /// The description with its `§` colour and style codes (chat components turned
+    /// into codes), as the multiplayer list shows it.
+    pub motd_codes: String,
+    /// The server icon, a `data:image/png;base64,…` URL.
+    pub favicon: Option<String>,
+    /// Round trip of a ping packet (or of the status request, if it doesn't answer one).
+    pub latency_ms: u32,
 }
 
 fn write_varint(buf: &mut Vec<u8>, mut value: i32) {
@@ -67,6 +75,8 @@ struct Status {
     players: Option<StatusPlayers>,
     #[serde(default)]
     description: Option<serde_json::Value>,
+    #[serde(default)]
+    favicon: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +122,7 @@ pub async fn ping(host: &str, port: u16) -> Result<Ping> {
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 
+        let asked = std::time::Instant::now();
         let _length = read_varint(&mut stream).await?;
         let _id = read_varint(&mut stream).await?;
         let len = read_varint(&mut stream).await?;
@@ -123,8 +134,27 @@ pub async fn ping(host: &str, port: u16) -> Result<Ping> {
             .read_exact(&mut json)
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
+        let status_ms = asked.elapsed().as_millis();
         let status: Status =
             serde_json::from_slice(&json).map_err(|e| Error::Other(e.to_string()))?;
+        // The ping packet: what the multiplayer list measures. Some servers close the
+        // connection instead; then the status request's time stands in.
+        let latency = tokio::time::timeout(Duration::from_millis(1500), async {
+            let sent = std::time::Instant::now();
+            stream
+                .write_all(&packet(1, &42i64.to_be_bytes()))
+                .await
+                .ok()?;
+            let _length = read_varint(&mut stream).await.ok()?;
+            let id = read_varint(&mut stream).await.ok()?;
+            let mut payload = [0u8; 8];
+            stream.read_exact(&mut payload).await.ok()?;
+            (id == 1).then(|| sent.elapsed().as_millis())
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(status_ms);
         let players = status.players.unwrap_or(StatusPlayers {
             online: 0,
             max: 0,
@@ -141,9 +171,19 @@ pub async fn ping(host: &str, port: u16) -> Result<Ping> {
                 .collect(),
             motd: status
                 .description
-                .map(|d| strip_codes(&component_text(&d)))
+                .as_ref()
+                .map(|d| strip_codes(&component_text(d)))
+                .unwrap_or_default(),
+            motd_codes: status
+                .description
+                .as_ref()
+                .map(component_codes)
                 .unwrap_or_default(),
             version: status.version.map(|v| v.name).unwrap_or_default(),
+            favicon: status
+                .favicon
+                .filter(|f| f.starts_with("data:image/") && f.len() < 512 * 1024),
+            latency_ms: u32::try_from(latency).unwrap_or(u32::MAX),
         })
     };
     tokio::time::timeout(Duration::from_secs(3), run)
