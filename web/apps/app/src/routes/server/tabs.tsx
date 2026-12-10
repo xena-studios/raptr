@@ -44,7 +44,7 @@ export const TABS: Tab[] = [
   { id: "schedules", label: "Schedules", component: lazy(() => import("./schedules")) },
   { id: "network", label: "Network", component: lazy(() => import("./network")) },
   { id: "activity", label: "Activity", component: lazy(() => import("./activity-tab")) },
-  { id: "settings", label: "Settings", component: lazy(() => import("./settings-tab")) },
+  { id: "settings", label: "Settings", component: lazy(() => import("./settings")) },
 ];
 
 export function tabsFor(server: ServerDetails): Tab[] {

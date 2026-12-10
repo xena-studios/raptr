@@ -604,6 +604,9 @@ export class FakeEngine implements Transport {
         java_choices: runtime === "native" ? [8, 11, 17, 21, 25] : [],
         motd: egg.startsWith("minecraft") ? name : null,
         has_versions: Boolean(version),
+        memory: egg.startsWith("minecraft")
+          ? { recommended_mb: 4096, total_mb: 16384, others_mb: 0 }
+          : { recommended_mb: 4096, total_mb: 16384, others_mb: 2048 },
       },
       addons: fakeAddons(egg, version),
       schedules: egg.startsWith("minecraft")

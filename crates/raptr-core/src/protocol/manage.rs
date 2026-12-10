@@ -67,6 +67,19 @@ pub struct ServerSettings {
     pub version: String,
     /// Whether the version can change (the egg lists versions).
     pub has_versions: bool,
+    /// How much memory to give it, for servers with a MEMORY setting.
+    pub memory: Option<MemoryAdvice>,
+}
+
+/// How much memory a server should get on this computer.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MemoryAdvice {
+    /// What Raptr suggests, in MB: what the game needs, within half this computer's memory.
+    pub recommended_mb: u32,
+    /// This computer's memory, in MB.
+    pub total_mb: u64,
+    /// What the other running servers are set to use, in MB.
+    pub others_mb: u64,
 }
 
 /// Change any of a server's settings; leave out what stays.

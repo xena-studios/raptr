@@ -231,6 +231,55 @@ test("add-ons: what one needs comes with it, and one that doesn't fit says so", 
   await expect(page.getByRole("button", { name: "Install", exact: true })).toBeDisabled();
 });
 
+test("settings: memory advice, a taken port, the list message, a group", async ({ page }) => {
+  const errors = watchErrors(page);
+  // Game settings need the server stopped.
+  await page.goto("/#/servers/smp/settings");
+  await expect(page.getByText("Stop the server to change these.")).toBeVisible();
+  await page.getByRole("button", { name: "Stop it" }).click();
+  await expect(page.getByText("Stop the server to change these.")).toHaveCount(0, {
+    timeout: 10_000,
+  });
+
+  // Memory: advice from this computer, and a warning when it's too much.
+  await expect(page.getByText(/Raptr suggests 4 GB/)).toBeVisible();
+  const memory = page.getByRole("slider", { name: "Memory (MB)" });
+  await memory.fill("14336");
+  await expect(page.getByText(/it may slow down or crash/)).toBeVisible();
+  await page.getByRole("button", { name: "Default" }).first().click();
+  await expect(page.getByRole("status")).toContainText("1 change not saved");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved. It applies at the next start.")).toBeVisible();
+
+  // A port another app has: it says so and offers a free one.
+  const port = page.getByRole("spinbutton", { name: "Port" });
+  await port.fill("8080");
+  await expect(page.getByText(/In use by another app/)).toBeVisible();
+  await page.getByRole("button", { name: "Use 8081" }).click();
+  await expect(port).toHaveValue("8081");
+  await expect(page.getByText("Free on this computer.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+
+  // The list message, with colour, previewed as the game shows it.
+  await page.getByRole("textbox", { name: "First line" }).fill("Welcome to ");
+  await page.getByRole("button", { name: "Colour 6" }).click();
+  await expect(page.getByRole("textbox", { name: "First line" })).toBeFocused();
+  await page.keyboard.type("Survival");
+  await expect(page.getByRole("textbox", { name: "First line" })).toHaveValue(
+    "Welcome to §6Survival",
+  );
+  await expect(
+    page.getByRole("figure", { name: "Preview" }).getByText("Survival", { exact: true }),
+  ).toHaveCSS("color", "rgb(255, 170, 0)");
+
+  // A new sidebar group.
+  await page.getByRole("combobox", { name: "Group" }).selectOption({ label: "New group…" });
+  await page.getByRole("textbox", { name: "New group" }).fill("Friends");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("navigation").getByText("Friends")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("edit and save a file", async ({ page }) => {
   await page.goto("/#/servers/smp/files");
   await page.getByRole("grid").getByText("server.properties", { exact: true }).click();

@@ -5132,7 +5132,8 @@
           "java",
           "motd",
           "version",
-          "has_versions"
+          "has_versions",
+          "memory"
         ],
         "properties": {
           "id": {
@@ -5326,6 +5327,38 @@
           "has_versions": {
             "description": "Whether the version can change (the egg lists versions).",
             "type": "boolean"
+          },
+          "memory": {
+            "description": "How much memory to give it, for servers with a MEMORY setting.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "recommended_mb": {
+                "description": "What Raptr suggests, in MB: what the game needs, within half this computer's memory.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "total_mb": {
+                "description": "This computer's memory, in MB.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "others_mb": {
+                "description": "What the other running servers are set to use, in MB.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "recommended_mb",
+              "total_mb",
+              "others_mb"
+            ]
           }
         },
         "type": "object"
@@ -5483,7 +5516,8 @@
           "java",
           "motd",
           "version",
-          "has_versions"
+          "has_versions",
+          "memory"
         ],
         "properties": {
           "id": {
@@ -5677,6 +5711,38 @@
           "has_versions": {
             "description": "Whether the version can change (the egg lists versions).",
             "type": "boolean"
+          },
+          "memory": {
+            "description": "How much memory to give it, for servers with a MEMORY setting.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "recommended_mb": {
+                "description": "What Raptr suggests, in MB: what the game needs, within half this computer's memory.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "total_mb": {
+                "description": "This computer's memory, in MB.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "others_mb": {
+                "description": "What the other running servers are set to use, in MB.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "recommended_mb",
+              "total_mb",
+              "others_mb"
+            ]
           }
         },
         "type": "object"
