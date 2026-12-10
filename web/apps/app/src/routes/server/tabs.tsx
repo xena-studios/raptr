@@ -37,7 +37,7 @@ export const TABS: Tab[] = [
   {
     id: "addons",
     label: "Add-ons",
-    component: lazy(() => import("./addons-tab")),
+    component: lazy(() => import("./addons")),
     shows: (s) => s.addon_kinds.length > 0,
   },
   { id: "backups", label: "Backups", component: lazy(() => import("./backups")) },

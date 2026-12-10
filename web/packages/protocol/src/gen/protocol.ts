@@ -850,7 +850,7 @@ export interface DeleteFileResult {
   trashed: string;
 }
 
-/** Search Modrinth for plugins, mods or datapacks that fit a server's game version and loader. */
+/** Search Modrinth for plugins, mods or datapacks that fit a server's game version and loader, by words and categories, 30 a page. */
 export interface AddonsSearchParams {
   /**
    * The server's id, from list_servers.
@@ -865,9 +865,17 @@ export interface AddonsSearchParams {
    */
   query?: string | null;
   /**
-   * relevance (default), downloads or updated.
+   * relevance (default), downloads, follows, newest or updated.
    */
-  sort?: "relevance" | "downloads" | "updated";
+  sort?: ("relevance" | "downloads") | "follows" | "newest" | "updated";
+  /**
+   * Only add-ons in all of these categories (names from addon_categories, like "economy").
+   */
+  categories?: string[];
+  /**
+   * Skip this many results, for the next page (30 a page).
+   */
+  offset?: number;
 }
 
 export type AddonsSearchResult = {
@@ -880,9 +888,234 @@ export type AddonsSearchResult = {
   description: string;
   author: string;
   downloads: number;
+  /**
+   * How many follow it on Modrinth.
+   */
+  follows: number;
+  /**
+   * Its icon (an https URL), if it has one.
+   */
+  icon_url: string | null;
+  /**
+   * Its categories, as Modrinth names them ("economy", "utility").
+   */
+  categories: string[];
+  /**
+   * When it last changed (RFC 3339).
+   */
+  updated: string;
+  /**
+   * Its featured gallery image (an https URL), if any.
+   */
+  gallery: string | null;
+  /**
+   * Its theme colour (0xRRGGBB), if Modrinth has one.
+   */
+  color: number | null;
 }[];
 
-/** Install an add-on from Modrinth (and what it requires) into a server. Loads on the next start. */
+/** An add-on's full Modrinth page for a server: long description, gallery, authors, license, links, the versions that fit the server with changelogs, what it requires and whether it's installed. */
+export interface AddonProjectParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * plugin, mod or datapack. Optional when the server takes only one kind.
+   */
+  kind?: "plugin" | "mod" | "datapack" | null;
+  /**
+   * The Modrinth project id or slug.
+   */
+  project: string;
+}
+
+/**
+ * An add-on's page: everything Modrinth says about it, what fits this server, and
+ * whether it's installed.
+ */
+export interface AddonProjectResult {
+  project_id: string;
+  slug: string;
+  title: string;
+  /**
+   * One line.
+   */
+  description: string;
+  /**
+   * The long description, in Markdown (it may hold some HTML). Not sanitised.
+   */
+  body: string;
+  icon_url: string | null;
+  /**
+   * Its theme colour (0xRRGGBB), if Modrinth has one.
+   */
+  color: number | null;
+  downloads: number;
+  follows: number;
+  categories: string[];
+  license: {
+    /**
+     * SPDX id ("MIT"), or "LicenseRef-…".
+     */
+    id: string;
+    name: string;
+    url: string | null;
+  } | null;
+  links: {
+    /**
+     * Its page on Modrinth.
+     */
+    page: string;
+    source: string | null;
+    issues: string | null;
+    wiki: string | null;
+    discord: string | null;
+    /**
+     * Where to support the authors.
+     */
+    donate: {
+      /**
+       * "Patreon", "Ko-fi", "Other"…
+       */
+      platform: string;
+      url: string;
+    }[];
+  };
+  gallery: {
+    /**
+     * The image (an https URL).
+     */
+    url: string;
+    title: string | null;
+    description: string | null;
+    featured: boolean;
+  }[];
+  /**
+   * When it was first published (RFC 3339).
+   */
+  published: string;
+  /**
+   * When it last changed (RFC 3339).
+   */
+  updated: string;
+  /**
+   * The people behind it, owner first.
+   */
+  authors: {
+    name: string;
+    /**
+     * "Owner", "Developer"…
+     */
+    role: string;
+    avatar_url: string | null;
+  }[];
+  /**
+   * Its versions that fit this server (game version and loader), newest first, at most 50.
+   */
+  versions: {
+    /**
+     * Pass it to addons_install as version.
+     */
+    id: string;
+    name: string;
+    number: string;
+    /**
+     * release, beta or alpha.
+     */
+    channel: string;
+    /**
+     * When it came out (RFC 3339).
+     */
+    published: string;
+    downloads: number;
+    /**
+     * What changed, in Markdown. Not sanitised.
+     */
+    changelog: string | null;
+    /**
+     * The game versions it's for.
+     */
+    game_versions: string[];
+    loaders: string[];
+  }[];
+  /**
+   * Some version fits this server.
+   */
+  fits: boolean;
+  /**
+   * What else the newest fitting version needs; installing brings these too.
+   *
+   * Items: Another add-on, named.
+   */
+  requires: {
+    project_id: string;
+    slug: string;
+    title: string;
+    icon_url: string | null;
+    /**
+     * Already in the server.
+     */
+    installed: boolean;
+  }[];
+  /**
+   * The installed copy, when it's in the server.
+   */
+  installed: {
+    file: string;
+    name: string;
+    enabled: boolean;
+    /**
+     * Set when Modrinth knows the file.
+     */
+    project_id: string | null;
+    /**
+     * Its Modrinth slug, when known.
+     */
+    slug: string | null;
+    /**
+     * Its one-line description, when Modrinth knows it.
+     */
+    description: string | null;
+    /**
+     * Its icon (an https URL), when known.
+     */
+    icon_url: string | null;
+    version: string | null;
+    /**
+     * A newer version for this server.
+     */
+    update: string | null;
+  } | null;
+}
+
+/** The Modrinth categories a server's add-ons can be searched by. */
+export interface AddonCategoriesParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * plugin, mod or datapack. Optional when the server takes only one kind.
+   */
+  kind?: "plugin" | "mod" | "datapack" | null;
+}
+
+/**
+ * Items: A Modrinth category to narrow a search by.
+ */
+export type AddonCategoriesResult = {
+  /**
+   * What to pass to addons_search ("economy").
+   */
+  name: string;
+  /**
+   * Its group: "categories", "features", "performance impact"…
+   */
+  header: string;
+}[];
+
+/** Install an add-on from Modrinth (and what it requires) into a server: its newest fitting version, or one picked from addon_project. Loads on the next start. */
 export interface AddonsInstallParams {
   /**
    * The server's id, from list_servers.
@@ -896,6 +1129,10 @@ export interface AddonsInstallParams {
    * The Modrinth project id or slug, from addons_search.
    */
   project: string;
+  /**
+   * A version id from addon_project to install that one. The newest fitting one when left out.
+   */
+  version?: string | null;
 }
 
 export interface AddonsInstallResult {
@@ -930,6 +1167,18 @@ export type AddonsListResult = {
    * Set when Modrinth knows the file.
    */
   project_id: string | null;
+  /**
+   * Its Modrinth slug, when known.
+   */
+  slug: string | null;
+  /**
+   * Its one-line description, when Modrinth knows it.
+   */
+  description: string | null;
+  /**
+   * Its icon (an https URL), when known.
+   */
+  icon_url: string | null;
   version: string | null;
   /**
    * A newer version for this server.
@@ -4499,6 +4748,8 @@ export interface Methods {
   write_file: { params: WriteFileParams; result: WriteFileResult; readOnly: false; destructive: false };
   delete_file: { params: DeleteFileParams; result: DeleteFileResult; readOnly: false; destructive: true };
   addons_search: { params: AddonsSearchParams; result: AddonsSearchResult; readOnly: true; destructive: false };
+  addon_project: { params: AddonProjectParams; result: AddonProjectResult; readOnly: true; destructive: false };
+  addon_categories: { params: AddonCategoriesParams; result: AddonCategoriesResult; readOnly: true; destructive: false };
   addons_install: { params: AddonsInstallParams; result: AddonsInstallResult; readOnly: false; destructive: false };
   addons_list: { params: AddonsListParams; result: AddonsListResult; readOnly: true; destructive: false };
   backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
@@ -4590,4 +4841,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];

@@ -2,7 +2,7 @@
 // has one key and one place it's fetched. `live.ts` keeps them fresh from the engine's
 // events; nothing polls.
 
-import { QueryClient, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, QueryClient, queryOptions } from "@tanstack/react-query";
 import { raptr } from "./raptr";
 import type { AddonKind } from "./types";
 
@@ -16,6 +16,33 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+export type AddonSortKey = "relevance" | "downloads" | "follows" | "newest" | "updated";
+
+/** Modrinth search, 30 a page, for "Show more". */
+export function addonSearch(
+  id: string,
+  kind: AddonKind | null,
+  query: string,
+  sort: AddonSortKey,
+  categories: string[],
+) {
+  return infiniteQueryOptions({
+    queryKey: ["addon-search", id, kind, query, sort, categories],
+    queryFn: ({ pageParam }) =>
+      raptr.call("addons_search", {
+        id,
+        kind,
+        query: query || null,
+        sort,
+        categories,
+        offset: pageParam,
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.length < 30 ? undefined : pages.length * 30),
+    staleTime: 5 * 60_000,
+  });
+}
 
 export const q = {
   hello: () => queryOptions({ queryKey: ["hello"], queryFn: () => raptr.call("hello") }),
@@ -78,10 +105,16 @@ export const q = {
       queryKey: ["addons", id, kind, checkUpdates],
       queryFn: () => raptr.call("addons_list", { id, kind, check_updates: checkUpdates }),
     }),
-  addonSearch: (id: string, kind: AddonKind | null, query: string) =>
+  addonCategories: (id: string, kind: AddonKind | null) =>
     queryOptions({
-      queryKey: ["addon-search", id, kind, query],
-      queryFn: () => raptr.call("addons_search", { id, kind, query: query || null }),
+      queryKey: ["addon-categories", id, kind],
+      queryFn: () => raptr.call("addon_categories", { id, kind }),
+      staleTime: 60 * 60_000,
+    }),
+  addonProject: (id: string, kind: AddonKind | null, project: string) =>
+    queryOptions({
+      queryKey: ["addons", id, "project", kind, project],
+      queryFn: () => raptr.call("addon_project", { id, kind, project }),
       staleTime: 5 * 60_000,
     }),
   players: (id: string) =>

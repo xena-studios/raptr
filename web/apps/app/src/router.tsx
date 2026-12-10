@@ -62,6 +62,17 @@ const serverTab = createRoute({
   }),
 });
 
+// One add-on's page, from the Add-ons tab. `?kind=` says which kind when a server takes several.
+const addonPage = createRoute({
+  getParentRoute: () => server,
+  path: "addons/$project",
+  component: lazyRouteComponent(() => import("@/routes/server/addons/page"), "AddonPage"),
+  validateSearch: (search: Record<string, unknown>): { kind?: "plugin" | "mod" | "datapack" } =>
+    search.kind === "plugin" || search.kind === "mod" || search.kind === "datapack"
+      ? { kind: search.kind }
+      : {},
+});
+
 // The settings used to be a screen; their old addresses open the popup over Home.
 const settings = createRoute({
   getParentRoute: () => root,
@@ -82,7 +93,7 @@ const settingsSection = createRoute({
 const tree = root.addChildren([
   home,
   newServer,
-  server.addChildren([serverIndex, serverTab]),
+  server.addChildren([serverIndex, addonPage, serverTab]),
   settings,
   settingsSection,
 ]);

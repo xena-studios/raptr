@@ -31,8 +31,8 @@ Usage:
                                   (default: minecraft/paper)
   raptr list                      List your servers
   raptr network                   Show this computer's addresses (asks the router via UPnP)
-  raptr addons <id> <plugin|mod|datapack> [list | search <words> | install <project>
-                | update <file> | remove <file> | disable <file> | enable <file>]
+  raptr addons <id> <plugin|mod|datapack> [list | search <words> | info <project>
+                | install <project> [version] | update <file> | remove <file> | disable <file> | enable <file>]
                                   Add-ons from Modrinth
   raptr doctor                    Check for common problems and how to fix them
   raptr players <id> [list | kick|ban <name> [reason] | unban|op|deop <name>
@@ -77,7 +77,7 @@ These drive the running owner (the Raptr app, or `raptr serve`):
   raptr console <id> [--tail N] [--follow]
                                   Recent console lines; --follow keeps watching
 
-Add --json to versions, list, doctor, tools, addons list/search, schedules list,
+Add --json to versions, list, doctor, tools, addons list/search/info, schedules list,
 players, worlds and the commands above for machine-readable output.
 Set RAPTR_HOME to use a different data folder.";
 

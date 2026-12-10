@@ -266,29 +266,37 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             let sort = match q.sort {
                 p::AddonSort::Relevance => modrinth::Sort::Relevance,
                 p::AddonSort::Downloads => modrinth::Sort::Downloads,
+                p::AddonSort::Follows => modrinth::Sort::Follows,
+                p::AddonSort::Newest => modrinth::Sort::Newest,
                 p::AddonSort::Updated => modrinth::Sort::Updated,
             };
-            let hits = core
-                .search_addons(&q.id, kind, q.query.as_deref().unwrap_or(""), sort)
-                .await?;
-            reply(
-                hits.into_iter()
-                    .map(|h| p::AddonHit {
-                        project_id: h.project_id,
-                        slug: h.slug,
-                        title: h.title,
-                        description: h.description,
-                        author: h.author,
-                        downloads: h.downloads,
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            let search = modrinth::Search {
+                query: q.query.unwrap_or_default(),
+                sort,
+                categories: q.categories,
+                offset: q.offset,
+            };
+            reply(core.search_addons(&q.id, kind, search).await?)
+        }
+        "addon_categories" => {
+            let q: p::AddonCategoriesQuery = parse(params)?;
+            server(core, &q.id)?;
+            let kind = addon_kind(core, &q.id, q.kind)?;
+            reply(core.addon_categories(&q.id, kind).await?)
+        }
+        "addon_project" => {
+            let q: p::AddonProjectQuery = parse(params)?;
+            server(core, &q.id)?;
+            let kind = addon_kind(core, &q.id, q.kind)?;
+            reply(core.addon_project(&q.id, kind, &q.project).await?)
         }
         "addons_install" => {
             let q: p::AddonsInstall = parse(params)?;
             server(core, &q.id)?;
             let kind = addon_kind(core, &q.id, q.kind)?;
-            let files = core.install_addon(&q.id, kind, &q.project).await?;
+            let files = core
+                .install_addon(&q.id, kind, &q.project, q.version.as_deref())
+                .await?;
             reply(p::AddonsInstalled {
                 installed: files,
                 note: "Add-ons load the next time the server starts.".into(),
@@ -302,14 +310,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             reply(
                 items
                     .into_iter()
-                    .map(|i| p::InstalledAddon {
-                        name: i.name().to_string(),
-                        file: i.file,
-                        enabled: i.enabled,
-                        project_id: i.project_id,
-                        version: i.version,
-                        update: i.update,
-                    })
+                    .map(p::InstalledAddon::from)
                     .collect::<Vec<_>>(),
             )
         }

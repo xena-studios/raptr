@@ -5,6 +5,7 @@
 
 import type { Event, MethodName, Methods, SubscribeParams } from "../gen/protocol";
 import { ErrorCode, RpcError, type Transport, type Unsubscribe } from "../transport";
+import { FakeAddons } from "./addons";
 import { CATALOG } from "./catalog";
 import {
   type EntryIn,
@@ -60,6 +61,7 @@ interface FakeServer {
   busy: string | null;
   settings: Omit<Result<"server_settings">, "id" | "name" | "runtime" | "version">;
   schedules: Result<"schedules_list">;
+  addons: FakeAddons;
   activity: Result<"activity_list">;
   trash: Result<"trash_list">;
   shared: boolean;
@@ -87,6 +89,16 @@ const APP_SETTINGS = {
   container_engine: null as string | null,
   keep_awake: true,
 };
+
+/** A Minecraft server starts with EssentialsX (an update waiting) and a datapack. */
+function fakeAddons(egg: string, version: string): FakeAddons {
+  const addons = new FakeAddons(version);
+  if (egg.startsWith("minecraft")) {
+    addons.install("hXiIvTyT", "hXiIvTyT-5.4.1");
+    addons.install("Graves01", null);
+  }
+  return addons;
+}
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
@@ -593,6 +605,7 @@ export class FakeEngine implements Transport {
         motd: egg.startsWith("minecraft") ? name : null,
         has_versions: Boolean(version),
       },
+      addons: fakeAddons(egg, version),
       schedules: egg.startsWith("minecraft")
         ? [
             scheduleView(
@@ -1321,39 +1334,15 @@ export class FakeEngine implements Transport {
         if (file === path || file.startsWith(`${path}/`)) s.files.delete(file);
       return { trashed: path };
     },
-    addons_search: ({ query }) =>
-      [
-        {
-          project_id: "Vebnzrzj",
-          slug: "luckperms",
-          title: "LuckPerms",
-          description: "A permissions plugin.",
-          author: "Luck",
-          downloads: 4_200_000,
-        },
-        {
-          project_id: "hXiIvTyT",
-          slug: "essentialsx",
-          title: "EssentialsX",
-          description: "The essential plugin suite.",
-          author: "EssentialsX",
-          downloads: 3_100_000,
-        },
-      ].filter((a) => !query || a.title.toLowerCase().includes(query.toLowerCase())),
-    addons_install: ({ project }) => ({
-      installed: [`${project}.jar`],
-      note: "Add-ons load the next time the server starts.",
-    }),
-    addons_list: () => [
-      {
-        file: "EssentialsX.jar",
-        name: "EssentialsX",
-        enabled: true,
-        project_id: "hXiIvTyT",
-        version: "2.21.0",
-        update: null,
-      },
-    ],
+    addons_search: (p) => this.server(p.id).addons.search(p),
+    addon_categories: ({ id, kind }) => this.server(id).addons.categories(kind ?? "plugin"),
+    addon_project: ({ id, project }) => this.server(id).addons.project(project),
+    addons_install: ({ id, project, version }) => {
+      const r = this.server(id).addons.install(project, version);
+      this.record(id, "addons", `Installed ${r.installed.join(", ")}`);
+      return r;
+    },
+    addons_list: ({ id, kind }) => this.server(id).addons.list(kind),
     backups_list: ({ id }) => this.server(id).backups,
     backup_create: ({ id, label }) => {
       const s = this.server(id);
@@ -1872,14 +1861,21 @@ export class FakeEngine implements Transport {
       this.emit({ type: "backups_changed", id });
       return { message: "Deleted the backup." };
     },
-    addon_update: ({ file }) => ({ message: `Updated ${file}. It loads at the next start.` }),
-    addon_set_enabled: ({ enabled }) => ({
-      message: enabled
-        ? "Turned on; it loads at the next start."
-        : "Turned off from the next start.",
-    }),
-    addon_remove: ({ file, confirm }) => {
+    addon_update: ({ id, file }) => {
+      const name = this.server(id).addons.update(file);
+      return { message: `Updated ${name}. It loads at the next start.` };
+    },
+    addon_set_enabled: ({ id, file, enabled }) => {
+      this.server(id).addons.setEnabled(file, enabled);
+      return {
+        message: enabled
+          ? "Turned on; it loads at the next start."
+          : "Turned off from the next start.",
+      };
+    },
+    addon_remove: ({ id, file, confirm }) => {
       this.needsConfirm(confirm, `This removes ${file}.`);
+      this.server(id).addons.remove(file);
       return { message: `Moved ${file} to the trash.` };
     },
 

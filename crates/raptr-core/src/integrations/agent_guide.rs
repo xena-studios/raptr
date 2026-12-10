@@ -103,7 +103,7 @@ fn guide(paths: &Paths, config: &ServerConfig, recipe: &Recipe, file: &str) -> S
          - `backups_list`, `backup_create` (with an optional `label`), `backup_restore`\n\
          - `backup_files` and `backup_restore_files`: look inside a backup and put back only some files\n\
          - `backups_overview`: space used, which backups are kept, and copies to destinations\n\
-         - `addons_search`, `addons_install`, `addons_list` (Modrinth)\n"
+         - `addons_search`, `addon_project`, `addons_install`, `addons_list` (Modrinth; `addon_project` shows one add-on's page and versions)\n"
     );
     let _ = writeln!(
         s,

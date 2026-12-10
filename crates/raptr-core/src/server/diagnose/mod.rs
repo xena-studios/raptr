@@ -490,7 +490,7 @@ impl Core {
                     project,
                     name,
                 } => {
-                    core.install_addon(&id, kind, &project).await?;
+                    core.install_addon(&id, kind, &project, None).await?;
                     Ok(format!("Installed {name}."))
                 }
                 Fix::DisableAddon { kind, file } => {

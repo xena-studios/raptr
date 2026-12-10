@@ -96,6 +96,8 @@ impl Client {
                 | "addons_install"
                 | "addons_search"
                 | "addons_list"
+                | "addon_project"
+                | "addon_categories"
                 | "versions"
                 | "change_version"
                 | "files_compress"
