@@ -112,6 +112,34 @@ export const q = {
     queryOptions({ queryKey: ["trash", id], queryFn: () => raptr.call("trash_list", { id }) }),
   network: (id: string) =>
     queryOptions({ queryKey: ["network", id], queryFn: () => raptr.call("network_info", { id }) }),
+  networkCheck: (id: string) =>
+    queryOptions({
+      queryKey: ["network", id, "check"],
+      queryFn: () => raptr.call("network_check", { id }),
+      enabled: false,
+      retry: false,
+      staleTime: Number.POSITIVE_INFINITY,
+    }),
+  upnpMappings: () =>
+    queryOptions({
+      queryKey: ["router", "mappings"],
+      queryFn: () => raptr.call("upnp_mappings"),
+      retry: false,
+      staleTime: 30_000,
+    }),
+  listPing: (id: string, running: boolean) =>
+    queryOptions({
+      queryKey: ["network", id, "ping", running],
+      queryFn: () => raptr.call("server_list_ping", { id }),
+      enabled: running,
+      retry: false,
+      refetchInterval: running ? 15_000 : false,
+    }),
+  activitySummary: (id: string) =>
+    queryOptions({
+      queryKey: ["activity", id, "summary"],
+      queryFn: () => raptr.call("activity_summary", { id, days: 7 }),
+    }),
   diskUsage: (id: string) =>
     queryOptions({
       queryKey: ["disk-usage", id],
