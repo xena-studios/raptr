@@ -59,6 +59,35 @@ pub struct ServerConfig {
     /// The person's own domain players join with ("play.example.com").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
+    /// Set while an install or safe update changes the server's files, so one cut
+    /// short by a crash or quit shows as failed instead of Offline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_pending: Option<PendingInstall>,
+}
+
+/// An install or safe update that started and hasn't finished.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PendingInstall {
+    /// The version or build it was installing.
+    pub to: String,
+    /// A safe update, which made a backup first.
+    #[serde(default)]
+    pub update: bool,
+}
+
+impl PendingInstall {
+    /// What to tell the user after a restart finds it unfinished.
+    pub fn message(&self) -> String {
+        if self.update {
+            format!(
+                "The update to {} didn't finish. Reinstall it, or restore the backup \
+                 \"Before update to {}\" from the Backups tab.",
+                self.to, self.to
+            )
+        } else {
+            "The install didn't finish. Reinstall it.".to_string()
+        }
+    }
 }
 
 /// How a server runs: as a normal process, or in a Docker container.

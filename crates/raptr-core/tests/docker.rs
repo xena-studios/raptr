@@ -77,6 +77,7 @@ config:
         stop_when_empty_minutes: None,
         domain: None,
         backups: Default::default(),
+        install_pending: None,
     };
     store::save(&paths, &config).unwrap();
     std::fs::write(

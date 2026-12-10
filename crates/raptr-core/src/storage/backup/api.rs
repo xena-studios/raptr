@@ -292,53 +292,54 @@ fn latest_copyable(inner: &Inner, id: &str) -> Option<String> {
 }
 
 fn set_settings(inner: &Arc<Inner>, q: p::BackupSettingsSet) -> Result<()> {
-    let mut config = inner.config(&q.id)?;
     let saved = destinations::load(&inner.paths);
     let exists = |d: &str| saved.iter().any(|s| s.id == d);
-    let mut added = Vec::new();
-    if let Some(keep) = q.keep {
-        if retention::keeps_nothing(&keep) {
-            return Err(Error::InvalidState(
-                "Keep at least one automatic backup on this computer.".into(),
-            ));
-        }
-        config.backups.keep = keep;
-    }
-    if let Some(copy_to) = q.copy_to {
-        let mut unique: Vec<String> = Vec::new();
-        for dest in copy_to {
-            if !exists(&dest) {
-                return Err(Error::InvalidState(format!(
-                    "There's no destination \"{dest}\". Add it first."
-                )));
-            }
-            if !unique.contains(&dest) {
-                unique.push(dest);
-            }
-        }
-        added = unique
-            .iter()
-            .filter(|d| !config.backups.copy_to.contains(d))
-            .cloned()
-            .collect();
-        config.backups.copy_to = unique;
-    }
-    if let Some(copy_keep) = q.copy_keep {
-        for (dest, keep) in copy_keep {
-            if !exists(&dest) {
-                return Err(Error::InvalidState(format!(
-                    "There's no destination \"{dest}\"."
-                )));
-            }
+    let added = inner.modify_config(&q.id, |config| {
+        let mut added = Vec::new();
+        if let Some(keep) = q.keep {
             if retention::keeps_nothing(&keep) {
                 return Err(Error::InvalidState(
-                    "Keep at least one automatic backup at each destination.".into(),
+                    "Keep at least one automatic backup on this computer.".into(),
                 ));
             }
-            config.backups.copy_keep.insert(dest, keep);
+            config.backups.keep = keep;
         }
-    }
-    inner.update_config(config)?;
+        if let Some(copy_to) = q.copy_to {
+            let mut unique: Vec<String> = Vec::new();
+            for dest in copy_to {
+                if !exists(&dest) {
+                    return Err(Error::InvalidState(format!(
+                        "There's no destination \"{dest}\". Add it first."
+                    )));
+                }
+                if !unique.contains(&dest) {
+                    unique.push(dest);
+                }
+            }
+            added = unique
+                .iter()
+                .filter(|d| !config.backups.copy_to.contains(d))
+                .cloned()
+                .collect();
+            config.backups.copy_to = unique;
+        }
+        if let Some(copy_keep) = q.copy_keep {
+            for (dest, keep) in copy_keep {
+                if !exists(&dest) {
+                    return Err(Error::InvalidState(format!(
+                        "There's no destination \"{dest}\"."
+                    )));
+                }
+                if retention::keeps_nothing(&keep) {
+                    return Err(Error::InvalidState(
+                        "Keep at least one automatic backup at each destination.".into(),
+                    ));
+                }
+                config.backups.copy_keep.insert(dest, keep);
+            }
+        }
+        Ok(added)
+    })?;
     // A destination just turned on gets the newest backup right away.
     if let Some(latest) = latest_copyable(inner, &q.id) {
         for dest in added {
@@ -420,14 +421,18 @@ async fn delete_destination(inner: &Arc<Inner>, dest: &str, delete_backups: bool
     // No server copies there any more.
     let servers: Vec<String> = inner.server_ids();
     for id in &servers {
-        let Ok(mut config) = inner.config(id) else {
+        let Ok(config) = inner.config(id) else {
             continue;
         };
-        let before = config.backups.clone();
-        config.backups.copy_to.retain(|d| d != dest);
-        config.backups.copy_keep.remove(dest);
-        if config.backups != before {
-            inner.update_config(config)?;
+        let uses = |b: &crate::model::BackupSettings| {
+            b.copy_to.iter().any(|d| d == dest) || b.copy_keep.contains_key(dest)
+        };
+        if uses(&config.backups) {
+            inner.modify_config(id, |config| {
+                config.backups.copy_to.retain(|d| d != dest);
+                config.backups.copy_keep.remove(dest);
+                Ok(())
+            })?;
         }
     }
     if delete_backups {

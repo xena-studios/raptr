@@ -59,7 +59,7 @@ impl crate::Core {
     /// Makes a Java server start with this Java version from now on (Adoptium
     /// downloads it at the next start if needed). Clears the "needs Java" hint.
     pub fn set_java_version(&self, id: &str, major: u32) -> Result<()> {
-        let mut config = self.inner.config(id)?;
+        let config = self.inner.config(id)?;
         let recipe = self
             .inner
             .recipe(&config.recipe)
@@ -80,13 +80,13 @@ impl crate::Core {
                 "Wait for the install to finish.".into(),
             ));
         }
-        let installed = config
-            .installed
-            .as_mut()
-            .ok_or_else(|| Error::InvalidState("Install the server first.".into()))?;
-        let before = installed.java_major;
-        installed.java_major = Some(major);
-        self.inner.update_config(config)?;
+        let before = self.inner.modify_config(id, |config| {
+            let installed = config
+                .installed
+                .as_mut()
+                .ok_or_else(|| Error::InvalidState("Install the server first.".into()))?;
+            Ok(installed.java_major.replace(major))
+        })?;
         self.inner.set_java_hint(id, None);
         if before != Some(major) {
             self.inner.log(
@@ -184,7 +184,7 @@ impl crate::Core {
     /// Saves the server-list description. `&` colour codes become `§`, and `\n`
     /// (typed as two characters) starts the second line. Applies at the next start.
     pub fn set_motd(&self, id: &str, motd: &str) -> Result<()> {
-        let mut config = self.inner.config(id)?;
+        let config = self.inner.config(id)?;
         let recipe = self.inner.recipe(&config.recipe);
         let motd = normalize_motd(motd)?;
         let old_motd = self.motd(id).ok().filter(|old| !old.is_empty());
@@ -192,8 +192,10 @@ impl crate::Core {
             .as_ref()
             .filter(|r| r.variables.iter().any(|v| v.key == "MOTD"))
         {
-            config.values = motd_values(recipe, &config.values, &motd)?;
-            self.inner.update_config(config)?;
+            self.inner.modify_config(id, |config| {
+                config.values = motd_values(recipe, &config.values, &motd)?;
+                Ok(())
+            })?;
         }
         let properties = self.inner.paths.server(id).join("server.properties");
         if properties.is_file() || recipe.as_ref().is_some_and(is_minecraft_java) {
@@ -239,13 +241,17 @@ impl crate::Core {
                 .recipe(&recipe_id)
                 .filter(|r| r.supports_this_os())
                 .ok_or_else(|| Error::InvalidState("That server type isn't available.".into()))?;
-            let changed = changed_config(&config, &current, &target, &version)?;
+            // Checked before the backup, so a bad choice fails quickly.
+            changed_config(&config, &current, &target, &version)?;
             crate::storage::backup::create(&inner, &id, false).await?;
             // The backup took a while; make sure nobody started it meanwhile.
             if inner.state(&id)?.can_kill() {
                 return Err(Error::InvalidState("Stop the server first.".into()));
             }
-            inner.update_config(changed)?;
+            inner.modify_config(&id, |config| {
+                *config = changed_config(config, &current, &target, &version)?;
+                Ok(())
+            })?;
             let what = if version.trim().is_empty() {
                 target.name.clone()
             } else {
@@ -688,6 +694,7 @@ mod tests {
             backups: Default::default(),
             stop_when_empty_minutes: None,
             domain: None,
+            install_pending: None,
         }
     }
 

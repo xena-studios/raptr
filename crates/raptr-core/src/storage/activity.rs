@@ -290,7 +290,12 @@ pub fn record(paths: &Paths, id: &str, kind: Kind, text: impl Into<String>) {
     Event::new(kind, text).record(paths, id);
 }
 
+/// Held while a log is appended to or rewritten, so a line added during a rewrite
+/// isn't lost. One for every log: writes are small and rare.
+static WRITING: Mutex<()> = Mutex::new(());
+
 fn append(paths: &Paths, id: &str, entry: &Entry) {
+    let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = path(paths, id);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -327,6 +332,7 @@ fn rewrite(path: &std::path::Path, entries: Vec<Entry>) {
 /// Adds `detail` to the newest entry with `event` among the last few, if it has none
 /// yet (a crash's diagnosis, which comes in a moment after the crash).
 pub fn add_detail(paths: &Paths, id: &str, event: &str, detail: &str) {
+    let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = path(paths, id);
     let mut all = list(paths, id, usize::MAX);
     let Some(entry) = all

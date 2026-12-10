@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::catalog::recipe::Recipe;
 use crate::{Error, Result, ServerState};
 
-use super::{Core, Inner};
+use super::{Core, Inner, lock};
 
 /// The choices the app offers, in minutes.
 pub const STOP_WHEN_EMPTY_CHOICES: [u32; 5] = [5, 10, 15, 30, 60];
@@ -60,14 +60,15 @@ impl Core {
                 "Raptr can't count this server's players, so it can't tell when it's empty.".into(),
             ));
         }
-        let mut config = self.inner.config(id)?;
-        config.stop_when_empty_minutes = minutes;
-        self.inner.update_config(config)
+        self.inner.modify_config(id, |config| {
+            config.stop_when_empty_minutes = minutes;
+            Ok(())
+        })
     }
 
     /// How long until the server stops for being empty, while that countdown runs.
     pub fn stops_when_empty_in(&self, id: &str) -> Option<Duration> {
-        let servers = self.inner.servers.lock().unwrap();
+        let servers = lock(&self.inner.servers);
         let entry = servers.get(id)?;
         let limit = minutes(entry.config.stop_when_empty_minutes?);
         let since = entry.empty_since?;
@@ -93,7 +94,7 @@ impl Inner {
     /// Pretends the server has been empty since `at`. For tests.
     #[cfg(test)]
     pub(crate) fn set_empty_at(&self, id: &str, at: chrono::DateTime<chrono::Local>) {
-        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+        if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry.empty_at = Some(at);
         }
     }
@@ -104,7 +105,7 @@ impl Inner {
         let now = Instant::now();
         let mut due = Vec::new();
         let mut empty = Vec::new();
-        for (id, entry) in self.servers.lock().unwrap().iter_mut() {
+        for (id, entry) in lock(&self.servers).iter_mut() {
             // For "when empty" schedules: since when, by the clock. An unknown count
             // keeps it as it was.
             let online = entry.players.as_ref().map(|p| p.online);

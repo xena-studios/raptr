@@ -9,7 +9,7 @@ use crate::model::BackendKind;
 use crate::storage::store;
 use crate::{Error, Event, GameVersion, NewServer, Result, ServerConfig, ServerState};
 
-use super::{Core, Entry};
+use super::{Core, Entry, lock};
 
 impl Core {
     /// Recipes that run on this computer.
@@ -361,11 +361,12 @@ impl Core {
             backups: Default::default(),
             stop_when_empty_minutes: None,
             domain: None,
+            install_pending: None,
         };
         store::save(&self.inner.paths, &config)?;
         let _ = crate::integrations::agent_guide::write_guide(&self.inner.paths, &config, &recipe);
         let id = config.id.clone();
-        self.inner.servers.lock().unwrap().insert(
+        lock(&self.inner.servers).insert(
             id.clone(),
             Entry::new(config, ServerState::Installing, None),
         );

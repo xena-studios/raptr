@@ -86,6 +86,7 @@ pub fn setup() -> (tempfile::TempDir, Core, String) {
         stop_when_empty_minutes: None,
         domain: None,
         backups: Default::default(),
+        install_pending: None,
     };
     store::save(&paths, &config).unwrap();
     let core = Core::new(paths).unwrap();

@@ -142,6 +142,10 @@ mod native {
 
     pub(crate) struct NativeChild {
         child: tokio::process::Child,
+        /// Taken at spawn: tokio forgets the PID once the process has been waited on,
+        /// but its process group can outlive it.
+        #[cfg_attr(not(unix), allow(dead_code))]
+        group: Option<u32>,
         /// Every process the server starts is in this job, and closing the job's last
         /// handle (including when Raptr itself crashes) ends them all.
         #[cfg(windows)]
@@ -197,6 +201,7 @@ mod native {
             stdout: Box::new(stdout),
             stderr: Box::new(stderr),
             child: ServerChild::Native(NativeChild {
+                group: child.id(),
                 child,
                 #[cfg(windows)]
                 job,
@@ -215,7 +220,7 @@ mod native {
 
         pub fn interrupt(&mut self) {
             #[cfg(unix)]
-            if let Some(pid) = self.child.id() {
+            if let Some(pid) = self.group {
                 // SAFETY: plain syscall to our own child process group.
                 unsafe {
                     libc::kill(-(pid as i32), libc::SIGINT);
@@ -234,7 +239,7 @@ mod native {
 
         pub fn kill_tree(&mut self) {
             #[cfg(unix)]
-            if let Some(pid) = self.child.id() {
+            if let Some(pid) = self.group {
                 // SAFETY: plain syscall; a negative pid targets the process group we made.
                 unsafe {
                     libc::kill(-(pid as i32), libc::SIGKILL);

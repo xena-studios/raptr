@@ -18,7 +18,9 @@ use bollard::Docker;
 
 use crate::{Error, Result};
 
-pub(crate) use container::{DockerChild, remove, run_install, running_labelled, spawn, stats};
+pub(crate) use container::{
+    DockerChild, is_running, remove, run_install, running_labelled, spawn, stats,
+};
 pub use image::ensure_image;
 pub(crate) use image::platform_for;
 

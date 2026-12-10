@@ -14,11 +14,18 @@ use crate::model::Stats;
 use crate::server::Inner;
 
 const INTERVAL: Duration = Duration::from_secs(2);
+/// Every this many samples, every process on the computer is read, to find processes
+/// the servers started since. In between, only the ones already known are.
+const FULL_EVERY: u64 = 5;
 
 pub(crate) async fn run(inner: Arc<Inner>) {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32;
     let mut system = System::new();
     let mut tick: u64 = 0;
+    // Each process's children, from the last full read.
+    let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
+    // The servers' processes and everything they started, as last known.
+    let mut tracked: Vec<Pid> = Vec::new();
     loop {
         if !inner.any_running() {
             inner.awake.update(false);
@@ -80,17 +87,20 @@ pub(crate) async fn run(inner: Arc<Inner>) {
         if running.is_empty() {
             continue;
         }
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing().with_cpu().with_memory(),
-        );
-        let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
-        for (pid, process) in system.processes() {
-            if let Some(parent) = process.parent() {
-                children.entry(parent).or_default().push(*pid);
+        let roots: Vec<Pid> = running.iter().map(|(_, pid)| Pid::from_u32(*pid)).collect();
+        let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
+        if needs_full_refresh(tick, &roots, &tracked) {
+            system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+            children.clear();
+            for (pid, process) in system.processes() {
+                if let Some(parent) = process.parent() {
+                    children.entry(parent).or_default().push(*pid);
+                }
             }
+        } else {
+            system.refresh_processes_specifics(ProcessesToUpdate::Some(&tracked), true, kind);
         }
+        tracked.clear();
         for (id, pid) in running {
             let mut stats = Stats {
                 cpu_percent: 0.0,
@@ -98,6 +108,7 @@ pub(crate) async fn run(inner: Arc<Inner>) {
             };
             let mut stack = vec![Pid::from_u32(pid)];
             while let Some(pid) = stack.pop() {
+                tracked.push(pid);
                 if let Some(process) = system.process(pid) {
                     stats.cpu_percent += process.cpu_usage() / cores;
                     stats.memory_bytes += process.memory();
@@ -112,5 +123,27 @@ pub(crate) async fn run(inner: Arc<Inner>) {
                 inner.set_stats(&id, Some(stats));
             }
         }
+    }
+}
+
+/// Whether this sample reads every process: every [`FULL_EVERY`]th one, and whenever
+/// a server's process isn't known yet (it just started).
+fn needs_full_refresh(tick: u64, roots: &[Pid], tracked: &[Pid]) -> bool {
+    tick.is_multiple_of(FULL_EVERY) || roots.iter().any(|r| !tracked.contains(r))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_everything_only_every_fifth_sample_or_for_a_new_server() {
+        let (a, b) = (Pid::from_u32(10), Pid::from_u32(20));
+        let known = [a, Pid::from_u32(11)];
+        assert!(!needs_full_refresh(1, &[a], &known));
+        assert!(!needs_full_refresh(4, &[a], &known));
+        assert!(needs_full_refresh(5, &[a], &known));
+        assert!(needs_full_refresh(1, &[a, b], &known));
+        assert!(needs_full_refresh(1, &[a], &[]));
     }
 }

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, NaiveDateTime, Timelike};
 
 use super::*;
+use crate::server::lock;
 /// Schedules with a run in progress, by data folder, server and schedule.
 static RUNNING: Mutex<Option<HashSet<(PathBuf, String, String)>>> = Mutex::new(None);
 /// The last minute `tick` checked, per data folder.
@@ -25,7 +26,7 @@ impl RunGuard {
             id.to_string(),
             schedule.to_string(),
         );
-        let mut running = RUNNING.lock().unwrap();
+        let mut running = lock(&RUNNING);
         running
             .get_or_insert_with(HashSet::new)
             .insert(key.clone())
@@ -35,14 +36,14 @@ impl RunGuard {
 
 impl Drop for RunGuard {
     fn drop(&mut self) {
-        if let Some(running) = RUNNING.lock().unwrap().as_mut() {
+        if let Some(running) = lock(&RUNNING).as_mut() {
             running.remove(&(self.0.clone(), self.1.clone(), self.2.clone()));
         }
     }
 }
 
 pub(super) fn is_running(inner: &Inner, id: &str, schedule: &str) -> bool {
-    RUNNING.lock().unwrap().as_ref().is_some_and(|r| {
+    lock(&RUNNING).as_ref().is_some_and(|r| {
         r.contains(&(
             inner.paths.root().to_path_buf(),
             id.to_string(),
@@ -61,12 +62,17 @@ pub(crate) async fn scheduler(inner: Arc<Inner>) {
         if now.minute() != 0 {
             continue;
         }
-        for id in inner.server_ids() {
-            let pruned = crate::storage::trash::prune(&inner.paths, &id);
-            if pruned > 0 {
-                tracing::info!("emptied {pruned} old trash entries for {id}");
+        // Big folders can take a while to delete: off the runtime's two threads.
+        let (paths, ids) = (inner.paths.clone(), inner.server_ids());
+        let _ = tokio::task::spawn_blocking(move || {
+            for id in ids {
+                let pruned = crate::storage::trash::prune(&paths, &id);
+                if pruned > 0 {
+                    tracing::info!("emptied {pruned} old trash entries for {id}");
+                }
             }
-        }
+        })
+        .await;
     }
 }
 
@@ -74,9 +80,7 @@ pub(crate) async fn scheduler(inner: Arc<Inner>) {
 pub(super) fn tick_at(inner: &Arc<Inner>, now: NaiveDateTime) {
     let now = minute_of(now);
     let root = inner.paths.root().to_path_buf();
-    let previous = LAST_TICK
-        .lock()
-        .unwrap()
+    let previous = lock(&LAST_TICK)
         .get_or_insert_with(HashMap::new)
         .insert(root, now);
     let earliest = now - chrono::Duration::minutes(9);
@@ -175,28 +179,28 @@ pub(crate) fn on_empty(inner: &Arc<Inner>, id: &str, empty_since: DateTime<Local
 }
 
 pub(super) fn mark_run(inner: &Inner, id: &str, schedule: &str, at: DateTime<Local>) {
-    let Ok(mut config) = inner.config(id) else {
-        return;
-    };
-    if let Some(s) = config.schedules.iter_mut().find(|s| s.id == schedule) {
-        s.last_run = Some(at);
-        if let Err(e) = inner.update_config(config) {
-            tracing::warn!("couldn't save the schedule's last run: {e}");
+    let saved = inner.modify_config(id, |config| {
+        if let Some(s) = config.schedules.iter_mut().find(|s| s.id == schedule) {
+            s.last_run = Some(at);
         }
+        Ok(())
+    });
+    if let Err(e) = saved {
+        tracing::warn!("couldn't save the schedule's last run: {e}");
     }
 }
 
 /// Saves how the last run went.
 fn record_result(inner: &Inner, id: &str, schedule: &str, ok: bool, message: String) {
-    let Ok(mut config) = inner.config(id) else {
-        return;
-    };
-    if let Some(s) = config.schedules.iter_mut().find(|s| s.id == schedule) {
-        s.last_ok = Some(ok);
-        s.last_message = Some(message);
-        if let Err(e) = inner.update_config(config) {
-            tracing::warn!("couldn't save how the schedule's run went: {e}");
+    let saved = inner.modify_config(id, |config| {
+        if let Some(s) = config.schedules.iter_mut().find(|s| s.id == schedule) {
+            s.last_ok = Some(ok);
+            s.last_message = Some(message);
         }
+        Ok(())
+    });
+    if let Err(e) = saved {
+        tracing::warn!("couldn't save how the schedule's run went: {e}");
     }
 }
 

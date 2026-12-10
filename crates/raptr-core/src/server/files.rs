@@ -8,7 +8,7 @@ use crate::storage::files::{sftp, transfers};
 use crate::storage::{files, store, trash};
 use crate::{Error, Event, Result, ServerConfig, ServerState};
 
-use super::{Core, Entry, blocking};
+use super::{Core, Entry, blocking, lock};
 
 impl Core {
     /// A folder in the server's files ("" is the top).
@@ -418,11 +418,7 @@ impl Core {
                 (true, true) => (ServerState::Offline, None),
             };
             let id = config.id.clone();
-            inner
-                .servers
-                .lock()
-                .unwrap()
-                .insert(id.clone(), Entry::new(config, state, error));
+            lock(&inner.servers).insert(id.clone(), Entry::new(config, state, error));
             inner.emit(Event::ServersChanged);
             Ok(id)
         })

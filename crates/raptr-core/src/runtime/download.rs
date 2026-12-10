@@ -99,37 +99,45 @@ pub async fn download(
     let part = std::path::PathBuf::from(part_name);
     let response = http.get(url).send().await?.error_for_status()?;
     let total = response.content_length();
-    let mut file = tokio::fs::File::create(&part)
-        .await
-        .map_err(Error::io("create", &part))?;
-    let mut hasher = Hasher::for_checksum(checksum);
-    let mut done = 0u64;
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
-        hasher.update(&chunk);
-        file.write_all(&chunk)
+    // However it fails, the half-written `.part` goes.
+    let written = async {
+        let mut file = tokio::fs::File::create(&part)
             .await
-            .map_err(Error::io("write", &part))?;
-        done += chunk.len() as u64;
-        on_progress(Progress { done, total });
-    }
-    file.flush().await.map_err(Error::io("write", &part))?;
-    drop(file);
+            .map_err(Error::io("create", &part))?;
+        let mut hasher = Hasher::for_checksum(checksum);
+        let mut done = 0u64;
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            hasher.update(&chunk);
+            file.write_all(&chunk)
+                .await
+                .map_err(Error::io("write", &part))?;
+            done += chunk.len() as u64;
+            on_progress(Progress { done, total });
+        }
+        file.flush().await.map_err(Error::io("write", &part))?;
+        drop(file);
 
-    if let (
-        Some(actual),
-        Some(
-            Checksum::Sha512(expected)
-            | Checksum::Sha256(expected)
-            | Checksum::Sha1(expected)
-            | Checksum::Md5(expected),
-        ),
-    ) = (hasher.finish(), checksum)
-        && !actual.eq_ignore_ascii_case(expected.trim())
-    {
+        if let (
+            Some(actual),
+            Some(
+                Checksum::Sha512(expected)
+                | Checksum::Sha256(expected)
+                | Checksum::Sha1(expected)
+                | Checksum::Md5(expected),
+            ),
+        ) = (hasher.finish(), checksum)
+            && !actual.eq_ignore_ascii_case(expected.trim())
+        {
+            return Err(Error::Checksum(url.to_string()));
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = written {
         let _ = tokio::fs::remove_file(&part).await;
-        return Err(Error::Checksum(url.to_string()));
+        return Err(e);
     }
     tokio::fs::rename(&part, dest)
         .await

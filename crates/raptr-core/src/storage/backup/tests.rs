@@ -100,6 +100,25 @@ fn restore_round_trip_for_both_formats() {
 }
 
 #[test]
+fn a_backup_missing_a_piece_is_refused_before_anything_is_deleted() {
+    let (_dir, paths, name) = server_with_backup(false);
+    let server = paths.server("s");
+    std::fs::write(server.join("junk.txt"), b"x").unwrap();
+    let piece = walkdir::WalkDir::new(chunks_dir(&paths, "s"))
+        .min_depth(2)
+        .into_iter()
+        .flatten()
+        .find(|e| e.file_type().is_file())
+        .unwrap();
+    std::fs::remove_file(piece.path()).unwrap();
+    let err = restore_all(&paths, "s", &name, &server).unwrap_err();
+    assert!(err.to_string().contains("is missing"), "{err}");
+    // Nothing was touched.
+    assert!(server.join("junk.txt").exists());
+    assert!(server.join("world/level.dat").exists());
+}
+
+#[test]
 fn second_backup_of_the_same_files_adds_nothing() {
     let (_dir, paths) = paths();
     fill(&paths);

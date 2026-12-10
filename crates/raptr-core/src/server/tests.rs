@@ -1,4 +1,4 @@
-use crate::Installed;
+use crate::{Installed, PendingInstall};
 
 use super::*;
 
@@ -25,6 +25,7 @@ fn core_with_server() -> (tempfile::TempDir, Core) {
         stop_when_empty_minutes: None,
         domain: None,
         backups: Default::default(),
+        install_pending: None,
     };
     store::save(&paths, &config).unwrap();
     let core = Core::new(paths).unwrap();
@@ -104,9 +105,12 @@ fn a_full_queue_drops_console_lines_but_never_state_changes() {
 #[test]
 fn an_empty_server_stops_after_its_limit_and_says_why() {
     let (_dir, core) = core_with_server();
-    let mut config = core.inner.config("s").unwrap();
-    config.stop_when_empty_minutes = Some(15);
-    core.inner.update_config(config).unwrap();
+    core.inner
+        .modify_config("s", |c| {
+            c.stop_when_empty_minutes = Some(15);
+            Ok(())
+        })
+        .unwrap();
     let (stdin, mut typed) = tokio::sync::mpsc::unbounded_channel();
     core.inner
         .attach_process("s", Some(ProcessHandle { stdin, ..handle() }));
@@ -168,13 +172,16 @@ fn the_countdown_is_off_unless_set_and_running() {
 fn stop_when_empty_is_saved_with_the_server() {
     let (dir, core) = core_with_server();
     let paths = Paths::at(dir.path().to_path_buf());
-    let mut config = core.inner.config("s").unwrap();
     assert_eq!(
         store::load_all(&paths).unwrap()[0].stop_when_empty_minutes,
         None
     );
-    config.stop_when_empty_minutes = Some(30);
-    core.inner.update_config(config).unwrap();
+    core.inner
+        .modify_config("s", |c| {
+            c.stop_when_empty_minutes = Some(30);
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(
         store::load_all(&paths).unwrap()[0].stop_when_empty_minutes,
         Some(30)
@@ -202,9 +209,12 @@ fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
         "import-4294967294",
         "world-upload-4294967294-1",
         "extract-x",
+        "java-21-extract",
+        "unrelated",
     ] {
         std::fs::create_dir_all(temp.join(name).join("inside")).unwrap();
     }
+    std::fs::write(temp.join("OpenJDK21.tar.gz.part"), "half").unwrap();
     let own = format!("import-{}-1", std::process::id());
     std::fs::create_dir_all(temp.join(&own)).unwrap();
     let _core = Core::new(paths).unwrap();
@@ -213,7 +223,84 @@ fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     left.sort();
-    assert_eq!(left, ["extract-x".to_string(), own]);
+    assert_eq!(left, [own, "unrelated".to_string()]);
+}
+
+#[test]
+fn an_unfinished_install_or_update_shows_as_failed_after_a_restart() {
+    for (pending, says) in [
+        (
+            PendingInstall {
+                to: "1.21.11".into(),
+                update: false,
+            },
+            "The install didn't finish. Reinstall it.",
+        ),
+        (
+            PendingInstall {
+                to: "build 130".into(),
+                update: true,
+            },
+            "restore the backup \"Before update to build 130\"",
+        ),
+    ] {
+        let (dir, core) = core_with_server();
+        // A recipe that exists, so it's the marker that makes it fail.
+        let recipe = crate::catalog::recipe::built_in()[0].id.clone();
+        core.inner
+            .modify_config("s", |c| {
+                c.recipe = recipe;
+                c.install_pending = Some(pending.clone());
+                Ok(())
+            })
+            .unwrap();
+        drop(core);
+        let paths = Paths::at(dir.path().to_path_buf());
+        assert_eq!(
+            store::load_all(&paths).unwrap()[0].install_pending,
+            Some(pending)
+        );
+        let core = Core::new(paths).unwrap();
+        let info = core.server("s").unwrap();
+        assert_eq!(info.state, ServerState::InstallFailed);
+        assert!(info.last_error.unwrap().contains(says));
+    }
+}
+
+#[test]
+fn settings_changes_at_once_keep_each_other() {
+    let (dir, core) = core_with_server();
+    std::thread::scope(|s| {
+        for n in 0..8 {
+            let core = &core;
+            s.spawn(move || {
+                core.inner
+                    .modify_config("s", |c| {
+                        c.values.insert(format!("K{n}"), n.to_string());
+                        Ok(())
+                    })
+                    .unwrap();
+            });
+        }
+    });
+    // A failed change saves nothing.
+    assert!(
+        core.inner
+            .modify_config("s", |c| {
+                c.name = "Lost".into();
+                Err::<(), _>(Error::InvalidState("no".into()))
+            })
+            .is_err()
+    );
+    let paths = Paths::at(dir.path().to_path_buf());
+    let saved = &store::load_all(&paths).unwrap()[0];
+    assert_eq!(saved.values.len(), 8);
+    assert_eq!(saved.name, "S");
+    assert_eq!(core.inner.config("s").unwrap(), {
+        let mut s = saved.clone();
+        s.id = "s".into();
+        s
+    });
 }
 
 #[test]

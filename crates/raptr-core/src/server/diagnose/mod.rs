@@ -28,7 +28,7 @@ use crate::catalog::recipe::{AddonKind, RuntimeKind, VariableKind};
 use crate::storage::activity::Kind;
 use crate::{Error, Event, Result, ServerState};
 
-use super::{Core, Inner};
+use super::{Core, Inner, lock};
 
 pub use rules::analyse;
 
@@ -219,7 +219,7 @@ impl Inner {
     pub(crate) fn note_event(&self, event: &Event) {
         match event {
             Event::Console { id, line } => {
-                let mut all = self.recent.lock().unwrap();
+                let mut all = lock(&self.recent);
                 if !all.contains_key(id) {
                     all.insert(id.clone(), Recent::default());
                 }
@@ -240,7 +240,7 @@ impl Inner {
                 recent.lines.push_back(text);
             }
             Event::ServerDeleted { id } => {
-                self.recent.lock().unwrap().remove(id);
+                lock(&self.recent).remove(id);
             }
             _ => {}
         }
@@ -249,15 +249,12 @@ impl Inner {
     /// A new run or install: forget the last one's console and diagnosis.
     pub(crate) fn clear_diagnosis(&self, id: &str) {
         {
-            let mut recent = self.recent.lock().unwrap();
+            let mut recent = lock(&self.recent);
             let recent = recent.entry(id.to_string()).or_default();
             recent.lines.clear();
             recent.epoch += 1;
         }
-        let had = self
-            .servers
-            .lock()
-            .unwrap()
+        let had = lock(&self.servers)
             .get_mut(id)
             .and_then(|e| e.diagnosis.take())
             .is_some();
@@ -275,14 +272,14 @@ impl Inner {
         let Ok(config) = self.config(id) else {
             return;
         };
-        let (state, error) = match self.servers.lock().unwrap().get(id) {
+        let (state, error) = match lock(&self.servers).get(id) {
             Some(e) => (e.state, e.last_error.clone()),
             None => return,
         };
         if !matches!(state, ServerState::Crashed | ServerState::InstallFailed) {
             return;
         }
-        let (lines, epoch) = match self.recent.lock().unwrap().get(id) {
+        let (lines, epoch) = match lock(&self.recent).get(id) {
             Some(r) => (r.lines.iter().cloned().collect::<Vec<_>>(), r.epoch),
             None => (Vec::new(), 0),
         };
@@ -307,12 +304,12 @@ impl Inner {
             diagnosis.log_tail = ev.lines[ev.lines.len().saturating_sub(PROMPT_LINES)..].to_vec();
             resolve_addon(&inner.http, &mut diagnosis).await;
             // A new run started meanwhile: this is old news.
-            let current = inner.recent.lock().unwrap().get(&id).map_or(0, |r| r.epoch);
+            let current = lock(&inner.recent).get(&id).map_or(0, |r| r.epoch);
             if current != epoch {
                 return;
             }
             let diagnosis = Arc::new(diagnosis);
-            match inner.servers.lock().unwrap().get_mut(&id) {
+            match lock(&inner.servers).get_mut(&id) {
                 Some(entry) => entry.diagnosis = Some(diagnosis.clone()),
                 None => return,
             }
@@ -502,9 +499,10 @@ impl Core {
                     Ok(format!("It now uses port {new}."))
                 }
                 Fix::AcceptEula => {
-                    let mut config = core.inner.config(&id)?;
-                    config.eula_accepted = true;
-                    core.inner.update_config(config)?;
+                    core.inner.modify_config(&id, |config| {
+                        config.eula_accepted = true;
+                        Ok(())
+                    })?;
                     core.inner.log(
                         &id,
                         crate::storage::activity::Event::new(Kind::Settings, "Accepted the EULA")

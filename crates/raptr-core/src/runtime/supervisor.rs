@@ -165,6 +165,17 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
         BackendKind::Native => Backend::Native,
         BackendKind::Docker => {
             let docker = crate::runtime::docker::connect().await?;
+            let container = format!("raptr-{id}");
+            // Raptr may have closed while it ran, and the check at startup may not have
+            // got to it yet: never end a running container here, let the user decide.
+            if crate::runtime::docker::is_running(&docker, &container).await {
+                inner.mark_leftover(id);
+                return Err(Error::InvalidState(
+                    "Raptr closed while this server was running, and its Docker container is \
+                     still running. End it before starting the server again."
+                        .into(),
+                ));
+            }
             let image = docker_image(
                 &recipe,
                 &config,
@@ -179,7 +190,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
                 docker,
                 image,
                 platform,
-                container: format!("raptr-{id}"),
+                container,
             }
         }
     };
@@ -302,8 +313,15 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
     };
     // Anything the server left behind in its process group goes too.
     child.kill_tree();
-    for reader in readers {
-        let _ = reader.await;
+    // A process that escaped the group can still hold the console open: don't wait
+    // on it forever.
+    for mut reader in readers {
+        if tokio::time::timeout(std::time::Duration::from_secs(5), &mut reader)
+            .await
+            .is_err()
+        {
+            reader.abort();
+        }
     }
     let _ = std::fs::remove_file(&pid_file);
     inner.attach_process(id, None);
@@ -511,6 +529,10 @@ fn maybe_restart(inner: &Arc<Inner>, id: &str) {
         }
         return;
     }
+    // A job holding the server (a safe update rolling back) decides what happens next.
+    if inner.check_not_busy(id).is_err() {
+        return;
+    }
     inner.say(
         id,
         "Auto-restart is on: starting again in 5 seconds…".into(),
@@ -521,6 +543,7 @@ fn maybe_restart(inner: &Arc<Inner>, id: &str) {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         // Only if nobody started, deleted or changed it meanwhile.
         if inner.state(&id).is_ok_and(|s| s == ServerState::Crashed)
+            && inner.check_not_busy(&id).is_ok()
             && let Err(e) = crate::storage::activity::acting_as_sync(
                 crate::storage::activity::Actor::Auto,
                 || inner.start(&id),
