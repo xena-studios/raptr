@@ -23,3 +23,13 @@ export async function copyText(text: string, title = "Copied", detail?: string):
     return false;
   }
 }
+
+/** When a sticky save bar appears at the bottom, keeps the field being edited above it
+ *  (the scroll area's bottom scroll padding leaves the bar's room). */
+export function useUncoverFocus(shown: boolean) {
+  useEffect(() => {
+    if (!shown) return;
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && el !== document.body) el.scrollIntoView({ block: "nearest" });
+  }, [shown]);
+}

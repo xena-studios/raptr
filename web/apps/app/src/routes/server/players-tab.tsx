@@ -463,8 +463,14 @@ function Roster({
                   <Badge variant="outline">{tools.bedrock ? "allowlist" : "whitelist"}</Badge>
                 )}
                 {person.op != null && (
-                  <Badge title={`Permission level ${person.op}`}>
-                    <Crown /> op {person.op}
+                  <Badge
+                    title={
+                      person.op >= 4
+                        ? "Operator, level 4: every command"
+                        : `Operator, level ${person.op} of 4`
+                    }
+                  >
+                    <Crown /> {person.op >= 4 ? "admin" : `admin · level ${person.op}`}
                   </Badge>
                 )}
                 {person.banned != null && <Badge variant="destructive">banned</Badge>}

@@ -43,9 +43,11 @@ export function ServerLayout() {
         className={cn("shrink-0 border-b px-6", inDesktop ? "pt-3" : "pt-5")}
       >
         <div className="title-row flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-3">
-              <h1 className="truncate text-xl font-semibold tracking-tight">{s.name}</h1>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-3">
+              <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight" title={s.name}>
+                {s.name}
+              </h1>
               <StateLabel state={s.state} busy={s.busy} />
             </div>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
@@ -58,7 +60,7 @@ export function ServerLayout() {
           </div>
           <div className="flex items-center gap-1.5">
             <OpenMenu id={s.id} />
-            <PowerButtons id={s.id} state={s.state} />
+            <PowerButtons id={s.id} state={s.state} online={s.players?.online} />
           </div>
         </div>
         <Tabs server={s} />
@@ -69,7 +71,8 @@ export function ServerLayout() {
         <UpdateBanner server={s} />
       )}
       <RestartBanner server={s} />
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* The bottom scroll padding keeps a focused field clear of a sticky save bar. */}
+      <div className="min-h-0 flex-1 scroll-pb-24 overflow-y-auto">
         <Outlet />
       </div>
     </div>

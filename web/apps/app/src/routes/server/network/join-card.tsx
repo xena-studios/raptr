@@ -115,7 +115,7 @@ function best(
   if (router?.status === "ok" && router.address)
     return {
       address: router.address,
-      why: "Your public address. Run the check to make sure the router lets people in.",
+      why: "Your public address. Check the connection to make sure the router lets people in.",
       local: false,
     };
   return {

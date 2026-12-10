@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useConfirm } from "@/components/confirm";
+import { useAskIfPlaying } from "@/components/power";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   DropdownMenu,
@@ -101,6 +102,7 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
   const navigate = useNavigate();
   const params = useParams({ strict: false }) as { id?: string };
   const power = usePower(server.id);
+  const ask = useAskIfPlaying(server.players?.online);
   const { confirm, prompt } = useConfirm();
   const fileManager = useQuery(q.tools()).data?.file_manager ?? "the file manager";
   const id = server.id;
@@ -182,10 +184,14 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
       )}
       {up && !busy && (
         <>
-          <DropdownMenuItem onClick={() => power.mutate("stop")}>
+          <DropdownMenuItem
+            onClick={() => void ask("stop").then((ok) => ok && power.mutate("stop"))}
+          >
             <Square /> Stop
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => power.mutate("restart")}>
+          <DropdownMenuItem
+            onClick={() => void ask("restart").then((ok) => ok && power.mutate("restart"))}
+          >
             <RotateCw /> Restart
           </DropdownMenuItem>
         </>

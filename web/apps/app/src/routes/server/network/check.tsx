@@ -17,7 +17,7 @@ type Step = NetworkCheckResult["steps"][number];
 
 const FIX_LABEL: Record<string, string> = {
   start: "Start it",
-  upnp_on: "Turn on UPnP",
+  upnp_on: "Forward ports automatically",
   forward_now: "Forward it now",
   playit: "Use playit.gg",
   open_firewall: "Open Firewall settings",
@@ -58,7 +58,7 @@ export function CheckSection({
       if (what === "upnp_on") {
         await raptr.call("server_settings_set", { id, upnp: true });
         if (server.state === "running") await raptr.call("upnp_forward", { id });
-        return "UPnP is on";
+        return "Automatic port forwarding is on";
       }
       if (what === "forward_now") return (await raptr.call("upnp_forward", { id })).message;
       return "";
@@ -102,16 +102,15 @@ export function CheckSection({
     >
       <div id="check" className="scroll-mt-6">
         {check.isError && <Failed error={check.error} retry={onRun} />}
+        {/* Started from the join card's "Check the connection"; this only explains it. */}
         {!r && !check.isError && (
           <div className="flex flex-wrap items-center gap-4 rounded-lg border border-dashed p-5">
             <Stethoscope className="size-5 text-muted-foreground" />
             <p className="flex-1 text-sm text-pretty text-muted-foreground">
-              Checks the server, this computer's firewall, your router and the internet, in that
-              order. It asks a public service to try joining, so it takes a few seconds.
+              {check.isFetching
+                ? "Checking… It asks a public service to try joining, so it takes a few seconds."
+                : "Check the connection (above) to see what's in the way. It checks the server, this computer's firewall, your router and the internet, in that order."}
             </p>
-            <Button size="sm" onClick={onRun} disabled={check.isFetching}>
-              {check.isFetching ? "Checking…" : "Run the check"}
-            </Button>
           </div>
         )}
         {r && v && (

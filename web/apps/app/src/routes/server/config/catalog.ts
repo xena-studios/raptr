@@ -417,10 +417,10 @@ export const SETTINGS: Setting[] = [
     group: "network",
     kind: bool,
   },
-  { key: "rcon.port", label: "RCON port", group: "network", kind: num(1, 65535) },
+  { key: "rcon.port", label: "Remote console port (RCON)", group: "network", kind: num(1, 65535) },
   {
     key: "rcon.password",
-    label: "RCON password",
+    label: "Remote console password",
     group: "network",
     kind: { type: "text", secret: true },
   },

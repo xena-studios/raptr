@@ -196,7 +196,7 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
 
       {/* Where they're kept. */}
       <Section
-        title="Kept on"
+        title="Where backups are kept"
         description="A copy away from this computer survives it failing, being lost or wiped."
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -331,7 +331,9 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
           >
             <Plus className="size-5" />
             Add a destination
-            <span className="text-xs">A drive, a NAS, or S3 storage (B2, R2, AWS…)</span>
+            <span className="text-xs">
+              Another drive, or online storage (Backblaze, Cloudflare, Amazon…)
+            </span>
           </button>
         </div>
       </Section>
@@ -612,7 +614,7 @@ function Timeline({
                       onClick={async () => {
                         const ok = await confirm({
                           title: "Restore this backup?",
-                          description: `All of ${server.name}'s files are replaced with the backup from ${dateTime(b.created)}. The files it has now are backed up first, so you can go back.${local ? "" : " It's downloaded from the destination first."}`,
+                          description: `${server.name}'s files are replaced with the backup from ${b.legacy ? dateTime(b.created) : `${dayLabel(b.created)} ${timeOf(b.created)}`}. The current files are backed up first so you can undo.${local ? "" : " It's downloaded from the destination first."}`,
                           confirm: "Restore",
                           destructive: true,
                         });

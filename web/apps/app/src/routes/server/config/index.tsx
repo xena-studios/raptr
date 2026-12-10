@@ -108,7 +108,7 @@ export default function ConfigTab({ server }: { server: ServerDetails }) {
             </div>
             <div className="divide-y px-4">
               {g.settings.map((s) => (
-                <PropertyRow key={s.key} server={server} setting={s} draft={draft} />
+                <PropertyRow key={s.key} server={server} setting={s} draft={draft} showKey />
               ))}
             </div>
           </div>
@@ -157,7 +157,7 @@ function OptimizeCard({ server, onOpen }: { server: ServerDetails; onOpen: (m: M
           <p className="mt-1 max-w-xl text-sm text-pretty text-muted-foreground">
             {answers
               ? "Changed the server, or how it's played? Answer again and see what changes."
-              : "A few questions about the server, then a plan built from the YouHaveTrouble and Paper Chan optimization guides: every change with why, yours to adjust before anything is saved."}
+              : "Answer a few questions and Raptr suggests changes to make it run smoother. You see every change, and why, before anything is saved."}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">

@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/cn";
 
 // The app's own confirmations, in place of the browser's confirm() and
 // prompt(): a question with a confirm button, optionally with a name to
@@ -159,7 +160,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               </Button>
               <Button
                 type="submit"
-                variant={o?.destructive ? "destructive" : "default"}
+                // Solid, even when it deletes or replaces: it's the answer to the question.
+                variant="default"
+                className={cn(o?.destructive && "bg-destructive hover:bg-destructive/85")}
                 disabled={!ready}
                 autoFocus={open?.kind === "confirm" && typed === undefined}
               >

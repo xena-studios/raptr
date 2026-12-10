@@ -19,6 +19,7 @@ import {
 import { type PointerEvent, type ReactNode, useState } from "react";
 import { UpdateControl } from "@/components/app-update";
 import { Dino } from "@/components/logo";
+import { useAskIfPlaying } from "@/components/power";
 import { GroupContextMenu, ServerContextMenu, ServerMoreButton } from "@/components/server-menu";
 import { StateDot } from "@/components/state";
 import { Tip } from "@/components/tip";
@@ -238,9 +239,11 @@ function Section({
     >
       <span className="truncate">{label}</span>
       <span className="h-px flex-1 bg-sidebar-border" />
-      <span className="tabular-nums" title={`${running} of ${count} on`}>
-        {running > 0 ? `${running}/${count}` : count}
-      </span>
+      {running > 0 && (
+        <span className="tabular-nums" title={`${running} of ${count} running`}>
+          {running} running
+        </span>
+      )}
       <ChevronDown className={cn("size-3 shrink-0 transition-transform", !open && "-rotate-90")} />
     </button>
   );
@@ -266,7 +269,7 @@ function EmptyList() {
   );
 }
 
-/** A server: its state, name, loader and version; its players or state on the right,
+/** A server: its state, name, loader and version; its state (and players) on the right,
  *  which turn into start/stop and "…" on hover. */
 function ServerRow({
   server: s,
@@ -278,6 +281,7 @@ function ServerRow({
   groups: string[];
 }) {
   const power = usePower(s.id);
+  const ask = useAskIfPlaying(s.players?.online);
   const up = s.state === "running";
   const startable = canStart(s.state);
   const quick =
@@ -326,7 +330,7 @@ function ServerRow({
               type="button"
               aria-label={`Stop ${s.name}`}
               className={quick}
-              onClick={() => power.mutate("stop")}
+              onClick={() => void ask("stop").then((ok) => ok && power.mutate("stop"))}
             >
               <Square className="size-3.5" />
             </button>
@@ -338,18 +342,25 @@ function ServerRow({
   );
 }
 
-/** What's on the right of a server: players while it runs, else its state if it's
- *  doing something or went wrong. */
+/** What's on the right of a server: its state (with players while it runs), unless
+ *  it's simply stopped. */
 function Status({ server: s }: { server: ServerSummary }) {
   switch (s.state) {
     case "running":
-      return s.players ? (
-        <span className="inline-flex items-center gap-1 text-ok-text">
-          <Users className="size-3" />
-          {s.players.online}/{s.players.max}
+      return (
+        <span
+          className="inline-flex items-center gap-1 whitespace-nowrap text-ok-text"
+          title={s.players ? `${s.players.online} of ${s.players.max} playing` : undefined}
+        >
+          Running
+          {s.players && (
+            <>
+              <span aria-hidden="true">·</span>
+              <Users className="size-3" aria-label="Players" />
+              {s.players.online}/{s.players.max}
+            </>
+          )}
         </span>
-      ) : (
-        <span className="text-ok-text">On</span>
       );
     case "starting":
       return <span className="text-warn-text">Starting</span>;

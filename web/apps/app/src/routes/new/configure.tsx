@@ -1,5 +1,5 @@
-// Configure a new server: its name, version and settings, where it runs (Advanced) and
-// the EULA when there is one.
+// Configure a new server: its name, version and settings, memory, ports and where it
+// runs (Advanced) and the EULA when there is one.
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown, ExternalLink } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -13,6 +13,12 @@ import { useAction } from "@/lib/use-action";
 import type { Entry, Preset } from "../new";
 
 type Runtime = "native" | "container";
+type Variable = Entry["variables"][number];
+
+// Memory and ports have good defaults; they wait under Advanced (unless one must be filled).
+const tucked = (v: Variable) => !(v.required && !v.default) && /^(MEMORY|.*PORT)$/.test(v.key);
+// Words for variables whose egg label says less than it could.
+const LABELS: Record<string, string> = { MOTD: "Message in the server list" };
 
 export function Configure({
   entry,
@@ -68,6 +74,30 @@ export function Configure({
     if (ready) create.mutate();
   }
 
+  const variable = (v: Variable) => (
+    <Field key={v.key} label={LABELS[v.key] ?? v.label} htmlFor={`v-${v.key}`} help={v.help}>
+      {v.options && v.options.length > 0 ? (
+        <Select
+          id={`v-${v.key}`}
+          value={values[v.key] ?? v.default}
+          onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
+        >
+          {v.options.map((o) => (
+            <option key={o}>{o}</option>
+          ))}
+        </Select>
+      ) : (
+        <Input
+          id={`v-${v.key}`}
+          placeholder={v.default}
+          value={values[v.key] ?? ""}
+          required={v.required && !v.default}
+          onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
+        />
+      )}
+    </Field>
+  );
+
   return (
     <form onSubmit={submit} className="flex max-w-2xl flex-col gap-6">
       <div>
@@ -76,7 +106,7 @@ export function Configure({
         </Button>
       </div>
       <PageHeader
-        eyebrow={preset ? `Preset · ${entry.name}` : "New server"}
+        eyebrow={preset ? `Preset · ${entry.name}` : undefined}
         title={preset?.name ?? entry.name}
       >
         {preset?.description ?? entry.description}
@@ -128,31 +158,9 @@ export function Configure({
         </Field>
       )}
 
-      {entry.variables.map((v) => (
-        <Field key={v.key} label={v.label} htmlFor={`v-${v.key}`} help={v.help}>
-          {v.options && v.options.length > 0 ? (
-            <Select
-              id={`v-${v.key}`}
-              value={values[v.key] ?? v.default}
-              onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
-            >
-              {v.options.map((o) => (
-                <option key={o}>{o}</option>
-              ))}
-            </Select>
-          ) : (
-            <Input
-              id={`v-${v.key}`}
-              placeholder={v.default}
-              value={values[v.key] ?? ""}
-              required={v.required && !v.default}
-              onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
-            />
-          )}
-        </Field>
-      ))}
+      {entry.variables.filter((v) => !tucked(v)).map(variable)}
 
-      {entry.runs.length > 1 && (
+      {(entry.runs.length > 1 || entry.variables.some(tucked)) && (
         <div className="rounded-lg border">
           <button
             type="button"
@@ -164,22 +172,25 @@ export function Configure({
             <ChevronDown className={advanced ? "size-4 rotate-180" : "size-4"} />
           </button>
           {advanced && (
-            <div className="border-t px-4 py-4">
-              <Field
-                label="Run in"
-                htmlFor="runtime"
-                help="Automatic runs it on this computer directly, or in a container when you prefer containers (Settings). A container needs Docker, Podman, OrbStack or similar."
-              >
-                <Select
-                  id="runtime"
-                  value={runtime}
-                  onChange={(e) => setRuntime(e.target.value as Runtime | "auto")}
+            <div className="flex flex-col gap-6 border-t px-4 py-4">
+              {entry.variables.filter(tucked).map(variable)}
+              {entry.runs.length > 1 && (
+                <Field
+                  label="Run in"
+                  htmlFor="runtime"
+                  help="Automatic runs it on this computer directly, or in a container when you prefer containers (Settings). A container needs Docker, Podman, OrbStack or similar."
                 >
-                  <option value="auto">Automatic</option>
-                  <option value="native">This computer</option>
-                  <option value="container">A container</option>
-                </Select>
-              </Field>
+                  <Select
+                    id="runtime"
+                    value={runtime}
+                    onChange={(e) => setRuntime(e.target.value as Runtime | "auto")}
+                  >
+                    <option value="auto">Automatic</option>
+                    <option value="native">This computer</option>
+                    <option value="container">A container</option>
+                  </Select>
+                </Field>
+              )}
             </div>
           )}
         </div>

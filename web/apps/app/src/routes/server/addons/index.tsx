@@ -35,7 +35,15 @@ import { type AddonSortKey, addonSearch, q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import type { AddonKind, ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
-import { AddonIcon, CategoryChip, compact, PLURAL, SINGULAR, since } from "./shared";
+import {
+  AddonIcon,
+  CategoryChip,
+  compact,
+  installedWords,
+  PLURAL,
+  SINGULAR,
+  since,
+} from "./shared";
 
 type Installed = NonNullable<ReturnType<typeof useInstalled>["data"]>[number];
 
@@ -310,7 +318,8 @@ function Browse({
   });
   const install = useAction({
     run: (project: string) => raptr.call("addons_install", { id, kind, project }),
-    done: (r) => `Installed ${r.installed.join(", ")}`,
+    done: (r, project) =>
+      installedWords(list.find((h) => h.project_id === project)?.title, r.installed),
     failed: "Couldn't install it",
     refresh: [["addons", id]],
   });

@@ -50,7 +50,7 @@ export function RouterSection({
         ? running
           ? "Forwarded on the router"
           : "Ports are forwarded when it starts"
-        : "UPnP is off",
+        : "Automatic port forwarding is off",
     failed: "The router said no",
     refresh,
   });
@@ -97,7 +97,7 @@ export function RouterSection({
                 {router.isPending
                   ? "Asking the router…"
                   : router.isError
-                    ? "The router didn't answer. UPnP may be off in its settings."
+                    ? "The router didn't answer. Automatic port forwarding (UPnP) may be off in its settings."
                     : "What people outside use once the port is forwarded."}
               </span>
             </span>
@@ -148,7 +148,8 @@ export function RouterSection({
           <div className="border-t">
             {mappings.isError ? (
               <p className="px-4 py-3 text-sm text-muted-foreground">
-                The router didn't share its list. UPnP may be off in its settings.
+                The router didn't share its list. Automatic port forwarding (UPnP) may be off in its
+                settings.
               </p>
             ) : list.length === 0 ? (
               <p className="px-4 py-3 text-sm text-muted-foreground">Nothing is forwarded.</p>
@@ -203,7 +204,7 @@ export function RouterSection({
               <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
               Forward it by hand
               <span className="ml-auto text-xs font-normal text-muted-foreground">
-                When UPnP is off or the router ignores it
+                When automatic forwarding is off or the router ignores it
               </span>
             </summary>
             <div className="flex flex-col gap-4 border-t px-4 py-4 text-sm">

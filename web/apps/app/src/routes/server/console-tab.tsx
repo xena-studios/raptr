@@ -27,6 +27,11 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
         canSend={running || server.state === "starting"}
         live={running}
         offline={server.state === "stopped" || server.state === "crashed"}
+        idle={
+          server.state === "stopped"
+            ? `${server.name} is stopped. Start it to see what it's doing here.`
+            : undefined
+        }
         className="min-w-0 flex-1"
         toolbar={
           running && (

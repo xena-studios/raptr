@@ -42,6 +42,7 @@ export default function Console({
   canSend,
   live,
   offline,
+  idle,
   toolbar,
   className,
 }: {
@@ -52,6 +53,8 @@ export default function Console({
   live: boolean;
   /** It can be started from the command line. */
   offline: boolean;
+  /** Shown in place of the output while there's none (a stopped server's console). */
+  idle?: string;
   /** Extra things for the toolbar (the console tab's figures when the side panel is hidden). */
   toolbar?: React.ReactNode;
   className?: string;
@@ -61,6 +64,7 @@ export default function Console({
   const [problem, setProblem] = useState("");
   const [full, setFull] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
+  const [empty, setEmpty] = useState(true);
 
   useEffect(() => {
     const el = box.current;
@@ -109,11 +113,17 @@ export default function Console({
     // Lines that arrive while the history loads wait, then only newer ones are written.
     let last = -1;
     let pending: ConsoleLine[] | null = [];
+    // Whether anything's been written (the stopped-server message hides then).
+    let wrote = false;
     const write = (line: ConsoleLine) => {
       // The game's own log, shown before Raptr has printed anything, comes with seq 0.
       if (line.seq > 0 && line.seq <= last) return;
       if (line.seq > 0) last = line.seq;
       t.writeln(render(line));
+      if (!wrote) {
+        wrote = true;
+        setEmpty(false);
+      }
     };
     const stop = onConsole(id, (line) => (pending ? pending.push(line) : write(line)));
     raptr
@@ -224,6 +234,11 @@ export default function Console({
           >
             <ArrowDownToLine className="size-3.5" /> Latest
           </button>
+        )}
+        {empty && idle && !problem && (
+          <p className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center text-sm text-terminal-dim">
+            {idle}
+          </p>
         )}
         {problem && (
           <div className="absolute inset-x-0 top-0 border-b border-terminal-rule bg-terminal/95 px-3.5 py-1.5 font-mono text-xs text-terminal-dim">

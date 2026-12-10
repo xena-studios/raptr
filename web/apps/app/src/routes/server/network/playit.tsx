@@ -60,7 +60,7 @@ export function PlayitSection({
   return (
     <Section
       title="Share online with playit.gg"
-      description="Friends anywhere join without touching your router, through a free tunnel. Works behind any router, CGNAT included."
+      description="Friends anywhere join without touching your router, through a free tunnel. Works behind any router, even when your internet provider shares your address (CGNAT)."
       actions={
         a?.state === "linked" && (
           <Button size="sm" variant="ghost" onClick={() => void unlink()}>

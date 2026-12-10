@@ -1,4 +1,5 @@
-import { AlertTriangle, ChevronDown, Sparkles, Wrench } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { AlertTriangle, ChevronDown, Network, Sparkles, Wrench } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -53,6 +54,16 @@ export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diag
           <Button variant="outline" size="sm" onClick={() => void askAi(id)}>
             <Sparkles data-icon="inline-start" /> Ask AI
           </Button>
+          {/* A taken port Raptr can't fix by itself: the ports are on the Network tab. */}
+          {!diagnosis.fix && /\bport\b/i.test(diagnosis.title) && (
+            <Button
+              size="sm"
+              nativeButton={false}
+              render={<Link to="/servers/$id/$tab" params={{ id, tab: "network" }} />}
+            >
+              <Network data-icon="inline-start" /> Change the port
+            </Button>
+          )}
           {diagnosis.fix && (
             <Button size="sm" onClick={() => fix.mutate()} disabled={fix.isPending}>
               <Wrench data-icon="inline-start" /> {diagnosis.fix_label ?? "Fix it"}

@@ -91,7 +91,7 @@ export default function SchedulesTab({ server }: { server: ServerDetails }) {
   };
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 p-6">
+    <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
       <Section
         title="Schedules"
         description="Restarts, backups, updates, messages: on a timetable or when something happens. Times are this computer's; Raptr has to be running (the menu bar is enough)."
@@ -313,12 +313,12 @@ function chip(step: View["steps"][number]): string {
     case "command":
       return /^say\s/i.test(step.text) ? `"${step.text.slice(4)}"` : step.text;
     case "wait":
-      return step.seconds % 60 === 0 ? `wait ${step.seconds / 60}m` : `wait ${step.seconds}s`;
+      return step.seconds % 60 === 0 ? `Wait ${step.seconds / 60} min` : `Wait ${step.seconds} s`;
     case "warn":
-      return `warn ${step.minutes}m`;
+      return `Warn ${step.minutes} min before`;
     case "wait_for_empty":
-      return "until empty";
+      return "Until nobody's on";
     default:
-      return STEPS[step.type].label.toLowerCase();
+      return STEPS[step.type].label;
   }
 }

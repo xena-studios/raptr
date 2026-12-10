@@ -329,7 +329,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
   const filtered = only != null || needle !== "";
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 p-6">
+    <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
       {summary.data && <Week summary={summary.data} />}
 
       <div className="flex flex-col gap-3">
