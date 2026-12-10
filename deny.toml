@@ -17,6 +17,10 @@ ignore = [
   # russh) refuses P-521 host keys, so the bug can't be reached.
   { crate = "ecdsa@0.17.0", reason = "yanked for a P-521 bug; P-521 disabled in the SFTP client until 0.17.1 is two weeks old (2026-12-23)" },
   { crate = "p521@0.14.0", reason = "yanked for the same P-521 bug; P-521 disabled in the SFTP client until 0.14.1 is two weeks old (2026-12-24)" },
+  # The advisory for that bug. It needs a P-521 key signing a long prehash; Raptr never
+  # signs with P-521 that way (SSH signs SHA-512 digests, which the advisory says are safe)
+  # and refuses P-521 host keys. Drop with the two lines above.
+  { id = "RUSTSEC-2026-0662", reason = "p521 prehash signing bug; unreachable (no prehash signing, P-521 host keys refused) until 0.14.1 is two weeks old (2026-12-24)" },
 ]
 
 [licenses]

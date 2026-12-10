@@ -15,6 +15,13 @@ import {
   step,
   summarize,
 } from "./network";
+import {
+  describe as describeWhen,
+  problem as scheduleProblem,
+  templates as scheduleTemplates,
+  view as scheduleView,
+  upcoming as upcomingRuns,
+} from "./schedules";
 
 type Result<M extends MethodName> = Methods[M]["result"];
 type Handler<M extends MethodName> = (
@@ -586,30 +593,47 @@ export class FakeEngine implements Transport {
         motd: egg.startsWith("minecraft") ? name : null,
         has_versions: Boolean(version),
       },
-      schedules: [
-        {
-          id: "nightly",
-          name: "Nightly restart",
-          enabled: true,
-          only_when_running: true,
-          when: {
-            type: "daily",
-            time: "04:00",
-            days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-          },
-          steps: [
-            { type: "command", text: "say Restarting in 5 minutes" },
-            { type: "wait", seconds: 300 },
-            { type: "backup" },
-            { type: "restart" },
-          ],
-          status: "Every day at 4:00 AM · next at 4:00 AM",
-          summary: "say Restarting in 5 minutes → wait 5m → backup → restart",
-          next_run: new Date(Date.now() + 6 * 3_600_000).toISOString(),
-          last_run: minutesAgo(20 * 60),
-          running: false,
-        },
-      ],
+      schedules: egg.startsWith("minecraft")
+        ? [
+            scheduleView(
+              {
+                id: "nightly",
+                name: "Nightly restart",
+                enabled: true,
+                only_when_running: true,
+                players: "any",
+                when: {
+                  type: "daily",
+                  time: "04:00",
+                  days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+                  more_times: [],
+                },
+                steps: [
+                  { type: "warn", minutes: 5, about: "The server restarts" },
+                  { type: "backup" },
+                  { type: "restart" },
+                ],
+              },
+              { last_run: minutesAgo(20 * 60), last_ok: true, last_message: "Done" },
+            ),
+            scheduleView(
+              {
+                id: "evening",
+                name: "Evening announcement",
+                enabled: true,
+                only_when_running: true,
+                players: "some",
+                when: { type: "every", minutes: 60, from: "17:00", until: "22:00", days: null },
+                steps: [{ type: "command", text: "say Vote for the server to get a reward!" }],
+              },
+              {
+                last_run: minutesAgo(26 * 60),
+                last_ok: false,
+                last_message: "Stopped at step 1 (say …): the server isn't running.",
+              },
+            ),
+          ]
+        : [],
       activity: [
         { time: minutesAgo(3), kind: "power", text: "Started", actor: "you", event: "start" },
         {
@@ -1860,64 +1884,41 @@ export class FakeEngine implements Transport {
     },
 
     // Schedules
-    schedules_list: ({ id }) => this.server(id).schedules,
-    schedule_templates: () => [
-      {
-        name: "Nightly restart",
-        enabled: true,
-        only_when_running: true,
-        when: {
-          type: "daily",
-          time: "04:00",
-          days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-        },
-        steps: [
-          { type: "command", text: "say Restarting in 5 minutes" },
-          { type: "wait", seconds: 300 },
-          { type: "restart" },
-        ],
-      },
-      {
-        name: "Backup every 6 hours",
-        enabled: true,
-        only_when_running: false,
-        when: { type: "every", minutes: 360 },
-        steps: [{ type: "backup" }],
-      },
-      {
-        name: "Automatic update",
-        enabled: true,
-        only_when_running: false,
-        when: {
-          type: "daily",
-          time: "05:00",
-          days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-        },
-        steps: [{ type: "update_server" }],
-      },
-    ],
+    schedules_list: ({ id }) =>
+      this.server(id).schedules.map((v) =>
+        // Times move on: work out the next runs afresh.
+        scheduleView({ ...v, id: v.id ?? "" }, v),
+      ),
+    schedule_templates: ({ id }) => {
+      const s = this.server(id);
+      const minecraft = s.egg.startsWith("minecraft");
+      return scheduleTemplates(minecraft, minecraft);
+    },
+    schedule_preview: ({ when }) => {
+      const problem = scheduleProblem(when);
+      return {
+        describe: describeWhen(when),
+        upcoming: problem ? [] : upcomingRuns(when, new Date(), 400 * 86_400_000, 5),
+        problem,
+      };
+    },
     schedule_save: ({ id, schedule }) => {
       // Like the engine: a schedule takes only its own fields.
-      const allowed = ["id", "name", "enabled", "only_when_running", "when", "steps"];
+      const allowed = ["id", "name", "enabled", "only_when_running", "players", "when", "steps"];
       const extra = Object.keys(schedule).find((k) => !allowed.includes(k));
       if (extra) throw new RpcError(ErrorCode.InvalidParams, `"schedule.${extra}": unknown field`);
+      const wrong =
+        (!schedule.name.trim() && "Give the schedule a name.") ||
+        scheduleProblem(schedule.when) ||
+        (schedule.steps.length === 0 && "Add at least one step.");
+      if (wrong) throw new RpcError(ErrorCode.InvalidParams, wrong);
       const s = this.server(id);
       const sid = schedule.id ?? `s${Date.now().toString(36)}`;
-      const view = {
-        ...schedule,
-        id: sid,
-        enabled: schedule.enabled ?? true,
-        only_when_running: schedule.only_when_running ?? true,
-        status:
-          schedule.when.type === "daily"
-            ? `Daily at ${schedule.when.time}`
-            : `Every ${schedule.when.minutes} minutes`,
-        summary: schedule.steps.map((st) => st.type.replace("_", " ")).join(" → "),
-        next_run: new Date(Date.now() + 3_600_000).toISOString(),
-        last_run: null,
-        running: false,
-      };
-      s.schedules = [...s.schedules.filter((x) => x.id !== sid), view];
+      const before = s.schedules.find((x) => x.id === sid);
+      const view = scheduleView({ ...schedule, id: sid }, before ?? {});
+      s.schedules = before
+        ? s.schedules.map((x) => (x.id === sid ? view : x))
+        : [...s.schedules, view];
       this.record(id, "schedule", `Saved the schedule ${schedule.name}`);
       return view;
     },
@@ -1935,6 +1936,11 @@ export class FakeEngine implements Transport {
     schedule_run: ({ id, schedule }) => {
       const found = this.server(id).schedules.find((x) => x.id === schedule);
       this.say(id, `[raptr] running the schedule ${found?.name ?? schedule}`, "raptr");
+      if (found) {
+        found.last_run = new Date().toISOString();
+        found.last_ok = true;
+        found.last_message = "Done";
+      }
       return { message: "It's running now; the console shows its steps." };
     },
 

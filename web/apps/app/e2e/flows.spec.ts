@@ -116,17 +116,64 @@ test("a crash explains itself", async ({ page }) => {
 test("save a schedule", async ({ page }) => {
   await page.goto("/#/servers/smp/schedules");
   await page.getByRole("button", { name: /New schedule/ }).click();
-  await page.getByRole("menuitem", { name: "From scratch" }).click();
+  await page.getByRole("button", { name: /Start from scratch/ }).click();
   await page.getByLabel("Name").fill("Hourly backup");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Every so often" }).click();
+  await page.getByLabel("Every", { exact: true }).selectOption("60");
+  await expect(page.getByText("Every hour", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByRole("button", { name: /^Back up/ }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("listitem").filter({ hasText: "Hourly backup" })).toBeVisible();
+});
+
+test("schedules: start from a ready-made one, cron, and an event", async ({ page }) => {
+  const errors = watchErrors(page);
+  // A server with none shows the ready-made ones straight away.
+  await page.goto("/#/servers/valheim/schedules");
+  await page.getByRole("button", { name: /Back up every 6 hours/ }).click();
+  await expect(page.getByText(/Every 6 hours/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: "Back up every 6 hours" }),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "The week ahead" })).toBeVisible();
+
+  // A cron timing: a wrong one says so, an example fixes it and shows the next runs.
+  await page.goto("/#/servers/smp/schedules");
+  await page.getByRole("button", { name: /New schedule/ }).click();
+  await page.getByRole("button", { name: /Restart every night/ }).click();
+  await page.getByRole("button", { name: "Cron", exact: true }).click();
+  await page.getByLabel("Cron expression").fill("every tuesday");
+  await expect(page.getByText(/isn't a cron expression/)).toBeVisible();
+  await page.getByRole("button", { name: "4:30 AM on weekdays" }).click();
+  await expect(page.getByText("Next:")).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: "Custom: 30 4 * * 1-5" }),
+  ).toBeVisible();
+
+  // Set off by the server starting.
+  await page.getByRole("button", { name: /New schedule/ }).click();
+  await page.getByRole("button", { name: /Run commands after it starts/ }).click();
+  await expect(page.getByRole("button", { name: /It starts/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("region", { name: "The week ahead" })).toContainText(
+    "When the server starts",
+  );
+  // A failed run says why.
+  await expect(page.getByText(/Stopped at step 1/)).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test("change an existing schedule", async ({ page }) => {
   await page.goto("/#/servers/smp/schedules");
   await page.getByRole("button", { name: /^Nightly restart/ }).click();
   await page.getByLabel("Name").fill("Nightly restart at five");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(
     page.getByRole("listitem").filter({ hasText: "Nightly restart at five" }),
   ).toBeVisible();

@@ -80,12 +80,51 @@ fn minutes(m: u32) -> Duration {
 }
 
 impl Inner {
+    /// How many players are online, when Raptr knows.
+    pub(crate) fn player_count(&self, id: &str) -> Option<u32> {
+        self.servers
+            .lock()
+            .unwrap()
+            .get(id)
+            .and_then(|e| e.players.as_ref())
+            .map(|p| p.online)
+    }
+
+    /// Pretends the server has been empty since `at`. For tests.
+    #[cfg(test)]
+    pub(crate) fn set_empty_at(&self, id: &str, at: chrono::DateTime<chrono::Local>) {
+        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+            entry.empty_at = Some(at);
+        }
+    }
+
     /// Called after each round of player counts: moves every server's countdown on and
-    /// stops the ones that have been empty long enough.
+    /// stops the ones that have been empty long enough, and runs "when empty" schedules.
     pub(crate) fn check_empty_servers(self: &Arc<Self>) {
         let now = Instant::now();
         let mut due = Vec::new();
+        let mut empty = Vec::new();
         for (id, entry) in self.servers.lock().unwrap().iter_mut() {
+            // For "when empty" schedules: since when, by the clock. An unknown count
+            // keeps it as it was.
+            let online = entry.players.as_ref().map(|p| p.online);
+            entry.empty_at = match (entry.state, online) {
+                (ServerState::Running, Some(0)) => {
+                    Some(entry.empty_at.unwrap_or_else(chrono::Local::now))
+                }
+                (ServerState::Running, None) => entry.empty_at,
+                _ => None,
+            };
+            if let Some(since) = entry.empty_at
+                && entry
+                    .config
+                    .schedules
+                    .iter()
+                    .any(|s| matches!(s.when, crate::schedules::When::Empty { .. }))
+            {
+                empty.push((id.clone(), since));
+            }
+
             let limit = match entry.config.stop_when_empty_minutes {
                 Some(m) if m > 0 && entry.state == ServerState::Running => m,
                 _ => {
@@ -93,12 +132,14 @@ impl Inner {
                     continue;
                 }
             };
-            let online = entry.players.as_ref().map(|p| p.online);
             let (since, stop) = empty_step(entry.empty_since, online, now, minutes(limit));
             entry.empty_since = if stop { None } else { since };
             if stop {
                 due.push((id.clone(), limit));
             }
+        }
+        for (id, since) in empty {
+            crate::schedules::on_empty(self, &id, since);
         }
         for (id, limit) in due {
             self.say(

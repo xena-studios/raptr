@@ -17,11 +17,11 @@ pub(crate) fn schedules(core: &Core, args: &[String], json_out: bool) -> Result<
         Some("templates") => {
             for (i, t) in core.schedule_templates(id).iter().enumerate() {
                 println!(
-                    "{}. {:<30} {:<24} {}",
+                    "{}. {:<30} {:<32} {}",
                     i + 1,
-                    t.name,
-                    t.when.describe(),
-                    t.summary()
+                    t.title,
+                    t.schedule.when.describe(),
+                    t.schedule.summary()
                 );
             }
         }
@@ -32,7 +32,7 @@ pub(crate) fn schedules(core: &Core, args: &[String], json_out: bool) -> Result<
                 .into_iter()
                 .nth(n.saturating_sub(1))
                 .context("no template with that number; see `templates`")?;
-            let added = core.add_schedule(id, template)?;
+            let added = core.add_schedule(id, template.schedule)?;
             println!("Added \"{}\" as {}.", added.name, added.id);
         }
         Some("delete") => core.delete_schedule(id, which()?)?,
@@ -59,7 +59,10 @@ pub(crate) fn schedules(core: &Core, args: &[String], json_out: bool) -> Result<
                             "name": s.name,
                             "enabled": s.enabled,
                             "when": s.when.describe(),
+                            "status": s.status(),
                             "summary": s.summary(),
+                            "last_ok": s.last_ok,
+                            "last_message": s.last_message,
                         })
                     })
                     .collect();
@@ -67,11 +70,11 @@ pub(crate) fn schedules(core: &Core, args: &[String], json_out: bool) -> Result<
             }
             for s in list {
                 println!(
-                    "{:<16} {:<30} {:<4} {:<24} {}",
+                    "{:<16} {:<30} {:<4} {:<48} {}",
                     s.id,
                     s.name,
                     if s.enabled { "on" } else { "off" },
-                    s.when.describe(),
+                    s.status(),
                     s.summary()
                 );
             }
