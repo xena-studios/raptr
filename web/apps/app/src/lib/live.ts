@@ -2,7 +2,8 @@
 // - state, players, busy and diagnosis patch TanStack Query's cache in place;
 // - stats (once a second per running server) live in a small store with a short history,
 //   so a chart can draw them without a re-render per tick elsewhere;
-// - console lines go straight to whoever shows that console (xterm writes them itself).
+// - console lines come on a subscription of their own while a console is open, so the
+//   window isn't sent every line of every server (xterm writes them itself).
 import type { Event } from "@raptr/protocol";
 import { useSyncExternalStore } from "react";
 import { queryClient } from "./queries";
@@ -144,10 +145,13 @@ let started = false;
 export function startLive(): void {
   if (started) return;
   started = true;
-  raptr.subscribe(onEvent, { console: true, stats: true });
+  raptr.subscribe(onEvent, { console: false, stats: true });
 }
 
-/** Every console line `id` prints from now on. */
+const consoleSubscriptions = new Map<string, () => void>();
+
+/** Every console line `id` prints from now on. The first listener for a server opens a
+ * subscription to its console lines; the last one to leave closes it. */
 export function onConsole(id: string, listener: (line: ConsoleLine) => void): () => void {
   let set = consoleListeners.get(id);
   if (!set) {
@@ -155,7 +159,24 @@ export function onConsole(id: string, listener: (line: ConsoleLine) => void): ()
     consoleListeners.set(id, set);
   }
   set.add(listener);
-  return () => set.delete(listener);
+  if (!consoleSubscriptions.has(id)) {
+    const stop = raptr.subscribe(
+      (event) => {
+        if (event.type === "console" && event.id === id) onEvent(event);
+        else if (event.type === "lagged") for (const l of lagListeners) l();
+      },
+      { servers: [id], console: true, stats: false },
+    );
+    consoleSubscriptions.set(id, stop);
+  }
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) {
+      consoleListeners.delete(id);
+      consoleSubscriptions.get(id)?.();
+      consoleSubscriptions.delete(id);
+    }
+  };
 }
 
 const none: Sample[] = [];
