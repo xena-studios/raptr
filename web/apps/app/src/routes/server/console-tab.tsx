@@ -13,8 +13,9 @@ import { isMinecraft } from "./tabs";
 export default function ConsoleTab({ server }: { server: ServerDetails }) {
   const samples = useStats(server.id);
   const running = server.state === "running";
-  const cpu = running && server.cpu_percent != null ? `${Math.round(server.cpu_percent)}%` : "—";
-  const memory = running && server.memory_mb != null ? megabytes(server.memory_mb) : "—";
+  const latest = samples.at(-1);
+  const cpu = running && latest?.cpu != null ? `${Math.round(latest.cpu)}%` : "—";
+  const memory = running && latest?.memory != null ? megabytes(latest.memory) : "—";
   const hasPlayers = server.players != null || isMinecraft(server);
   const players =
     running && server.players ? `${server.players.online}/${server.players.max}` : "—";

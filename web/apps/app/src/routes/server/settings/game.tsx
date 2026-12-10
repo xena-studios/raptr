@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
+import { useDebounced } from "@/lib/hooks";
 import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { Part, type Settings, useChange } from "./shared";
@@ -237,11 +238,7 @@ function PortCheck({
   port: number;
   onUse: (p: number) => void;
 }) {
-  const [settled, setSettled] = useState(port);
-  useEffect(() => {
-    const t = setTimeout(() => setSettled(port), 300);
-    return () => clearTimeout(t);
-  }, [port]);
+  const settled = useDebounced(port, 300);
   const valid = Number.isInteger(settled) && settled >= 1 && settled <= 65535;
   const check = useQuery({
     queryKey: ["port-check", server, keyName, settled],

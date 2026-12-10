@@ -16,9 +16,20 @@ export function tauriTransport(): Transport {
     subscribe(filter: SubscribeParams, onEvent: (event: Event) => void): Unsubscribe {
       const channel = new Channel<Event>();
       channel.onmessage = onEvent;
-      const id = invoke<number>("subscribe", { filter, channel });
+      let stopped = false;
+      // If subscribing fails (the engine still starting), try again rather than run the
+      // whole session without events.
+      const attempt = (wait: number): Promise<number | null> =>
+        invoke<number>("subscribe", { filter, channel }).catch(async (error: unknown) => {
+          if (stopped) return null;
+          console.warn("couldn't subscribe to the engine's events; trying again", error);
+          await new Promise((r) => setTimeout(r, wait));
+          return stopped ? null : attempt(Math.min(wait * 2, 10_000));
+        });
+      const id = attempt(500);
       return () => {
-        void id.then((sub) => invoke("unsubscribe", { id: sub }));
+        stopped = true;
+        void id.then((sub) => sub != null && invoke("unsubscribe", { id: sub }));
       };
     },
   };

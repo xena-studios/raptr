@@ -52,7 +52,7 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
   // A check from before the server started or stopped no longer says anything.
   // biome-ignore lint/correctness/useExhaustiveDependencies: clear on a change of state only
   useEffect(() => {
-    queryClient.removeQueries({ queryKey: ["network", id, "check"] });
+    void queryClient.resetQueries({ queryKey: ["network", id, "check"] });
   }, [id, server.state]);
 
   function runCheck() {

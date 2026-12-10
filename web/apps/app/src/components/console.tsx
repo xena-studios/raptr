@@ -12,6 +12,7 @@ import { toast } from "@/components/ui/toast";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
+import { copyText } from "@/lib/hooks";
 import { onConsole, onLagged } from "@/lib/live";
 import { raptr } from "@/lib/raptr";
 import type { ConsoleLine } from "@/lib/types";
@@ -110,8 +111,9 @@ export default function Console({
     let last = -1;
     let pending: ConsoleLine[] | null = [];
     const write = (line: ConsoleLine) => {
-      if (line.seq <= last) return;
-      last = line.seq;
+      // The game's own log, shown before Raptr has printed anything, comes with seq 0.
+      if (line.seq > 0 && line.seq <= last) return;
+      if (line.seq > 0) last = line.seq;
       t.writeln(render(line));
     };
     const stop = onConsole(id, (line) => (pending ? pending.push(line) : write(line)));
@@ -242,7 +244,7 @@ export default function Console({
     const lines: string[] = [];
     for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? "");
     const text = lines.join("\n").trimEnd();
-    void navigator.clipboard.writeText(text).then(() => toast.success("Console copied"));
+    void copyText(text, "Console copied");
   }
 }
 

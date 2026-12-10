@@ -87,20 +87,48 @@ export function onEvent(event: Event) {
       void queryClient.invalidateQueries({ queryKey: ["schedules", event.id] });
       break;
     case "stats":
-      patchServer(event.id, { cpu_percent: event.cpu_percent, memory_mb: event.memory_mb });
+      // Only the stats store: patching the server queries every second would re-render
+      // every screen showing a server. The console tab reads the latest sample.
       pushSample(event.id, { at: Date.now(), cpu: event.cpu_percent, memory: event.memory_mb });
       break;
     case "console":
       for (const listener of consoleListeners.get(event.id) ?? []) listener(event.line);
       break;
-    case "lagged":
-      // Events were dropped: fetch everything again rather than trust the cache, and
-      // let consoles fetch the lines they missed.
-      void queryClient.invalidateQueries();
+    case "lagged": {
+      // Events were dropped: fetch the engine's state again rather than trust the cache
+      // (not what comes from the internet, like add-on searches, and at most every few
+      // seconds, since a console flood lags again and again), and let consoles fetch the
+      // lines they missed.
+      const now = Date.now();
+      if (now - lastLagRefetch > 3000) {
+        lastLagRefetch = now;
+        void queryClient.invalidateQueries({
+          predicate: (q) => ENGINE_STATE.has(String(q.queryKey[0])),
+        });
+      }
       for (const l of lagListeners) l();
       break;
+    }
   }
 }
+
+/** The queries that mirror the engine's own state, refetched after a lag. */
+const ENGINE_STATE = new Set([
+  "servers",
+  "server",
+  "server-settings",
+  "players",
+  "worlds",
+  "backups",
+  "activity",
+  "schedules",
+  "files",
+  "trash",
+  "config",
+  "network",
+  "addons",
+]);
+let lastLagRefetch = 0;
 
 function pushSample(id: string, sample: Sample) {
   const list = stats.get(id) ?? [];

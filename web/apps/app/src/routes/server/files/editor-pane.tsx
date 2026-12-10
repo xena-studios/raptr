@@ -122,7 +122,11 @@ function TextFile({
 }) {
   const settings = useFileSettings();
   const file = useQuery(q.file(id, path));
-  const saved = file.data?.content;
+  // The version the editor is based on: taken when the file opens and moved on only by
+  // saving or loading. A refetch (the file changed on disk) doesn't move it, so a save
+  // after that is refused as a conflict instead of undoing the other change.
+  const [base, setBase] = useState<{ content: string; modified: string | null } | null>(null);
+  const saved = base?.content;
   const readOnly = isLog(path);
   const editor = useRef<EditorHandle>(null);
   const [initial, setInitial] = useState<string | null>(null);
@@ -135,13 +139,15 @@ function TextFile({
 
   // Where the editor starts, once: last time's draft if there is one, else the file.
   useEffect(() => {
-    if (saved === undefined || initial !== null || file.data?.binary) return;
+    const data = file.data;
+    if (!data || initial !== null || data.binary) return;
     const draft = readOnly ? null : readDraft(id, path);
-    const start = draft !== null && draft !== saved ? draft : saved;
+    const start = draft !== null && draft !== data.content ? draft : data.content;
+    setBase({ content: data.content, modified: data.modified ?? null });
     setInitial(start);
     setText(start);
-    setRestored(start !== saved);
-  }, [saved, initial, file.data?.binary, readOnly, id, path]);
+    setRestored(start !== data.content);
+  }, [file.data, initial, readOnly, id, path]);
 
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
@@ -155,8 +161,9 @@ function TextFile({
 
   /** Puts a version in the editor and makes it the baseline. */
   const load = useCallback(
-    (next: string) => {
+    (next: string, modified: string | null) => {
       editor.current?.setValue(next);
+      setBase({ content: next, modified });
       setText(next);
       writeDraft(id, path, null);
       setRestored(false);
@@ -173,9 +180,10 @@ function TextFile({
         id,
         path,
         content,
-        expected_modified: force ? null : (file.data?.modified ?? null),
+        expected_modified: force ? null : (base?.modified ?? null),
       }),
     onSuccess: (r, { content }) => {
+      setBase({ content, modified: r.modified });
       queryClient.setQueryData(q.file(id, path).queryKey, (old) =>
         old ? { ...old, content, modified: r.modified, size: r.bytes } : old,
       );
@@ -192,13 +200,14 @@ function TextFile({
     },
   });
 
+  const { mutate, isPending: pending } = save;
   const doSave = useCallback(
     (byHand: boolean) => {
-      if (!dirty || readOnly || save.isPending || text === null) return;
+      if (!dirty || readOnly || pending || text === null) return;
       auto.current = !byHand;
-      save.mutate({ content: text });
+      mutate({ content: text });
     },
-    [dirty, readOnly, save, text],
+    [dirty, readOnly, pending, mutate, text],
   );
 
   // Saving as you type: a moment after the last key (not while a conflict waits).
@@ -230,7 +239,11 @@ function TextFile({
       {restored && (
         <Bar tone="warn">
           <span className="flex-1">Your unsaved changes from last time are back.</span>
-          <Button size="xs" variant="ghost" onClick={() => saved !== undefined && load(saved)}>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => base && load(base.content, base.modified)}
+          >
             Discard them
           </Button>
         </Bar>
@@ -247,7 +260,7 @@ function TextFile({
             onClick={() =>
               void file.refetch().then((r) => {
                 setConflict(false);
-                if (r.data && !r.data.binary) load(r.data.content);
+                if (r.data && !r.data.binary) load(r.data.content, r.data.modified ?? null);
               })
             }
           >

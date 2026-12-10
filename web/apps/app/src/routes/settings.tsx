@@ -35,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
+import { copyText } from "@/lib/hooks";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
 import { openSettings } from "@/lib/settings-modal";
@@ -725,9 +726,7 @@ function AiToolRow({
               size="icon-xs"
               className="absolute top-2 right-2 text-terminal-dim hover:bg-white/10"
               aria-label="Copy"
-              onClick={() =>
-                void navigator.clipboard.writeText(t.snippet).then(() => toast.success("Copied"))
-              }
+              onClick={() => void copyText(t.snippet)}
             >
               <Copy />
             </Button>

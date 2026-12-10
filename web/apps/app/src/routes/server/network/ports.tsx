@@ -10,20 +10,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { canStart } from "@/lib/format";
+import { useDebounced } from "@/lib/hooks";
 import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 
 type Port = NetworkInfoResult["ports"][number];
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
 
 export function PortsSection({
   server,

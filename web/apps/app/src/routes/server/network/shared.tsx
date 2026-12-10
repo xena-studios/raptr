@@ -2,9 +2,10 @@
 import { CheckCircle2, Circle, Copy, TriangleAlert, XCircle } from "lucide-react";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { copyText } from "@/lib/hooks";
 
 export function copy(text: string) {
-  void navigator.clipboard.writeText(text).then(() => toast.success("Copied", text));
+  void copyText(text, "Copied", text);
 }
 
 /** An address you click to copy. */

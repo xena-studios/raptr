@@ -136,11 +136,6 @@ export const q = {
       queryKey: ["schedule-templates", id],
       queryFn: () => raptr.call("schedule_templates", { id }),
     }),
-  activity: (id: string) =>
-    queryOptions({
-      queryKey: ["activity", id],
-      queryFn: () => raptr.call("activity_list", { id, limit: 500 }),
-    }),
   trash: (id: string) =>
     queryOptions({ queryKey: ["trash", id], queryFn: () => raptr.call("trash_list", { id }) }),
   network: (id: string) =>

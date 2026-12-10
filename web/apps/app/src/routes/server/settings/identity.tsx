@@ -6,6 +6,7 @@ import { Select } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
+import { copyText } from "@/lib/hooks";
 import { openWith } from "@/lib/open";
 import { q } from "@/lib/queries";
 import type { ServerDetails } from "@/lib/types";
@@ -40,10 +41,7 @@ export function Identity({ server, s }: { server: ServerDetails; s: Settings }) 
             variant="ghost"
             size="icon-sm"
             aria-label="Copy the folder's path"
-            onClick={() => {
-              void navigator.clipboard.writeText(server.folder);
-              toast.success("Copied the path");
-            }}
+            onClick={() => void copyText(server.folder, "Copied the path")}
           >
             <Copy />
           </Button>
