@@ -55,3 +55,42 @@ fn long_lines_are_cut_on_a_char_boundary() {
     let servers = c.servers.lock().unwrap();
     assert!(servers["s"].lines[0].2.len() <= MAX_CONSOLE_LINE + 3);
 }
+
+/// Each egg's pages: Minecraft servers have players and worlds, Java ones the
+/// optimizer too; proxies, Bedrock-protocol look-alikes and other games have none.
+#[test]
+fn features_follow_the_egg() {
+    use crate::catalog::library;
+    use crate::protocol::Feature::{Players, Properties, Tuning, Worlds};
+    let of = |id: &str| super::methods::features(&library::recipe(id).unwrap());
+    for id in [
+        "minecraft/paper",
+        "minecraft/spigot",
+        "minecraft/fabric",
+        "minecraft/vanilla",
+    ] {
+        assert_eq!(of(id), [Players, Worlds, Properties, Tuning], "{id}");
+    }
+    assert_eq!(of("minecraft/bedrock"), [Players, Worlds, Properties]);
+    for id in [
+        "minecraft/velocity",
+        "minecraft/bungeecord",
+        "minecraft/geyser",
+        "minecraft/nukkit",
+        "minecraft/pocketmine-mp",
+        "steam/valheim",
+        "standalone/terraria",
+        "software/grafana",
+    ] {
+        assert!(of(id).is_empty(), "{id}: {:?}", of(id));
+    }
+    for native in library::natives() {
+        let f = super::methods::features(native);
+        assert_eq!(
+            f.contains(&Players),
+            native.eula.is_some() || native.game.contains("Bedrock"),
+            "{}",
+            native.id
+        );
+    }
+}

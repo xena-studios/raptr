@@ -478,8 +478,30 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
         auto_restart: s.config.auto_restart,
         autostart: s.config.autostart,
         addon_kinds: core.addon_kinds(&s.config.id),
+        features: recipe.as_ref().map(features).unwrap_or_default(),
         java_needed: s.java_hint,
         diagnosis: s.diagnosis.as_deref().map(diagnosis_view),
+    }
+}
+
+/// What a server of this recipe has besides the basics. Players and worlds need a
+/// Minecraft server that has them (a proxy has neither); the optimizer's settings are
+/// Java's.
+pub fn features(recipe: &crate::catalog::recipe::Recipe) -> Vec<p::Feature> {
+    use crate::minecraft::players::Edition;
+    match Edition::of(recipe) {
+        Some(Edition::Java) => vec![
+            p::Feature::Players,
+            p::Feature::Worlds,
+            p::Feature::Properties,
+            p::Feature::Tuning,
+        ],
+        Some(Edition::Bedrock) => vec![
+            p::Feature::Players,
+            p::Feature::Worlds,
+            p::Feature::Properties,
+        ],
+        None => Vec::new(),
     }
 }
 

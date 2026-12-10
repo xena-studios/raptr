@@ -190,6 +190,22 @@ pub struct DiagnosisView {
     pub details: Vec<String>,
 }
 
+/// Something Raptr can do for a server beyond running it, its files, backups and
+/// schedules. It depends on the server's egg: Minecraft servers (not proxies) have
+/// players and worlds, Java ones the optimizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Feature {
+    /// Who's on, the whitelist, ops and bans.
+    Players,
+    /// Its worlds: the one it plays, switching, resetting, the seed.
+    Worlds,
+    /// `server.properties`, setting by setting.
+    Properties,
+    /// The optimizer, which tunes view distance, entities and Paper's settings.
+    Tuning,
+}
+
 /// A server in detail.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct ServerDetails {
@@ -211,6 +227,8 @@ pub struct ServerDetails {
     pub autostart: bool,
     /// The add-on kinds it takes.
     pub addon_kinds: Vec<AddonKind>,
+    /// What else Raptr can do for it, from its egg: each has its own page.
+    pub features: Vec<Feature>,
     /// The Java version it needs, when it's missing.
     pub java_needed: Option<u32>,
     pub diagnosis: Option<DiagnosisView>,

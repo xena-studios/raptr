@@ -237,6 +237,7 @@
           "auto_restart",
           "autostart",
           "addon_kinds",
+          "features",
           "java_needed",
           "diagnosis"
         ],
@@ -407,6 +408,35 @@
                 "plugin",
                 "mod",
                 "datapack"
+              ]
+            }
+          },
+          "features": {
+            "description": "What else Raptr can do for it, from its egg: each has its own page.",
+            "type": "array",
+            "items": {
+              "description": "Something Raptr can do for a server beyond running it, its files, backups and\nschedules. It depends on the server's egg: Minecraft servers (not proxies) have\nplayers and worlds, Java ones the optimizer.",
+              "oneOf": [
+                {
+                  "description": "Who's on, the whitelist, ops and bans.",
+                  "type": "string",
+                  "const": "players"
+                },
+                {
+                  "description": "Its worlds: the one it plays, switching, resetting, the seed.",
+                  "type": "string",
+                  "const": "worlds"
+                },
+                {
+                  "description": "`server.properties`, setting by setting.",
+                  "type": "string",
+                  "const": "properties"
+                },
+                {
+                  "description": "The optimizer, which tunes view distance, entities and Paper's settings.",
+                  "type": "string",
+                  "const": "tuning"
+                }
               ]
             }
           },

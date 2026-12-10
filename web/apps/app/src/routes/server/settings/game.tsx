@@ -22,7 +22,7 @@ import { cn } from "@/lib/cn";
 import { useDebounced, useUncoverFocus } from "@/lib/hooks";
 import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
-import { isMinecraft } from "../tabs";
+import { has } from "../tabs";
 import { Part, type Settings, useChange } from "./shared";
 
 type Value = Settings["values"][number];
@@ -56,7 +56,8 @@ export function GameSettings({
   const count = Object.keys(draft).length;
   useUncoverFocus(count > 0);
   const memory = s.values.find((v) => v.key === "MEMORY");
-  const minecraft = isMinecraft(server);
+  // server.properties has its own tab (Config), so its keys aren't shown twice.
+  const minecraft = has(server, "properties");
   const rest = s.values.filter((v) => v !== memory && !(minecraft && PROPERTY_KEYS.test(v.key)));
   const basic = rest.filter((v) => !v.advanced);
   const extra = rest.filter((v) => v.advanced);
