@@ -10,7 +10,7 @@ use crate::catalog::recipe::{Protocol, RuntimeKind, VariableKind};
 use crate::integrations::{network, tools};
 use crate::model::BackupSettings;
 use crate::protocol as p;
-use crate::schedules::{Schedule, Step, When};
+use crate::schedules::{PlayersCondition, Schedule, Step, When};
 use crate::storage::activity;
 use crate::storage::files::{ArchiveFormat, sftp};
 use crate::{Core, ServerInfo};
@@ -47,6 +47,7 @@ pub const METHODS: &[&str] = &[
     "addon_remove",
     "schedules_list",
     "schedule_templates",
+    "schedule_preview",
     "schedule_save",
     "schedule_set_enabled",
     "schedule_delete",
@@ -351,16 +352,36 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         "schedule_templates" => {
             let q: p::ServerId = parse(params)?;
             server(core, &q.id)?;
-            reply(
-                core.schedule_templates(&q.id)
-                    .iter()
-                    .map(|s| {
-                        let mut spec = spec_of(s);
+            reply(p::ScheduleTemplates {
+                templates: core
+                    .schedule_templates(&q.id)
+                    .into_iter()
+                    .map(|t| {
+                        let mut spec = spec_of(&t.schedule);
                         spec.id = None;
-                        spec
+                        p::ScheduleTemplate {
+                            key: t.key.into(),
+                            title: t.title.into(),
+                            description: t.description.into(),
+                            schedule: spec,
+                        }
                     })
-                    .collect::<Vec<_>>(),
-            )
+                    .collect(),
+                can_announce: core.can_announce(&q.id),
+                counts_players: core.reports_players(&q.id),
+            })
+        }
+        "schedule_preview" => {
+            let q: p::SchedulePreviewQuery = parse(params)?;
+            server(core, &q.id)?;
+            let when = when_of(q.when);
+            let problem = core.schedule_when_problem(&q.id, &when);
+            let now = Local::now().naive_local();
+            reply(p::SchedulePreview {
+                describe: when.describe(),
+                upcoming: rfc3339(when.upcoming(now, chrono::Duration::days(4 * 366), 5)),
+                problem,
+            })
         }
         "schedule_save" => {
             let q: p::ScheduleSave = parse(params)?;
@@ -380,6 +401,8 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                     let schedule = Schedule {
                         id: sid,
                         last_run: before.last_run,
+                        last_ok: before.last_ok,
+                        last_message: before.last_message,
                         ..schedule
                     };
                     core.update_schedule(&q.id, schedule.clone())?;
@@ -854,19 +877,25 @@ pub(super) fn spec_of(s: &Schedule) -> p::ScheduleSpec {
         name: s.name.clone(),
         enabled: s.enabled,
         only_when_running: s.only_when_running,
-        when: match &s.when {
-            When::Daily { time, days } => p::ScheduleWhen::Daily {
-                time: time.clone(),
-                days: days.iter().copied().map(day).collect(),
-            },
-            When::Every { minutes } => p::ScheduleWhen::Every { minutes: *minutes },
+        players: match s.players {
+            PlayersCondition::Any => p::PlayersCondition::Any,
+            PlayersCondition::None => p::PlayersCondition::None,
+            PlayersCondition::Some => p::PlayersCondition::Some,
         },
+        when: when_spec(&s.when),
         steps: s
             .steps
             .iter()
             .map(|step| match step {
                 Step::Command { text } => p::ScheduleStep::Command { text: text.clone() },
                 Step::Wait { seconds } => p::ScheduleStep::Wait { seconds: *seconds },
+                Step::Warn { minutes, about } => p::ScheduleStep::Warn {
+                    minutes: *minutes,
+                    about: about.clone(),
+                },
+                Step::WaitForEmpty { max_minutes } => p::ScheduleStep::WaitForEmpty {
+                    max_minutes: *max_minutes,
+                },
                 Step::Backup => p::ScheduleStep::Backup,
                 Step::Restart => p::ScheduleStep::Restart,
                 Step::Stop => p::ScheduleStep::Stop,
@@ -877,25 +906,93 @@ pub(super) fn spec_of(s: &Schedule) -> p::ScheduleSpec {
     }
 }
 
+fn when_spec(w: &When) -> p::ScheduleWhen {
+    let days = |ds: &[Weekday]| ds.iter().copied().map(day).collect::<Vec<_>>();
+    match w {
+        When::Daily {
+            time,
+            days: on,
+            more_times,
+        } => p::ScheduleWhen::Daily {
+            time: time.clone(),
+            days: days(on),
+            more_times: more_times.clone(),
+        },
+        When::Every {
+            minutes,
+            from,
+            until,
+            days: on,
+        } => p::ScheduleWhen::Every {
+            minutes: *minutes,
+            from: from.clone(),
+            until: until.clone(),
+            days: on.as_deref().map(days),
+        },
+        When::Monthly { day, time } => p::ScheduleWhen::Monthly {
+            day: *day,
+            time: time.clone(),
+        },
+        When::Once { at } => p::ScheduleWhen::Once { at: at.clone() },
+        When::Cron { expr } => p::ScheduleWhen::Cron { expr: expr.clone() },
+        When::Started => p::ScheduleWhen::Started,
+        When::Crashed => p::ScheduleWhen::Crashed,
+        When::Empty { minutes } => p::ScheduleWhen::Empty { minutes: *minutes },
+    }
+}
+
+fn when_of(w: p::ScheduleWhen) -> When {
+    let days = |ds: Vec<p::Day>| ds.into_iter().map(weekday).collect::<Vec<_>>();
+    match w {
+        p::ScheduleWhen::Daily {
+            time,
+            days: on,
+            more_times,
+        } => When::Daily {
+            time,
+            days: days(on),
+            more_times,
+        },
+        p::ScheduleWhen::Every {
+            minutes,
+            from,
+            until,
+            days: on,
+        } => When::Every {
+            minutes,
+            from,
+            until,
+            days: on.map(days),
+        },
+        p::ScheduleWhen::Monthly { day, time } => When::Monthly { day, time },
+        p::ScheduleWhen::Once { at } => When::Once { at },
+        p::ScheduleWhen::Cron { expr } => When::Cron { expr },
+        p::ScheduleWhen::Started => When::Started,
+        p::ScheduleWhen::Crashed => When::Crashed,
+        p::ScheduleWhen::Empty { minutes } => When::Empty { minutes },
+    }
+}
+
 fn schedule_of(spec: p::ScheduleSpec) -> Result<Schedule, RpcError> {
     Ok(Schedule {
         id: spec.id.unwrap_or_default(),
         name: spec.name,
         enabled: spec.enabled,
         only_when_running: spec.only_when_running,
-        when: match spec.when {
-            p::ScheduleWhen::Daily { time, days } => When::Daily {
-                time,
-                days: days.into_iter().map(weekday).collect(),
-            },
-            p::ScheduleWhen::Every { minutes } => When::Every { minutes },
+        players: match spec.players {
+            p::PlayersCondition::Any => PlayersCondition::Any,
+            p::PlayersCondition::None => PlayersCondition::None,
+            p::PlayersCondition::Some => PlayersCondition::Some,
         },
+        when: when_of(spec.when),
         steps: spec
             .steps
             .into_iter()
             .map(|step| match step {
                 p::ScheduleStep::Command { text } => Step::Command { text },
                 p::ScheduleStep::Wait { seconds } => Step::Wait { seconds },
+                p::ScheduleStep::Warn { minutes, about } => Step::Warn { minutes, about },
+                p::ScheduleStep::WaitForEmpty { max_minutes } => Step::WaitForEmpty { max_minutes },
                 p::ScheduleStep::Backup => Step::Backup,
                 p::ScheduleStep::Restart => Step::Restart,
                 p::ScheduleStep::Stop => Step::Stop,
@@ -904,23 +1001,31 @@ fn schedule_of(spec: p::ScheduleSpec) -> Result<Schedule, RpcError> {
             })
             .collect(),
         last_run: None,
+        last_ok: None,
+        last_message: None,
     })
 }
 
+/// Local times as RFC 3339 with this computer's offset.
+fn rfc3339(times: impl IntoIterator<Item = chrono::NaiveDateTime>) -> Vec<String> {
+    times
+        .into_iter()
+        .filter_map(|t| t.and_local_timezone(Local).earliest())
+        .map(|t| t.to_rfc3339())
+        .collect()
+}
+
 fn schedule_view(core: &Core, id: &str, s: &Schedule) -> p::ScheduleView {
-    let now = Local::now();
+    let now = Local::now().naive_local();
     p::ScheduleView {
         spec: spec_of(s),
         status: s.status(),
         summary: s.summary(),
-        next_run: if s.enabled {
-            s.next_run(now.naive_local())
-                .and_then(|t| t.and_local_timezone(Local).single())
-                .map(|t| t.to_rfc3339())
-        } else {
-            None
-        },
+        next_run: rfc3339(s.next_run(now)).pop(),
         last_run: s.last_run.map(|t| t.to_rfc3339()),
+        last_ok: s.last_ok,
+        last_message: s.last_message.clone(),
+        upcoming: rfc3339(s.upcoming(now, chrono::Duration::days(7), 300)),
         running: core.schedule_running(id, &s.id),
     }
 }

@@ -353,6 +353,19 @@ impl Inner {
         });
     }
 
+    /// Runs the schedules set off by finishing a start or by a crash.
+    fn run_triggers(&self, id: &str, before: ServerState, now: ServerState) {
+        use crate::schedules::Trigger;
+        let trigger = match (before, now) {
+            (ServerState::Starting, ServerState::Running) => Trigger::Started,
+            (b, ServerState::Crashed) if b != ServerState::Crashed => Trigger::Crashed,
+            _ => return,
+        };
+        if let Some(me) = self.me.upgrade() {
+            crate::schedules::on_trigger(&me, id, trigger);
+        }
+    }
+
     /// The activity log and webhook alerts, for state changes worth telling.
     fn on_state_change(
         &self,
@@ -362,6 +375,7 @@ impl Inner {
         error: Option<&str>,
     ) {
         crate::integrations::playit::on_state(self, id, now);
+        self.run_triggers(id, before, now);
         use crate::integrations::alerts::AlertEvent;
         use crate::storage::activity::{self, Kind};
         let name = self

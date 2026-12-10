@@ -443,12 +443,17 @@ pub static METHODS: &[Method] = &[
     // Schedules
     method::<ServerId, Vec<ScheduleView>>(
         "schedules_list",
-        "A server's schedules: when each runs, its steps (command, wait, backup, restart, stop, start, update), whether it's on and when it runs next.",
+        "A server's schedules: when each runs (a time, every few minutes, monthly, once, cron, or on start, crash or when empty), its steps (command, wait, warn, wait for empty, backup, restart, stop, start, update), whether it's on, when it runs next and how its last run went.",
     )
     .read_only(),
-    method::<ServerId, Vec<ScheduleSpec>>(
+    method::<ServerId, ScheduleTemplates>(
         "schedule_templates",
-        "Ready-made schedules for a server (nightly restart with a warning, backups every few hours, nightly updates) to pass to schedule_save.",
+        "Ready-made schedules for a server (nightly restart with a warning, backups every few hours, updates overnight, backup when everyone leaves…) to pass to schedule_save, and whether its game can announce and count players.",
+    )
+    .read_only(),
+    method::<SchedulePreviewQuery, SchedulePreview>(
+        "schedule_preview",
+        "What a schedule's timing means in words and its next runs, before saving it.",
     )
     .read_only(),
     method::<ScheduleSave, ScheduleView>(

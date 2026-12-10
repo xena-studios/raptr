@@ -102,22 +102,74 @@ pub(super) fn tick_at(inner: &Arc<Inner>, now: NaiveDateTime) {
             if schedule.only_when_running && !running && !schedule.starts_server() {
                 continue;
             }
-            if is_running(inner, &id, &schedule.id) {
-                inner.say(
-                    &id,
-                    format!(
-                        "Schedule \"{}\" is still running, so this run was skipped.",
-                        schedule.name
-                    ),
-                );
-                continue;
-            }
-            let ran_at = Local
-                .from_local_datetime(minute)
-                .earliest()
-                .unwrap_or_else(Local::now);
-            mark_run(inner, &id, &schedule.id, ran_at);
-            spawn_run(inner, &id, schedule.clone());
+            start_run(inner, &id, schedule, to_local(*minute));
+        }
+    }
+}
+
+/// Starts a timed or event run: skipped (and said in the console) while one of the
+/// schedule's runs is going or when its players condition doesn't hold. Works from any
+/// thread.
+fn start_run(inner: &Arc<Inner>, id: &str, schedule: &Schedule, at: DateTime<Local>) {
+    let name = &schedule.name;
+    if is_running(inner, id, &schedule.id) {
+        inner.say(
+            id,
+            format!("Schedule \"{name}\" is still running, so this run was skipped."),
+        );
+        return;
+    }
+    if let Some(why) = schedule.players.blocks(inner.player_count(id)) {
+        inner.say(
+            id,
+            format!("Schedule \"{name}\" was skipped because {why}."),
+        );
+        return;
+    }
+    mark_run(inner, id, &schedule.id, at);
+    spawn_run(inner, id, schedule.clone());
+}
+
+/// What set off an event trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Trigger {
+    Started,
+    Crashed,
+}
+
+/// Runs the server's enabled schedules for `trigger`. Called on state changes, from
+/// any thread.
+pub(crate) fn on_trigger(inner: &Arc<Inner>, id: &str, trigger: Trigger) {
+    let Ok(config) = inner.config(id) else {
+        return;
+    };
+    let now = Local::now();
+    for schedule in &config.schedules {
+        let fires = match trigger {
+            Trigger::Started => schedule.when == When::Started,
+            Trigger::Crashed => schedule.when == When::Crashed,
+        };
+        if fires && schedule.enabled && schedule.problem().is_none() {
+            start_run(inner, id, schedule, now);
+        }
+    }
+}
+
+/// Runs "when empty" schedules on a server that has had nobody on since `empty_since`:
+/// each once per empty stretch, when it has lasted the schedule's minutes.
+pub(crate) fn on_empty(inner: &Arc<Inner>, id: &str, empty_since: DateTime<Local>) {
+    let Ok(config) = inner.config(id) else {
+        return;
+    };
+    let now = Local::now();
+    for schedule in &config.schedules {
+        let When::Empty { minutes } = schedule.when else {
+            continue;
+        };
+        let long_enough = now - empty_since >= chrono::Duration::minutes(minutes.into());
+        let ran_this_stretch = schedule.last_run.is_some_and(|last| last >= empty_since);
+        if schedule.enabled && long_enough && !ran_this_stretch && schedule.problem().is_none() {
+            start_run(inner, id, schedule, now);
         }
     }
 }
@@ -134,13 +186,29 @@ pub(super) fn mark_run(inner: &Inner, id: &str, schedule: &str, at: DateTime<Loc
     }
 }
 
+/// Saves how the last run went.
+fn record_result(inner: &Inner, id: &str, schedule: &str, ok: bool, message: String) {
+    let Ok(mut config) = inner.config(id) else {
+        return;
+    };
+    if let Some(s) = config.schedules.iter_mut().find(|s| s.id == schedule) {
+        s.last_ok = Some(ok);
+        s.last_message = Some(message);
+        if let Err(e) = inner.update_config(config) {
+            tracing::warn!("couldn't save how the schedule's run went: {e}");
+        }
+    }
+}
+
 /// Starts a run in the background, unless one of this schedule is already going.
-/// Call from inside the core's runtime.
+/// Works from any thread.
 fn spawn_run(inner: &Arc<Inner>, id: &str, schedule: Schedule) -> bool {
     let Some(guard) = RunGuard::claim(inner, id, &schedule.id) else {
         return false;
     };
-    tokio::spawn(run_claimed(inner.clone(), id.to_string(), schedule, guard));
+    inner
+        .rt
+        .spawn(run_claimed(inner.clone(), id.to_string(), schedule, guard));
     true
 }
 
@@ -156,14 +224,19 @@ pub(super) async fn run_claimed(
     } else {
         crate::storage::activity::Actor::Schedule
     };
-    crate::storage::activity::acting_as(actor, run(&inner, &id, &schedule)).await;
+    let result = crate::storage::activity::acting_as(actor, run(&inner, &id, &schedule)).await;
+    match result {
+        Ok(()) => record_result(&inner, &id, &schedule.id, true, "Done".into()),
+        Err(why) => record_result(&inner, &id, &schedule.id, false, why),
+    }
     // The run is over: release it, then say so, so a list fetched now shows it idle.
     drop(guard);
     inner.emit(crate::Event::ServersChanged);
 }
 
-/// Runs the steps in order. A failed step ends the run, and the activity log says why.
-async fn run(inner: &Arc<Inner>, id: &str, schedule: &Schedule) {
+/// Runs the steps in order. A failed step ends the run, and the activity log says why;
+/// so does the error, "Stopped at step 3 (restart): …".
+async fn run(inner: &Arc<Inner>, id: &str, schedule: &Schedule) -> std::result::Result<(), String> {
     let name = &schedule.name;
     let total = schedule.steps.len();
     inner.say(id, format!("Running schedule \"{name}\"."));
@@ -189,7 +262,11 @@ async fn run(inner: &Arc<Inner>, id: &str, schedule: &Schedule) {
                     .event("schedule_failed")
                     .subject(name.as_str()),
             );
-            return;
+            return Err(format!(
+                "Stopped at step {} ({}): {e}",
+                i + 1,
+                step.summary()
+            ));
         }
     }
     inner.say(id, format!("Schedule \"{name}\" is done."));
@@ -199,6 +276,7 @@ async fn run(inner: &Arc<Inner>, id: &str, schedule: &Schedule) {
             .event("schedule")
             .subject(name.as_str()),
     );
+    Ok(())
 }
 
 async fn run_step(inner: &Arc<Inner>, id: &str, step: &Step) -> Result<()> {
@@ -206,6 +284,19 @@ async fn run_step(inner: &Arc<Inner>, id: &str, step: &Step) -> Result<()> {
         Step::Command { text } => inner.send_command(id, text),
         Step::Wait { seconds } => {
             tokio::time::sleep(Duration::from_secs((*seconds).into())).await;
+            Ok(())
+        }
+        Step::Warn { minutes, about } => {
+            for (wait, text) in warn_plan(*minutes, about) {
+                tokio::time::sleep(wait).await;
+                if let Some(text) = text {
+                    inner.send_command(id, &format!("say {text}"))?;
+                }
+            }
+            Ok(())
+        }
+        Step::WaitForEmpty { max_minutes } => {
+            wait_for_empty(inner, id, *max_minutes).await;
             Ok(())
         }
         Step::Backup => crate::storage::backup::create(inner, id, true)
@@ -234,6 +325,54 @@ async fn run_step(inner: &Arc<Inner>, id: &str, step: &Step) -> Result<()> {
                 wait_until_started(inner, id, START_TIMEOUT).await
             }
         },
+    }
+}
+
+/// A warning as (wait, then say): "<about> in N minutes." at once, "… in 1 minute." a
+/// minute before the end, "… in 10 seconds." 10 seconds before, then the last wait so
+/// it takes exactly `minutes`.
+pub(super) fn warn_plan(minutes: u32, about: &str) -> Vec<(Duration, Option<String>)> {
+    let about = about.trim().trim_end_matches('.');
+    let in_ = |what: &str| Some(format!("{about} in {what}."));
+    let mut plan = Vec::new();
+    if minutes > 1 {
+        plan.push((Duration::ZERO, in_(&format!("{minutes} minutes"))));
+        plan.push((
+            Duration::from_secs(u64::from(minutes - 1) * 60),
+            in_("1 minute"),
+        ));
+    } else {
+        plan.push((Duration::ZERO, in_("1 minute")));
+    }
+    plan.push((Duration::from_secs(50), in_("10 seconds")));
+    plan.push((Duration::from_secs(10), None));
+    plan
+}
+
+/// How often wait-for-empty looks at the player count.
+const EMPTY_POLL: Duration = Duration::from_secs(5);
+
+/// Waits until nobody is online, for at most `max_minutes`. Goes on at once when the
+/// server isn't running or Raptr can't count its players.
+async fn wait_for_empty(inner: &Inner, id: &str, max_minutes: u32) {
+    let limit = Duration::from_secs(u64::from(max_minutes) * 60);
+    let began = tokio::time::Instant::now();
+    loop {
+        if !inner.state(id).is_ok_and(|s| s == ServerState::Running) {
+            return;
+        }
+        match inner.player_count(id) {
+            None | Some(0) => return,
+            Some(n) if began.elapsed() >= limit => {
+                let people = if n == 1 { "player is" } else { "players are" };
+                inner.say(
+                    id,
+                    format!("{n} {people} still on after {max_minutes} minutes; going on anyway."),
+                );
+                return;
+            }
+            Some(_) => tokio::time::sleep(EMPTY_POLL).await,
+        }
     }
 }
 

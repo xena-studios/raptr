@@ -106,6 +106,9 @@ pub(crate) struct Inner {
     pub awake: crate::runtime::awake::KeepAwake,
     /// Wakes the stats loop when a server's state changes (it waits while none runs).
     pub stats_wake: tokio::sync::Notify,
+    /// This `Inner`, for starting background work from `&self` (schedules set off by a
+    /// state change).
+    me: std::sync::Weak<Inner>,
 }
 
 /// A second listener for the core's events, called on the emitting thread: keep it quick.
@@ -131,6 +134,9 @@ struct Entry {
     install_task: Option<tokio::task::AbortHandle>,
     /// Since when it's had no players, for "stop when empty".
     empty_since: Option<Instant>,
+    /// Since when it's had no players, by the clock, for "when empty" schedules. Kept
+    /// whether or not "stop when empty" is on; cleared when someone joins or it stops.
+    empty_at: Option<chrono::DateTime<chrono::Local>>,
     /// Who asked for the coming start or stop, for the activity log.
     power_note: Option<state::PowerNote>,
 }
@@ -151,6 +157,7 @@ impl Entry {
             leftover: false,
             install_task: None,
             empty_since: None,
+            empty_at: None,
             power_note: None,
         }
     }
@@ -224,7 +231,8 @@ impl Core {
                 .as_deref()
                 .and_then(crate::runtime::docker::engine::EngineKind::from_id),
         );
-        let inner = Arc::new(Inner {
+        let inner = Arc::new_cyclic(|me| Inner {
+            me: me.clone(),
             awake: crate::runtime::awake::KeepAwake::new(keep_awake),
             stats_wake: tokio::sync::Notify::new(),
             playit: crate::integrations::playit::Playit::new(

@@ -459,14 +459,58 @@ pub enum Day {
     Sun,
 }
 
-/// When a schedule runs, in this computer's time.
+/// When a schedule runs, in this computer's time, or what sets it off.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ScheduleWhen {
-    /// At a time ("HH:MM", 24-hour) on some days.
-    Daily { time: String, days: Vec<Day> },
-    /// Every so many minutes (5 to 1440), counted from midnight.
-    Every { minutes: u32 },
+    /// At a time ("HH:MM", 24-hour) on some days, and at any more times on those days.
+    Daily {
+        time: String,
+        days: Vec<Day>,
+        /// More times on the same days ("HH:MM").
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        more_times: Vec<String>,
+    },
+    /// Every so many minutes (5 to 1440). Counted from `from` (or midnight), and only
+    /// between `from` and `until` and on `days` when given.
+    Every {
+        minutes: u32,
+        /// Start of the window ("HH:MM"); runs are counted from it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        /// End of the window ("HH:MM"), included.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<String>,
+        /// Only on these days. Every day when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        days: Option<Vec<Day>>,
+    },
+    /// Once a month on `day` (1 to 31; shorter months use their last day) at `time`.
+    Monthly { day: u8, time: String },
+    /// Once, at `at` ("YYYY-MM-DDTHH:MM", this computer's time).
+    Once { at: String },
+    /// A cron expression: minute hour day-of-month month day-of-week ("0 */6 * * 1-5").
+    Cron { expr: String },
+    /// Each time the server finishes starting.
+    Started,
+    /// Each time the server crashes.
+    Crashed,
+    /// When nobody has been online for `minutes` (1 to 1440), once each time it empties.
+    /// Only for games Raptr can count players in.
+    Empty { minutes: u32 },
+}
+
+/// Who has to be online for a run to go ahead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayersCondition {
+    /// Whoever's on.
+    #[default]
+    Any,
+    /// Only when nobody is online.
+    None,
+    /// Only when someone is online.
+    Some,
 }
 
 /// One thing a schedule does, in order.
@@ -479,6 +523,19 @@ pub enum ScheduleStep {
     },
     Wait {
         seconds: u32,
+    },
+    /// Count down to what comes next, telling players: "<about> in 5 minutes", then at
+    /// 1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can
+    /// announce (Minecraft).
+    Warn {
+        minutes: u32,
+        /// What's coming, as the start of a sentence: "The server restarts".
+        about: String,
+    },
+    /// Wait until nobody is online, for at most `max_minutes` (1 to 1440), then go on
+    /// either way.
+    WaitForEmpty {
+        max_minutes: u32,
     },
     Backup,
     Restart,
@@ -502,6 +559,9 @@ pub struct ScheduleSpec {
     /// Skip a run while the server isn't running (unless a step starts it).
     #[serde(default = "yes")]
     pub only_when_running: bool,
+    /// Who has to be online for a run to go ahead (default: anyone).
+    #[serde(default)]
+    pub players: PlayersCondition,
     /// When it runs.
     pub when: ScheduleWhen,
     /// What it does, in order.
@@ -523,8 +583,58 @@ pub struct ScheduleView {
     /// When it runs next, if it does.
     pub next_run: Option<String>,
     pub last_run: Option<String>,
+    /// Whether the last run finished; false when a step failed. None before the first.
+    pub last_ok: Option<bool>,
+    /// How the last run ended: "Done" or why it stopped.
+    pub last_message: Option<String>,
+    /// Its runs in the next 7 days, soonest first (at most 300). Empty for event triggers.
+    pub upcoming: Vec<String>,
     /// Running right now.
     pub running: bool,
+}
+
+/// A ready-made schedule to start from.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScheduleTemplate {
+    /// A stable name for it ("nightly_restart").
+    pub key: String,
+    /// "Restart every night".
+    pub title: String,
+    /// One sentence on what it does.
+    pub description: String,
+    /// The schedule to pass to schedule_save, changed as you like.
+    pub schedule: ScheduleSpec,
+}
+
+/// Ready-made schedules, and what this server's game allows.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScheduleTemplates {
+    pub templates: Vec<ScheduleTemplate>,
+    /// The game can announce to players, so warn steps work.
+    pub can_announce: bool,
+    /// Raptr can count the players, so player conditions, wait_for_empty and the empty
+    /// trigger work.
+    pub counts_players: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulePreviewQuery {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The timing to look at.
+    pub when: ScheduleWhen,
+}
+
+/// What a timing means, before saving it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SchedulePreview {
+    /// In plain words: "Weekdays at 4:00 AM", "When the server starts".
+    pub describe: String,
+    /// Its next 5 runs, soonest first. Empty for event triggers or when it never runs.
+    pub upcoming: Vec<String>,
+    /// What's wrong with it, if anything.
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

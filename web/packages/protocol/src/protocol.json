@@ -6328,7 +6328,7 @@
       }
     },
     "schedules_list": {
-      "description": "A server's schedules: when each runs, its steps (command, wait, backup, restart, stop, start, update), whether it's on and when it runs next.",
+      "description": "A server's schedules: when each runs (a time, every few minutes, monthly, once, cron, or on start, crash or when empty), its steps (command, wait, warn, wait for empty, backup, restart, stop, start, update), whether it's on, when it runs next and how its last run went.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -6369,11 +6369,32 @@
               "type": "boolean",
               "default": true
             },
+            "players": {
+              "description": "Who has to be online for a run to go ahead (default: anyone).",
+              "oneOf": [
+                {
+                  "description": "Whoever's on.",
+                  "type": "string",
+                  "const": "any"
+                },
+                {
+                  "description": "Only when nobody is online.",
+                  "type": "string",
+                  "const": "none"
+                },
+                {
+                  "description": "Only when someone is online.",
+                  "type": "string",
+                  "const": "some"
+                }
+              ],
+              "default": "any"
+            },
             "when": {
               "description": "When it runs.",
               "oneOf": [
                 {
-                  "description": "At a time (\"HH:MM\", 24-hour) on some days.",
+                  "description": "At a time (\"HH:MM\", 24-hour) on some days, and at any more times on those days.",
                   "type": "object",
                   "properties": {
                     "type": {
@@ -6398,6 +6419,13 @@
                           "sun"
                         ]
                       }
+                    },
+                    "more_times": {
+                      "description": "More times on the same days (\"HH:MM\").",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -6407,12 +6435,149 @@
                   ]
                 },
                 {
-                  "description": "Every so many minutes (5 to 1440), counted from midnight.",
+                  "description": "Every so many minutes (5 to 1440). Counted from `from` (or midnight), and only\nbetween `from` and `until` and on `days` when given.",
                   "type": "object",
                   "properties": {
                     "type": {
                       "type": "string",
                       "const": "every"
+                    },
+                    "minutes": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "from": {
+                      "description": "Start of the window (\"HH:MM\"); runs are counted from it.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "until": {
+                      "description": "End of the window (\"HH:MM\"), included.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "days": {
+                      "description": "Only on these days. Every day when left out.",
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "description": "A day of the week.",
+                        "type": "string",
+                        "enum": [
+                          "mon",
+                          "tue",
+                          "wed",
+                          "thu",
+                          "fri",
+                          "sat",
+                          "sun"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "minutes"
+                  ]
+                },
+                {
+                  "description": "Once a month on `day` (1 to 31; shorter months use their last day) at `time`.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "monthly"
+                    },
+                    "day": {
+                      "type": "integer",
+                      "format": "uint8",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "time": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "day",
+                    "time"
+                  ]
+                },
+                {
+                  "description": "Once, at `at` (\"YYYY-MM-DDTHH:MM\", this computer's time).",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "once"
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "at"
+                  ]
+                },
+                {
+                  "description": "A cron expression: minute hour day-of-month month day-of-week (\"0 */6 * * 1-5\").",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "cron"
+                    },
+                    "expr": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "expr"
+                  ]
+                },
+                {
+                  "description": "Each time the server finishes starting.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "started"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                {
+                  "description": "Each time the server crashes.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "crashed"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                {
+                  "description": "When nobody has been online for `minutes` (1 to 1440), once each time it empties.\nOnly for games Raptr can count players in.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "empty"
                     },
                     "minutes": {
                       "type": "integer",
@@ -6466,6 +6631,49 @@
                     "required": [
                       "type",
                       "seconds"
+                    ]
+                  },
+                  {
+                    "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "warn"
+                      },
+                      "minutes": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "about": {
+                        "description": "What's coming, as the start of a sentence: \"The server restarts\".",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "minutes",
+                      "about"
+                    ]
+                  },
+                  {
+                    "description": "Wait until nobody is online, for at most `max_minutes` (1 to 1440), then go on\neither way.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "wait_for_empty"
+                      },
+                      "max_minutes": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "max_minutes"
                     ]
                   },
                   {
@@ -6553,6 +6761,27 @@
                 "null"
               ]
             },
+            "last_ok": {
+              "description": "Whether the last run finished; false when a step failed. None before the first.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "last_message": {
+              "description": "How the last run ended: \"Done\" or why it stopped.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "upcoming": {
+              "description": "Its runs in the next 7 days, soonest first (at most 300). Empty for event triggers.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "running": {
               "description": "Running right now.",
               "type": "boolean"
@@ -6562,12 +6791,16 @@
             "name",
             "enabled",
             "only_when_running",
+            "players",
             "when",
             "steps",
             "status",
             "summary",
             "next_run",
             "last_run",
+            "last_ok",
+            "last_message",
+            "upcoming",
             "running"
           ]
         },
@@ -6575,7 +6808,7 @@
       }
     },
     "schedule_templates": {
-      "description": "Ready-made schedules for a server (nightly restart with a warning, backups every few hours, nightly updates) to pass to schedule_save.",
+      "description": "Ready-made schedules for a server (nightly restart with a warning, backups every few hours, updates overnight, backup when everyone leaves…) to pass to schedule_save, and whether its game can announce and count players.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -6592,204 +6825,706 @@
         }
       },
       "result": {
-        "items": {
-          "description": "A schedule as written: pass one to schedule_save.",
-          "type": "object",
-          "properties": {
-            "id": {
-              "description": "Leave out to add a new one; pass an existing id to change it.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "name": {
-              "description": "What it's called (\"Nightly restart\").",
-              "type": "string"
-            },
-            "enabled": {
-              "type": "boolean",
-              "default": true
-            },
-            "only_when_running": {
-              "description": "Skip a run while the server isn't running (unless a step starts it).",
-              "type": "boolean",
-              "default": true
-            },
-            "when": {
-              "description": "When it runs.",
-              "oneOf": [
-                {
-                  "description": "At a time (\"HH:MM\", 24-hour) on some days.",
+        "required": [
+          "templates",
+          "can_announce",
+          "counts_players"
+        ],
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "description": "A ready-made schedule to start from.",
+              "type": "object",
+              "properties": {
+                "key": {
+                  "description": "A stable name for it (\"nightly_restart\").",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "\"Restart every night\".",
+                  "type": "string"
+                },
+                "description": {
+                  "description": "One sentence on what it does.",
+                  "type": "string"
+                },
+                "schedule": {
+                  "description": "The schedule to pass to schedule_save, changed as you like.",
                   "type": "object",
                   "properties": {
-                    "type": {
-                      "type": "string",
-                      "const": "daily"
+                    "id": {
+                      "description": "Leave out to add a new one; pass an existing id to change it.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
-                    "time": {
+                    "name": {
+                      "description": "What it's called (\"Nightly restart\").",
                       "type": "string"
                     },
-                    "days": {
+                    "enabled": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "only_when_running": {
+                      "description": "Skip a run while the server isn't running (unless a step starts it).",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "players": {
+                      "description": "Who has to be online for a run to go ahead (default: anyone).",
+                      "oneOf": [
+                        {
+                          "description": "Whoever's on.",
+                          "type": "string",
+                          "const": "any"
+                        },
+                        {
+                          "description": "Only when nobody is online.",
+                          "type": "string",
+                          "const": "none"
+                        },
+                        {
+                          "description": "Only when someone is online.",
+                          "type": "string",
+                          "const": "some"
+                        }
+                      ],
+                      "default": "any"
+                    },
+                    "when": {
+                      "description": "When it runs.",
+                      "oneOf": [
+                        {
+                          "description": "At a time (\"HH:MM\", 24-hour) on some days, and at any more times on those days.",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "daily"
+                            },
+                            "time": {
+                              "type": "string"
+                            },
+                            "days": {
+                              "type": "array",
+                              "items": {
+                                "description": "A day of the week.",
+                                "type": "string",
+                                "enum": [
+                                  "mon",
+                                  "tue",
+                                  "wed",
+                                  "thu",
+                                  "fri",
+                                  "sat",
+                                  "sun"
+                                ]
+                              }
+                            },
+                            "more_times": {
+                              "description": "More times on the same days (\"HH:MM\").",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "time",
+                            "days"
+                          ]
+                        },
+                        {
+                          "description": "Every so many minutes (5 to 1440). Counted from `from` (or midnight), and only\nbetween `from` and `until` and on `days` when given.",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "every"
+                            },
+                            "minutes": {
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            },
+                            "from": {
+                              "description": "Start of the window (\"HH:MM\"); runs are counted from it.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "until": {
+                              "description": "End of the window (\"HH:MM\"), included.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "days": {
+                              "description": "Only on these days. Every day when left out.",
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "items": {
+                                "description": "A day of the week.",
+                                "type": "string",
+                                "enum": [
+                                  "mon",
+                                  "tue",
+                                  "wed",
+                                  "thu",
+                                  "fri",
+                                  "sat",
+                                  "sun"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "minutes"
+                          ]
+                        },
+                        {
+                          "description": "Once a month on `day` (1 to 31; shorter months use their last day) at `time`.",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "monthly"
+                            },
+                            "day": {
+                              "type": "integer",
+                              "format": "uint8",
+                              "minimum": 0,
+                              "maximum": 255
+                            },
+                            "time": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "day",
+                            "time"
+                          ]
+                        },
+                        {
+                          "description": "Once, at `at` (\"YYYY-MM-DDTHH:MM\", this computer's time).",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "once"
+                            },
+                            "at": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "at"
+                          ]
+                        },
+                        {
+                          "description": "A cron expression: minute hour day-of-month month day-of-week (\"0 */6 * * 1-5\").",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "cron"
+                            },
+                            "expr": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "expr"
+                          ]
+                        },
+                        {
+                          "description": "Each time the server finishes starting.",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "started"
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ]
+                        },
+                        {
+                          "description": "Each time the server crashes.",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "crashed"
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ]
+                        },
+                        {
+                          "description": "When nobody has been online for `minutes` (1 to 1440), once each time it empties.\nOnly for games Raptr can count players in.",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "empty"
+                            },
+                            "minutes": {
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "minutes"
+                          ]
+                        }
+                      ]
+                    },
+                    "steps": {
+                      "description": "What it does, in order.",
                       "type": "array",
                       "items": {
-                        "description": "A day of the week.",
-                        "type": "string",
-                        "enum": [
-                          "mon",
-                          "tue",
-                          "wed",
-                          "thu",
-                          "fri",
-                          "sat",
-                          "sun"
+                        "description": "One thing a schedule does, in order.",
+                        "oneOf": [
+                          {
+                            "description": "Type a command into the console.",
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "command"
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "text"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "wait"
+                              },
+                              "seconds": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "seconds"
+                            ]
+                          },
+                          {
+                            "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "warn"
+                              },
+                              "minutes": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "about": {
+                                "description": "What's coming, as the start of a sentence: \"The server restarts\".",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "minutes",
+                              "about"
+                            ]
+                          },
+                          {
+                            "description": "Wait until nobody is online, for at most `max_minutes` (1 to 1440), then go on\neither way.",
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "wait_for_empty"
+                              },
+                              "max_minutes": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "max_minutes"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "backup"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "restart"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "stop"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "start"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
+                          {
+                            "description": "Install the newest build of its version, safely.",
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "update_server"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          }
                         ]
                       }
                     }
                   },
+                  "additionalProperties": false,
                   "required": [
-                    "type",
-                    "time",
-                    "days"
-                  ]
-                },
-                {
-                  "description": "Every so many minutes (5 to 1440), counted from midnight.",
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string",
-                      "const": "every"
-                    },
-                    "minutes": {
-                      "type": "integer",
-                      "format": "uint32",
-                      "minimum": 0
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "minutes"
+                    "name",
+                    "enabled",
+                    "only_when_running",
+                    "players",
+                    "when",
+                    "steps"
                   ]
                 }
+              },
+              "required": [
+                "key",
+                "title",
+                "description",
+                "schedule"
               ]
-            },
-            "steps": {
-              "description": "What it does, in order.",
-              "type": "array",
-              "items": {
-                "description": "One thing a schedule does, in order.",
-                "oneOf": [
-                  {
-                    "description": "Type a command into the console.",
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "type": "string",
-                        "const": "command"
-                      },
-                      "text": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "type",
-                      "text"
-                    ]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "type": "string",
-                        "const": "wait"
-                      },
-                      "seconds": {
-                        "type": "integer",
-                        "format": "uint32",
-                        "minimum": 0
-                      }
-                    },
-                    "required": [
-                      "type",
-                      "seconds"
-                    ]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "type": "string",
-                        "const": "backup"
-                      }
-                    },
-                    "required": [
-                      "type"
-                    ]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "type": "string",
-                        "const": "restart"
-                      }
-                    },
-                    "required": [
-                      "type"
-                    ]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "type": "string",
-                        "const": "stop"
-                      }
-                    },
-                    "required": [
-                      "type"
-                    ]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "type": "string",
-                        "const": "start"
-                      }
-                    },
-                    "required": [
-                      "type"
-                    ]
-                  },
-                  {
-                    "description": "Install the newest build of its version, safely.",
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "type": "string",
-                        "const": "update_server"
-                      }
-                    },
-                    "required": [
-                      "type"
-                    ]
-                  }
-                ]
-              }
             }
           },
-          "additionalProperties": false,
-          "required": [
-            "name",
-            "enabled",
-            "only_when_running",
-            "when",
-            "steps"
-          ]
+          "can_announce": {
+            "description": "The game can announce to players, so warn steps work.",
+            "type": "boolean"
+          },
+          "counts_players": {
+            "description": "Raptr can count the players, so player conditions, wait_for_empty and the empty\ntrigger work.",
+            "type": "boolean"
+          }
         },
-        "type": "array"
+        "description": "Ready-made schedules, and what this server's game allows.",
+        "type": "object"
+      }
+    },
+    "schedule_preview": {
+      "description": "What a schedule's timing means in words and its next runs, before saving it.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "when"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "when": {
+            "description": "The timing to look at.",
+            "oneOf": [
+              {
+                "description": "At a time (\"HH:MM\", 24-hour) on some days, and at any more times on those days.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "daily"
+                  },
+                  "time": {
+                    "type": "string"
+                  },
+                  "days": {
+                    "type": "array",
+                    "items": {
+                      "description": "A day of the week.",
+                      "type": "string",
+                      "enum": [
+                        "mon",
+                        "tue",
+                        "wed",
+                        "thu",
+                        "fri",
+                        "sat",
+                        "sun"
+                      ]
+                    }
+                  },
+                  "more_times": {
+                    "description": "More times on the same days (\"HH:MM\").",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "time",
+                  "days"
+                ]
+              },
+              {
+                "description": "Every so many minutes (5 to 1440). Counted from `from` (or midnight), and only\nbetween `from` and `until` and on `days` when given.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "every"
+                  },
+                  "minutes": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "from": {
+                    "description": "Start of the window (\"HH:MM\"); runs are counted from it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "until": {
+                    "description": "End of the window (\"HH:MM\"), included.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "days": {
+                    "description": "Only on these days. Every day when left out.",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "description": "A day of the week.",
+                      "type": "string",
+                      "enum": [
+                        "mon",
+                        "tue",
+                        "wed",
+                        "thu",
+                        "fri",
+                        "sat",
+                        "sun"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "minutes"
+                ]
+              },
+              {
+                "description": "Once a month on `day` (1 to 31; shorter months use their last day) at `time`.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "monthly"
+                  },
+                  "day": {
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "time": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "day",
+                  "time"
+                ]
+              },
+              {
+                "description": "Once, at `at` (\"YYYY-MM-DDTHH:MM\", this computer's time).",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "once"
+                  },
+                  "at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "at"
+                ]
+              },
+              {
+                "description": "A cron expression: minute hour day-of-month month day-of-week (\"0 */6 * * 1-5\").",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "cron"
+                  },
+                  "expr": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "expr"
+                ]
+              },
+              {
+                "description": "Each time the server finishes starting.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "started"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "description": "Each time the server crashes.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "crashed"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "description": "When nobody has been online for `minutes` (1 to 1440), once each time it empties.\nOnly for games Raptr can count players in.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "empty"
+                  },
+                  "minutes": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "type",
+                  "minutes"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "describe",
+          "upcoming",
+          "problem"
+        ],
+        "properties": {
+          "describe": {
+            "description": "In plain words: \"Weekdays at 4:00 AM\", \"When the server starts\".",
+            "type": "string"
+          },
+          "upcoming": {
+            "description": "Its next 5 runs, soonest first. Empty for event triggers or when it never runs.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "problem": {
+            "description": "What's wrong with it, if anything.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "What a timing means, before saving it.",
+        "type": "object"
       }
     },
     "schedule_save": {
@@ -6832,11 +7567,32 @@
                 "type": "boolean",
                 "default": true
               },
+              "players": {
+                "description": "Who has to be online for a run to go ahead (default: anyone).",
+                "oneOf": [
+                  {
+                    "description": "Whoever's on.",
+                    "type": "string",
+                    "const": "any"
+                  },
+                  {
+                    "description": "Only when nobody is online.",
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "description": "Only when someone is online.",
+                    "type": "string",
+                    "const": "some"
+                  }
+                ],
+                "default": "any"
+              },
               "when": {
                 "description": "When it runs.",
                 "oneOf": [
                   {
-                    "description": "At a time (\"HH:MM\", 24-hour) on some days.",
+                    "description": "At a time (\"HH:MM\", 24-hour) on some days, and at any more times on those days.",
                     "type": "object",
                     "properties": {
                       "type": {
@@ -6861,6 +7617,13 @@
                             "sun"
                           ]
                         }
+                      },
+                      "more_times": {
+                        "description": "More times on the same days (\"HH:MM\").",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       }
                     },
                     "required": [
@@ -6870,12 +7633,149 @@
                     ]
                   },
                   {
-                    "description": "Every so many minutes (5 to 1440), counted from midnight.",
+                    "description": "Every so many minutes (5 to 1440). Counted from `from` (or midnight), and only\nbetween `from` and `until` and on `days` when given.",
                     "type": "object",
                     "properties": {
                       "type": {
                         "type": "string",
                         "const": "every"
+                      },
+                      "minutes": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "from": {
+                        "description": "Start of the window (\"HH:MM\"); runs are counted from it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "until": {
+                        "description": "End of the window (\"HH:MM\"), included.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "days": {
+                        "description": "Only on these days. Every day when left out.",
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "description": "A day of the week.",
+                          "type": "string",
+                          "enum": [
+                            "mon",
+                            "tue",
+                            "wed",
+                            "thu",
+                            "fri",
+                            "sat",
+                            "sun"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "minutes"
+                    ]
+                  },
+                  {
+                    "description": "Once a month on `day` (1 to 31; shorter months use their last day) at `time`.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "monthly"
+                      },
+                      "day": {
+                        "type": "integer",
+                        "format": "uint8",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      "time": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "day",
+                      "time"
+                    ]
+                  },
+                  {
+                    "description": "Once, at `at` (\"YYYY-MM-DDTHH:MM\", this computer's time).",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "once"
+                      },
+                      "at": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "at"
+                    ]
+                  },
+                  {
+                    "description": "A cron expression: minute hour day-of-month month day-of-week (\"0 */6 * * 1-5\").",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "cron"
+                      },
+                      "expr": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "expr"
+                    ]
+                  },
+                  {
+                    "description": "Each time the server finishes starting.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "started"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "description": "Each time the server crashes.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "crashed"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  {
+                    "description": "When nobody has been online for `minutes` (1 to 1440), once each time it empties.\nOnly for games Raptr can count players in.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "empty"
                       },
                       "minutes": {
                         "type": "integer",
@@ -6929,6 +7829,49 @@
                       "required": [
                         "type",
                         "seconds"
+                      ]
+                    },
+                    {
+                      "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "warn"
+                        },
+                        "minutes": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "about": {
+                          "description": "What's coming, as the start of a sentence: \"The server restarts\".",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "minutes",
+                        "about"
+                      ]
+                    },
+                    {
+                      "description": "Wait until nobody is online, for at most `max_minutes` (1 to 1440), then go on\neither way.",
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "wait_for_empty"
+                        },
+                        "max_minutes": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "max_minutes"
                       ]
                     },
                     {
@@ -7010,12 +7953,16 @@
           "name",
           "enabled",
           "only_when_running",
+          "players",
           "when",
           "steps",
           "status",
           "summary",
           "next_run",
           "last_run",
+          "last_ok",
+          "last_message",
+          "upcoming",
           "running"
         ],
         "properties": {
@@ -7039,11 +7986,32 @@
             "type": "boolean",
             "default": true
           },
+          "players": {
+            "description": "Who has to be online for a run to go ahead (default: anyone).",
+            "oneOf": [
+              {
+                "description": "Whoever's on.",
+                "type": "string",
+                "const": "any"
+              },
+              {
+                "description": "Only when nobody is online.",
+                "type": "string",
+                "const": "none"
+              },
+              {
+                "description": "Only when someone is online.",
+                "type": "string",
+                "const": "some"
+              }
+            ],
+            "default": "any"
+          },
           "when": {
             "description": "When it runs.",
             "oneOf": [
               {
-                "description": "At a time (\"HH:MM\", 24-hour) on some days.",
+                "description": "At a time (\"HH:MM\", 24-hour) on some days, and at any more times on those days.",
                 "type": "object",
                 "properties": {
                   "type": {
@@ -7068,6 +8036,13 @@
                         "sun"
                       ]
                     }
+                  },
+                  "more_times": {
+                    "description": "More times on the same days (\"HH:MM\").",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [
@@ -7077,12 +8052,149 @@
                 ]
               },
               {
-                "description": "Every so many minutes (5 to 1440), counted from midnight.",
+                "description": "Every so many minutes (5 to 1440). Counted from `from` (or midnight), and only\nbetween `from` and `until` and on `days` when given.",
                 "type": "object",
                 "properties": {
                   "type": {
                     "type": "string",
                     "const": "every"
+                  },
+                  "minutes": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "from": {
+                    "description": "Start of the window (\"HH:MM\"); runs are counted from it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "until": {
+                    "description": "End of the window (\"HH:MM\"), included.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "days": {
+                    "description": "Only on these days. Every day when left out.",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "description": "A day of the week.",
+                      "type": "string",
+                      "enum": [
+                        "mon",
+                        "tue",
+                        "wed",
+                        "thu",
+                        "fri",
+                        "sat",
+                        "sun"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "minutes"
+                ]
+              },
+              {
+                "description": "Once a month on `day` (1 to 31; shorter months use their last day) at `time`.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "monthly"
+                  },
+                  "day": {
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "time": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "day",
+                  "time"
+                ]
+              },
+              {
+                "description": "Once, at `at` (\"YYYY-MM-DDTHH:MM\", this computer's time).",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "once"
+                  },
+                  "at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "at"
+                ]
+              },
+              {
+                "description": "A cron expression: minute hour day-of-month month day-of-week (\"0 */6 * * 1-5\").",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "cron"
+                  },
+                  "expr": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "expr"
+                ]
+              },
+              {
+                "description": "Each time the server finishes starting.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "started"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "description": "Each time the server crashes.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "crashed"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "description": "When nobody has been online for `minutes` (1 to 1440), once each time it empties.\nOnly for games Raptr can count players in.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "empty"
                   },
                   "minutes": {
                     "type": "integer",
@@ -7136,6 +8248,49 @@
                   "required": [
                     "type",
                     "seconds"
+                  ]
+                },
+                {
+                  "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "warn"
+                    },
+                    "minutes": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "about": {
+                      "description": "What's coming, as the start of a sentence: \"The server restarts\".",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "minutes",
+                    "about"
+                  ]
+                },
+                {
+                  "description": "Wait until nobody is online, for at most `max_minutes` (1 to 1440), then go on\neither way.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "wait_for_empty"
+                    },
+                    "max_minutes": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "max_minutes"
                   ]
                 },
                 {
@@ -7222,6 +8377,27 @@
               "string",
               "null"
             ]
+          },
+          "last_ok": {
+            "description": "Whether the last run finished; false when a step failed. None before the first.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "last_message": {
+            "description": "How the last run ended: \"Done\" or why it stopped.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upcoming": {
+            "description": "Its runs in the next 7 days, soonest first (at most 300). Empty for event triggers.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "running": {
             "description": "Running right now.",

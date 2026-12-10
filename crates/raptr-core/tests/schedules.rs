@@ -5,7 +5,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
-use raptr_core::schedules::{Schedule, Step, WEEK, When};
+use raptr_core::schedules::{PlayersCondition, Schedule, Step, WEEK, When};
 use raptr_core::storage::activity;
 use raptr_core::storage::store;
 use raptr_core::{Core, Event, ServerState};
@@ -76,10 +76,7 @@ fn steps_run_in_order_against_the_fake_server() {
         Step::Stop,
     ];
     let s = core
-        .add_schedule(
-            &id,
-            schedule("Everything", When::Every { minutes: 60 }, steps),
-        )
+        .add_schedule(&id, schedule("Everything", When::every(60), steps))
         .unwrap();
     assert!(!s.id.is_empty());
     core.run_schedule_now(&id, &s.id).unwrap();
@@ -113,8 +110,11 @@ fn steps_run_in_order_against_the_fake_server() {
         log.iter().any(|l| l == "Ran schedule \"Everything\""),
         "{log:#?}"
     );
-    // RUN NOW counts as a run.
-    assert!(core.schedules(&id).unwrap()[0].last_run.is_some());
+    // RUN NOW counts as a run, and it went fine.
+    let after = &core.schedules(&id).unwrap()[0];
+    assert!(after.last_run.is_some());
+    assert_eq!(after.last_ok, Some(true));
+    assert_eq!(after.last_message.as_deref(), Some("Done"));
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn a_failed_step_stops_the_run_and_says_why() {
     // The server is stopped, so the command can't be sent.
     let steps = vec![command("say hi"), Step::Backup];
     let s = core
-        .add_schedule(&id, schedule("Warn", When::Every { minutes: 5 }, steps))
+        .add_schedule(&id, schedule("Warn", When::every(5), steps))
         .unwrap();
     core.run_schedule_now(&id, &s.id).unwrap();
     wait_until(&core, &mut console, 10, |c| !c.schedule_running(&id, &s.id));
@@ -135,6 +135,66 @@ fn a_failed_step_stops_the_run_and_says_why() {
             .any(|l| l.contains("stopped at step 1") && l.contains("isn't running")),
         "{log:#?}"
     );
+    let after = &core.schedules(&id).unwrap()[0];
+    assert_eq!(after.last_ok, Some(false));
+    let message = after.last_message.as_deref().unwrap();
+    assert!(
+        message.starts_with("Stopped at step 1 (say hi): ") && message.contains("isn't running"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_started_schedule_runs_each_time_the_server_starts() {
+    let (_dir, core, id) = setup();
+    let mut console = Vec::new();
+    let s = core
+        .add_schedule(
+            &id,
+            schedule("After start", When::Started, vec![command("hello")]),
+        )
+        .unwrap();
+    // It can't restart the server it just started.
+    let looping = schedule("Loop", When::Started, vec![Step::Restart]);
+    assert!(core.add_schedule(&id, looping).is_err());
+
+    core.start(&id).unwrap();
+    wait_until(&core, &mut console, 10, |c| {
+        c.schedules(&id).unwrap()[0].last_ok.is_some()
+    });
+    assert!(console.iter().any(|l| l == "echo: hello"), "{console:#?}");
+    assert_eq!(core.schedules(&id).unwrap()[0].last_ok, Some(true));
+    assert!(!core.schedule_running(&id, &s.id));
+
+    core.kill(&id).unwrap();
+    wait_until(&core, &mut console, 10, |c| {
+        state(c, &id) == ServerState::Offline
+    });
+}
+
+#[test]
+fn games_that_cant_announce_or_count_players_refuse_those_schedules() {
+    let (_dir, core, id) = setup();
+    let warn = Step::Warn {
+        minutes: 5,
+        about: "The server restarts".into(),
+    };
+    let err = core
+        .add_schedule(&id, schedule("Warn", When::every(60), vec![warn]))
+        .unwrap_err();
+    assert!(err.to_string().contains("warn"), "{err}");
+    let empty = schedule("Empty", When::Empty { minutes: 10 }, vec![Step::Backup]);
+    assert!(core.add_schedule(&id, empty).is_err());
+    let quiet = Schedule {
+        players: PlayersCondition::None,
+        ..schedule("Quiet", When::every(60), vec![Step::Backup])
+    };
+    assert!(core.add_schedule(&id, quiet).is_err());
+    assert!(
+        core.schedule_when_problem(&id, &When::Empty { minutes: 10 })
+            .is_some()
+    );
+    assert!(core.schedule_when_problem(&id, &When::Started).is_none());
 }
 
 #[test]
@@ -142,15 +202,9 @@ fn the_scheduler_runs_due_schedules_and_skips_stopped_servers() {
     let (_dir, core, id) = setup();
     let mut console = Vec::new();
     let backup = core
-        .add_schedule(
-            &id,
-            schedule("Backup", When::Every { minutes: 5 }, vec![Step::Backup]),
-        )
+        .add_schedule(&id, schedule("Backup", When::every(5), vec![Step::Backup]))
         .unwrap();
-    let morning = When::Daily {
-        time: "08:00".into(),
-        days: WEEK.to_vec(),
-    };
+    let morning = When::daily("08:00", &WEEK);
     let start = core
         .add_schedule(&id, schedule("Morning start", morning, vec![Step::Start]))
         .unwrap();
@@ -187,15 +241,18 @@ fn the_scheduler_runs_due_schedules_and_skips_stopped_servers() {
 #[test]
 fn schedules_are_checked_saved_and_edited() {
     let (_dir, core, id) = setup();
-    let unnamed = schedule("", When::Every { minutes: 60 }, vec![Step::Backup]);
+    let unnamed = schedule("", When::every(60), vec![Step::Backup]);
     assert!(core.add_schedule(&id, unnamed).is_err());
-    let fast = schedule("Fast", When::Every { minutes: 1 }, vec![Step::Backup]);
+    let fast = schedule("Fast", When::every(1), vec![Step::Backup]);
     assert!(core.add_schedule(&id, fast).is_err());
-    for t in core.schedule_templates(&id) {
-        core.add_schedule(&id, t).unwrap();
+    // The fake game can't announce or count players: no warnings or player templates.
+    let templates = core.schedule_templates(&id);
+    assert_eq!(templates.len(), 5);
+    for t in templates {
+        core.add_schedule(&id, t.schedule).unwrap();
     }
     let list = core.schedules(&id).unwrap();
-    assert_eq!(list.len(), 3);
+    assert_eq!(list.len(), 5);
     // Saved to raptr.toml and read back.
     let saved = store::load_all(core.paths()).unwrap();
     assert_eq!(saved[0].schedules, list);
@@ -206,7 +263,7 @@ fn schedules_are_checked_saved_and_edited() {
     core.set_schedule_enabled(&id, &list[1].id, false).unwrap();
     core.delete_schedule(&id, &list[2].id).unwrap();
     let list = core.schedules(&id).unwrap();
-    assert_eq!(list.len(), 2);
+    assert_eq!(list.len(), 4);
     assert_eq!(list[0].name, "Renamed");
     assert!(!list[1].enabled);
 }

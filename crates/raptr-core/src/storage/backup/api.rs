@@ -216,6 +216,8 @@ fn children(server: &Path, entries: Vec<super::BackupEntry>, folder: &str) -> Ve
 }
 
 /// Every N hours and when next, from the server's enabled schedules with a backup step.
+/// Daily, monthly and cron schedules count as every 24 hours; one-off and event-triggered
+/// ones (start, crash, empty) don't repeat on a clock, so they give no interval.
 fn schedule_of(config: &crate::ServerConfig) -> (Option<u32>, Option<String>) {
     use crate::schedules::{Step, When};
     let now = Local::now().naive_local();
@@ -226,9 +228,10 @@ fn schedule_of(config: &crate::ServerConfig) -> (Option<u32>, Option<String>) {
         .collect();
     let every = backups
         .iter()
-        .map(|s| match &s.when {
-            When::Every { minutes } => minutes.div_ceil(60).max(1),
-            When::Daily { .. } => 24,
+        .filter_map(|s| match &s.when {
+            When::Every { minutes, .. } => Some(minutes.div_ceil(60).max(1)),
+            When::Daily { .. } | When::Monthly { .. } | When::Cron { .. } => Some(24),
+            When::Once { .. } | When::Started | When::Crashed | When::Empty { .. } => None,
         })
         .min();
     let next = backups

@@ -2803,7 +2803,7 @@ export interface AddonRemoveResult {
   message: string;
 }
 
-/** A server's schedules: when each runs, its steps (command, wait, backup, restart, stop, start, update), whether it's on and when it runs next. */
+/** A server's schedules: when each runs (a time, every few minutes, monthly, once, cron, or on start, crash or when empty), its steps (command, wait, warn, wait for empty, backup, restart, stop, start, update), whether it's on, when it runs next and how its last run went. */
 export interface SchedulesListParams {
   /**
    * The server's id, from list_servers.
@@ -2829,6 +2829,10 @@ export type SchedulesListResult = {
    */
   only_when_running: boolean;
   /**
+   * Who has to be online for a run to go ahead (default: anyone).
+   */
+  players: "any" | "none" | "some";
+  /**
    * When it runs.
    */
   when:
@@ -2839,9 +2843,48 @@ export type SchedulesListResult = {
          * Items: A day of the week.
          */
         days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+        /**
+         * More times on the same days ("HH:MM").
+         */
+        more_times?: string[];
       }
     | {
         type: "every";
+        minutes: number;
+        /**
+         * Start of the window ("HH:MM"); runs are counted from it.
+         */
+        from?: string | null;
+        /**
+         * End of the window ("HH:MM"), included.
+         */
+        until?: string | null;
+        /**
+         * Only on these days. Every day when left out.
+         */
+        days?: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[] | null;
+      }
+    | {
+        type: "monthly";
+        day: number;
+        time: string;
+      }
+    | {
+        type: "once";
+        at: string;
+      }
+    | {
+        type: "cron";
+        expr: string;
+      }
+    | {
+        type: "started";
+      }
+    | {
+        type: "crashed";
+      }
+    | {
+        type: "empty";
         minutes: number;
       };
   /**
@@ -2857,6 +2900,18 @@ export type SchedulesListResult = {
     | {
         type: "wait";
         seconds: number;
+      }
+    | {
+        type: "warn";
+        minutes: number;
+        /**
+         * What's coming, as the start of a sentence: "The server restarts".
+         */
+        about: string;
+      }
+    | {
+        type: "wait_for_empty";
+        max_minutes: number;
       }
     | {
         type: "backup";
@@ -2888,12 +2943,24 @@ export type SchedulesListResult = {
   next_run: string | null;
   last_run: string | null;
   /**
+   * Whether the last run finished; false when a step failed. None before the first.
+   */
+  last_ok: boolean | null;
+  /**
+   * How the last run ended: "Done" or why it stopped.
+   */
+  last_message: string | null;
+  /**
+   * Its runs in the next 7 days, soonest first (at most 300). Empty for event triggers.
+   */
+  upcoming: string[];
+  /**
    * Running right now.
    */
   running: boolean;
 }[];
 
-/** Ready-made schedules for a server (nightly restart with a warning, backups every few hours, nightly updates) to pass to schedule_save. */
+/** Ready-made schedules for a server (nightly restart with a warning, backups every few hours, updates overnight, backup when everyone leaves…) to pass to schedule_save, and whether its game can announce and count players. */
 export interface ScheduleTemplatesParams {
   /**
    * The server's id, from list_servers.
@@ -2902,24 +2969,164 @@ export interface ScheduleTemplatesParams {
 }
 
 /**
- * Items: A schedule as written: pass one to schedule_save.
+ * Ready-made schedules, and what this server's game allows.
  */
-export type ScheduleTemplatesResult = {
+export interface ScheduleTemplatesResult {
   /**
-   * Leave out to add a new one; pass an existing id to change it.
+   * Items: A ready-made schedule to start from.
    */
-  id?: string | null;
+  templates: {
+    /**
+     * A stable name for it ("nightly_restart").
+     */
+    key: string;
+    /**
+     * "Restart every night".
+     */
+    title: string;
+    /**
+     * One sentence on what it does.
+     */
+    description: string;
+    /**
+     * The schedule to pass to schedule_save, changed as you like.
+     */
+    schedule: {
+      /**
+       * Leave out to add a new one; pass an existing id to change it.
+       */
+      id?: string | null;
+      /**
+       * What it's called ("Nightly restart").
+       */
+      name: string;
+      enabled: boolean;
+      /**
+       * Skip a run while the server isn't running (unless a step starts it).
+       */
+      only_when_running: boolean;
+      /**
+       * Who has to be online for a run to go ahead (default: anyone).
+       */
+      players: "any" | "none" | "some";
+      /**
+       * When it runs.
+       */
+      when:
+        | {
+            type: "daily";
+            time: string;
+            /**
+             * Items: A day of the week.
+             */
+            days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+            /**
+             * More times on the same days ("HH:MM").
+             */
+            more_times?: string[];
+          }
+        | {
+            type: "every";
+            minutes: number;
+            /**
+             * Start of the window ("HH:MM"); runs are counted from it.
+             */
+            from?: string | null;
+            /**
+             * End of the window ("HH:MM"), included.
+             */
+            until?: string | null;
+            /**
+             * Only on these days. Every day when left out.
+             */
+            days?: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[] | null;
+          }
+        | {
+            type: "monthly";
+            day: number;
+            time: string;
+          }
+        | {
+            type: "once";
+            at: string;
+          }
+        | {
+            type: "cron";
+            expr: string;
+          }
+        | {
+            type: "started";
+          }
+        | {
+            type: "crashed";
+          }
+        | {
+            type: "empty";
+            minutes: number;
+          };
+      /**
+       * What it does, in order.
+       *
+       * Items: One thing a schedule does, in order.
+       */
+      steps: (
+        | {
+            type: "command";
+            text: string;
+          }
+        | {
+            type: "wait";
+            seconds: number;
+          }
+        | {
+            type: "warn";
+            minutes: number;
+            /**
+             * What's coming, as the start of a sentence: "The server restarts".
+             */
+            about: string;
+          }
+        | {
+            type: "wait_for_empty";
+            max_minutes: number;
+          }
+        | {
+            type: "backup";
+          }
+        | {
+            type: "restart";
+          }
+        | {
+            type: "stop";
+          }
+        | {
+            type: "start";
+          }
+        | {
+            type: "update_server";
+          }
+      )[];
+    };
+  }[];
   /**
-   * What it's called ("Nightly restart").
+   * The game can announce to players, so warn steps work.
    */
-  name: string;
-  enabled: boolean;
+  can_announce: boolean;
   /**
-   * Skip a run while the server isn't running (unless a step starts it).
+   * Raptr can count the players, so player conditions, wait_for_empty and the empty
+   * trigger work.
    */
-  only_when_running: boolean;
+  counts_players: boolean;
+}
+
+/** What a schedule's timing means in words and its next runs, before saving it. */
+export interface SchedulePreviewParams {
   /**
-   * When it runs.
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The timing to look at.
    */
   when:
     | {
@@ -2929,42 +3136,69 @@ export type ScheduleTemplatesResult = {
          * Items: A day of the week.
          */
         days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+        /**
+         * More times on the same days ("HH:MM").
+         */
+        more_times?: string[];
       }
     | {
         type: "every";
         minutes: number;
+        /**
+         * Start of the window ("HH:MM"); runs are counted from it.
+         */
+        from?: string | null;
+        /**
+         * End of the window ("HH:MM"), included.
+         */
+        until?: string | null;
+        /**
+         * Only on these days. Every day when left out.
+         */
+        days?: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[] | null;
+      }
+    | {
+        type: "monthly";
+        day: number;
+        time: string;
+      }
+    | {
+        type: "once";
+        at: string;
+      }
+    | {
+        type: "cron";
+        expr: string;
+      }
+    | {
+        type: "started";
+      }
+    | {
+        type: "crashed";
+      }
+    | {
+        type: "empty";
+        minutes: number;
       };
+}
+
+/**
+ * What a timing means, before saving it.
+ */
+export interface SchedulePreviewResult {
   /**
-   * What it does, in order.
-   *
-   * Items: One thing a schedule does, in order.
+   * In plain words: "Weekdays at 4:00 AM", "When the server starts".
    */
-  steps: (
-    | {
-        type: "command";
-        text: string;
-      }
-    | {
-        type: "wait";
-        seconds: number;
-      }
-    | {
-        type: "backup";
-      }
-    | {
-        type: "restart";
-      }
-    | {
-        type: "stop";
-      }
-    | {
-        type: "start";
-      }
-    | {
-        type: "update_server";
-      }
-  )[];
-}[];
+  describe: string;
+  /**
+   * Its next 5 runs, soonest first. Empty for event triggers or when it never runs.
+   */
+  upcoming: string[];
+  /**
+   * What's wrong with it, if anything.
+   */
+  problem: string | null;
+}
 
 /** Add a schedule to a server, or change one (pass its id). */
 export interface ScheduleSaveParams {
@@ -2990,6 +3224,10 @@ export interface ScheduleSaveParams {
      */
     only_when_running?: boolean;
     /**
+     * Who has to be online for a run to go ahead (default: anyone).
+     */
+    players?: "any" | "none" | "some";
+    /**
      * When it runs.
      */
     when:
@@ -3000,9 +3238,48 @@ export interface ScheduleSaveParams {
            * Items: A day of the week.
            */
           days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+          /**
+           * More times on the same days ("HH:MM").
+           */
+          more_times?: string[];
         }
       | {
           type: "every";
+          minutes: number;
+          /**
+           * Start of the window ("HH:MM"); runs are counted from it.
+           */
+          from?: string | null;
+          /**
+           * End of the window ("HH:MM"), included.
+           */
+          until?: string | null;
+          /**
+           * Only on these days. Every day when left out.
+           */
+          days?: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[] | null;
+        }
+      | {
+          type: "monthly";
+          day: number;
+          time: string;
+        }
+      | {
+          type: "once";
+          at: string;
+        }
+      | {
+          type: "cron";
+          expr: string;
+        }
+      | {
+          type: "started";
+        }
+      | {
+          type: "crashed";
+        }
+      | {
+          type: "empty";
           minutes: number;
         };
     /**
@@ -3018,6 +3295,18 @@ export interface ScheduleSaveParams {
       | {
           type: "wait";
           seconds: number;
+        }
+      | {
+          type: "warn";
+          minutes: number;
+          /**
+           * What's coming, as the start of a sentence: "The server restarts".
+           */
+          about: string;
+        }
+      | {
+          type: "wait_for_empty";
+          max_minutes: number;
         }
       | {
           type: "backup";
@@ -3056,6 +3345,10 @@ export interface ScheduleSaveResult {
    */
   only_when_running: boolean;
   /**
+   * Who has to be online for a run to go ahead (default: anyone).
+   */
+  players: "any" | "none" | "some";
+  /**
    * When it runs.
    */
   when:
@@ -3066,9 +3359,48 @@ export interface ScheduleSaveResult {
          * Items: A day of the week.
          */
         days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+        /**
+         * More times on the same days ("HH:MM").
+         */
+        more_times?: string[];
       }
     | {
         type: "every";
+        minutes: number;
+        /**
+         * Start of the window ("HH:MM"); runs are counted from it.
+         */
+        from?: string | null;
+        /**
+         * End of the window ("HH:MM"), included.
+         */
+        until?: string | null;
+        /**
+         * Only on these days. Every day when left out.
+         */
+        days?: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[] | null;
+      }
+    | {
+        type: "monthly";
+        day: number;
+        time: string;
+      }
+    | {
+        type: "once";
+        at: string;
+      }
+    | {
+        type: "cron";
+        expr: string;
+      }
+    | {
+        type: "started";
+      }
+    | {
+        type: "crashed";
+      }
+    | {
+        type: "empty";
         minutes: number;
       };
   /**
@@ -3084,6 +3416,18 @@ export interface ScheduleSaveResult {
     | {
         type: "wait";
         seconds: number;
+      }
+    | {
+        type: "warn";
+        minutes: number;
+        /**
+         * What's coming, as the start of a sentence: "The server restarts".
+         */
+        about: string;
+      }
+    | {
+        type: "wait_for_empty";
+        max_minutes: number;
       }
     | {
         type: "backup";
@@ -3114,6 +3458,18 @@ export interface ScheduleSaveResult {
    */
   next_run: string | null;
   last_run: string | null;
+  /**
+   * Whether the last run finished; false when a step failed. None before the first.
+   */
+  last_ok: boolean | null;
+  /**
+   * How the last run ended: "Done" or why it stopped.
+   */
+  last_message: string | null;
+  /**
+   * Its runs in the next 7 days, soonest first (at most 300). Empty for event triggers.
+   */
+  upcoming: string[];
   /**
    * Running right now.
    */
@@ -4197,6 +4553,7 @@ export interface Methods {
   addon_remove: { params: AddonRemoveParams; result: AddonRemoveResult; readOnly: false; destructive: true };
   schedules_list: { params: SchedulesListParams; result: SchedulesListResult; readOnly: true; destructive: false };
   schedule_templates: { params: ScheduleTemplatesParams; result: ScheduleTemplatesResult; readOnly: true; destructive: false };
+  schedule_preview: { params: SchedulePreviewParams; result: SchedulePreviewResult; readOnly: true; destructive: false };
   schedule_save: { params: ScheduleSaveParams; result: ScheduleSaveResult; readOnly: false; destructive: false };
   schedule_set_enabled: { params: ScheduleSetEnabledParams; result: ScheduleSetEnabledResult; readOnly: false; destructive: false };
   schedule_delete: { params: ScheduleDeleteParams; result: ScheduleDeleteResult; readOnly: false; destructive: true };
@@ -4233,4 +4590,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
