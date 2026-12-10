@@ -179,6 +179,58 @@ test("change an existing schedule", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("add-ons: browse, read a page, install", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/addons");
+  // Installed, with its icon and an update waiting.
+  const essentials = page.getByRole("listitem").filter({ hasText: "EssentialsX" }).first();
+  await expect(essentials.locator("img")).toBeVisible();
+  await expect(essentials.getByRole("button", { name: "Update to 5.4.2" })).toBeVisible();
+
+  // Browse by category.
+  await page.getByRole("button", { name: "Management", exact: true }).click();
+  await expect(page.getByRole("link", { name: "LuckPerms" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "WorldEdit" })).toHaveCount(0);
+
+  // Its page: the description, safely; the gallery; the versions.
+  await page.getByRole("link", { name: "LuckPerms" }).click();
+  await expect(page.getByRole("heading", { name: "LuckPerms", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Permissions, made simple" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Opens the web editor" })).toBeVisible();
+  expect(
+    await page.evaluate(() => (window as { __addonScriptRan?: boolean }).__addonScriptRan),
+  ).toBe(undefined);
+  await expect(page.getByRole("link", { name: "the wiki" })).toHaveAttribute("target", "_blank");
+  await page.getByRole("tab", { name: /Gallery/ }).click();
+  await page.getByRole("button", { name: /The web editor/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("The web editor");
+  await page.getByRole("button", { name: "Next picture" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Groups and tracks");
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: /Versions/ }).click();
+  await expect(page.getByText("Fixes a rare crash on start.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Install plugin" }).click();
+  await expect(page.getByText("Installed", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Plugins" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "LuckPerms" }).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("add-ons: what one needs comes with it, and one that doesn't fit says so", async ({
+  page,
+}) => {
+  await page.goto("/#/servers/smp/addons/essentialsx-chat?kind=plugin");
+  await expect(page.getByText("Needs", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /EssentialsX installed/ })).toBeVisible();
+  await page.getByRole("button", { name: "Install plugin" }).click();
+  await expect(page.getByText(/Installed EssentialsXChat/)).toBeVisible();
+
+  await page.goto("/#/servers/smp/addons/classic-map");
+  await expect(page.getByText("No version fits this server's game version.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Install", exact: true })).toBeDisabled();
+});
+
 test("edit and save a file", async ({ page }) => {
   await page.goto("/#/servers/smp/files");
   await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
@@ -454,6 +506,8 @@ const SCREENS = [
   "/#/servers/smp/backups",
   "/#/?settings=backups",
   "/#/servers/smp/schedules",
+  "/#/servers/smp/addons",
+  "/#/servers/smp/addons/luckperms",
   "/#/servers/smp/network",
   "/#/servers/smp/activity",
   "/#/servers/smp/settings",

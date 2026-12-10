@@ -213,7 +213,8 @@ async fn add_preset_addons(
             let target = target.ok_or_else(|| {
                 Error::InvalidState("this server doesn't take that kind of add-on".into())
             })?;
-            crate::minecraft::modrinth::install(&http, &target, &version, &project, &folder).await
+            crate::minecraft::modrinth::install(&http, &target, &version, &project, None, &folder)
+                .await
         }
     })
     .await;

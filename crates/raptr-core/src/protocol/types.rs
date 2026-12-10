@@ -440,6 +440,11 @@ pub enum AddonSort {
     #[default]
     Relevance,
     Downloads,
+    /// Most followed.
+    Follows,
+    /// Newest first.
+    Newest,
+    /// Most recently updated.
     Updated,
 }
 
@@ -454,9 +459,15 @@ pub struct AddonsSearch {
     /// Search words.
     #[serde(default)]
     pub query: Option<String>,
-    /// relevance (default), downloads or updated.
+    /// relevance (default), downloads, follows, newest or updated.
     #[serde(default)]
     pub sort: AddonSort,
+    /// Only add-ons in all of these categories (names from addon_categories, like "economy").
+    #[serde(default)]
+    pub categories: Vec<String>,
+    /// Skip this many results, for the next page (30 a page).
+    #[serde(default)]
+    pub offset: u32,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -468,6 +479,18 @@ pub struct AddonHit {
     pub description: String,
     pub author: String,
     pub downloads: u64,
+    /// How many follow it on Modrinth.
+    pub follows: u64,
+    /// Its icon (an https URL), if it has one.
+    pub icon_url: Option<String>,
+    /// Its categories, as Modrinth names them ("economy", "utility").
+    pub categories: Vec<String>,
+    /// When it last changed (RFC 3339).
+    pub updated: String,
+    /// Its featured gallery image (an https URL), if any.
+    pub gallery: Option<String>,
+    /// Its theme colour (0xRRGGBB), if Modrinth has one.
+    pub color: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -480,6 +503,9 @@ pub struct AddonsInstall {
     pub kind: Option<AddonKind>,
     /// The Modrinth project id or slug, from addons_search.
     pub project: String,
+    /// A version id from addon_project to install that one. The newest fitting one when left out.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -509,9 +535,155 @@ pub struct InstalledAddon {
     pub enabled: bool,
     /// Set when Modrinth knows the file.
     pub project_id: Option<String>,
+    /// Its Modrinth slug, when known.
+    pub slug: Option<String>,
+    /// Its one-line description, when Modrinth knows it.
+    pub description: Option<String>,
+    /// Its icon (an https URL), when known.
+    pub icon_url: Option<String>,
     pub version: Option<String>,
     /// A newer version for this server.
     pub update: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddonCategoriesQuery {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// plugin, mod or datapack. Optional when the server takes only one kind.
+    #[serde(default)]
+    pub kind: Option<AddonKind>,
+}
+
+/// A Modrinth category to narrow a search by.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonCategory {
+    /// What to pass to addons_search ("economy").
+    pub name: String,
+    /// Its group: "categories", "features", "performance impact"…
+    pub header: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddonProjectQuery {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// plugin, mod or datapack. Optional when the server takes only one kind.
+    #[serde(default)]
+    pub kind: Option<AddonKind>,
+    /// The Modrinth project id or slug.
+    pub project: String,
+}
+
+/// An add-on's page: everything Modrinth says about it, what fits this server, and
+/// whether it's installed.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonProject {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    /// One line.
+    pub description: String,
+    /// The long description, in Markdown (it may hold some HTML). Not sanitised.
+    pub body: String,
+    pub icon_url: Option<String>,
+    /// Its theme colour (0xRRGGBB), if Modrinth has one.
+    pub color: Option<u32>,
+    pub downloads: u64,
+    pub follows: u64,
+    pub categories: Vec<String>,
+    pub license: Option<AddonLicense>,
+    pub links: AddonLinks,
+    pub gallery: Vec<AddonImage>,
+    /// When it was first published (RFC 3339).
+    pub published: String,
+    /// When it last changed (RFC 3339).
+    pub updated: String,
+    /// The people behind it, owner first.
+    pub authors: Vec<AddonAuthor>,
+    /// Its versions that fit this server (game version and loader), newest first, at most 50.
+    pub versions: Vec<AddonVersion>,
+    /// Some version fits this server.
+    pub fits: bool,
+    /// What else the newest fitting version needs; installing brings these too.
+    pub requires: Vec<AddonRef>,
+    /// The installed copy, when it's in the server.
+    pub installed: Option<InstalledAddon>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonLicense {
+    /// SPDX id ("MIT"), or "LicenseRef-…".
+    pub id: String,
+    pub name: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonLinks {
+    /// Its page on Modrinth.
+    pub page: String,
+    pub source: Option<String>,
+    pub issues: Option<String>,
+    pub wiki: Option<String>,
+    pub discord: Option<String>,
+    /// Where to support the authors.
+    pub donate: Vec<AddonDonation>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonDonation {
+    /// "Patreon", "Ko-fi", "Other"…
+    pub platform: String,
+    pub url: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonImage {
+    /// The image (an https URL).
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub featured: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonAuthor {
+    pub name: String,
+    /// "Owner", "Developer"…
+    pub role: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonVersion {
+    /// Pass it to addons_install as version.
+    pub id: String,
+    pub name: String,
+    pub number: String,
+    /// release, beta or alpha.
+    pub channel: String,
+    /// When it came out (RFC 3339).
+    pub published: String,
+    pub downloads: u64,
+    /// What changed, in Markdown. Not sanitised.
+    pub changelog: Option<String>,
+    /// The game versions it's for.
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+}
+
+/// Another add-on, named.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddonRef {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub icon_url: Option<String>,
+    /// Already in the server.
+    pub installed: bool,
 }
 
 // Updates and settings -----------------------------------------------------------------

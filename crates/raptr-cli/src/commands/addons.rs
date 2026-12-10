@@ -8,7 +8,7 @@ use crate::print_json;
 
 pub(crate) fn addons(core: &Core, args: &[String], json_out: bool) -> Result<()> {
     use raptr_core::catalog::recipe::AddonKind;
-    use raptr_core::minecraft::modrinth::Sort;
+    use raptr_core::minecraft::modrinth::Search;
     let id = args.first().context("which server?")?;
     let kind = match args.get(1).map(String::as_str) {
         Some("plugin") => AddonKind::Plugin,
@@ -21,8 +21,11 @@ pub(crate) fn addons(core: &Core, args: &[String], json_out: bool) -> Result<()>
     };
     match args.get(2).map(String::as_str) {
         Some("search") => {
-            let hits =
-                core.block_on(core.search_addons(id, kind, &args[3..].join(" "), Sort::Relevance))?;
+            let search = Search {
+                query: args[3..].join(" "),
+                ..Search::default()
+            };
+            let hits = core.block_on(core.search_addons(id, kind, search))?;
             if json_out {
                 let hits: Vec<Value> = hits
                     .iter()
@@ -46,11 +49,37 @@ pub(crate) fn addons(core: &Core, args: &[String], json_out: bool) -> Result<()>
                 );
             }
         }
+        Some("info") => {
+            let page = core.block_on(core.addon_project(
+                id,
+                kind,
+                args.get(3).context("which project?")?,
+            ))?;
+            if json_out {
+                return print_json(&serde_json::to_value(&page)?);
+            }
+            println!("{} ({})", page.title, page.slug);
+            println!("{}", page.description);
+            println!("{}", page.links.page);
+            match page.versions.first() {
+                Some(newest) => println!(
+                    "{} versions fit this server; newest {} ({})",
+                    page.versions.len(),
+                    newest.number,
+                    newest.id
+                ),
+                None => println!("No version fits this server."),
+            }
+            if let Some(installed) = &page.installed {
+                println!("Installed: {}", installed.file);
+            }
+        }
         Some("install") => {
             let files = core.block_on(core.install_addon(
                 id,
                 kind,
                 args.get(3).context("which project id?")?,
+                args.get(4).map(String::as_str),
             ))?;
             println!("Installed {}.", files.join(", "));
         }

@@ -25,33 +25,73 @@ impl Core {
         &self,
         id: &str,
         kind: recipe::AddonKind,
-        query: &str,
-        sort: modrinth::Sort,
-    ) -> impl Future<Output = Result<Vec<modrinth::AddonHit>>> + 'static {
+        search: modrinth::Search,
+    ) -> impl Future<Output = Result<Vec<crate::protocol::AddonHit>>> + 'static {
         let http = self.inner.http.clone();
         let target = self.addon_target(id, kind);
-        let query = query.to_string();
         self.spawn(async move {
             let (addons, version, _) = target?;
-            modrinth::search(&http, &addons, &version, &query, sort).await
+            modrinth::search(&http, &addons, &version, &search).await
         })
     }
 
-    /// Installs an add-on (and, for plugins and mods, what it requires). Returns the
-    /// files written. Add-ons load the next time the server starts.
+    /// The Modrinth categories this server's add-ons of a kind can be searched by.
+    pub fn addon_categories(
+        &self,
+        id: &str,
+        kind: recipe::AddonKind,
+    ) -> impl Future<Output = Result<Vec<crate::protocol::AddonCategory>>> + 'static {
+        let http = self.inner.http.clone();
+        let target = self.addon_target(id, kind);
+        self.spawn(async move {
+            target?;
+            modrinth::categories(&http, kind).await
+        })
+    }
+
+    /// An add-on's full page for this server: what fits, what it needs, and whether
+    /// it's installed.
+    pub fn addon_project(
+        &self,
+        id: &str,
+        kind: recipe::AddonKind,
+        project: &str,
+    ) -> impl Future<Output = Result<crate::protocol::AddonProject>> + 'static {
+        let http = self.inner.http.clone();
+        let target = self.addon_target(id, kind);
+        let project = project.to_string();
+        self.spawn(async move {
+            let (addons, version, server) = target?;
+            modrinth::project_page(&http, &addons, &version, &project, &server).await
+        })
+    }
+
+    /// Installs an add-on (and, for plugins and mods, what it requires): its newest
+    /// fitting version, or the `version` id given. Returns the files written. Add-ons
+    /// load the next time the server starts.
     pub fn install_addon(
         &self,
         id: &str,
         kind: recipe::AddonKind,
         project_id: &str,
+        version_id: Option<&str>,
     ) -> impl Future<Output = Result<Vec<String>>> + 'static {
         let http = self.inner.http.clone();
         let target = self.addon_target(id, kind);
         let project_id = project_id.to_string();
+        let version_id = version_id.map(str::to_string);
         let (inner, id) = (self.inner.clone(), id.to_string());
         self.spawn(async move {
             let (addons, version, server) = target?;
-            let files = modrinth::install(&http, &addons, &version, &project_id, &server).await?;
+            let files = modrinth::install(
+                &http,
+                &addons,
+                &version,
+                &project_id,
+                version_id.as_deref(),
+                &server,
+            )
+            .await?;
             if let Some(first) = files.first() {
                 let mut event = crate::storage::activity::Event::new(
                     crate::storage::activity::Kind::Addons,

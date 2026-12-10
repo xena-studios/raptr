@@ -7,11 +7,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::Deserialize;
 use sha1::Digest as _;
 
 use crate::catalog::recipe::{AddonKind, Addons};
+use crate::protocol as p;
 use crate::runtime::download::{self, Checksum};
 use crate::storage::paths::Paths;
 use crate::storage::trash;
@@ -19,11 +21,50 @@ use crate::{Error, Result};
 
 const API: &str = "https://api.modrinth.com/v2";
 
+/// Results a search page holds.
+pub const PAGE: u32 = 30;
+
+/// Loader names Modrinth mixes into categories. They say what an add-on runs on, not
+/// what it's about, so they're left out of category lists.
+const LOADERS: &[&str] = &[
+    "babric",
+    "bta-babric",
+    "bukkit",
+    "bungeecord",
+    "canvas",
+    "datapack",
+    "fabric",
+    "folia",
+    "forge",
+    "geyser",
+    "iris",
+    "java-agent",
+    "legacy-fabric",
+    "liteloader",
+    "minecraft",
+    "modloader",
+    "neoforge",
+    "nilloader",
+    "optifine",
+    "ornithe",
+    "paper",
+    "purpur",
+    "quilt",
+    "rift",
+    "spigot",
+    "sponge",
+    "vanilla",
+    "velocity",
+    "waterfall",
+];
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Sort {
     #[default]
     Relevance,
     Downloads,
+    Follows,
+    Newest,
     Updated,
 }
 
@@ -32,36 +73,145 @@ impl Sort {
         match self {
             Sort::Relevance => "relevance",
             Sort::Downloads => "downloads",
+            Sort::Follows => "follows",
+            Sort::Newest => "newest",
             Sort::Updated => "updated",
         }
     }
 }
 
+/// What to search for.
+#[derive(Debug, Clone, Default)]
+pub struct Search {
+    pub query: String,
+    pub sort: Sort,
+    /// Only add-ons in all of these categories.
+    pub categories: Vec<String>,
+    /// Results to skip, for later pages.
+    pub offset: u32,
+}
+
+/// A search result as Modrinth sends it.
 #[derive(Debug, Clone, Deserialize)]
-pub struct AddonHit {
-    pub project_id: String,
-    pub slug: String,
-    pub title: String,
-    pub description: String,
-    pub author: String,
-    pub downloads: u64,
+struct SearchHit {
+    project_id: String,
+    slug: String,
+    title: String,
+    description: String,
+    author: String,
+    downloads: u64,
     #[serde(default)]
-    pub icon_url: Option<String>,
+    follows: u64,
+    #[serde(default)]
+    icon_url: Option<String>,
+    #[serde(default)]
+    categories: Vec<String>,
+    #[serde(default)]
+    display_categories: Vec<String>,
+    #[serde(default)]
+    date_modified: String,
+    #[serde(default)]
+    featured_gallery: Option<String>,
+    #[serde(default)]
+    gallery: Vec<String>,
+    #[serde(default)]
+    color: Option<u32>,
 }
 
 #[derive(Deserialize)]
 struct SearchResponse {
-    hits: Vec<AddonHit>,
+    hits: Vec<SearchHit>,
+}
+
+/// Whether a category name is really a loader (the server's own, or any known one).
+fn is_loader(name: &str, loaders: &[String]) -> bool {
+    LOADERS.contains(&name) || loaders.iter().any(|l| l == name)
+}
+
+/// The categories worth showing: no loaders, no repeats, in order.
+fn clean_categories<'a>(
+    names: impl IntoIterator<Item = &'a String>,
+    loaders: &[String],
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    names
+        .into_iter()
+        .filter(|n| !is_loader(n, loaders) && seen.insert(n.as_str()))
+        .cloned()
+        .collect()
+}
+
+fn hit(raw: SearchHit, loaders: &[String]) -> p::AddonHit {
+    let shown = if raw.display_categories.is_empty() {
+        &raw.categories
+    } else {
+        &raw.display_categories
+    };
+    p::AddonHit {
+        categories: clean_categories(shown, loaders),
+        gallery: raw
+            .featured_gallery
+            .filter(|g| !g.is_empty())
+            .or_else(|| raw.gallery.into_iter().next()),
+        project_id: raw.project_id,
+        slug: raw.slug,
+        title: raw.title,
+        description: raw.description,
+        author: raw.author,
+        downloads: raw.downloads,
+        follows: raw.follows,
+        icon_url: raw.icon_url.filter(|u| !u.is_empty()),
+        updated: raw.date_modified,
+        color: raw.color,
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 struct Version {
     id: String,
     project_id: String,
+    #[serde(default)]
+    name: String,
     version_number: String,
+    #[serde(default)]
+    version_type: String,
+    #[serde(default)]
+    date_published: String,
+    #[serde(default)]
+    downloads: u64,
+    #[serde(default)]
+    changelog: Option<String>,
+    #[serde(default)]
+    game_versions: Vec<String>,
+    #[serde(default)]
+    loaders: Vec<String>,
     files: Vec<VersionFile>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
+}
+
+impl Version {
+    fn to_protocol(&self) -> p::AddonVersion {
+        p::AddonVersion {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            number: self.version_number.clone(),
+            channel: self.version_type.clone(),
+            published: self.date_published.clone(),
+            downloads: self.downloads,
+            changelog: self.changelog.clone().filter(|c| !c.trim().is_empty()),
+            game_versions: self.game_versions.clone(),
+            loaders: self.loaders.clone(),
+        }
+    }
+
+    /// The projects this version needs to run.
+    fn required(&self) -> impl Iterator<Item = &str> {
+        self.dependencies
+            .iter()
+            .filter(|d| d.dependency_type == "required")
+            .filter_map(|d| d.project_id.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -86,6 +236,106 @@ struct Project {
     icon_url: Option<String>,
     #[serde(default)]
     slug: String,
+    #[serde(default)]
+    description: String,
+}
+
+/// A project's full page, as Modrinth sends it.
+#[derive(Debug, Clone, Deserialize)]
+struct FullProject {
+    id: String,
+    slug: String,
+    project_type: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    icon_url: Option<String>,
+    #[serde(default)]
+    color: Option<u32>,
+    #[serde(default)]
+    downloads: u64,
+    #[serde(default)]
+    followers: u64,
+    #[serde(default)]
+    categories: Vec<String>,
+    #[serde(default)]
+    additional_categories: Vec<String>,
+    #[serde(default)]
+    license: Option<License>,
+    #[serde(default)]
+    source_url: Option<String>,
+    #[serde(default)]
+    issues_url: Option<String>,
+    #[serde(default)]
+    wiki_url: Option<String>,
+    #[serde(default)]
+    discord_url: Option<String>,
+    #[serde(default)]
+    donation_urls: Vec<Donation>,
+    #[serde(default)]
+    gallery: Vec<Image>,
+    #[serde(default)]
+    published: String,
+    #[serde(default)]
+    updated: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct License {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Donation {
+    #[serde(default)]
+    platform: String,
+    url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Image {
+    url: String,
+    #[serde(default)]
+    featured: bool,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    ordering: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Member {
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    is_owner: bool,
+    #[serde(default)]
+    ordering: i64,
+    user: User,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct User {
+    username: String,
+    #[serde(default)]
+    avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Category {
+    name: String,
+    project_type: String,
+    #[serde(default)]
+    header: String,
 }
 
 /// An add-on file in the server, and what Modrinth knows about it.
@@ -98,6 +348,7 @@ pub struct Installed {
     pub project_id: Option<String>,
     pub title: Option<String>,
     pub slug: Option<String>,
+    pub description: Option<String>,
     pub icon_url: Option<String>,
     pub version: Option<String>,
     /// A newer version for this server's game version and loader.
@@ -108,6 +359,22 @@ pub struct Installed {
 impl Installed {
     pub fn name(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.file)
+    }
+}
+
+impl From<Installed> for p::InstalledAddon {
+    fn from(i: Installed) -> Self {
+        p::InstalledAddon {
+            name: i.name().to_string(),
+            file: i.file,
+            enabled: i.enabled,
+            project_id: i.project_id,
+            slug: i.slug,
+            description: i.description,
+            icon_url: i.icon_url,
+            version: i.version,
+            update: i.update,
+        }
     }
 }
 
@@ -164,9 +431,9 @@ pub async fn search(
     http: &reqwest::Client,
     addons: &Addons,
     game_version: &str,
-    query: &str,
-    sort: Sort,
-) -> Result<Vec<AddonHit>> {
+    search: &Search,
+) -> Result<Vec<p::AddonHit>> {
+    let (query, sort) = (search.query.as_str(), search.sort);
     let mut facets = vec![
         addons
             .loaders
@@ -184,26 +451,90 @@ pub async fn search(
     if !game_version.is_empty() {
         facets.push(vec![format!("versions:{game_version}")]);
     }
+    // Each category is its own group, so a hit has to be in all of them.
+    for category in &search.categories {
+        let category = category.trim();
+        if !category.is_empty() {
+            facets.push(vec![format!("categories:{category}")]);
+        }
+    }
     let facets = serde_json::to_string(&facets).expect("serialize");
     let index = if query.is_empty() && sort == Sort::Relevance {
         "downloads"
     } else {
         sort.index()
     };
+    let (limit, offset) = (PAGE.to_string(), search.offset.to_string());
     let response: SearchResponse = http
         .get(format!("{API}/search"))
         .query(&[
             ("query", query),
             ("facets", &facets),
-            ("limit", "30"),
+            ("limit", &limit),
+            ("offset", &offset),
             ("index", index),
         ])
         .send()
-        .await?
+        .await
+        .map_err(offline)?
         .error_for_status()?
         .json()
         .await?;
-    Ok(response.hits)
+    Ok(response
+        .hits
+        .into_iter()
+        .map(|h| hit(h, &addons.loaders))
+        .collect())
+}
+
+/// A failed request in plain words when Modrinth couldn't be reached at all.
+fn offline(e: reqwest::Error) -> Error {
+    if e.is_connect() || e.is_timeout() || e.is_request() {
+        Error::InvalidState(
+            "Couldn't reach Modrinth. Check the internet connection and try again.".into(),
+        )
+    } else {
+        Error::Http(e)
+    }
+}
+
+/// An id, or a slug ("fabric-api").
+fn check_project(project: &str) -> Result<()> {
+    if project.is_empty()
+        || !project
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(Error::InvalidState("That isn't a Modrinth project.".into()));
+    }
+    Ok(())
+}
+
+/// A project's versions for the server's loaders (and game version, when given),
+/// newest first.
+async fn fitting_versions(
+    http: &reqwest::Client,
+    addons: &Addons,
+    game_version: &str,
+    project: &str,
+) -> Result<Vec<Version>> {
+    check_project(project)?;
+    let mut query = vec![("loaders", loaders_json(addons))];
+    if !game_version.is_empty() {
+        query.push((
+            "game_versions",
+            serde_json::to_string(&[game_version]).expect("serialize"),
+        ));
+    }
+    Ok(http
+        .get(format!("{API}/project/{project}/version"))
+        .query(&query)
+        .send()
+        .await
+        .map_err(offline)?
+        .error_for_status()?
+        .json()
+        .await?)
 }
 
 async fn newest_version(
@@ -212,34 +543,30 @@ async fn newest_version(
     game_version: &str,
     project: &str,
 ) -> Result<Version> {
-    // An id, or a slug ("fabric-api").
-    if project.is_empty()
-        || !project
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return Err(Error::InvalidState("That isn't a Modrinth project.".into()));
-    }
-    let mut query = vec![("loaders", loaders_json(addons))];
-    if !game_version.is_empty() {
-        query.push((
-            "game_versions",
-            serde_json::to_string(&[game_version]).expect("serialize"),
-        ));
-    }
-    let versions: Vec<Version> = http
-        .get(format!("{API}/project/{project}/version"))
-        .query(&query)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let versions = fitting_versions(http, addons, game_version, project).await?;
     versions.into_iter().next().ok_or_else(|| {
         Error::InvalidState(format!(
             "It has no version for this server (Minecraft {game_version})."
         ))
     })
+}
+
+/// A version picked by id: it has to be the project's and run on the server's loader.
+async fn chosen_version(
+    http: &reqwest::Client,
+    addons: &Addons,
+    project: &str,
+    version: &str,
+) -> Result<Version> {
+    let versions = fitting_versions(http, addons, "", project).await?;
+    versions
+        .into_iter()
+        .find(|v| v.id == version)
+        .ok_or_else(|| {
+            Error::InvalidState(
+                "That version isn't one of this add-on's versions for this server's loader.".into(),
+            )
+        })
 }
 
 /// Downloads a version's main file into `dir`, checked against Modrinth's SHA-512.
@@ -279,15 +606,21 @@ async fn download_version(
     Ok(file.filename.clone())
 }
 
-/// Installs a project's newest fitting version, and (for plugins and mods) the
-/// projects it requires that aren't installed yet. Returns the files written.
+/// Installs a project's newest fitting version (or the `version` id given), and (for
+/// plugins and mods) the projects it requires that aren't installed yet. Returns the
+/// files written.
 pub async fn install(
     http: &reqwest::Client,
     addons: &Addons,
     game_version: &str,
     project: &str,
+    version: Option<&str>,
     server: &Path,
 ) -> Result<Vec<String>> {
+    let mut chosen = match version.filter(|v| !v.is_empty()) {
+        Some(id) => Some(chosen_version(http, addons, project, id).await?),
+        None => None,
+    };
     let dir = folder(addons, server);
     let present: HashSet<String> = installed(http, addons, game_version, server, false)
         .await
@@ -302,7 +635,11 @@ pub async fn install(
         if !seen.insert(next.clone()) || (next != project && present.contains(&next)) {
             continue;
         }
-        let version = match newest_version(http, addons, game_version, &next).await {
+        let found = match chosen.take().filter(|_| next == project) {
+            Some(v) => Ok(v),
+            None => newest_version(http, addons, game_version, &next).await,
+        };
+        let version = match found {
             Ok(v) => v,
             // A dependency without a fitting version: install what we can and say so.
             Err(e) if next != project => {
@@ -313,13 +650,7 @@ pub async fn install(
         };
         written.push(download_version(http, addons.kind, &version, &dir).await?);
         if addons.kind != AddonKind::Datapack {
-            for dep in &version.dependencies {
-                if dep.dependency_type == "required"
-                    && let Some(id) = &dep.project_id
-                {
-                    queue.push(id.clone());
-                }
-            }
+            queue.extend(version.required().map(str::to_string));
         }
     }
     Ok(written)
@@ -380,6 +711,7 @@ pub async fn installed(
             project_id: None,
             title: None,
             slug: None,
+            description: None,
             icon_url: None,
             version: None,
             update: None,
@@ -459,7 +791,8 @@ pub async fn installed(
             if let Some(project) = projects.get(&version.project_id) {
                 item.title = Some(project.title.clone());
                 item.icon_url = project.icon_url.clone();
-                item.slug = Some(project.slug.clone());
+                item.slug = Some(project.slug.clone()).filter(|s| !s.is_empty());
+                item.description = Some(project.description.clone()).filter(|d| !d.is_empty());
             }
             if let Some(newer) = latest.get(&item.sha1).filter(|l| l.id != version.id) {
                 item.update = Some(newer.version_number.clone());
@@ -468,6 +801,263 @@ pub async fn installed(
     }
     list.sort_by_key(|i| i.name().to_lowercase());
     Ok(list)
+}
+
+/// Modrinth's category list, fetched once per run.
+static CATEGORIES: Mutex<Option<Vec<Category>>> = Mutex::new(None);
+
+/// The categories a kind of add-on can be searched by.
+pub async fn categories(http: &reqwest::Client, kind: AddonKind) -> Result<Vec<p::AddonCategory>> {
+    let cached = CATEGORIES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let all = match cached {
+        Some(all) => all,
+        None => {
+            let all: Vec<Category> = http
+                .get(format!("{API}/tag/category"))
+                .send()
+                .await
+                .map_err(offline)?
+                .error_for_status()?
+                .json()
+                .await?;
+            *CATEGORIES.lock().unwrap_or_else(|e| e.into_inner()) = Some(all.clone());
+            all
+        }
+    };
+    Ok(categories_for(&all, kind))
+}
+
+fn categories_for(all: &[Category], kind: AddonKind) -> Vec<p::AddonCategory> {
+    // Modrinth files plugins (and, so far, datapacks) under mod categories when it has
+    // none of their own.
+    let wanted = kind.project_type();
+    let wanted = if all.iter().any(|c| c.project_type == wanted) {
+        wanted
+    } else {
+        "mod"
+    };
+    let mut seen = HashSet::new();
+    all.iter()
+        .filter(|c| {
+            c.project_type == wanted && !is_loader(&c.name, &[]) && seen.insert(c.name.as_str())
+        })
+        .map(|c| p::AddonCategory {
+            name: c.name.clone(),
+            header: c.header.clone(),
+        })
+        .collect()
+}
+
+/// Everything about one add-on for this server: its page and authors, the versions
+/// that fit, what the newest of those needs, and the installed copy.
+pub async fn project_page(
+    http: &reqwest::Client,
+    addons: &Addons,
+    game_version: &str,
+    project: &str,
+    server: &Path,
+) -> Result<p::AddonProject> {
+    check_project(project)?;
+    let raw = async {
+        let response = http
+            .get(format!("{API}/project/{project}"))
+            .send()
+            .await
+            .map_err(offline)?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(Error::InvalidState(format!(
+                "Modrinth has no add-on called {project}."
+            )));
+        }
+        Ok::<FullProject, Error>(response.error_for_status()?.json().await?)
+    };
+    let members = async {
+        let found: Result<Vec<Member>> = async {
+            Ok(http
+                .get(format!("{API}/project/{project}/members"))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?)
+        }
+        .await;
+        found.unwrap_or_else(|e| {
+            tracing::warn!("couldn't get {project}'s authors: {e}");
+            Vec::new()
+        })
+    };
+    let present = async {
+        installed(http, addons, game_version, server, true)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("couldn't list installed add-ons: {e}");
+                Vec::new()
+            })
+    };
+    let (raw, versions, members, present) = tokio::join!(
+        raw,
+        fitting_versions(http, addons, game_version, project),
+        members,
+        present
+    );
+    let (raw, versions) = (raw?, versions?);
+    let present_ids: HashSet<&str> = present
+        .iter()
+        .filter_map(|i| i.project_id.as_deref())
+        .collect();
+
+    // What the newest fitting version needs (install brings these too).
+    let mut required: Vec<String> = Vec::new();
+    if addons.kind != AddonKind::Datapack
+        && let Some(newest) = versions.first()
+    {
+        for id in newest.required() {
+            if id != raw.id && !required.iter().any(|r| r == id) {
+                required.push(id.to_string());
+            }
+        }
+    }
+    let named: HashMap<String, Project> = if required.is_empty() {
+        HashMap::new()
+    } else {
+        let ids = serde_json::to_string(&required).expect("serialize");
+        let found: Result<Vec<Project>> = async {
+            Ok(http
+                .get(format!("{API}/projects"))
+                .query(&[("ids", ids)])
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?)
+        }
+        .await;
+        found
+            .unwrap_or_else(|e| {
+                tracing::warn!("couldn't name {project}'s requirements: {e}");
+                Vec::new()
+            })
+            .into_iter()
+            .map(|p| (p.id.clone(), p))
+            .collect()
+    };
+    let requires = required
+        .into_iter()
+        .map(|id| {
+            let installed = present_ids.contains(id.as_str());
+            match named.get(&id) {
+                Some(found) => p::AddonRef {
+                    project_id: id,
+                    slug: found.slug.clone(),
+                    title: found.title.clone(),
+                    icon_url: found.icon_url.clone().filter(|u| !u.is_empty()),
+                    installed,
+                },
+                None => p::AddonRef {
+                    slug: id.clone(),
+                    title: id.clone(),
+                    project_id: id,
+                    icon_url: None,
+                    installed,
+                },
+            }
+        })
+        .collect();
+
+    let mut page = page_from(raw, &addons.loaders);
+    page.authors = authors(members);
+    page.versions = versions.iter().take(50).map(Version::to_protocol).collect();
+    page.fits = !page.versions.is_empty();
+    page.requires = requires;
+    page.installed = present
+        .into_iter()
+        .find(|i| i.project_id.as_deref() == Some(page.project_id.as_str()))
+        .map(Into::into);
+    Ok(page)
+}
+
+/// A project's page, without the parts that depend on the server.
+fn page_from(raw: FullProject, loaders: &[String]) -> p::AddonProject {
+    let mut gallery = raw.gallery;
+    gallery.sort_by_key(|i| (!i.featured, i.ordering));
+    let nonempty = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+    p::AddonProject {
+        links: p::AddonLinks {
+            page: format!("https://modrinth.com/{}/{}", raw.project_type, raw.slug),
+            source: nonempty(raw.source_url),
+            issues: nonempty(raw.issues_url),
+            wiki: nonempty(raw.wiki_url),
+            discord: nonempty(raw.discord_url),
+            donate: raw
+                .donation_urls
+                .into_iter()
+                .filter(|d| !d.url.is_empty())
+                .map(|d| p::AddonDonation {
+                    platform: if d.platform.is_empty() {
+                        "Other".into()
+                    } else {
+                        d.platform
+                    },
+                    url: d.url,
+                })
+                .collect(),
+        },
+        categories: clean_categories(
+            raw.categories.iter().chain(&raw.additional_categories),
+            loaders,
+        ),
+        license: raw
+            .license
+            .filter(|l| !l.id.is_empty())
+            .map(|l| p::AddonLicense {
+                name: if l.name.is_empty() {
+                    l.id.clone()
+                } else {
+                    l.name
+                },
+                id: l.id,
+                url: nonempty(l.url),
+            }),
+        gallery: gallery
+            .into_iter()
+            .map(|i| p::AddonImage {
+                url: i.url,
+                title: nonempty(i.title),
+                description: nonempty(i.description),
+                featured: i.featured,
+            })
+            .collect(),
+        project_id: raw.id,
+        slug: raw.slug,
+        title: raw.title,
+        description: raw.description,
+        body: raw.body,
+        icon_url: nonempty(raw.icon_url),
+        color: raw.color,
+        downloads: raw.downloads,
+        follows: raw.followers,
+        published: raw.published,
+        updated: raw.updated,
+        authors: Vec::new(),
+        versions: Vec::new(),
+        fits: false,
+        requires: Vec::new(),
+        installed: None,
+    }
+}
+
+/// The people behind a project, owner first, then in Modrinth's order.
+fn authors(mut members: Vec<Member>) -> Vec<p::AddonAuthor> {
+    members.sort_by_key(|m| (!(m.is_owner || m.role == "Owner"), m.ordering));
+    members
+        .into_iter()
+        .map(|m| p::AddonAuthor {
+            name: m.user.username,
+            role: m.role,
+            avatar_url: m.user.avatar_url.filter(|u| !u.is_empty()),
+        })
+        .collect()
 }
 
 /// Replaces an add-on with its newest fitting version; the old file goes to the trash.
@@ -594,6 +1184,203 @@ mod tests {
         assert_eq!(
             folder(&datapacks, dir.path()),
             dir.path().join("world/datapacks")
+        );
+    }
+
+    fn loaders(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn search_hits_drop_loaders_and_pick_the_featured_image() {
+        let raw: SearchResponse = serde_json::from_str(
+            r#"{"hits":[{
+                "project_id":"Vebnzrzj","slug":"luckperms","title":"LuckPerms",
+                "description":"A permissions plugin","author":"Luck","downloads":1200000,
+                "follows":5300,"icon_url":"https://cdn.modrinth.com/data/Vebnzrzj/icon.png",
+                "categories":["bukkit","paper","utility","management"],
+                "display_categories":["paper","utility","management","folia"],
+                "date_modified":"2026-11-30T12:00:00.000Z",
+                "featured_gallery":"https://cdn.modrinth.com/data/Vebnzrzj/images/a.png",
+                "gallery":["https://cdn.modrinth.com/data/Vebnzrzj/images/b.png"],
+                "color":2932012,"versions":["1.21.4"],"latest_version":"x"
+            },{
+                "project_id":"abc","slug":"tiny","title":"Tiny","description":"",
+                "author":"me","downloads":3,
+                "categories":["fabric","economy"],"display_categories":[],
+                "date_modified":"2026-01-01T00:00:00Z","featured_gallery":null,
+                "gallery":["https://cdn.modrinth.com/data/abc/images/first.png","https://cdn.modrinth.com/data/abc/images/second.png"],
+                "icon_url":"","color":null
+            }],"offset":0,"limit":30,"total_hits":2}"#,
+        )
+        .unwrap();
+        let hits: Vec<_> = raw
+            .hits
+            .into_iter()
+            .map(|h| hit(h, &loaders(&["paper", "spigot"])))
+            .collect();
+        assert_eq!(hits[0].categories, vec!["utility", "management"]);
+        assert_eq!(hits[0].follows, 5300);
+        assert_eq!(
+            hits[0].gallery.as_deref(),
+            Some("https://cdn.modrinth.com/data/Vebnzrzj/images/a.png")
+        );
+        assert_eq!(hits[0].color, Some(2932012));
+        assert_eq!(hits[0].updated, "2026-11-30T12:00:00.000Z");
+        // No display categories: the plain ones, still without loaders.
+        assert_eq!(hits[1].categories, vec!["economy"]);
+        assert_eq!(
+            hits[1].gallery.as_deref(),
+            Some("https://cdn.modrinth.com/data/abc/images/first.png")
+        );
+        assert_eq!(hits[1].icon_url, None);
+        assert_eq!(hits[1].color, None);
+    }
+
+    #[test]
+    fn project_pages_order_the_gallery_and_link_to_modrinth() {
+        let raw: FullProject = serde_json::from_str(
+            r##"{
+                "id":"Vebnzrzj","slug":"luckperms","project_type":"plugin","team":"t",
+                "title":"LuckPerms","description":"A permissions plugin",
+                "body":"# LuckPerms\n\nLong text.","icon_url":"https://cdn.modrinth.com/i.png",
+                "color":2932012,"downloads":1200000,"followers":5300,
+                "categories":["paper","utility"],"additional_categories":["management","utility"],
+                "license":{"id":"MIT","name":"MIT License","url":null},
+                "source_url":"https://github.com/LuckPerms/LuckPerms","issues_url":null,
+                "wiki_url":"https://luckperms.net/wiki","discord_url":"",
+                "donation_urls":[{"id":"patreon","platform":"Patreon","url":"https://patreon.com/luck"}],
+                "gallery":[
+                    {"url":"https://cdn.modrinth.com/g/2.png","raw_url":"r2","featured":false,"title":"Second","description":null,"created":"2025-01-01T00:00:00Z","ordering":2},
+                    {"url":"https://cdn.modrinth.com/g/1.png","raw_url":"r1","featured":false,"title":"","description":"First","created":"2025-01-01T00:00:00Z","ordering":1},
+                    {"url":"https://cdn.modrinth.com/g/f.png","raw_url":"rf","featured":true,"title":"Hero","description":null,"created":"2025-01-01T00:00:00Z","ordering":5}
+                ],
+                "published":"2021-06-01T00:00:00Z","updated":"2026-11-30T12:00:00Z",
+                "game_versions":["1.21.4"],"loaders":["paper"]
+            }"##,
+        )
+        .unwrap();
+        let page = page_from(raw, &loaders(&["paper"]));
+        assert_eq!(page.links.page, "https://modrinth.com/plugin/luckperms");
+        assert_eq!(
+            page.gallery
+                .iter()
+                .map(|i| i.url.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "https://cdn.modrinth.com/g/f.png",
+                "https://cdn.modrinth.com/g/1.png",
+                "https://cdn.modrinth.com/g/2.png"
+            ]
+        );
+        assert!(page.gallery[0].featured);
+        assert_eq!(page.gallery[1].title, None);
+        let license = page.license.unwrap();
+        assert_eq!(
+            (license.id.as_str(), license.name.as_str()),
+            ("MIT", "MIT License")
+        );
+        assert_eq!(license.url, None);
+        assert_eq!(page.categories, vec!["utility", "management"]);
+        assert_eq!(page.follows, 5300);
+        assert_eq!(page.links.discord, None);
+        assert_eq!(page.links.issues, None);
+        assert_eq!(page.links.donate[0].platform, "Patreon");
+        assert!(page.body.starts_with("# LuckPerms"));
+    }
+
+    #[test]
+    fn custom_licenses_keep_their_id_as_name() {
+        let raw: FullProject = serde_json::from_str(
+            r#"{"id":"x","slug":"x","project_type":"mod","title":"X",
+                "license":{"id":"LicenseRef-All-Rights-Reserved","name":"","url":"https://example.com/l"}}"#,
+        )
+        .unwrap();
+        let license = page_from(raw, &[]).license.unwrap();
+        assert_eq!(license.name, "LicenseRef-All-Rights-Reserved");
+        assert_eq!(license.url.as_deref(), Some("https://example.com/l"));
+    }
+
+    #[test]
+    fn owners_come_first() {
+        let members: Vec<Member> = serde_json::from_str(
+            r#"[
+                {"team_id":"t","role":"Developer","ordering":1,"accepted":true,
+                 "user":{"id":"2","username":"helper","avatar_url":""}},
+                {"team_id":"t","role":"Translator","ordering":0,"accepted":true,
+                 "user":{"id":"3","username":"words","avatar_url":null}},
+                {"team_id":"t","role":"Owner","ordering":2,"accepted":true,
+                 "user":{"id":"1","username":"Luck","avatar_url":"https://avatars.example/luck.png"}}
+            ]"#,
+        )
+        .unwrap();
+        let people = authors(members);
+        assert_eq!(
+            people.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            vec!["Luck", "words", "helper"]
+        );
+        assert_eq!(
+            people[0].avatar_url.as_deref(),
+            Some("https://avatars.example/luck.png")
+        );
+        assert_eq!(people[2].avatar_url, None);
+    }
+
+    #[test]
+    fn categories_fit_the_kind_without_loaders() {
+        let all: Vec<Category> = serde_json::from_str(
+            r#"[
+                {"icon":"<svg/>","name":"economy","project_type":"mod","header":"categories"},
+                {"icon":"<svg/>","name":"utility","project_type":"mod","header":"categories"},
+                {"icon":"<svg/>","name":"fabric","project_type":"mod","header":"categories"},
+                {"icon":"<svg/>","name":"high","project_type":"mod","header":"performance impact"},
+                {"icon":"<svg/>","name":"adventure","project_type":"modpack","header":"categories"},
+                {"icon":"<svg/>","name":"16x","project_type":"resourcepack","header":"resolutions"},
+                {"icon":"<svg/>","name":"worldgen","project_type":"datapack","header":"categories"}
+            ]"#,
+        )
+        .unwrap();
+        let names = |kind| {
+            categories_for(&all, kind)
+                .into_iter()
+                .map(|c| format!("{}/{}", c.header, c.name))
+                .collect::<Vec<_>>()
+        };
+        let mods = vec![
+            "categories/economy",
+            "categories/utility",
+            "performance impact/high",
+        ];
+        assert_eq!(names(AddonKind::Mod), mods);
+        // No plugin categories of its own: mod ones.
+        assert_eq!(names(AddonKind::Plugin), mods);
+        assert_eq!(names(AddonKind::Datapack), vec!["categories/worldgen"]);
+    }
+
+    #[test]
+    fn versions_map_and_name_their_requirements() {
+        let versions: Vec<Version> = serde_json::from_str(
+            r#"[{
+                "id":"v2","project_id":"P","name":"Big update","version_number":"2.0.0",
+                "version_type":"beta","date_published":"2026-11-01T00:00:00Z","downloads":42,
+                "changelog":"  ","game_versions":["1.21.4"],"loaders":["fabric"],
+                "files":[],"dependencies":[
+                    {"project_id":"fabric-api-id","dependency_type":"required","version_id":null},
+                    {"project_id":"modmenu","dependency_type":"optional"},
+                    {"project_id":null,"version_id":"x","dependency_type":"required"}
+                ]
+            }]"#,
+        )
+        .unwrap();
+        let v = versions[0].to_protocol();
+        assert_eq!(
+            (v.number.as_str(), v.channel.as_str(), v.downloads),
+            ("2.0.0", "beta", 42)
+        );
+        assert_eq!(v.changelog, None);
+        assert_eq!(
+            versions[0].required().collect::<Vec<_>>(),
+            vec!["fabric-api-id"]
         );
     }
 

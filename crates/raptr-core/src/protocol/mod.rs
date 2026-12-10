@@ -209,12 +209,22 @@ pub static METHODS: &[Method] = &[
     .destructive(),
     method::<AddonsSearch, Vec<AddonHit>>(
         "addons_search",
-        "Search Modrinth for plugins, mods or datapacks that fit a server's game version and loader.",
+        "Search Modrinth for plugins, mods or datapacks that fit a server's game version and loader, by words and categories, 30 a page.",
+    )
+    .read_only(),
+    method::<AddonProjectQuery, AddonProject>(
+        "addon_project",
+        "An add-on's full Modrinth page for a server: long description, gallery, authors, license, links, the versions that fit the server with changelogs, what it requires and whether it's installed.",
+    )
+    .read_only(),
+    method::<AddonCategoriesQuery, Vec<AddonCategory>>(
+        "addon_categories",
+        "The Modrinth categories a server's add-ons can be searched by.",
     )
     .read_only(),
     method::<AddonsInstall, AddonsInstalled>(
         "addons_install",
-        "Install an add-on from Modrinth (and what it requires) into a server. Loads on the next start.",
+        "Install an add-on from Modrinth (and what it requires) into a server: its newest fitting version, or one picked from addon_project. Loads on the next start.",
     ),
     method::<AddonsList, Vec<InstalledAddon>>(
         "addons_list",

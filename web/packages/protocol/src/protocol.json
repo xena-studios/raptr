@@ -2152,7 +2152,7 @@
       }
     },
     "addons_search": {
-      "description": "Search Modrinth for plugins, mods or datapacks that fit a server's game version and loader.",
+      "description": "Search Modrinth for plugins, mods or datapacks that fit a server's game version and loader, by words and categories, 30 a page.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -2189,13 +2189,46 @@
             "default": null
           },
           "sort": {
-            "description": "relevance (default), downloads or updated.",
-            "type": "string",
-            "enum": [
-              "relevance",
-              "downloads",
-              "updated"
+            "description": "relevance (default), downloads, follows, newest or updated.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "relevance",
+                  "downloads"
+                ]
+              },
+              {
+                "description": "Most followed.",
+                "type": "string",
+                "const": "follows"
+              },
+              {
+                "description": "Newest first.",
+                "type": "string",
+                "const": "newest"
+              },
+              {
+                "description": "Most recently updated.",
+                "type": "string",
+                "const": "updated"
+              }
             ]
+          },
+          "categories": {
+            "description": "Only add-ons in all of these categories (names from addon_categories, like \"economy\").",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "offset": {
+            "description": "Skip this many results, for the next page (30 a page).",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 0
           }
         }
       },
@@ -2223,6 +2256,46 @@
               "type": "integer",
               "format": "uint64",
               "minimum": 0
+            },
+            "follows": {
+              "description": "How many follow it on Modrinth.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "icon_url": {
+              "description": "Its icon (an https URL), if it has one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "categories": {
+              "description": "Its categories, as Modrinth names them (\"economy\", \"utility\").",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "updated": {
+              "description": "When it last changed (RFC 3339).",
+              "type": "string"
+            },
+            "gallery": {
+              "description": "Its featured gallery image (an https URL), if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "color": {
+              "description": "Its theme colour (0xRRGGBB), if Modrinth has one.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
             }
           },
           "required": [
@@ -2231,14 +2304,514 @@
             "title",
             "description",
             "author",
-            "downloads"
+            "downloads",
+            "follows",
+            "icon_url",
+            "categories",
+            "updated",
+            "gallery",
+            "color"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "addon_project": {
+      "description": "An add-on's full Modrinth page for a server: long description, gallery, authors, license, links, the versions that fit the server with changelogs, what it requires and whether it's installed.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "project"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "plugin, mod or datapack. Optional when the server takes only one kind.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plugin",
+              "mod",
+              "datapack",
+              null
+            ],
+            "default": null
+          },
+          "project": {
+            "description": "The Modrinth project id or slug.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "project_id",
+          "slug",
+          "title",
+          "description",
+          "body",
+          "icon_url",
+          "color",
+          "downloads",
+          "follows",
+          "categories",
+          "license",
+          "links",
+          "gallery",
+          "published",
+          "updated",
+          "authors",
+          "versions",
+          "fits",
+          "requires",
+          "installed"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "description": "One line.",
+            "type": "string"
+          },
+          "body": {
+            "description": "The long description, in Markdown (it may hold some HTML). Not sanitised.",
+            "type": "string"
+          },
+          "icon_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color": {
+            "description": "Its theme colour (0xRRGGBB), if Modrinth has one.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "downloads": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "follows": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "license": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "SPDX id (\"MIT\"), or \"LicenseRef-…\".",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "url"
+            ]
+          },
+          "links": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "description": "Its page on Modrinth.",
+                "type": "string"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "issues": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wiki": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "discord": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "donate": {
+                "description": "Where to support the authors.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "platform": {
+                      "description": "\"Patreon\", \"Ko-fi\", \"Other\"…",
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "platform",
+                    "url"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "page",
+              "source",
+              "issues",
+              "wiki",
+              "discord",
+              "donate"
+            ]
+          },
+          "gallery": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "description": "The image (an https URL).",
+                  "type": "string"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "featured": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "url",
+                "title",
+                "description",
+                "featured"
+              ]
+            }
+          },
+          "published": {
+            "description": "When it was first published (RFC 3339).",
+            "type": "string"
+          },
+          "updated": {
+            "description": "When it last changed (RFC 3339).",
+            "type": "string"
+          },
+          "authors": {
+            "description": "The people behind it, owner first.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "role": {
+                  "description": "\"Owner\", \"Developer\"…",
+                  "type": "string"
+                },
+                "avatar_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "role",
+                "avatar_url"
+              ]
+            }
+          },
+          "versions": {
+            "description": "Its versions that fit this server (game version and loader), newest first, at most 50.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "Pass it to addons_install as version.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "channel": {
+                  "description": "release, beta or alpha.",
+                  "type": "string"
+                },
+                "published": {
+                  "description": "When it came out (RFC 3339).",
+                  "type": "string"
+                },
+                "downloads": {
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "changelog": {
+                  "description": "What changed, in Markdown. Not sanitised.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "game_versions": {
+                  "description": "The game versions it's for.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "loaders": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "number",
+                "channel",
+                "published",
+                "downloads",
+                "changelog",
+                "game_versions",
+                "loaders"
+              ]
+            }
+          },
+          "fits": {
+            "description": "Some version fits this server.",
+            "type": "boolean"
+          },
+          "requires": {
+            "description": "What else the newest fitting version needs; installing brings these too.",
+            "type": "array",
+            "items": {
+              "description": "Another add-on, named.",
+              "type": "object",
+              "properties": {
+                "project_id": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "icon_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "installed": {
+                  "description": "Already in the server.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "project_id",
+                "slug",
+                "title",
+                "icon_url",
+                "installed"
+              ]
+            }
+          },
+          "installed": {
+            "description": "The installed copy, when it's in the server.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "project_id": {
+                "description": "Set when Modrinth knows the file.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "slug": {
+                "description": "Its Modrinth slug, when known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": {
+                "description": "Its one-line description, when Modrinth knows it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "icon_url": {
+                "description": "Its icon (an https URL), when known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "update": {
+                "description": "A newer version for this server.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "file",
+              "name",
+              "enabled",
+              "project_id",
+              "slug",
+              "description",
+              "icon_url",
+              "version",
+              "update"
+            ]
+          }
+        },
+        "description": "An add-on's page: everything Modrinth says about it, what fits this server, and\nwhether it's installed.",
+        "type": "object"
+      }
+    },
+    "addon_categories": {
+      "description": "The Modrinth categories a server's add-ons can be searched by.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "plugin, mod or datapack. Optional when the server takes only one kind.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plugin",
+              "mod",
+              "datapack",
+              null
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A Modrinth category to narrow a search by.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "description": "What to pass to addons_search (\"economy\").",
+              "type": "string"
+            },
+            "header": {
+              "description": "Its group: \"categories\", \"features\", \"performance impact\"…",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "header"
           ]
         },
         "type": "array"
       }
     },
     "addons_install": {
-      "description": "Install an add-on from Modrinth (and what it requires) into a server. Loads on the next start.",
+      "description": "Install an add-on from Modrinth (and what it requires) into a server: its newest fitting version, or one picked from addon_project. Loads on the next start.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -2270,6 +2843,14 @@
           "project": {
             "description": "The Modrinth project id or slug, from addons_search.",
             "type": "string"
+          },
+          "version": {
+            "description": "A version id from addon_project to install that one. The newest fitting one when left out.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -2349,6 +2930,27 @@
                 "null"
               ]
             },
+            "slug": {
+              "description": "Its Modrinth slug, when known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": {
+              "description": "Its one-line description, when Modrinth knows it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "icon_url": {
+              "description": "Its icon (an https URL), when known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "version": {
               "type": [
                 "string",
@@ -2368,6 +2970,9 @@
             "name",
             "enabled",
             "project_id",
+            "slug",
+            "description",
+            "icon_url",
             "version",
             "update"
           ]
