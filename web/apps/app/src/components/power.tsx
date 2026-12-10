@@ -1,4 +1,5 @@
 import { ChevronDown, Play, RotateCw, Square, Zap } from "lucide-react";
+import { useConfirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -9,11 +10,45 @@ import {
 import { usePower } from "@/lib/actions";
 import type { ServerState } from "@/lib/types";
 
-/** Start, or stop and restart; kill is tucked away for a server that won't stop. */
-export function PowerButtons({ id, state }: { id: string; state: ServerState }) {
+type Guarded = "stop" | "restart" | "update";
+
+/** Asks first when people are playing: stopping, restarting or updating disconnects
+ *  them. Resolves true to go ahead (straight away when nobody's on). */
+export function useAskIfPlaying(online: number | undefined) {
+  const { confirm } = useConfirm();
+  return (what: Guarded) => {
+    const n = online ?? 0;
+    if (n <= 0) return Promise.resolve(true);
+    const who = n === 1 ? "1 person is playing." : `${n} people are playing.`;
+    return confirm({
+      title: `${who} ${what === "stop" ? "Stop anyway?" : what === "restart" ? "Restart anyway?" : "Update now?"}`,
+      description:
+        what === "update"
+          ? "The server restarts to update; they'll be disconnected."
+          : "They'll be disconnected. The world is saved first.",
+      confirm: what === "stop" ? "Stop" : what === "restart" ? "Restart" : "Update",
+    });
+  };
+}
+
+/** Start, or stop and restart (asking first when people are playing); force stop is
+ *  tucked away for a server that won't stop. */
+export function PowerButtons({
+  id,
+  state,
+  online,
+}: {
+  id: string;
+  state: ServerState;
+  online?: number;
+}) {
   const power = usePower(id);
+  const ask = useAskIfPlaying(online);
   const pending = power.isPending;
   const off = state === "stopped" || state === "crashed" || state === "install_failed";
+  const guarded = async (action: "stop" | "restart") => {
+    if (await ask(action)) power.mutate(action);
+  };
 
   if (state === "installing") {
     return (
@@ -33,7 +68,7 @@ export function PowerButtons({ id, state }: { id: string; state: ServerState }) 
     <div className="flex items-center gap-1.5">
       <Button
         variant="outline"
-        onClick={() => power.mutate("restart")}
+        onClick={() => void guarded("restart")}
         disabled={pending || state !== "running"}
       >
         <RotateCw data-icon="inline-start" /> Restart
@@ -42,7 +77,7 @@ export function PowerButtons({ id, state }: { id: string; state: ServerState }) 
         <Button
           variant="destructive"
           className="rounded-r-none"
-          onClick={() => power.mutate("stop")}
+          onClick={() => void guarded("stop")}
           disabled={pending || state === "stopping"}
         >
           <Square data-icon="inline-start" /> {state === "stopping" ? "Stopping" : "Stop"}
@@ -60,9 +95,17 @@ export function PowerButtons({ id, state }: { id: string; state: ServerState }) 
           >
             <ChevronDown />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem variant="destructive" onClick={() => power.mutate("kill")}>
-              <Zap /> Kill now (doesn't save)
+          <DropdownMenuContent align="end" className="min-w-52">
+            <DropdownMenuItem
+              variant="destructive"
+              className="items-start"
+              onClick={() => power.mutate("kill")}
+            >
+              <Zap className="mt-0.5" />
+              <span className="flex flex-col">
+                Force stop
+                <span className="text-xs text-muted-foreground">Doesn't save the world</span>
+              </span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

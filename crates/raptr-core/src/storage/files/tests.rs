@@ -23,6 +23,33 @@ fn a_new_file_under_a_symlinked_folder_cant_escape() {
     write_text(&paths, "s", "fine.txt", "x").unwrap();
 }
 
+/// A pipe the server made must not hang the file viewer.
+#[cfg(unix)]
+#[test]
+fn reading_a_pipe_is_refused_without_waiting() {
+    let (_dir, paths) = server();
+    let fifo = std::ffi::CString::new(
+        paths
+            .server("s")
+            .join("pipe")
+            .as_os_str()
+            .as_encoded_bytes(),
+    )
+    .unwrap();
+    // SAFETY: `fifo` is a valid NUL-terminated path that outlives the call.
+    let made = unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) };
+    assert_eq!(made, 0);
+    assert!(read(&paths, "s", "pipe", false).is_err());
+}
+
+#[test]
+fn saving_needs_a_file_name() {
+    let (_dir, paths) = server();
+    for rel in ["", ".", "/", " ./ "] {
+        assert!(write_text(&paths, "s", rel, "x").is_err(), "{rel:?}");
+    }
+}
+
 /// A server (or its container) can swap a file Raptr writes for a symlink to a file
 /// of the host's: Raptr replaces the link and never writes or reads through it.
 #[cfg(unix)]

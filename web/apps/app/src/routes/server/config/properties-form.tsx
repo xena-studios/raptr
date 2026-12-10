@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/cn";
+import { useUncoverFocus } from "@/lib/hooks";
 import type { ServerDetails } from "@/lib/types";
 import { describeValue, type Setting } from "./catalog";
 
@@ -38,10 +39,13 @@ export function PropertyRow({
   server,
   setting,
   draft,
+  showKey = false,
 }: {
   server: ServerDetails;
   setting: Setting;
   draft: DraftApi;
+  /** Show the setting's name in server.properties under it (the Config tab does). */
+  showKey?: boolean;
 }) {
   const id = `prop-${setting.key}`;
   const value = draft.value(setting.key);
@@ -74,9 +78,11 @@ export function PropertyRow({
           <TriangleAlert className="mt-px size-3 shrink-0" /> {setting.caution}
         </span>
       )}
-      <span className="mt-0.5 block font-mono text-[0.65rem] text-muted-foreground selectable">
-        {setting.key}
-      </span>
+      {showKey && (
+        <span className="mt-0.5 block font-mono text-[0.65rem] text-muted-foreground selectable">
+          {setting.key}
+        </span>
+      )}
     </span>
   );
 
@@ -214,6 +220,7 @@ export function SaveBar({
   sticky?: boolean;
   note?: ReactNode;
 }) {
+  useUncoverFocus(draft.count > 0);
   if (!draft.count) return null;
   return (
     <div

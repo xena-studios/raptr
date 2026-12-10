@@ -114,3 +114,11 @@ export function CategoryChip({
     </button>
   );
 }
+
+/** What an install toast says: the add-on by name, any it needed, and when it loads. */
+export function installedWords(title: string | undefined, files: string[]): string {
+  const extra = files.length - 1;
+  const name = title ?? files[0] ?? "It";
+  if (extra <= 0) return `${name} installed. It loads at the next start.`;
+  return `${name} installed, and ${extra === 1 ? "1 add-on" : `${extra} add-ons`} it needs. They load at the next start.`;
+}

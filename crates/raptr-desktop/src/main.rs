@@ -29,6 +29,8 @@ use crate::engine::Engine;
 
 /// Set once quitting has been decided, so the exit isn't stopped again.
 static QUITTING: AtomicBool = AtomicBool::new(false);
+/// Set once the servers have been stopped for quitting.
+static SHUT_DOWN: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let paths = match Paths::default_location() {
@@ -160,6 +162,13 @@ fn main() {
                     tracing::info!("Raptr is being ended: stopping {running} server(s) first");
                     core.shutdown(Duration::from_secs(20));
                 }
+            } else {
+                // A quit was already stopping the servers when macOS ended the app (Dock
+                // Quit, logout): let it finish rather than leave them running.
+                let until = std::time::Instant::now() + Duration::from_secs(35);
+                while !SHUT_DOWN.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             }
             raptr_core::crash::clean_exit();
         }
@@ -257,6 +266,7 @@ fn finish(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         app.state::<Engine>().core.shutdown(Duration::from_secs(30));
+        SHUT_DOWN.store(true, Ordering::SeqCst);
         app.exit(0);
     });
 }

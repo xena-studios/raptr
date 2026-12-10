@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Bug, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
+import { copyText } from "@/lib/hooks";
 import { queryClient } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 
@@ -30,10 +30,9 @@ export function CrashNotice() {
         size="sm"
         variant="outline"
         onClick={() =>
-          void navigator.clipboard.writeText(report.text).then(() => {
-            toast.success("Report copied", "Paste it into a GitHub issue.");
-            dismiss();
-          })
+          void copyText(report.text, "Report copied", "Paste it into a GitHub issue.").then(
+            (ok) => ok && dismiss(),
+          )
         }
       >
         Copy report

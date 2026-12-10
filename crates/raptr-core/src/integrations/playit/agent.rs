@@ -235,25 +235,43 @@ pub async fn ensure_agent(http: &reqwest::Client, paths: &Paths) -> Result<PathB
 }
 
 /// The agent's control socket: its own, so it never meets an installed playit service.
-fn socket_path(paths: &Paths) -> String {
+fn socket_path(paths: &Paths) -> Result<String> {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    paths.root().hash(&mut h);
     if cfg!(windows) {
-        use std::hash::{Hash as _, Hasher as _};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        paths.root().hash(&mut h);
-        return format!(r"\\.\pipe\raptr-playitd-{:x}", h.finish());
+        return Ok(format!(r"\\.\pipe\raptr-playitd-{:x}", h.finish()));
     }
     let path = dir(paths).join("playitd.sock");
     // Unix sockets have a ~104 byte path limit.
     if path.as_os_str().len() <= 100 {
-        return path.display().to_string();
+        return Ok(path.display().to_string());
     }
-    use std::hash::{Hash as _, Hasher as _};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    paths.root().hash(&mut h);
-    std::env::temp_dir()
-        .join(format!("raptr-playitd-{:x}.sock", h.finish()))
-        .display()
-        .to_string()
+    // Too long: a folder only this user can open in the temp folder (on Linux,
+    // `/tmp` is shared with every user).
+    let folder = std::env::temp_dir().join(format!("raptr-playitd-{:x}", h.finish()));
+    #[cfg(unix)]
+    private_folder(&folder, paths.root())?;
+    Ok(folder.join("playitd.sock").display().to_string())
+}
+
+/// Makes `folder` readable by its owner only, or checks one already there is ours
+/// (owned like `ours`, not a symlink, closed to others).
+#[cfg(unix)]
+fn private_folder(folder: &Path, ours: &Path) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(folder);
+    let uid = std::fs::metadata(ours)
+        .map_err(Error::io("open", ours))?
+        .uid();
+    let meta = std::fs::symlink_metadata(folder).map_err(Error::io("create folder", folder))?;
+    if !meta.is_dir() || meta.uid() != uid || meta.permissions().mode() & 0o077 != 0 {
+        return Err(Error::Other(format!(
+            "{} isn't a private folder of yours; delete it and try again.",
+            folder.display()
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn spawn_agent(paths: &Paths, exe: &Path) -> Result<Child> {
@@ -266,7 +284,7 @@ pub(super) fn spawn_agent(paths: &Paths, exe: &Path) -> Result<Child> {
     cmd.arg("--secret-path")
         .arg(secret_path(paths))
         .arg("--socket-path")
-        .arg(socket_path(paths))
+        .arg(socket_path(paths)?)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log2))

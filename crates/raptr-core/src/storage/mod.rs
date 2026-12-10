@@ -1,5 +1,5 @@
 //! Everything Raptr keeps on disk: the data folder layout, each server's
-//! `raptr.toml`, its files and trash, backups, the activity log and app settings.
+//! settings, its files and trash, backups, the activity log and app settings.
 
 pub mod activity;
 pub mod backup;

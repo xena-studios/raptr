@@ -1,6 +1,6 @@
 //! Multi-step schedules: "warn players → back up → restart", run at times of day (in
 //! the computer's time zone), every few minutes, monthly, once, on a cron expression,
-//! or when the server starts, crashes or empties. Saved in each server's `raptr.toml`.
+//! or when the server starts, crashes or empties. Saved in each server's settings.
 //! `run` has the scheduler that runs them; `cron` parses cron expressions.
 
 use std::future::Future;
@@ -1174,7 +1174,6 @@ impl crate::Core {
     /// Saves a new schedule and returns it with its id.
     pub fn add_schedule(&self, id: &str, schedule: Schedule) -> Result<Schedule> {
         self.check_for(id, &schedule)?;
-        let mut config = self.inner.config(id)?;
         let schedule = Schedule {
             id: new_id(),
             name: schedule.name.trim().to_string(),
@@ -1183,8 +1182,10 @@ impl crate::Core {
             last_message: None,
             ..schedule
         };
-        config.schedules.push(schedule.clone());
-        self.inner.update_config(config)?;
+        self.inner.modify_config(id, |config| {
+            config.schedules.push(schedule.clone());
+            Ok(())
+        })?;
         self.inner.log(
             id,
             crate::storage::activity::Event::new(
@@ -1200,21 +1201,21 @@ impl crate::Core {
     /// Replaces the schedule with the same id. Its last run and how it went are kept.
     pub fn update_schedule(&self, id: &str, schedule: Schedule) -> Result<()> {
         self.check_for(id, &schedule)?;
-        let mut config = self.inner.config(id)?;
-        let slot = config
-            .schedules
-            .iter_mut()
-            .find(|s| s.id == schedule.id)
-            .ok_or_else(|| Error::InvalidState("That schedule was deleted.".into()))?;
-        *slot = Schedule {
-            name: schedule.name.trim().to_string(),
-            last_run: slot.last_run,
-            last_ok: slot.last_ok,
-            last_message: slot.last_message.take(),
-            ..schedule
-        };
-        let name = slot.name.clone();
-        self.inner.update_config(config)?;
+        let name = self.inner.modify_config(id, |config| {
+            let slot = config
+                .schedules
+                .iter_mut()
+                .find(|s| s.id == schedule.id)
+                .ok_or_else(|| Error::InvalidState("That schedule was deleted.".into()))?;
+            *slot = Schedule {
+                name: schedule.name.trim().to_string(),
+                last_run: slot.last_run,
+                last_ok: slot.last_ok,
+                last_message: slot.last_message.take(),
+                ..schedule
+            };
+            Ok(slot.name.clone())
+        })?;
         self.inner.log(
             id,
             crate::storage::activity::Event::new(
@@ -1229,23 +1230,25 @@ impl crate::Core {
 
     /// Turns a schedule on or off.
     pub fn set_schedule_enabled(&self, id: &str, schedule_id: &str, on: bool) -> Result<()> {
-        let mut config = self.inner.config(id)?;
-        let slot = config
-            .schedules
-            .iter_mut()
-            .find(|s| s.id == schedule_id)
-            .ok_or_else(|| Error::InvalidState("That schedule was deleted.".into()))?;
-        slot.enabled = on;
-        self.inner.update_config(config)
+        self.inner.modify_config(id, |config| {
+            let slot = config
+                .schedules
+                .iter_mut()
+                .find(|s| s.id == schedule_id)
+                .ok_or_else(|| Error::InvalidState("That schedule was deleted.".into()))?;
+            slot.enabled = on;
+            Ok(())
+        })
     }
 
     pub fn delete_schedule(&self, id: &str, schedule_id: &str) -> Result<()> {
-        let mut config = self.inner.config(id)?;
-        let Some(at) = config.schedules.iter().position(|s| s.id == schedule_id) else {
+        let removed = self.inner.modify_config(id, |config| {
+            let at = config.schedules.iter().position(|s| s.id == schedule_id);
+            Ok(at.map(|at| config.schedules.remove(at)))
+        })?;
+        let Some(removed) = removed else {
             return Ok(());
         };
-        let removed = config.schedules.remove(at);
-        self.inner.update_config(config)?;
         self.inner.log(
             id,
             crate::storage::activity::Event::new(

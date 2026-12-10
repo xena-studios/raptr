@@ -59,8 +59,9 @@ export function NewServer() {
         )
       }
     >
+      {/* Configure titles what's being set up itself. */}
       {picked
-        ? `Set up ${picked.preset?.name ?? picked.entry.name}.`
+        ? null
         : importing
           ? "A server folder or archive from another host or computer, or a Pterodactyl egg."
           : "Games, voice servers and apps. Raptr downloads what each needs."}

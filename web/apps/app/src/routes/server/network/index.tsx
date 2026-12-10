@@ -49,11 +49,13 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
   const router = useQuery(q.router());
   const mappings = useQuery({ ...q.upnpMappings(), enabled: !router.isError });
   const check = useQuery(q.networkCheck(id));
-  // A check from before the server started or stopped no longer says anything.
+  // A check from before the server started or stopped no longer says anything. Only
+  // going to or from off counts: a check started while it starts is kept once it runs.
+  const off = server.state === "stopped" || server.state === "crashed";
   // biome-ignore lint/correctness/useExhaustiveDependencies: clear on a change of state only
   useEffect(() => {
-    queryClient.removeQueries({ queryKey: ["network", id, "check"] });
-  }, [id, server.state]);
+    void queryClient.resetQueries({ queryKey: ["network", id, "check"] });
+  }, [id, off]);
 
   function runCheck() {
     scrollTo("check");

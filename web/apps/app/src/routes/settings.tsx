@@ -35,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
+import { copyText } from "@/lib/hooks";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
 import { openSettings } from "@/lib/settings-modal";
@@ -505,7 +506,7 @@ function Containers({ s }: { s: AppSettings }) {
         <Rows>
           <SwitchRow
             label="Prefer containers"
-            help="For servers that can run either way, Automatic picks a container. You can still pick per server under Advanced."
+            help="For servers that can run either way, Automatic picks a container. You can still choose for each new server, under Advanced when you make it."
             checked={Boolean(s.prefer_containers)}
             onChange={(on) => set.mutate({ prefer_containers: on })}
           />
@@ -658,7 +659,7 @@ function AiTools() {
   return (
     <Section
       title="Connect AI tools"
-      description="AI tools can see and run your servers through Raptr's MCP server: ask Claude Code, Codex, Gemini CLI, Cursor or others to start a server, read a crash or install a plugin. Destructive actions always ask you first. Nothing leaves your computer."
+      description="AI tools on this computer can see and run your servers: ask Claude Code, Codex, Gemini CLI, Cursor or others to start a server, read a crash or install a plugin. They connect through MCP, a standard way for AI tools to use apps. Destructive actions always ask you first. Nothing leaves your computer."
     >
       {tools.isPending && <Loading label="Looking for AI tools" />}
       {tools.isError && <Failed error={tools.error} retry={() => void tools.refetch()} />}
@@ -696,14 +697,16 @@ function AiToolRow({
               <Badge variant="ok">
                 <Check /> connected
               </Badge>
-            ) : !t.installed ? (
+            ) : t.installed ? (
+              <Badge variant="secondary">not set up</Badge>
+            ) : (
               <Badge variant="outline">not installed</Badge>
-            ) : null}
+            )}
           </span>
           {t.note && <span className="block text-xs text-muted-foreground">{t.note}</span>}
         </span>
         <Button variant="ghost" size="sm" onClick={() => setShow(!show)}>
-          {show ? "Hide" : "By hand"}
+          {show ? "Hide setup steps" : "Show setup steps"}
         </Button>
         {!t.registered && t.can_set_up && (
           <Button size="sm" onClick={onSetUp} disabled={busy}>
@@ -725,9 +728,7 @@ function AiToolRow({
               size="icon-xs"
               className="absolute top-2 right-2 text-terminal-dim hover:bg-white/10"
               aria-label="Copy"
-              onClick={() =>
-                void navigator.clipboard.writeText(t.snippet).then(() => toast.success("Copied"))
-              }
+              onClick={() => void copyText(t.snippet)}
             >
               <Copy />
             </Button>

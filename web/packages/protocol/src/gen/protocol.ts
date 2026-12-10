@@ -387,7 +387,7 @@ export interface CreateServerResult {
   next: string;
 }
 
-/** Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. */
+/** Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. Its files can run on this computer: ask the user first and pass confirm. */
 export interface ImportServerParams {
   /**
    * A server folder on this computer, or a .zip/.tar.gz of one.
@@ -405,6 +405,10 @@ export interface ImportServerParams {
    * The user read and accepted the EULA.
    */
   accept_eula?: boolean;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface ImportServerResult {
@@ -422,7 +426,7 @@ export interface ImportServerResult {
   next: string;
 }
 
-/** Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. Returns its egg id for create_server and anything that couldn't be translated. */
+/** Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. Returns its egg id for create_server and anything that couldn't be translated. An egg can run commands on this computer: ask the user first and pass confirm. */
 export interface EggImportParams {
   /**
    * A file or egg folder on this computer.
@@ -432,6 +436,10 @@ export interface EggImportParams {
    * An https address of an egg file.
    */
   url?: string | null;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface EggImportResult {
@@ -800,7 +808,7 @@ export interface ReadFileResult {
   binary: boolean;
 }
 
-/** Write a text file in a server's folder (replacing it). Config changes apply on the next start. Stop the server before editing world files. */
+/** Write a text file in a server's folder. An existing file is replaced whole, with no undo: read it first, and tell the user before replacing one they didn't ask you to change. Config changes apply on the next start. Stop the server before editing world files. */
 export interface WriteFileParams {
   /**
    * The server's id, from list_servers.
@@ -1651,7 +1659,7 @@ export type BackupDestinationsListResult = {
   servers: string[];
 }[];
 
-/** Check a destination works (writes, reads and deletes a test file) before saving it, and list backups already there. */
+/** Check a destination works (writes, reads and deletes a test file) before saving it, and list backups already there. It connects to the address given: ask the user first and pass confirm. */
 /**
  * A destination to make, change or test.
  */
@@ -1712,6 +1720,10 @@ export interface BackupDestinationTestParams {
    * later). Without it, nobody can restore them: keep it safe.
    */
   password?: string | null;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface BackupDestinationTestResult {
@@ -1730,7 +1742,7 @@ export interface BackupDestinationTestResult {
   found: string[];
 }
 
-/** Add a destination, or change one (leave the S3 secret out to keep it). It's checked first. */
+/** Add a destination, or change one (leave the S3 secret out to keep it). It's checked first. Backups can be copied there: ask the user first and pass confirm. */
 /**
  * A destination to make, change or test.
  */
@@ -1791,6 +1803,10 @@ export interface BackupDestinationSaveParams {
    * later). Without it, nobody can restore them: keep it safe.
    */
   password?: string | null;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 /**
@@ -2690,7 +2706,7 @@ export interface FilesExportResult {
   paths: string[];
 }
 
-/** Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list. */
+/** Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list. A plugin or mod runs on this computer: ask the user first and pass confirm. */
 export interface FilesPullParams {
   /**
    * The server's id, from list_servers.
@@ -2708,6 +2724,10 @@ export interface FilesPullParams {
    * The file's name; the address's last part if left out.
    */
   name?: string | null;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface FilesPullResult {
@@ -4007,12 +4027,16 @@ export interface RouterInfoResult {
   gateway: string | null;
 }
 
-/** Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account. */
+/** Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account. Ask the user first and pass confirm. */
 export interface PlayitShareParams {
   /**
    * The server's id, from list_servers.
    */
   id: string;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface PlayitShareResult {
@@ -4141,12 +4165,16 @@ export type UpnpMappingsResult = {
   server: string | null;
 }[];
 
-/** Forward a running server's ports on the router now (via UPnP), without restarting it. */
+/** Forward a running server's ports on the router now (via UPnP), without restarting it. This opens it to the internet: ask the user first and pass confirm. */
 export interface UpnpForwardParams {
   /**
    * The server's id, from list_servers.
    */
   id: string;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface UpnpForwardResult {

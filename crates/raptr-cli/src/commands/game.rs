@@ -192,12 +192,18 @@ pub fn worlds(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
             )?)
         }
         ["download", name, dest] => {
+            if try_connect(paths)?.is_some() {
+                bail!(crate::APP_IS_OPEN);
+            }
             let core = Core::new(paths.clone())?;
             core.block_on(core.download_world(id, name, PathBuf::from(dest)))?;
             println!("Saved {name} to {dest}.");
             Ok(())
         }
         ["upload", source] => {
+            if try_connect(paths)?.is_some() {
+                bail!(crate::APP_IS_OPEN);
+            }
             let core = Core::new(paths.clone())?;
             let name = core.block_on(core.upload_world(id, PathBuf::from(source)))?;
             println!("Added the world {name}. `raptr worlds {id} switch {name}` plays it.");

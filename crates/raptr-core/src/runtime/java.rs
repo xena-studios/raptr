@@ -152,16 +152,23 @@ pub async fn ensure(
     let final_dir = paths.java_runtime(major);
     let archive_for_task = archive.clone();
     let staging_for_task = staging.clone();
-    tokio::task::spawn_blocking(move || extract(&archive_for_task, &staging_for_task))
+    let moved = tokio::task::spawn_blocking(move || extract(&archive_for_task, &staging_for_task))
         .await
-        .map_err(|e| Error::Other(format!("extracting Java failed: {e}")))??;
-
-    if let Some(parent) = final_dir.parent() {
-        std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
-    }
-    let _ = std::fs::remove_dir_all(&final_dir);
-    std::fs::rename(&staging, &final_dir).map_err(Error::io("move", &final_dir))?;
+        .map_err(|e| Error::Other(format!("extracting Java failed: {e}")))
+        .and_then(|extracted| extracted)
+        .and_then(|()| {
+            if let Some(parent) = final_dir.parent() {
+                std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
+            }
+            let _ = std::fs::remove_dir_all(&final_dir);
+            std::fs::rename(&staging, &final_dir).map_err(Error::io("move", &final_dir))
+        });
     let _ = std::fs::remove_file(&archive);
+    if let Err(e) = moved {
+        // Nothing half-unpacked is left behind.
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
+    }
 
     installed(paths, major).ok_or_else(|| {
         Error::Other(format!(

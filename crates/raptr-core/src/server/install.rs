@@ -11,7 +11,7 @@ use crate::runtime::download::ProgressGate;
 use crate::runtime::{archive, docker, java, steam, supervisor};
 use crate::{Error, Installed, Result, ServerState};
 
-use super::Inner;
+use super::{Inner, lock};
 
 /// More for a first install to do: an imported server's files to copy in first, a
 /// preset's add-ons to add at the end.
@@ -186,9 +186,14 @@ pub(super) async fn install(inner: &Arc<Inner>, id: &str, extras: &Extras) -> Re
         add_preset_addons(inner, id, &recipe, &config.version, &extras.addons).await;
     }
     // Edits made during the install (name, settings) must survive: set only what it made.
-    let mut config = inner.config(id)?;
-    config.installed = Some(installed);
-    inner.update_config(config)?;
+    inner.modify_config(id, |config| {
+        config.installed = Some(installed);
+        // A safe update clears its own marker once the new build has run.
+        if config.install_pending.as_ref().is_some_and(|p| !p.update) {
+            config.install_pending = None;
+        }
+        Ok(())
+    })?;
     inner.say(id, "Installed. Press Start to run the server.".into());
     inner.set_state(id, ServerState::Offline, None);
     Ok(())
@@ -294,10 +299,7 @@ pub(crate) async fn ensure_java(inner: &Arc<Inner>, id: &str, major: u32) -> Res
 /// At startup: Docker servers whose container is still running from an earlier run of
 /// Raptr are shown as crashed with `leftover` set (see [`crate::Core::end_leftover`]).
 pub(super) async fn find_orphan_containers(inner: Arc<Inner>) {
-    let docker_servers: Vec<String> = inner
-        .servers
-        .lock()
-        .unwrap()
+    let docker_servers: Vec<String> = lock(&inner.servers)
         .iter()
         .filter(|(_, e)| e.config.backend == BackendKind::Docker && e.state == ServerState::Offline)
         .map(|(id, _)| id.clone())
@@ -314,7 +316,7 @@ pub(super) async fn find_orphan_containers(inner: Arc<Inner>) {
             continue;
         }
         let changed = {
-            let mut servers = inner.servers.lock().unwrap();
+            let mut servers = lock(&inner.servers);
             match servers.get_mut(&id) {
                 // Only if nobody started it in the meantime.
                 Some(entry) if entry.state == ServerState::Offline && entry.process.is_none() => {

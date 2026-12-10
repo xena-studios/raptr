@@ -10,7 +10,7 @@ use crate::catalog::library::Category;
 use crate::model::BackendKind;
 use crate::protocol as p;
 
-use super::methods::{parse, reply, settings_of};
+use super::methods::{confirm_if_ai, parse, reply, settings_of};
 use super::{RpcError, RpcResult};
 
 pub const METHODS: &[&str] = &["eggs_search", "versions", "egg_import", "egg_export"];
@@ -51,6 +51,11 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         }
         "egg_import" => {
             let q: p::EggImport = parse(params)?;
+            confirm_if_ai(
+                q.confirm,
+                "An imported egg can run commands on this computer; import only eggs the user \
+                 trusts.",
+            )?;
             let (recipe, notes) = match (q.path, q.url) {
                 (Some(path), None) => core.import_egg(std::path::Path::new(&path))?,
                 (None, Some(url)) => core.import_egg_from_url(&url).await?,

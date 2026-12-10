@@ -101,10 +101,13 @@ test("make a server from the library", async ({ page }) => {
 
 test("start and stop from the server page", async ({ page }) => {
   await page.goto("/#/servers/valheim/console");
+  // The sidebar says the state too, so look in the server's header.
+  const header = page.getByRole("main").locator("header").first();
   await page.getByRole("button", { name: "Start", exact: true }).click();
-  await expect(page.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(header.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
+  // Nobody's playing, so it stops without asking.
   await page.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(page.getByText("Stopped", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(header.getByText("Stopped", { exact: true })).toBeVisible({ timeout: 10_000 });
 });
 
 test("a crash explains itself", async ({ page }) => {
@@ -224,7 +227,9 @@ test("add-ons: what one needs comes with it, and one that doesn't fit says so", 
   await expect(page.getByText("Needs", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /EssentialsX installed/ })).toBeVisible();
   await page.getByRole("button", { name: "Install plugin" }).click();
-  await expect(page.getByText(/Installed EssentialsXChat/)).toBeVisible();
+  await expect(
+    page.getByText(/EssentialsX Chat installed.*It loads at the next start\./),
+  ).toBeVisible();
 
   await page.goto("/#/servers/smp/addons/classic-map");
   await expect(page.getByText("No version fits this server's game version.")).toBeVisible();
@@ -236,14 +241,21 @@ test("settings: memory advice, a taken port, the list message, a group", async (
   // Game settings need the server stopped.
   await page.goto("/#/servers/smp/settings");
   await expect(page.getByText("Stop the server to change these.")).toBeVisible();
+  // Once people are playing, stopping asks first.
+  await expect(
+    page.getByRole("navigation", { name: "Servers" }).getByText(/Running\s*·\s*[12]\/20/),
+  ).toBeVisible({ timeout: 10_000 });
   await page.getByRole("button", { name: "Stop it" }).click();
+  const ask = page.getByRole("dialog");
+  await expect(ask).toContainText(/playing\. Stop anyway\?/);
+  await ask.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByText("Stop the server to change these.")).toHaveCount(0, {
     timeout: 10_000,
   });
 
   // Memory: advice from this computer, and a warning when it's too much.
   await expect(page.getByText(/Raptr suggests 4 GB/)).toBeVisible();
-  const memory = page.getByRole("slider", { name: "Memory (MB)" });
+  const memory = page.getByRole("slider", { name: "Memory" });
   await memory.fill("14336");
   await expect(page.getByText(/it may slow down or crash/)).toBeVisible();
   await page.getByRole("button", { name: "Default" }).first().click();
@@ -411,7 +423,9 @@ test("players: add someone, find them, ban and unban", async ({ page }) => {
 
   await page.getByRole("tab", { name: /Operators/ }).click();
   await expect(people.getByText("Herobrine")).toBeVisible();
-  await expect(page.getByText("Alex", { exact: true })).toBeHidden();
+  // Only operators in the list (Alex is a player but not an operator). Alex may also be
+  // in "Playing now" above, so look in the list only.
+  await expect(people.getByText("Alex", { exact: true })).toBeHidden();
 
   await page.getByRole("button", { name: "Manage Herobrine" }).click();
   await page.getByRole("menuitem", { name: "Ban…" }).click();
@@ -487,11 +501,13 @@ test("network: check the connection, fix it, set a domain", async ({ page }) => 
   const errors = watchErrors(page);
   await page.goto("/#/servers/smp/network");
   await expect(page.getByText("People join with")).toBeVisible();
-  await expect(page.getByText("Running", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Run the check" }).click();
+  await expect(
+    page.getByRole("main").locator("header").first().getByText("Running", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Check the connection" }).click();
   await expect(page.getByText("nobody outside can yet")).toBeVisible();
-  // The router doesn't forward it: Raptr turns UPnP on and forwards it now.
-  await page.getByRole("button", { name: "Turn on UPnP" }).click();
+  // The router doesn't forward it: Raptr turns on automatic forwarding and forwards it now.
+  await page.getByRole("button", { name: "Forward ports automatically" }).click();
   await expect(page.getByText("People can join from anywhere.")).toBeVisible();
   await page.getByText("Everything the router forwards").click();
   await expect(page.getByRole("cell", { name: /This computer · Survival SMP/ })).toBeVisible();

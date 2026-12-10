@@ -64,7 +64,7 @@ pub fn open(paths: &Paths, args: &[String]) -> Result<()> {
         bail!("which server? see `list`");
     };
     let folder = paths.server(id);
-    if !folder.join("raptr.toml").is_file() {
+    if !paths.config(id).is_file() && !folder.join("raptr.toml").is_file() {
         bail!("no server with id {id}");
     }
     let found = tools::detected();

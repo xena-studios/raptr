@@ -161,6 +161,23 @@ impl From<crate::Error> for RpcError {
 
 type RpcResult = Result<Value, RpcError>;
 
+/// Runs a method for whoever the connection is for. Paths in errors are shown from the
+/// data folder ("servers/smp/world"), not the person's home folder.
+async fn call_as(
+    ctx: &Ctx,
+    actor: crate::storage::activity::Actor,
+    method: &str,
+    params: &Value,
+) -> RpcResult {
+    let result = crate::storage::activity::acting_as(actor, dispatch(ctx, method, params)).await;
+    result.map_err(|mut e| {
+        let mut root = ctx.core.paths().root().display().to_string();
+        root.push(std::path::MAIN_SEPARATOR);
+        e.message = e.message.replace(&root, "");
+        e
+    })
+}
+
 // The server ---------------------------------------------------------------------
 
 /// The running control server. Dropping it stops listening and removes the socket.
@@ -194,13 +211,17 @@ impl Server {
     /// Calls a method in this process, exactly as a client on the socket would (the
     /// desktop app's window uses this).
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, CallError> {
-        let call = dispatch(&self.ctx, method, &params);
-        crate::storage::activity::acting_as(crate::storage::activity::Actor::You, call)
-            .await
-            .map_err(|e| CallError {
-                code: e.code,
-                message: e.message,
-            })
+        call_as(
+            &self.ctx,
+            crate::storage::activity::Actor::You,
+            method,
+            &params,
+        )
+        .await
+        .map_err(|e| CallError {
+            code: e.code,
+            message: e.message,
+        })
     }
 
     /// The engine's events from now on, as protocol events (what `subscribe` sends).
@@ -610,11 +631,7 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
         });
         return reply(id, result);
     }
-    let call = dispatch(ctx, method, &params);
-    reply(
-        id,
-        crate::storage::activity::acting_as(conn.actor, call).await,
-    )
+    reply(id, call_as(ctx, conn.actor, method, &params).await)
 }
 
 // Params --------------------------------------------------------------------------

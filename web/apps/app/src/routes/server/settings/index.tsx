@@ -54,7 +54,11 @@ export default function SettingsTab({ server }: { server: ServerDetails }) {
           {
             id: "java",
             label:
-              s.motd != null ? (s.java_choices?.length ? "Java and list" : "Server list") : "Java",
+              s.motd != null
+                ? s.java_choices?.length
+                  ? "Java & server list"
+                  : "Server list"
+                : "Java",
             icon: s.motd != null ? MessageSquareText : Boxes,
           },
         ]

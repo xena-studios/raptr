@@ -59,6 +59,17 @@ pub(super) fn confirm(confirmed: bool, what: &str) -> Result<(), RpcError> {
     }
 }
 
+/// [`confirm`] for methods AI tools must ask about first (see
+/// [`p::Method::ask_first`]); the app and the `raptr` command needn't.
+pub(super) fn confirm_if_ai(confirmed: bool, what: &str) -> Result<(), RpcError> {
+    use crate::storage::activity::{Actor, current_actor};
+    if current_actor() == Some(Actor::Ai) {
+        confirm(confirmed, what)
+    } else {
+        Ok(())
+    }
+}
+
 /// The add-on kind to use: the one asked for, or the server's only one.
 pub(super) fn addon_kind(
     core: &Core,
@@ -130,6 +141,13 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         "create_server" => create_server(core, parse(params)?).await,
         "import_server" => {
             let q: p::ImportServer = parse(params)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This brings in the server at {}; its files can run on this computer.",
+                    q.path
+                ),
+            )?;
             let (id, plan) = core
                 .import_path(
                     std::path::Path::new(&q.path),

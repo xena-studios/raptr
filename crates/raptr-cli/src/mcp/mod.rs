@@ -15,6 +15,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use raptr_core::integrations::control::{Client, ControlError};
+use raptr_core::protocol;
 use raptr_core::storage::paths::Paths;
 use serde_json::{Value, json};
 
@@ -22,12 +23,31 @@ use tools::{is_tool, read_only, summarize, tools};
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Raptr runs game servers (Minecraft, Terraria, Steam games, \
-Pterodactyl eggs) on this computer. Start with list_servers. Servers are named by `id`. \
-After start/stop/restart, poll server_status for the state and read console_tail (pass its \
-`cursor` back as `since` for only new lines). Ask the user before delete_server, \
-backup_restore or delete_file; they need \"confirm\": true. Stop a server before editing \
-its world files, and make a backup first.";
+/// What the model is told first. The methods that need `"confirm": true` come from the
+/// protocol, so the list can't drift.
+fn instructions() -> String {
+    let named = |pick: fn(&protocol::Method) -> bool| {
+        protocol::METHODS
+            .iter()
+            .filter(|m| m.tool && pick(m))
+            .map(|m| m.name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "Raptr runs game servers (Minecraft, Terraria, Steam games, Pterodactyl eggs) on this \
+         computer. Start with list_servers. Servers are named by `id`. After \
+         start/stop/restart, poll server_status for the state and read console_tail (pass \
+         its `cursor` back as `since` for only new lines). Ask the user before calling a \
+         method that deletes or replaces something ({}) or one that can run code on this \
+         computer, open a server to the internet or send data away ({}); they need \
+         \"confirm\": true, so only pass it once the user said yes. write_file replaces a \
+         file's whole content. Stop a server before editing its world files, and make a \
+         backup first.",
+        named(|m| m.destructive),
+        named(|m| m.ask_first),
+    )
+}
 
 /// Who this is on the control socket: the activity log credits its changes to an AI tool.
 const AS: &str = "mcp";
@@ -172,7 +192,7 @@ fn handle(
                 "protocolVersion": version,
                 "capabilities": { "tools": {}, "resources": {} },
                 "serverInfo": { "name": "raptr", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(),
             }))
         }
         "ping" => Ok(json!({})),

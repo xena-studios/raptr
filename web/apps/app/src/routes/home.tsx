@@ -7,6 +7,7 @@ import { Link } from "@tanstack/react-router";
 import { AlertTriangle, FolderInput, Play, Plus, Server, Square, Users } from "lucide-react";
 import { Failed, Loading } from "@/components/empty";
 import { ScreenHeader, Section } from "@/components/page";
+import { useAskIfPlaying } from "@/components/power";
 import { ServerContextMenu } from "@/components/server-menu";
 import { Stat } from "@/components/stat";
 import { StateLabel } from "@/components/state";
@@ -44,9 +45,9 @@ export function Home() {
   const trouble = list.filter(failed);
   const { loose, groups } = sidebarOrder(list);
   const groupNames = groups.map(([g]) => g);
-  // Ungrouped servers first (titled only when there are groups too), then each group.
+  // Servers not in a group first (titled only when there are groups too), then each group.
   const sections: [string, ServerSummary[]][] = loose.length
-    ? [[groups.length ? "Ungrouped" : "", loose], ...groups]
+    ? [[groups.length ? "Other servers" : "", loose], ...groups]
     : groups;
 
   return (
@@ -79,7 +80,7 @@ export function Home() {
             <Stat icon={Users} label="Playing" value={String(players)} />
             <Stat
               icon={AlertTriangle}
-              label="Need a look"
+              label="Need attention"
               value={String(trouble.length)}
               hint={trouble.map((s) => s.name).join(", ") || undefined}
             />
@@ -104,6 +105,7 @@ export function Home() {
  *  button. The whole card opens it; right-click for everything else. */
 function ServerCard({ server: s, groups }: { server: ServerSummary; groups: string[] }) {
   const power = usePower(s.id);
+  const ask = useAskIfPlaying(s.players?.online);
   const startable = canStart(s.state);
   const canStop = s.state === "running";
   return (
@@ -131,7 +133,10 @@ function ServerCard({ server: s, groups }: { server: ServerSummary; groups: stri
                 <button
                   type="button"
                   aria-label={`${startable ? "Start" : "Stop"} ${s.name}`}
-                  onClick={() => power.mutate(startable ? "start" : "stop")}
+                  onClick={async () => {
+                    if (startable) power.mutate("start");
+                    else if (await ask("stop")) power.mutate("stop");
+                  }}
                   disabled={power.isPending}
                   className="relative z-10 grid size-8 shrink-0 place-items-center rounded-md border text-muted-foreground transition-colors hover:border-brand/50 hover:text-foreground disabled:opacity-50"
                 >

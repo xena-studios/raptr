@@ -19,9 +19,9 @@ use crate::catalog::providers;
 use crate::schedules::{self, Schedule};
 use crate::storage::activity::Kind;
 use crate::storage::backup;
-use crate::{Error, Event, Result, ServerConfig, ServerState};
+use crate::{Error, Event, PendingInstall, Result, ServerConfig, ServerState};
 
-use super::{Core, Inner, STOP_TIMEOUT, blocking, install::install};
+use super::{Core, Inner, STOP_TIMEOUT, blocking, install::install, lock};
 
 /// How long a check's answer is kept before the providers are asked again.
 pub const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
@@ -230,13 +230,7 @@ async fn safe_update(
             "Install the server before updating it.".into(),
         ));
     }
-    if inner
-        .servers
-        .lock()
-        .unwrap()
-        .get(id)
-        .is_some_and(|e| e.leftover)
-    {
+    if lock(&inner.servers).get(id).is_some_and(|e| e.leftover) {
         return Err(Error::InvalidState(
             "An earlier run of this server may still be running. End it first.".into(),
         ));
@@ -317,6 +311,10 @@ async fn update_claimed(
     };
     match verdict {
         Ok(()) => {
+            inner.modify_config(id, |config| {
+                config.install_pending = None;
+                Ok(())
+            })?;
             if !was_running {
                 inner.say(
                     id,
@@ -346,7 +344,7 @@ async fn install_new(
     installer: Installer,
 ) -> std::result::Result<(), Fail> {
     {
-        let mut servers = inner.servers.lock().unwrap();
+        let mut servers = lock(&inner.servers);
         let entry = servers
             .get_mut(id)
             .ok_or_else(|| Fail::Broken("The server was deleted.".into()))?;
@@ -354,6 +352,15 @@ async fn install_new(
         entry.last_error = None;
     }
     inner.emit_state(id);
+    inner
+        .modify_config(id, |config| {
+            config.install_pending = Some(PendingInstall {
+                to: to.to_string(),
+                update: true,
+            });
+            Ok(())
+        })
+        .map_err(|e| Fail::Broken(format!("Couldn't save its settings: {e}")))?;
     inner.say(id, format!("Installing {to}…"));
     let task = {
         let rt = inner.rt.clone();
@@ -364,22 +371,21 @@ async fn install_new(
                 Installer::Custom(change) => {
                     let folder = inner.paths.server(&id);
                     blocking(move || change(&folder)).await?;
-                    let mut config = inner.config(&id)?;
-                    let mut installed = config.installed.clone().unwrap_or_default();
-                    installed.build = Some(to);
-                    config.installed = Some(installed);
-                    inner.update_config(config)?;
+                    inner.modify_config(&id, |config| {
+                        config.installed.get_or_insert_with(Default::default).build = Some(to);
+                        Ok(())
+                    })?;
                     inner.set_state(&id, ServerState::Offline, None);
                     Ok(())
                 }
             }
         })
     };
-    if let Some(entry) = inner.servers.lock().unwrap().get_mut(id) {
+    if let Some(entry) = lock(&inner.servers).get_mut(id) {
         entry.install_task = Some(task.abort_handle());
     }
     let result = task.await;
-    if let Some(entry) = inner.servers.lock().unwrap().get_mut(id) {
+    if let Some(entry) = lock(&inner.servers).get_mut(id) {
         entry.install_task = None;
     }
     match result {
@@ -457,10 +463,7 @@ async fn wait_running(
 
 /// "It crashed while starting: <why>", with the crash's own explanation when there is one.
 fn crashed(inner: &Inner, id: &str, what: &str) -> Fail {
-    let why = inner
-        .servers
-        .lock()
-        .unwrap()
+    let why = lock(&inner.servers)
         .get(id)
         .and_then(|e| e.last_error.clone());
     Fail::Broken(match why {
@@ -500,9 +503,11 @@ async fn rollback(
                 ))
             })?;
     }
-    let mut config = inner.config(id)?;
-    config.installed = before.installed.clone();
-    inner.update_config(config)?;
+    inner.modify_config(id, |config| {
+        config.installed = before.installed.clone();
+        config.install_pending = None;
+        Ok(())
+    })?;
     if inner.state(id)? != ServerState::Offline {
         inner.set_state(id, ServerState::Offline, None);
     }

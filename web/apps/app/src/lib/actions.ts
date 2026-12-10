@@ -12,10 +12,10 @@ export type Power = "start" | "stop" | "restart" | "kill";
 export function usePower(id: string) {
   return useMutation({
     mutationFn: (action: Power) => raptr.call(action, { id }),
-    onSuccess: (summary) => {
-      queryClient.setQueryData(["server", id], (s: object | undefined) =>
-        s ? { ...s, ...summary } : s,
-      );
+    // Refetch rather than merge the reply: a state event can arrive before the reply,
+    // and the reply's older state would win.
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["server", id] });
       void queryClient.invalidateQueries({ queryKey: ["servers"] });
     },
     onError: (e, action) => toast.error(`Couldn't ${action} the server`, message(e)),

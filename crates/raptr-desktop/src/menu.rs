@@ -4,8 +4,6 @@
 //! as a `raptr:menu` event; the rest are handled here. Development and beta builds add a
 //! Develop menu: the Web Inspector, reload, test servers and the logs.
 
-use std::path::Path;
-
 use raptr_core::integrations::tools::{reveal, system_open_command};
 use tauri::image::Image;
 use tauri::menu::{
@@ -170,9 +168,9 @@ pub fn on_event(app: &AppHandle, event: &MenuEvent) {
                 };
             }
         }
-        "website" => open_url(WEBSITE),
-        "issues" => open_url(ISSUES),
-        "source" => open_url(SOURCE),
+        "website" => crate::window::open_url(WEBSITE),
+        "issues" => crate::window::open_url(ISSUES),
+        "source" => crate::window::open_url(SOURCE),
         // updates, settings, new, text-*, sidebar, back, forward: the screen handles them.
         other => {
             crate::window::show_main(app);
@@ -183,11 +181,5 @@ pub fn on_event(app: &AppHandle, event: &MenuEvent) {
                 ));
             }
         }
-    }
-}
-
-fn open_url(url: &str) {
-    if let Err(e) = system_open_command(Path::new(url)).spawn() {
-        tracing::warn!("couldn't open {url}: {e}");
     }
 }

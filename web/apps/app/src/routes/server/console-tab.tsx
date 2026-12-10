@@ -13,8 +13,9 @@ import { isMinecraft } from "./tabs";
 export default function ConsoleTab({ server }: { server: ServerDetails }) {
   const samples = useStats(server.id);
   const running = server.state === "running";
-  const cpu = running && server.cpu_percent != null ? `${Math.round(server.cpu_percent)}%` : "—";
-  const memory = running && server.memory_mb != null ? megabytes(server.memory_mb) : "—";
+  const latest = samples.at(-1);
+  const cpu = running && latest?.cpu != null ? `${Math.round(latest.cpu)}%` : "—";
+  const memory = running && latest?.memory != null ? megabytes(latest.memory) : "—";
   const hasPlayers = server.players != null || isMinecraft(server);
   const players =
     running && server.players ? `${server.players.online}/${server.players.max}` : "—";
@@ -26,6 +27,11 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
         canSend={running || server.state === "starting"}
         live={running}
         offline={server.state === "stopped" || server.state === "crashed"}
+        idle={
+          server.state === "stopped"
+            ? `${server.name} is stopped. Start it to see what it's doing here.`
+            : undefined
+        }
         className="min-w-0 flex-1"
         toolbar={
           running && (

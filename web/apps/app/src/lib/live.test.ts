@@ -37,7 +37,8 @@ describe("live events patch the cache", () => {
     const d = queryClient.getQueryData<ServerDetails>(["server", "smp"]);
     expect(d?.players?.online).toBe(2);
     expect(d?.busy).toBe("Backing up");
-    expect(d?.cpu_percent).toBe(12.5);
+    // Stats go to the stats store, not the server's query (no re-render per tick).
+    expect(d?.cpu_percent).not.toBe(12.5);
   });
 
   it("a deleted server leaves the cache", () => {

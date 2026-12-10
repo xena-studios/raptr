@@ -19,7 +19,7 @@ use crate::storage::activity::Kind;
 use crate::storage::files::{read_inside, write_inside};
 use crate::{Error, Result, ServerState};
 
-use super::{Core, Inner};
+use super::{Core, Inner, lock};
 
 /// How long to wait for the server's answer to a command.
 const REPLY_WAIT: Duration = Duration::from_secs(5);
@@ -176,12 +176,7 @@ async fn players(inner: &Arc<Inner>, id: &str) -> Result<PlayerLists> {
     let whitelist_on = property(&properties, edition.whitelist_key())
         .or_else(|| property(&properties, "white-list"))
         .is_some_and(|v| v == "true");
-    let info = inner
-        .servers
-        .lock()
-        .unwrap()
-        .get(id)
-        .map(super::Entry::info);
+    let info = lock(&inner.servers).get(id).map(super::Entry::info);
     let running = info
         .as_ref()
         .is_some_and(|i| i.state == ServerState::Running);

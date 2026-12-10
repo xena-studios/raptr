@@ -41,6 +41,17 @@ impl Paths {
         self.servers().join(id)
     }
 
+    /// Servers' settings, one `<id>.toml` each. Kept outside the server folders: a
+    /// server (or its container) can write to its own folder, but mustn't change how
+    /// Raptr runs it.
+    pub fn configs(&self) -> PathBuf {
+        self.root.join("configs")
+    }
+
+    pub fn config(&self, id: &str) -> PathBuf {
+        self.configs().join(format!("{id}.toml"))
+    }
+
     pub fn java_runtimes(&self) -> PathBuf {
         self.root.join("runtimes").join("java")
     }

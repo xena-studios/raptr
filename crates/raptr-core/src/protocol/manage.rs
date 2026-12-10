@@ -266,6 +266,9 @@ pub struct FilesPull {
     /// The file's name; the address's last part if left out.
     #[serde(default)]
     pub name: Option<String>,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

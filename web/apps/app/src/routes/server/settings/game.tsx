@@ -2,7 +2,9 @@
 // checked as you type, everything else in plain fields, each with its default one click
 // away. Saved together; they apply at the next start, so the server must be stopped.
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
+  ArrowUpRight,
   ChevronDown,
   CircleAlert,
   CircleCheck,
@@ -10,17 +12,25 @@ import {
   RotateCcw,
   Square,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Select } from "@/components/form";
+import { useAskIfPlaying } from "@/components/power";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
+import { useDebounced, useUncoverFocus } from "@/lib/hooks";
 import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
+import { isMinecraft } from "../tabs";
 import { Part, type Settings, useChange } from "./shared";
 
 type Value = Settings["values"][number];
+
+// Game rules a Minecraft server keeps in server.properties (shown in Config). An egg
+// may repeat them as variables, which then disagree with the file; those are hidden.
+const PROPERTY_KEYS =
+  /^(DIFFICULTY|MAX_?PLAYERS|GAME_?MODE|LEVEL_?NAME|WORLD(_?NAME)?|MOTD|DESCRIPTION|ONLINE_?MODE|PVP|VIEW_?DISTANCE|SIMULATION_?DISTANCE|HARDCORE|WHITE_?LIST|SPAWN_?PROTECTION|LEVEL_?(SEED|TYPE)|SEED)$/i;
 
 export function GameSettings({
   server,
@@ -33,6 +43,7 @@ export function GameSettings({
 }) {
   const change = useChange(server.id, "Saved. It applies at the next start.");
   const power = usePower(server.id);
+  const ask = useAskIfPlaying(server.players?.online);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [advanced, setAdvanced] = useState(false);
   const current = (v: Value) => draft[v.key] ?? v.value;
@@ -43,8 +54,10 @@ export function GameSettings({
     setDraft(next);
   };
   const count = Object.keys(draft).length;
+  useUncoverFocus(count > 0);
   const memory = s.values.find((v) => v.key === "MEMORY");
-  const rest = s.values.filter((v) => v !== memory);
+  const minecraft = isMinecraft(server);
+  const rest = s.values.filter((v) => v !== memory && !(minecraft && PROPERTY_KEYS.test(v.key)));
   const basic = rest.filter((v) => !v.advanced);
   const extra = rest.filter((v) => v.advanced);
   const changedExtra = extra.filter((v) => draft[v.key] !== undefined).length;
@@ -73,7 +86,7 @@ export function GameSettings({
           <Button
             size="sm"
             variant="outline"
-            onClick={() => power.mutate("stop")}
+            onClick={() => void ask("stop").then((ok) => ok && power.mutate("stop"))}
             disabled={power.isPending}
           >
             <Square data-icon="inline-start" /> Stop it
@@ -113,6 +126,19 @@ export function GameSettings({
               <div className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2">{extra.map(field)}</div>
             )}
           </div>
+        )}
+        {minecraft && (
+          <p className="text-sm text-muted-foreground">
+            Game rules like difficulty and max players are in{" "}
+            <Link
+              to="/servers/$id/$tab"
+              params={{ id: server.id, tab: "config" }}
+              className="inline-flex items-center gap-0.5 font-medium text-foreground underline-offset-2 hover:underline"
+            >
+              Config <ArrowUpRight className="size-3" />
+            </Link>
+            .
+          </p>
         )}
       </div>
       {count > 0 && (
@@ -237,11 +263,7 @@ function PortCheck({
   port: number;
   onUse: (p: number) => void;
 }) {
-  const [settled, setSettled] = useState(port);
-  useEffect(() => {
-    const t = setTimeout(() => setSettled(port), 300);
-    return () => clearTimeout(t);
-  }, [port]);
+  const settled = useDebounced(port, 300);
   const valid = Number.isInteger(settled) && settled >= 1 && settled <= 65535;
   const check = useQuery({
     queryKey: ["port-check", server, keyName, settled],
@@ -307,7 +329,7 @@ function MemoryField({
   return (
     <div className="flex flex-col gap-2">
       <Label
-        v={v}
+        v={{ ...v, label: "Memory" }}
         changed={value !== v.value}
         onReset={
           !disabled && advice && mb !== advice.recommended_mb

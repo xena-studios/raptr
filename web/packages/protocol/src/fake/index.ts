@@ -441,7 +441,7 @@ export class FakeEngine implements Transport {
     kuma.diagnosis = {
       title: "The port is already in use",
       explanation:
-        "Something else on this computer uses port 3001. Pick another port in Settings, or stop the other program.",
+        "Something else on this computer uses port 3001. Pick another port in the Network tab, or stop the other program.",
       fix: null,
       fix_label: null,
       details: ["Error: listen EADDRINUSE: address already in use :::3001"],

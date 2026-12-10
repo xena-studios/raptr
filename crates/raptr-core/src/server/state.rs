@@ -9,7 +9,7 @@ use crate::runtime::supervisor::ProcessHandle;
 use crate::storage::store;
 use crate::{ConsoleLine, Error, Event, LineSource, Result, ServerConfig, ServerState};
 
-use super::{Inner, MAX_QUEUED_LOSSY};
+use super::{Inner, MAX_QUEUED_LOSSY, lock};
 
 /// Who asked for a start or stop, until its activity entry is written.
 #[derive(Debug, Clone, Default)]
@@ -24,7 +24,7 @@ impl Inner {
     /// Cancels a running install (Stop and Kill do this). Returns whether there was one.
     pub fn cancel_install(&self, id: &str) -> bool {
         let task = {
-            let mut servers = self.servers.lock().unwrap();
+            let mut servers = lock(&self.servers);
             match servers.get_mut(id) {
                 Some(entry) if entry.state == ServerState::Installing => {
                     entry.state = ServerState::InstallFailed;
@@ -46,7 +46,7 @@ impl Inner {
     /// The check and the change happen under one lock.
     pub fn begin_install(&self, id: &str) -> Result<()> {
         {
-            let mut servers = self.servers.lock().unwrap();
+            let mut servers = lock(&self.servers);
             let entry = servers
                 .get_mut(id)
                 .ok_or_else(|| Error::UnknownServer(id.into()))?;
@@ -68,7 +68,7 @@ impl Inner {
     /// checking both in one step so a start can't slip in between.
     pub fn claim_stopped(&self, id: &str, busy: &str, running_message: &str) -> Result<()> {
         {
-            let mut servers = self.servers.lock().unwrap();
+            let mut servers = lock(&self.servers);
             let entry = servers
                 .get_mut(id)
                 .ok_or_else(|| Error::UnknownServer(id.into()))?;
@@ -92,7 +92,7 @@ impl Inner {
     /// Marks a long job as running, failing if another one is. Clear it with `None`.
     pub fn set_busy(&self, id: &str, busy: Option<String>) -> Result<()> {
         {
-            let mut servers = self.servers.lock().unwrap();
+            let mut servers = lock(&self.servers);
             let entry = servers
                 .get_mut(id)
                 .ok_or_else(|| Error::UnknownServer(id.into()))?;
@@ -113,29 +113,27 @@ impl Inner {
     }
 
     pub fn check_not_busy(&self, id: &str) -> Result<()> {
-        match self
-            .servers
-            .lock()
-            .unwrap()
-            .get(id)
-            .and_then(|e| e.busy.clone())
-        {
+        match lock(&self.servers).get(id).and_then(|e| e.busy.clone()) {
             Some(busy) => Err(Error::InvalidState(format!("Wait until it's done: {busy}"))),
             None => Ok(()),
         }
     }
 
+    /// Notes that an earlier run of Raptr left this server's process or container
+    /// running, so it can't start until that's ended.
+    pub fn mark_leftover(&self, id: &str) {
+        if let Some(entry) = lock(&self.servers).get_mut(id) {
+            entry.leftover = true;
+        }
+    }
+
     pub fn process(&self, id: &str) -> Option<ProcessHandle> {
-        self.servers
-            .lock()
-            .unwrap()
-            .get(id)
-            .and_then(|e| e.process.clone())
+        lock(&self.servers).get(id).and_then(|e| e.process.clone())
     }
 
     /// Records a crash; returns whether auto-restart should try again.
     pub fn record_crash(&self, id: &str) -> bool {
-        let mut servers = self.servers.lock().unwrap();
+        let mut servers = lock(&self.servers);
         let Some(entry) = servers.get_mut(id) else {
             return false;
         };
@@ -152,7 +150,7 @@ impl Inner {
     }
 
     pub fn set_stats(&self, id: &str, stats: Option<Stats>) {
-        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+        if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry.stats = stats;
         }
         self.emit(Event::Stats {
@@ -163,10 +161,7 @@ impl Inner {
 
     /// Running Minecraft Java servers that are ready, and their ports, for player counts.
     pub fn minecraft_ports(&self) -> Vec<(String, u16)> {
-        let running: Vec<(String, ServerConfig)> = self
-            .servers
-            .lock()
-            .unwrap()
+        let running: Vec<(String, ServerConfig)> = lock(&self.servers)
             .iter()
             .filter(|(_, e)| e.state == ServerState::Running)
             .map(|(id, e)| (id.clone(), e.config.clone()))
@@ -183,10 +178,7 @@ impl Inner {
 
     /// Running egg servers that answer Steam's player query, and the port to ask.
     pub fn source_query_ports(&self) -> Vec<(String, u16)> {
-        let running: Vec<(String, ServerConfig)> = self
-            .servers
-            .lock()
-            .unwrap()
+        let running: Vec<(String, ServerConfig)> = lock(&self.servers)
             .iter()
             .filter(|(_, e)| e.state == ServerState::Running)
             .map(|(id, e)| (id.clone(), e.config.clone()))
@@ -202,34 +194,26 @@ impl Inner {
     }
 
     pub fn is_running(&self, id: &str) -> bool {
-        self.servers
-            .lock()
-            .unwrap()
+        lock(&self.servers)
             .get(id)
             .is_some_and(|e| e.process.is_some())
     }
 
     /// Whether any server is starting, running or stopping.
     pub fn any_running(&self) -> bool {
-        self.servers
-            .lock()
-            .unwrap()
-            .values()
-            .any(|e| e.state.can_kill())
+        lock(&self.servers).values().any(|e| e.state.can_kill())
     }
 
     /// Running servers' process ids.
     pub fn running_pids(&self) -> Vec<(String, u32)> {
-        self.servers
-            .lock()
-            .unwrap()
+        lock(&self.servers)
             .iter()
             .filter_map(|(id, e)| Some((id.clone(), e.process.as_ref()?.pid?)))
             .collect()
     }
 
     pub fn server_ids(&self) -> Vec<String> {
-        self.servers.lock().unwrap().keys().cloned().collect()
+        lock(&self.servers).keys().cloned().collect()
     }
 
     /// Saves what a server made from a library egg points at (`<id>.json` naming the
@@ -265,9 +249,7 @@ impl Inner {
 
     /// Running servers' containers.
     pub fn running_containers(&self) -> Vec<(String, bollard::Docker, String)> {
-        self.servers
-            .lock()
-            .unwrap()
+        lock(&self.servers)
             .iter()
             .filter_map(|(id, e)| {
                 let (docker, name) = e.process.as_ref()?.container.clone()?;
@@ -307,34 +289,40 @@ impl Inner {
     }
 
     pub fn config(&self, id: &str) -> Result<ServerConfig> {
-        self.servers
-            .lock()
-            .unwrap()
+        lock(&self.servers)
             .get(id)
             .map(|e| e.config.clone())
             .ok_or_else(|| Error::UnknownServer(id.into()))
     }
 
-    pub fn update_config(&self, config: ServerConfig) -> Result<()> {
+    /// Changes a server's saved settings in one step: reads them, lets `change` edit
+    /// them, saves them and shows them. Nothing is saved if `change` fails. Don't call
+    /// it again from inside `change`.
+    pub fn modify_config<T>(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut ServerConfig) -> Result<T>,
+    ) -> Result<T> {
+        let _one_at_a_time = lock(&self.config_lock);
+        let mut config = self.config(id)?;
+        let out = change(&mut config)?;
         store::save(&self.paths, &config)?;
-        if let Some(entry) = self.servers.lock().unwrap().get_mut(&config.id) {
+        if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry.config = config;
         }
         self.emit(Event::ServersChanged);
-        Ok(())
+        Ok(out)
     }
 
     pub fn state(&self, id: &str) -> Result<ServerState> {
-        self.servers
-            .lock()
-            .unwrap()
+        lock(&self.servers)
             .get(id)
             .map(|e| e.state)
             .ok_or_else(|| Error::UnknownServer(id.into()))
     }
 
     pub fn set_state(&self, id: &str, state: ServerState, error: Option<String>) {
-        let before = match self.servers.lock().unwrap().get_mut(id) {
+        let before = match lock(&self.servers).get_mut(id) {
             Some(entry) => {
                 let before = entry.state;
                 entry.state = state;
@@ -458,7 +446,7 @@ impl Inner {
     /// Remembers who asked for the start or stop that's coming (and how: "kill",
     /// "restart"), for its activity entry.
     pub(crate) fn note_power(&self, id: &str, event: Option<&'static str>) {
-        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+        if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry.power_note = Some(PowerNote {
                 actor: crate::storage::activity::current_actor(),
                 event,
@@ -469,7 +457,7 @@ impl Inner {
 
     /// Adds why to the coming start or stop's activity entry.
     pub(crate) fn note_power_detail(&self, id: &str, detail: String) {
-        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+        if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry
                 .power_note
                 .get_or_insert_with(PowerNote::default)
@@ -478,16 +466,14 @@ impl Inner {
     }
 
     fn take_power_note(&self, id: &str) -> PowerNote {
-        self.servers
-            .lock()
-            .unwrap()
+        lock(&self.servers)
             .get_mut(id)
             .and_then(|e| e.power_note.take())
             .unwrap_or_default()
     }
 
     pub fn set_players(&self, id: &str, players: Option<Players>) {
-        let changed = match self.servers.lock().unwrap().get_mut(id) {
+        let changed = match lock(&self.servers).get_mut(id) {
             Some(entry) if entry.players != players => {
                 entry.players = players.clone();
                 true
@@ -503,7 +489,7 @@ impl Inner {
     }
 
     pub fn set_java_hint(&self, id: &str, major: Option<u32>) {
-        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+        if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry.java_hint = major;
         }
         self.emit(Event::JavaHint {
@@ -514,7 +500,7 @@ impl Inner {
 
     /// Moves `from` to `to` only if the server is still in `from`.
     pub fn transition(&self, id: &str, from: ServerState, to: ServerState) -> bool {
-        let changed = match self.servers.lock().unwrap().get_mut(id) {
+        let changed = match lock(&self.servers).get_mut(id) {
             Some(entry) if entry.state == from => {
                 entry.state = to;
                 true
@@ -533,7 +519,7 @@ impl Inner {
     }
 
     pub(crate) fn emit_state(&self, id: &str) {
-        if let Some(entry) = self.servers.lock().unwrap().get(id) {
+        if let Some(entry) = lock(&self.servers).get(id) {
             self.emit(Event::StateChanged {
                 id: id.into(),
                 state: entry.state,
@@ -545,7 +531,7 @@ impl Inner {
     /// Sets or clears the running process. Returns true if a process was attached to a
     /// server that was told to stop meanwhile: its stop press found nothing to send to.
     pub fn attach_process(&self, id: &str, process: Option<ProcessHandle>) -> bool {
-        match self.servers.lock().unwrap().get_mut(id) {
+        match lock(&self.servers).get_mut(id) {
             Some(entry) => {
                 entry.process = process;
                 entry.process.is_some() && entry.state == ServerState::Stopping
@@ -555,9 +541,7 @@ impl Inner {
     }
 
     pub fn is_same_process(&self, id: &str, generation: u64) -> bool {
-        self.servers
-            .lock()
-            .unwrap()
+        lock(&self.servers)
             .get(id)
             .and_then(|e| e.process.as_ref())
             .is_some_and(|p| p.generation == generation)

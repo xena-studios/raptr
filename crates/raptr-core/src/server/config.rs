@@ -76,27 +76,27 @@ impl Core {
         if name.is_empty() {
             return Err(Error::InvalidState("Give the server a name.".into()));
         }
-        let mut config = self.inner.config(id)?;
-        let recipe = self
-            .inner
-            .recipe(&config.recipe)
-            .ok_or_else(|| Error::InvalidState("This server's recipe isn't installed.".into()))?;
-        let new_values = recipe.check_values(values)?;
-        let mut changes: Vec<String> = recipe
-            .variables
-            .iter()
-            .filter_map(|v| {
-                let old = config.values.get(&v.key).unwrap_or(&v.default);
-                let new = new_values.get(&v.key)?;
-                (old != new).then(|| change_line(&v.label, old, new))
-            })
-            .collect();
-        if config.name != name {
-            changes.insert(0, change_line("Name", &config.name, name));
-        }
-        config.values = new_values;
-        config.name = name.to_string();
-        self.inner.update_config(config)?;
+        let changes = self.inner.modify_config(id, |config| {
+            let recipe = self.inner.recipe(&config.recipe).ok_or_else(|| {
+                Error::InvalidState("This server's recipe isn't installed.".into())
+            })?;
+            let new_values = recipe.check_values(values)?;
+            let mut changes: Vec<String> = recipe
+                .variables
+                .iter()
+                .filter_map(|v| {
+                    let old = config.values.get(&v.key).unwrap_or(&v.default);
+                    let new = new_values.get(&v.key)?;
+                    (old != new).then(|| change_line(&v.label, old, new))
+                })
+                .collect();
+            if config.name != name {
+                changes.insert(0, change_line("Name", &config.name, name));
+            }
+            config.values = new_values;
+            config.name = name.to_string();
+            Ok(changes)
+        })?;
         if !changes.is_empty() {
             self.inner.log(
                 id,
@@ -114,28 +114,30 @@ impl Core {
     /// Restart the server by itself when it crashes (up to 3 times in 10 minutes).
     /// Applies right away, even while it runs.
     pub fn set_auto_restart(&self, id: &str, on: bool) -> Result<()> {
-        let mut config = self.inner.config(id)?;
-        config.auto_restart = on;
-        self.inner.update_config(config)
+        self.inner.modify_config(id, |config| {
+            config.auto_restart = on;
+            Ok(())
+        })
     }
 
     /// Forward the server's ports on the router (UPnP) while it runs. Takes effect at
     /// the next start.
     pub fn set_upnp(&self, id: &str, on: bool) -> Result<()> {
-        let mut config = self.inner.config(id)?;
-        config.upnp = on;
-        self.inner.update_config(config)
+        self.inner.modify_config(id, |config| {
+            config.upnp = on;
+            Ok(())
+        })
     }
 
     /// The person's own domain for the server ("play.example.com"); empty clears it.
     pub fn set_domain(&self, id: &str, domain: &str) -> Result<()> {
         let domain = clean_domain(domain)?;
-        let mut config = self.inner.config(id)?;
-        if config.domain == domain {
+        if self.inner.config(id)?.domain == domain {
             return Ok(());
         }
-        let old = std::mem::replace(&mut config.domain, domain.clone());
-        self.inner.update_config(config)?;
+        let old = self.inner.modify_config(id, |config| {
+            Ok(std::mem::replace(&mut config.domain, domain.clone()))
+        })?;
         self.inner.log(
             id,
             crate::storage::activity::Event::new(
@@ -167,9 +169,9 @@ impl Core {
         if name.is_empty() {
             return Err(Error::InvalidState("Give the server a name.".into()));
         }
-        let mut config = self.inner.config(id)?;
-        let old = std::mem::replace(&mut config.name, name.to_string());
-        self.inner.update_config(config)?;
+        let old = self.inner.modify_config(id, |config| {
+            Ok(std::mem::replace(&mut config.name, name.to_string()))
+        })?;
         self.inner.log(
             id,
             crate::storage::activity::Event::new(
@@ -193,9 +195,10 @@ impl Core {
                 "Keep group names under 40 characters.".into(),
             ));
         }
-        let mut config = self.inner.config(id)?;
-        config.group = group;
-        self.inner.update_config(config)
+        self.inner.modify_config(id, |config| {
+            config.group = group;
+            Ok(())
+        })
     }
 
     /// Every group in use, alphabetically.
@@ -256,9 +259,10 @@ impl Core {
 
     /// Start this server whenever Raptr opens.
     pub fn set_autostart(&self, id: &str, on: bool) -> Result<()> {
-        let mut config = self.inner.config(id)?;
-        config.autostart = on;
-        self.inner.update_config(config)
+        self.inner.modify_config(id, |config| {
+            config.autostart = on;
+            Ok(())
+        })
     }
 
     pub fn settings(&self) -> settings::AppSettings {
@@ -283,12 +287,13 @@ impl Core {
     /// Which automatic backups to keep, and where backups are copied. Keeping nothing
     /// reads as keeping the newest one.
     pub fn set_backup_settings(&self, id: &str, mut settings: BackupSettings) -> Result<()> {
-        let mut config = self.inner.config(id)?;
         if crate::storage::backup::retention::keeps_nothing(&settings.keep) {
             settings.keep.last = 1;
         }
-        config.backups = settings;
-        self.inner.update_config(config)
+        self.inner.modify_config(id, |config| {
+            config.backups = settings;
+            Ok(())
+        })
     }
 }
 

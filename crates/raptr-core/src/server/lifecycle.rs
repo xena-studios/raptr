@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 use crate::model::BackendKind;
 use crate::runtime::docker;
 use crate::runtime::supervisor::{self, ProcessHandle};
-use crate::storage::{activity, trash};
-use crate::{ConsoleLine, Error, Event, LineSource, Result, ServerState};
+use crate::storage::{activity, store, trash};
+use crate::{ConsoleLine, Error, Event, LineSource, PendingInstall, Result, ServerState};
 
 use super::install::{Extras, install};
-use super::{Core, Inner, STOP_TIMEOUT, blocking};
+use super::{Core, Inner, STOP_TIMEOUT, blocking, lock};
 
 impl Core {
     /// Starts every server marked to start with the app. The app calls this once; the
@@ -51,6 +51,16 @@ impl Core {
     pub(super) fn spawn_install_with(&self, id: &str, extras: Extras) {
         let inner = self.inner.clone();
         let id = id.to_string();
+        let marked = inner.modify_config(&id, |config| {
+            config.install_pending = Some(PendingInstall {
+                to: config.version.clone(),
+                update: false,
+            });
+            Ok(())
+        });
+        if let Err(e) = marked {
+            tracing::warn!("couldn't note the install in the server's settings: {e}");
+        }
         let task = {
             let (inner, id) = (inner.clone(), id.clone());
             self.runtime.spawn(activity::keep_actor(async move {
@@ -61,7 +71,7 @@ impl Core {
                 }
             }))
         };
-        if let Some(entry) = inner.servers.lock().unwrap().get_mut(&id) {
+        if let Some(entry) = lock(&inner.servers).get_mut(&id) {
             entry.install_task = Some(task.abort_handle());
         }
     }
@@ -70,10 +80,7 @@ impl Core {
     /// container) running. Such a server is shown as crashed and can't start until
     /// [`Self::end_leftover`] ends it.
     pub fn has_leftover(&self, id: &str) -> bool {
-        self.inner
-            .servers
-            .lock()
-            .unwrap()
+        lock(&self.inner.servers)
             .get(id)
             .is_some_and(|e| e.leftover)
     }
@@ -85,7 +92,7 @@ impl Core {
         let id = id.to_string();
         self.spawn(async move {
             let (backend, recipe) = {
-                let servers = inner.servers.lock().unwrap();
+                let servers = lock(&inner.servers);
                 let entry = servers
                     .get(&id)
                     .ok_or_else(|| Error::UnknownServer(id.clone()))?;
@@ -108,7 +115,7 @@ impl Core {
                     docker::remove(&docker, &format!("raptr-{id}")).await;
                 }
             }
-            if let Some(entry) = inner.servers.lock().unwrap().get_mut(&id) {
+            if let Some(entry) = lock(&inner.servers).get_mut(&id) {
                 entry.leftover = false;
             }
             inner.say(&id, "Ended what an earlier run left running.".into());
@@ -129,10 +136,14 @@ impl Core {
                 let _ = inner.set_busy(&id, None);
                 return Err(Error::io("delete", &folder)(e));
             }
+            if let Err(e) = store::remove(&inner.paths, &id) {
+                tracing::warn!("couldn't delete {id}'s settings: {e}");
+            }
             // Its trash goes with it; backups stay.
-            let _ = trash::empty(&inner.paths, &id);
+            let (paths, trashed) = (inner.paths.clone(), id.clone());
+            let _ = blocking(move || trash::empty(&paths, &trashed)).await;
             crate::storage::activity::remove(&inner.paths, &id);
-            inner.servers.lock().unwrap().remove(&id);
+            lock(&inner.servers).remove(&id);
             // Not shared any more, and its tunnel isn't handed to a new server.
             crate::integrations::playit::forget(&inner, &id);
             inner.emit(Event::ServerDeleted { id: id.clone() });
@@ -155,7 +166,7 @@ impl Core {
         if self.inner.cancel_install(id) {
             return Ok(());
         }
-        let mut servers = self.inner.servers.lock().unwrap();
+        let mut servers = lock(&self.inner.servers);
         let entry = servers
             .get_mut(id)
             .ok_or_else(|| Error::UnknownServer(id.into()))?;
@@ -197,7 +208,7 @@ impl Inner {
 
     fn start_as(self: &Arc<Self>, id: &str, job: bool) -> Result<()> {
         {
-            let mut servers = self.servers.lock().unwrap();
+            let mut servers = lock(&self.servers);
             let entry = servers
                 .get_mut(id)
                 .ok_or_else(|| Error::UnknownServer(id.into()))?;
@@ -240,7 +251,7 @@ impl Inner {
         let stop = self
             .recipe(&self.config(id)?.recipe)
             .map_or_else(|| "stop".to_string(), |r| r.startup.stop);
-        if let Some(entry) = self.servers.lock().unwrap().get_mut(id) {
+        if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry.state = ServerState::Stopping;
         }
         self.note_power(id, Some("restart"));
@@ -283,7 +294,7 @@ impl Inner {
             return Ok(());
         }
         let process = {
-            let mut servers = self.servers.lock().unwrap();
+            let mut servers = lock(&self.servers);
             let entry = servers
                 .get_mut(id)
                 .ok_or_else(|| Error::UnknownServer(id.into()))?;
@@ -344,7 +355,7 @@ impl Inner {
             return Ok(());
         }
         let (process, stopping) = {
-            let mut servers = self.servers.lock().unwrap();
+            let mut servers = lock(&self.servers);
             let entry = servers
                 .get_mut(id)
                 .ok_or_else(|| Error::UnknownServer(id.into()))?;

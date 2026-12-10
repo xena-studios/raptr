@@ -81,6 +81,9 @@ Add --json to versions, list, doctor, tools, addons list/search/info, schedules 
 players, worlds and the commands above for machine-readable output.
 Set RAPTR_HOME to use a different data folder.";
 
+/// Why a command that changes servers here is refused while the app owns them.
+pub(crate) const APP_IS_OPEN: &str = "Raptr is open: do this in the app, or quit it first.";
+
 /// What `create` and `versions` use when no egg is given.
 const DEFAULT_EGG: &str = "minecraft/paper";
 
@@ -148,6 +151,12 @@ fn main() -> Result<()> {
         Some("run") if try_connect(&paths)?.is_some() => bail!(
             "Raptr is running and owns your servers. Use `start`, `console --follow` and `send`, or quit it first."
         ),
+        // These would load a second copy of your servers beside the app's.
+        Some("schedules" | "addons" | "modpack" | "share" | "egg" | "network")
+            if try_connect(&paths)?.is_some() =>
+        {
+            bail!(APP_IS_OPEN)
+        }
         _ => {}
     }
 

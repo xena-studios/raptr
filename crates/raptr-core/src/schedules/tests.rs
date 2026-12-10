@@ -740,6 +740,7 @@ fn core_with_server() -> (tempfile::TempDir, crate::Core) {
         stop_when_empty_minutes: None,
         domain: None,
         backups: Default::default(),
+        install_pending: None,
     };
     crate::storage::store::save(&paths, &config).unwrap();
     let core = crate::Core::new(paths).unwrap();
@@ -760,9 +761,12 @@ fn online(core: &crate::Core, n: Option<u32>) {
 
 /// Saves a schedule straight to the config, skipping the game checks.
 fn save(core: &crate::Core, schedule: Schedule) {
-    let mut config = core.inner.config("s").unwrap();
-    config.schedules.push(schedule);
-    core.inner.update_config(config).unwrap();
+    core.inner
+        .modify_config("s", |c| {
+            c.schedules.push(schedule);
+            Ok(())
+        })
+        .unwrap();
 }
 
 fn get(core: &crate::Core, id: &str) -> Schedule {
@@ -849,9 +853,12 @@ fn the_empty_trigger_runs_once_per_empty_stretch() {
     assert_eq!(get(&core, "e").last_run, first);
     // Pretend the new stretch began 10 minutes ago and the last run was before it.
     set_empty_at(10);
-    let mut config = core.inner.config("s").unwrap();
-    config.schedules[0].last_run = Some(Local::now() - chrono::Duration::minutes(30));
-    core.inner.update_config(config).unwrap();
+    core.inner
+        .modify_config("s", |c| {
+            c.schedules[0].last_run = Some(Local::now() - chrono::Duration::minutes(30));
+            Ok(())
+        })
+        .unwrap();
     core.inner.check_empty_servers();
     assert!(get(&core, "e").last_run > first);
     wait_idle(&core, "e");

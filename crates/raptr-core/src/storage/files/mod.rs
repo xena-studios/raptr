@@ -16,10 +16,10 @@ use crate::{Error, Result};
 
 pub(crate) use archive::zip_items;
 pub use archive::{ArchiveFormat, compress, extract, is_archive};
-pub(crate) use download::download_url;
 pub use download::{
     MAX_DOWNLOAD_BYTES, UrlDownloadProgress, check_download_url, download_name, is_public_ip,
 };
+pub(crate) use download::{download_url, get_public};
 
 /// Text files bigger than this aren't read here: open them in another editor.
 pub const MAX_EDIT_BYTES: u64 = 4 * 1024 * 1024;
@@ -175,10 +175,22 @@ pub fn read(paths: &Paths, id: &str, rel: &str, as_base64: bool) -> Result<FileR
     };
     let path = resolve(paths, id, rel)?;
     let limit = read_limit(as_base64);
+    // Checked before opening: opening a pipe (FIFO) would wait forever.
+    let kind = std::fs::metadata(&path).map_err(Error::io("read", &path))?;
+    if kind.is_dir() {
+        return Err(Error::InvalidState("That's a folder.".into()));
+    }
+    if !kind.is_file() {
+        return Err(Error::InvalidState(
+            "That isn't a file Raptr can open.".into(),
+        ));
+    }
     let file = std::fs::File::open(&path).map_err(Error::io("read", &path))?;
     let meta = file.metadata().map_err(Error::io("read", &path))?;
-    if meta.is_dir() {
-        return Err(Error::InvalidState("That's a folder.".into()));
+    if !meta.is_file() {
+        return Err(Error::InvalidState(
+            "That isn't a file Raptr can open.".into(),
+        ));
     }
     if meta.len() > limit {
         return Err(too_big());
@@ -223,6 +235,9 @@ pub fn modified(paths: &Paths, id: &str, rel: &str) -> Result<Option<DateTime<Lo
 
 /// Saves a text file, writing a temporary file first so a crash can't leave half of it.
 pub fn write_text(paths: &Paths, id: &str, rel: &str, text: &str) -> Result<()> {
+    if rel.trim_matches(['/', '.', ' ']).is_empty() {
+        return Err(Error::InvalidState("Say which file to save.".into()));
+    }
     let path = resolve(paths, id, rel)?;
     crate::storage::store::write_atomic(&path, text.as_bytes())
 }

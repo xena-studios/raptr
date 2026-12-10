@@ -294,6 +294,16 @@ pub(crate) async fn running_labelled(docker: &Docker) -> Vec<String> {
         .collect()
 }
 
+/// Whether the container exists and is running.
+pub(crate) async fn is_running(docker: &Docker, name: &str) -> bool {
+    docker
+        .inspect_container(name, None)
+        .await
+        .ok()
+        .and_then(|c| c.state?.running)
+        .unwrap_or(false)
+}
+
 /// Force-removes a container (ending it if it runs).
 pub(crate) async fn remove(docker: &Docker, name: &str) {
     remove_if_exists(docker, name).await;
@@ -312,7 +322,8 @@ pub(crate) async fn spawn(
     name: &str,
     launch: &Launch,
 ) -> Result<Spawned> {
-    // A container left behind by a crash of Raptr would block the name.
+    // A stopped container left behind by a crash of Raptr would block the name. (A
+    // running one is refused before this: see `supervisor::run_inner`.)
     remove_if_exists(&docker, name).await;
 
     let body = server_container(&canonical_image(image), name, launch);

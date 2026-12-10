@@ -33,6 +33,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { dateTime } from "@/lib/format";
+import { useDebounced } from "@/lib/hooks";
 import { q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
@@ -269,11 +270,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
   const id = server.id;
   const [only, setOnly] = useState<Kind | null>(null);
   const [search, setSearch] = useState("");
-  const [needle, setNeedle] = useState("");
-  useEffect(() => {
-    const t = setTimeout(() => setNeedle(search.trim()), 250);
-    return () => clearTimeout(t);
-  }, [search]);
+  const needle = useDebounced(search.trim(), 250);
 
   const summary = useQuery(q.activitySummary(id));
   const list = useInfiniteQuery({
@@ -332,7 +329,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
   const filtered = only != null || needle !== "";
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 p-6">
+    <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
       {summary.data && <Week summary={summary.data} />}
 
       <div className="flex flex-col gap-3">

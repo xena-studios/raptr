@@ -102,6 +102,8 @@ export const router = createRouter({
   routeTree: tree,
   history: createHashHistory(),
   defaultPreload: "intent",
+  // A screen that breaks shows its error in place; the sidebar and header stay usable.
+  defaultErrorComponent: Crashed,
   scrollRestoration: false,
 });
 

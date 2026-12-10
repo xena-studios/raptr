@@ -24,7 +24,7 @@ pub use worlds::Worlds;
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Runtime;
@@ -99,6 +99,9 @@ pub(crate) struct Inner {
     /// Sees every event first (the control API's console buffers).
     tap: std::sync::RwLock<Option<EventTap>>,
     servers: Mutex<HashMap<String, Entry>>,
+    /// Held while a server's settings are read, changed and saved (see
+    /// [`Inner::modify_config`]), so two changes at once can't lose one another.
+    config_lock: Mutex<()>,
     /// Each server's recent console, for the crash explainer.
     recent: Mutex<HashMap<String, diagnose::Recent>>,
     pub playit: crate::integrations::playit::Playit,
@@ -197,6 +200,8 @@ impl Core {
                         config.recipe
                     )),
                 )
+            } else if let Some(pending) = &config.install_pending {
+                (ServerState::InstallFailed, Some(pending.message()))
             } else if config.installed.is_none() {
                 (
                     ServerState::InstallFailed,
@@ -248,6 +253,7 @@ impl Core {
             events: tx,
             tap: Default::default(),
             servers: Mutex::new(servers),
+            config_lock: Mutex::new(()),
             recent: Default::default(),
         });
         runtime.spawn(stats::run(inner.clone()));
@@ -316,14 +322,14 @@ impl Core {
     }
 
     pub fn servers(&self) -> Vec<ServerInfo> {
-        let servers = self.inner.servers.lock().unwrap();
+        let servers = lock(&self.inner.servers);
         let mut list: Vec<ServerInfo> = servers.values().map(Entry::info).collect();
         list.sort_by_key(|s| s.config.name.to_lowercase());
         list
     }
 
     pub fn server(&self, id: &str) -> Option<ServerInfo> {
-        self.inner.servers.lock().unwrap().get(id).map(Entry::info)
+        lock(&self.inner.servers).get(id).map(Entry::info)
     }
 
     /// Text to paste into a bug report ("Copy report"): versions, OS, settings, servers,
@@ -401,24 +407,31 @@ impl Core {
         self.servers().iter().filter(|s| s.state.can_kill()).count()
     }
 
-    /// Stops every running server and waits up to `timeout` for them to exit, killing
-    /// whatever is left. Call before quitting.
+    /// Stops every running server, cancels installs, and waits up to `timeout` for them
+    /// to exit and for backups, restores and updates to finish, killing whatever is
+    /// left. Call before quitting.
     pub fn shutdown(&self, timeout: Duration) {
-        let running: Vec<String> = self
-            .servers()
-            .into_iter()
-            .filter(|s| s.state.can_kill())
-            .map(|s| s.config.id)
-            .collect();
-        for id in &running {
-            let _ = self.stop(id);
+        let working = |s: &ServerInfo| {
+            s.state.can_kill() || s.state == ServerState::Installing || s.busy.is_some()
+        };
+        for s in self.servers() {
+            // Stop also cancels an install.
+            if s.state.can_kill() || s.state == ServerState::Installing {
+                let _ = self.stop(&s.config.id);
+            }
         }
         let deadline = std::time::Instant::now() + timeout;
-        while std::time::Instant::now() < deadline && self.running_count() > 0 {
+        while std::time::Instant::now() < deadline && self.servers().iter().any(working) {
             std::thread::sleep(Duration::from_millis(100));
         }
-        for id in &running {
-            let _ = self.kill(id);
+        // Checked again: a job may have started its server meanwhile.
+        for s in self.servers() {
+            if s.state.can_kill() || s.state == ServerState::Installing {
+                let _ = self.kill(&s.config.id);
+            }
+            if let Some(busy) = &s.busy {
+                tracing::warn!("quitting before {} finished: {busy}", s.config.id);
+            }
         }
         self.inner.playit.shutdown();
         self.inner.awake.release();
@@ -448,12 +461,26 @@ impl Entry {
 /// At startup: removes unpacked imports and world uploads (`tmp/import-<pid>…`,
 /// `tmp/world-upload-<pid>-…`) left behind when Raptr quit or an install was stopped.
 /// Ones whose process still runs (another Raptr on the same data folder) are kept.
+/// Half-unpacked downloads (`tmp/java-*-extract`, `tmp/extract-*`) and half-finished
+/// ones (`*.part`) go too.
 fn remove_stale_staging(paths: &Paths) {
     let Ok(entries) = std::fs::read_dir(paths.temp()) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if (name.starts_with("java-") && name.ends_with("-extract"))
+            || name.starts_with("extract-")
+            || name.ends_with(".part")
+        {
+            let _ = if is_dir {
+                std::fs::remove_dir_all(entry.path())
+            } else {
+                std::fs::remove_file(entry.path())
+            };
+            continue;
+        }
         let Some(rest) = ["import-", "world-upload-"]
             .iter()
             .find_map(|prefix| name.strip_prefix(prefix))
@@ -464,7 +491,7 @@ fn remove_stale_staging(paths: &Paths) {
         if pid.is_some_and(process_exists) {
             continue;
         }
-        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+        if is_dir {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -483,6 +510,12 @@ fn process_exists(pid: u32) -> bool {
         ProcessRefreshKind::nothing(),
     );
     system.process(pid).is_some()
+}
+
+/// Locks `mutex`, even if a thread panicked while holding it: the engine's maps stay
+/// usable rather than every later call panicking too.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Runs file work on tokio's blocking pool, so big copies never hold up the runtime.

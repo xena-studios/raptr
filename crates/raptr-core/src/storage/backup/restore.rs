@@ -172,6 +172,36 @@ impl Source {
         items
     }
 
+    /// Checks every piece the items' files are stored in is still there, so a restore
+    /// can refuse before it deletes anything. A zip is checked as it's read.
+    fn check_complete(&self, items: &[Item]) -> Result<()> {
+        let Source::Snapshot {
+            manifest,
+            objects,
+            chunks,
+        } = self
+        else {
+            return Ok(());
+        };
+        for item in items.iter().filter(|i| !i.is_dir) {
+            let entry = &manifest.entries[item.key];
+            let present = match &entry.chunks {
+                Some(names) => names.iter().all(|n| object_path(chunks, n).is_file()),
+                None => entry
+                    .sha256
+                    .as_deref()
+                    .is_some_and(|h| object_path(objects, h).is_file()),
+            };
+            if !present {
+                return Err(Error::Other(format!(
+                    "the backup is damaged: part of {} is missing",
+                    item.path
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Writes a file item's content to `out`.
     fn copy(&mut self, item: &Item, out: &mut impl Write) -> Result<()> {
         let damaged =
@@ -366,6 +396,7 @@ pub(crate) fn restore_paths(
             "{missing} isn't in this backup."
         )));
     }
+    source.check_complete(&picked)?;
 
     // What's there now goes to the trash (one entry each, so each can be put back).
     for w in &wanted {
@@ -382,6 +413,7 @@ pub(crate) fn restore_paths(
 pub(crate) fn restore_all(paths: &Paths, id: &str, name: &str, folder: &Path) -> Result<()> {
     let mut source = Source::open(paths, id, name)?;
     let items = source.items();
+    source.check_complete(&items)?;
     for entry in std::fs::read_dir(folder)
         .map_err(Error::io("read", folder))?
         .flatten()
@@ -420,12 +452,16 @@ pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, name: &str) -> Result<
 
 async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()> {
     let name = name.to_string();
-    // Opening it first checks it exists and can be read.
+    // Opening it first checks it exists and can be read, with every piece there.
     {
         let (paths, id, name) = (inner.paths.clone(), id.to_string(), name.clone());
-        tokio::task::spawn_blocking(move || Source::open(&paths, &id, &name).map(|_| ()))
-            .await
-            .map_err(|e| Error::Other(format!("restore task failed: {e}")))??;
+        tokio::task::spawn_blocking(move || {
+            let mut source = Source::open(&paths, &id, &name)?;
+            let items = source.items();
+            source.check_complete(&items)
+        })
+        .await
+        .map_err(|e| Error::Other(format!("restore task failed: {e}")))??;
     }
     let when = backup_when(&inner.paths, id, &name);
     inner.say(id, "Backing up the current files before restoring…".into());
@@ -445,6 +481,13 @@ async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()>
             .await
             .map_err(|e| Error::Other(format!("restore task failed: {e}")))
             .and_then(|r| r)
+            .map_err(|e| {
+                Error::Other(format!(
+                    "{}. If files are missing now, restore the backup \"Before restoring \
+                     the backup of {when}\" from the Backups tab.",
+                    e.to_string().trim_end_matches('.')
+                ))
+            })
     };
     match &result {
         Ok(()) => {

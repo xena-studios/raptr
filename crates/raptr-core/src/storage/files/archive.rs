@@ -66,10 +66,12 @@ pub fn compress(
         .find(|candidate| !dir_path.join(candidate).exists())
         .expect("some name is free");
     let out = dir_path.join(&archive);
+    // A new file only: never write through something already there (a symlink).
+    let file = create_new(&out)?;
     let written = match format {
-        ArchiveFormat::Zip => zip_items(&items, &out),
+        ArchiveFormat::Zip => zip_to(&items, file, &out),
         ArchiveFormat::TarGz | ArchiveFormat::Tar => {
-            tar_items(&items, &out, format == ArchiveFormat::TarGz)
+            tar_to(&items, file, &out, format == ArchiveFormat::TarGz)
         }
     };
     if written.is_err() {
@@ -79,8 +81,21 @@ pub fn compress(
     Ok(join_rel(dir, &archive))
 }
 
+fn create_new(path: &Path) -> Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(Error::io("create", path))
+}
+
+/// Zips items into `out` (a file on this computer the person picked).
 pub(crate) fn zip_items(items: &[(String, PathBuf)], out: &Path) -> Result<()> {
     let file = std::fs::File::create(out).map_err(Error::io("create", out))?;
+    zip_to(items, file, out)
+}
+
+fn zip_to(items: &[(String, PathBuf)], file: std::fs::File, out: &Path) -> Result<()> {
     let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
@@ -110,8 +125,7 @@ pub(crate) fn zip_items(items: &[(String, PathBuf)], out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn tar_items(items: &[(String, PathBuf)], out: &Path, gzip: bool) -> Result<()> {
-    let file = std::fs::File::create(out).map_err(Error::io("create", out))?;
+fn tar_to(items: &[(String, PathBuf)], file: std::fs::File, out: &Path, gzip: bool) -> Result<()> {
     let writer: Box<dyn std::io::Write> = if gzip {
         Box::new(flate2::write::GzEncoder::new(
             file,
@@ -181,9 +195,20 @@ pub fn extract(paths: &Paths, id: &str, rel: &str) -> Result<usize> {
             })
             .unwrap_or_default();
         let out = dir.join(check_name(&name)?);
+        // Into a new file, then renamed over: a symlink at `out` is replaced, not
+        // written through.
+        let tmp = dir.join(format!(".raptr-unpack-{}", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
         let mut reader = flate2::read::GzDecoder::new(file);
-        let mut writer = std::fs::File::create(&out).map_err(Error::io("create", &out))?;
-        std::io::copy(&mut reader, &mut writer).map_err(Error::io("unpack", &out))?;
+        let unpacked = create_new(&tmp).and_then(|mut writer| {
+            std::io::copy(&mut reader, &mut writer).map_err(Error::io("unpack", &out))
+        });
+        if let Err(e) =
+            unpacked.and_then(|_| std::fs::rename(&tmp, &out).map_err(Error::io("unpack", &out)))
+        {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
         Ok(1)
     } else {
         Err(Error::InvalidState(
