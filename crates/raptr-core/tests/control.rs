@@ -589,6 +589,9 @@ fn ai_tools_must_ask_before_risky_methods() {
         .call("read_file", json!({ "id": id, "path": "missing.txt" }))
         .unwrap_err()
         .to_string();
-    assert!(err.contains("servers/fake/missing.txt"), "{err}");
+    let shown = std::path::Path::new("servers")
+        .join("fake")
+        .join("missing.txt");
+    assert!(err.contains(&shown.display().to_string()), "{err}");
     assert!(!err.contains(&dir.path().display().to_string()), "{err}");
 }

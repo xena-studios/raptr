@@ -423,7 +423,9 @@ test("players: add someone, find them, ban and unban", async ({ page }) => {
 
   await page.getByRole("tab", { name: /Operators/ }).click();
   await expect(people.getByText("Herobrine")).toBeVisible();
-  await expect(page.getByText("Alex", { exact: true })).toBeHidden();
+  // Only operators in the list (Alex is a player but not an operator). Alex may also be
+  // in "Playing now" above, so look in the list only.
+  await expect(people.getByText("Alex", { exact: true })).toBeHidden();
 
   await page.getByRole("button", { name: "Manage Herobrine" }).click();
   await page.getByRole("menuitem", { name: "Ban…" }).click();
