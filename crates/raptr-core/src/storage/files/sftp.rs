@@ -157,6 +157,30 @@ fn unreachable(host: &str, port: u16, why: impl std::fmt::Display) -> Error {
 
 /// Connects; with `expected` the server's key must match it, without it the key is
 /// only recorded (the connection then fails). Returns the handle and the key seen.
+/// russh's algorithms without ECDSA P-521 host keys. ecdsa 0.17.0 checks P-521
+/// signatures wrongly (fixed in 0.17.1, released 2026-12-09); until that version is two
+/// weeks old and in the lockfile, the import doesn't accept P-521 host keys at all.
+/// Servers offer Ed25519, P-256 or RSA host keys too, so nothing loses access.
+fn preferred() -> russh::Preferred {
+    let key: Vec<_> = russh::Preferred::DEFAULT
+        .key
+        .iter()
+        .filter(|a| {
+            !matches!(
+                a,
+                russh::keys::Algorithm::Ecdsa {
+                    curve: russh::keys::EcdsaCurve::NistP521
+                }
+            )
+        })
+        .cloned()
+        .collect();
+    russh::Preferred {
+        key: key.into(),
+        ..russh::Preferred::DEFAULT
+    }
+}
+
 async fn connect(
     host: &str,
     port: u16,
@@ -172,6 +196,7 @@ async fn connect(
     };
     let config = Arc::new(russh::client::Config {
         inactivity_timeout: Some(Duration::from_secs(60)),
+        preferred: preferred(),
         ..Default::default()
     });
     let result = tokio::time::timeout(
@@ -529,4 +554,21 @@ async fn copy_all(
         });
     }
     Ok(imported)
+}
+
+#[cfg(test)]
+mod p521_tests {
+    use super::preferred;
+
+    #[test]
+    fn p521_host_keys_are_not_offered() {
+        let keys = preferred().key;
+        assert!(!keys.is_empty());
+        assert!(keys.iter().all(|a| !matches!(
+            a,
+            russh::keys::Algorithm::Ecdsa {
+                curve: russh::keys::EcdsaCurve::NistP521
+            }
+        )));
+    }
 }
