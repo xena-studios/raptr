@@ -157,9 +157,9 @@ fn unreachable(host: &str, port: u16, why: impl std::fmt::Display) -> Error {
 
 /// Connects; with `expected` the server's key must match it, without it the key is
 /// only recorded (the connection then fails). Returns the handle and the key seen.
-/// russh's algorithms without ECDSA P-521 host keys. ecdsa 0.17.0 checks P-521
-/// signatures wrongly (fixed in 0.17.1, released 2026-12-09); until that version is two
-/// weeks old and in the lockfile, the import doesn't accept P-521 host keys at all.
+/// russh's algorithms without ECDSA P-521 host keys. ecdsa 0.17.0 and p521 0.14.0 check
+/// P-521 signatures wrongly (fixed in ecdsa 0.17.1 and p521 0.14.1, 2026-12-09/10); until
+/// those are two weeks old and in the lockfile, the import doesn't accept P-521 host keys.
 /// Servers offer Ed25519, P-256 or RSA host keys too, so nothing loses access.
 fn preferred() -> russh::Preferred {
     let key: Vec<_> = russh::Preferred::DEFAULT
