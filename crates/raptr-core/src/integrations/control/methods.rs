@@ -478,9 +478,34 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
         auto_restart: s.config.auto_restart,
         autostart: s.config.autostart,
         addon_kinds: core.addon_kinds(&s.config.id),
+        features: recipe.as_ref().map(features).unwrap_or_default(),
         java_needed: s.java_hint,
         diagnosis: s.diagnosis.as_deref().map(diagnosis_view),
     }
+}
+
+/// What a server of this recipe has besides the basics: what its egg lists, or for an
+/// egg that lists none (one from Pterodactyl) what its game has; either way only what
+/// Raptr can do for the game. Players and worlds need Minecraft Java or Bedrock (a proxy
+/// has neither), the optimizer Java.
+pub fn features(recipe: &crate::catalog::recipe::Recipe) -> Vec<p::Feature> {
+    use crate::minecraft::players::Edition;
+    use p::Feature::{Players, Properties, Tuning, Worlds};
+    let edition = Edition::of(recipe);
+    let can = |f: p::Feature| match f {
+        Players | Worlds => edition.is_some(),
+        Properties => true,
+        Tuning => edition == Some(Edition::Java),
+    };
+    let wanted = if recipe.features.is_empty() {
+        match edition {
+            Some(_) => p::Feature::ALL.to_vec(),
+            None => Vec::new(),
+        }
+    } else {
+        recipe.features.clone()
+    };
+    wanted.into_iter().filter(|f| can(*f)).collect()
 }
 
 /// A diagnosis as the protocol shows it.

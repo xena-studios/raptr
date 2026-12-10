@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { q } from "@/lib/queries";
 import type { ServerDetails } from "@/lib/types";
+import { has } from "../tabs";
 import { GROUPS, SETTINGS, type Setting, settingFor } from "./catalog";
 import { PropertyRow, SaveBar, useDraft } from "./properties-form";
 import { type Mode, Optimizer } from "./tuning/optimizer";
@@ -64,7 +65,7 @@ export default function ConfigTab({ server }: { server: ServerDetails }) {
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
-      <OptimizeCard server={server} onOpen={setOptimizing} />
+      {has(server, "tuning") && <OptimizeCard server={server} onOpen={setOptimizing} />}
 
       <Section
         title="Server settings"
