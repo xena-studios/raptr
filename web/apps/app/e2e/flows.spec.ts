@@ -646,3 +646,23 @@ test("blueprints: link one, fill in a secret, see the changes and sync", async (
   await expect(page.getByRole("button", { name: "Blueprint changes" })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("blueprints: save a server as one and follow it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/valheim/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  await part.getByRole("button", { name: "Save as blueprint" }).click();
+
+  const save = page.getByRole("dialog", { name: "Save as blueprint" });
+  await expect(save.getByLabel("New folder")).toHaveValue(/^~\/Projects\//);
+  await save.getByLabel("New folder").fill("~/Projects/vikings-blueprint");
+  await save.getByRole("button", { name: "Save", exact: true }).click();
+
+  const done = page.getByRole("dialog", { name: "Saved as a blueprint" });
+  await expect(done).toContainText("1 jar copied as it is");
+  await expect(done).toContainText("LUCKPERMS_PASSWORD");
+  await done.getByRole("button", { name: "Done" }).click();
+  // It follows the new blueprint now.
+  await expect(part).toContainText("vikings-blueprint");
+  expect(errors).toEqual([]);
+});

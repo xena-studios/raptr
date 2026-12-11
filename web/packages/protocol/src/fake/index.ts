@@ -2346,6 +2346,36 @@ export class FakeEngine implements Transport {
       if (!value) delete s.blueprintSecrets[name];
       return { message: value ? `Set ${name}.` : `Cleared ${name}.` };
     },
+    blueprint_save: ({ id, folder, link }) => {
+      const s = this.server(id);
+      if (!folder.trim()) throw new RpcError(ErrorCode.InvalidParams, "Pick a folder.");
+      if (link)
+        s.blueprint = {
+          linked: true,
+          repo: folder,
+          ref: null,
+          path: null,
+          server: s.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+          sync_before_start: false,
+          sync_at_next_start: false,
+          synced: null,
+        };
+      if (link) s.blueprintSecrets = { ...s.blueprintSecrets, DB_PASSWORD: "kept" };
+      return {
+        file: `${folder}/raptr-blueprint.toml`,
+        server: s.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        files: [
+          "server.properties",
+          "bukkit.yml",
+          "spigot.yml",
+          "plugins/LuckPerms/config.yml.tmpl",
+        ],
+        plugins: ["luckperms v5.5.95-bukkit", "viaversion 5.12.3"],
+        jars: ["OurOwn.jar"],
+        secrets: ["LUCKPERMS_PASSWORD (password in plugins/LuckPerms/config.yml)"],
+        linked: !!link,
+      };
+    },
     blueprint_settings: ({ id, sync_before_start }) => {
       const s = this.linked(id);
       (s.blueprint as NonNullable<FakeServer["blueprint"]>).sync_before_start = sync_before_start;

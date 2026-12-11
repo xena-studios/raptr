@@ -22,6 +22,7 @@ pub const METHODS: &[&str] = &[
     "blueprint_sync",
     "blueprint_secret_set",
     "blueprint_settings",
+    "blueprint_save",
 ];
 
 pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
@@ -99,6 +100,26 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 } else {
                     format!("Set {}.", q.name)
                 },
+            })
+        }
+        "blueprint_save" => {
+            let q: p::BlueprintSave = parse(params)?;
+            server(core, &q.id)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!("This writes a blueprint of the server into {}.", q.folder),
+            )?;
+            let s = core
+                .blueprint_save(&q.id, std::path::PathBuf::from(&q.folder), q.link)
+                .await?;
+            reply(p::BlueprintSaved {
+                file: s.file,
+                server: s.server,
+                files: s.files,
+                plugins: s.plugins,
+                jars: s.jars,
+                secrets: s.secrets,
+                linked: s.linked,
             })
         }
         "blueprint_settings" => {

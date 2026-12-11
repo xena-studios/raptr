@@ -4940,6 +4940,57 @@ export interface BlueprintSecretSetResult {
   message: string;
 }
 
+/** Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm. */
+export interface BlueprintSaveParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * A new (or empty) folder on this computer to write the blueprint in.
+   */
+  folder: string;
+  /**
+   * Have the server follow the new blueprint, with its secrets kept in Raptr.
+   */
+  link?: boolean;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface BlueprintSaveResult {
+  /**
+   * The blueprint file written.
+   */
+  file: string;
+  /**
+   * The server's name in the blueprint.
+   */
+  server: string;
+  /**
+   * Config files kept (".tmpl" when secrets were taken out).
+   */
+  files: string[];
+  /**
+   * Plugins found on Modrinth and pinned in the lock ("viaversion 5.12.3").
+   */
+  plugins: string[];
+  /**
+   * Jars nobody publishes, copied into the blueprint's jars/ folder.
+   */
+  jars: string[];
+  /**
+   * Secrets taken out, by name and where they were.
+   */
+  secrets: string[];
+  /**
+   * The server now follows it.
+   */
+  linked: boolean;
+}
+
 /** Turn syncing before every start on or off for a linked server. */
 export interface BlueprintSettingsParams {
   /**
@@ -5242,9 +5293,10 @@ export interface Methods {
   blueprint_preview: { params: BlueprintPreviewParams; result: BlueprintPreviewResult; readOnly: true; destructive: false };
   blueprint_sync: { params: BlueprintSyncParams; result: BlueprintSyncResult; readOnly: false; destructive: false };
   blueprint_secret_set: { params: BlueprintSecretSetParams; result: BlueprintSecretSetResult; readOnly: false; destructive: false };
+  blueprint_save: { params: BlueprintSaveParams; result: BlueprintSaveResult; readOnly: false; destructive: false };
   blueprint_settings: { params: BlueprintSettingsParams; result: BlueprintSettingsResult; readOnly: false; destructive: false };
 }
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_settings"] as const satisfies readonly MethodName[];
