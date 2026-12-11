@@ -5,6 +5,7 @@
 //! executor. Public async methods spawn onto that runtime and await
 //! the result, and state changes arrive as [`Event`]s on [`Core::events`].
 
+pub mod blueprint;
 pub mod catalog;
 pub mod crash;
 pub mod error;
