@@ -650,7 +650,20 @@ pub static METHODS: &[Method] = &[
         "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
     )
     .ask_first(),
-    method::<BlueprintSettings, BlueprintStatus>("blueprint_settings", "Turn syncing before every start on or off for a linked server."),
+    method::<ServerId, Vec<BlueprintRelease>>(
+        "blueprint_releases",
+        "A linked server's syncs, newest first: commit, when, what changed and whether it worked (a failed one was undone).",
+    )
+    .read_only(),
+    method::<BlueprintPin, BlueprintStatus>(
+        "blueprint_pin",
+        "Pin a linked server to a commit (to roll back, or hold it at a release), or with no commit, have it follow its branch again. Nothing changes until the next blueprint_sync.",
+    ),
+    method::<BlueprintPromote, BlueprintStatus>(
+        "blueprint_promote",
+        "Pin a linked server to exactly what another server following the same blueprint last synced and started with (promote dev to production). Nothing changes until the next blueprint_sync.",
+    ),
+    method::<BlueprintSettings, BlueprintStatus>("blueprint_settings", "Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start)."),
 ];
 
 /// A method by name.

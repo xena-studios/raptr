@@ -96,11 +96,19 @@ async fn prepare(
         (RuntimeKind::Java, BackendKind::Docker) => Some("java".to_string()),
         (RuntimeKind::None, _) => None,
     };
+    // Java's heap, when it's set apart from the memory, and extra flags.
+    let tuning = config.java.clone().unwrap_or_default();
+    let mut values = config.values.clone();
+    if let Some(heap) = tuning.heap_mb {
+        values.insert("MEMORY".into(), heap.to_string());
+    }
+    let mut jvm_flags = installed.jvm_flags.clone();
+    jvm_flags.extend(tuning.flags.iter().cloned());
     let ctx = TemplateContext {
-        values: &config.values,
+        values: &values,
         java: java.as_deref(),
         java_major: installed.java_major,
-        jvm_flags: &installed.jvm_flags,
+        jvm_flags: &jvm_flags,
         // Inside a container it's always Linux.
         args_file: installed.args_dir.as_ref().map(|dir| {
             let file = if cfg!(windows) && config.backend == BackendKind::Native {
@@ -136,6 +144,17 @@ async fn prepare(
         files::write_inside(&folder, &eula, b"# Accepted in Raptr\neula=true\n")?;
     }
     let mut env = server_env(recipe, config);
+    if let Some(heap) = tuning.heap_mb {
+        for (key, value) in env.iter_mut() {
+            if key == "MEMORY" || key == "SERVER_MEMORY" {
+                *value = heap.to_string();
+            }
+        }
+    }
+    // An egg builds its own command line: Java reads extra flags from here itself.
+    if recipe.egg.is_some() && !tuning.flags.is_empty() {
+        env.push(("JDK_JAVA_OPTIONS".into(), tuning.flags.join(" ")));
+    }
     for (key, value) in &recipe.env {
         env.push((key.clone(), ctx.render(value)?));
     }

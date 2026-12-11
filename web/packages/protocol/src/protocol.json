@@ -11142,7 +11142,11 @@
           "server",
           "sync_before_start",
           "sync_at_next_start",
-          "synced"
+          "synced",
+          "pinned",
+          "auto",
+          "latest",
+          "behind"
         ],
         "properties": {
           "linked": {
@@ -11203,6 +11207,44 @@
               "subject",
               "at"
             ]
+          },
+          "pinned": {
+            "description": "Pinned to this commit; otherwise it follows its branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auto": {
+            "description": "What happens when its branch gets new commits.",
+            "oneOf": [
+              {
+                "description": "Nothing: it syncs only when asked.",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Say there are changes.",
+                "type": "string",
+                "const": "notify"
+              },
+              {
+                "description": "Sync at its next start.",
+                "type": "string",
+                "const": "next_start"
+              }
+            ]
+          },
+          "latest": {
+            "description": "The newest commit on its branch when Raptr last looked (every 10 minutes).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "behind": {
+            "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
           }
         },
         "description": "A server's link to its blueprint.",
@@ -11536,14 +11578,71 @@
         "type": "object"
       }
     },
-    "blueprint_settings": {
-      "description": "Turn syncing before every start on or off for a linked server.",
+    "blueprint_releases": {
+      "description": "A linked server's syncs, newest first: commit, when, what changed and whether it worked (a failed one was undone).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "One sync of a linked server.",
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "at": {
+              "description": "RFC 3339.",
+              "type": "string"
+            },
+            "changed": {
+              "description": "Files written or removed.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "ok": {
+              "description": "It synced (and, when restarted, started). A failed one was undone.",
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commit",
+            "subject",
+            "at",
+            "changed",
+            "ok",
+            "message"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "blueprint_pin": {
+      "description": "Pin a linked server to a commit (to roll back, or hold it at a release), or with no commit, have it follow its branch again. Nothing changes until the next blueprint_sync.",
       "readOnly": false,
       "destructive": false,
       "params": {
         "required": [
-          "id",
-          "sync_before_start"
+          "id"
         ],
         "additionalProperties": false,
         "type": "object",
@@ -11552,9 +11651,13 @@
             "description": "The server's id, from list_servers.",
             "type": "string"
           },
-          "sync_before_start": {
-            "description": "Sync before every start.",
-            "type": "boolean"
+          "commit": {
+            "description": "The commit to pin it to (from blueprint_releases); empty or missing: follow its\nbranch again.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -11567,7 +11670,11 @@
           "server",
           "sync_before_start",
           "sync_at_next_start",
-          "synced"
+          "synced",
+          "pinned",
+          "auto",
+          "latest",
+          "behind"
         ],
         "properties": {
           "linked": {
@@ -11628,6 +11735,356 @@
               "subject",
               "at"
             ]
+          },
+          "pinned": {
+            "description": "Pinned to this commit; otherwise it follows its branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auto": {
+            "description": "What happens when its branch gets new commits.",
+            "oneOf": [
+              {
+                "description": "Nothing: it syncs only when asked.",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Say there are changes.",
+                "type": "string",
+                "const": "notify"
+              },
+              {
+                "description": "Sync at its next start.",
+                "type": "string",
+                "const": "next_start"
+              }
+            ]
+          },
+          "latest": {
+            "description": "The newest commit on its branch when Raptr last looked (every 10 minutes).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "behind": {
+            "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
+          }
+        },
+        "description": "A server's link to its blueprint.",
+        "type": "object"
+      }
+    },
+    "blueprint_promote": {
+      "description": "Pin a linked server to exactly what another server following the same blueprint last synced and started with (promote dev to production). Nothing changes until the next blueprint_sync.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "from"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server to pin.",
+            "type": "string"
+          },
+          "from": {
+            "description": "The server (following the same blueprint) whose last good sync it gets.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "linked",
+          "repo",
+          "ref",
+          "path",
+          "server",
+          "sync_before_start",
+          "sync_at_next_start",
+          "synced",
+          "pinned",
+          "auto",
+          "latest",
+          "behind"
+        ],
+        "properties": {
+          "linked": {
+            "description": "Not linked: everything else is empty.",
+            "type": "boolean"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_before_start": {
+            "type": "boolean"
+          },
+          "sync_at_next_start": {
+            "description": "A sync asked for while it ran, done at its next start.",
+            "type": "boolean"
+          },
+          "synced": {
+            "description": "The last sync's commit, its first line and when.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "at": {
+                "description": "RFC 3339.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit",
+              "subject",
+              "at"
+            ]
+          },
+          "pinned": {
+            "description": "Pinned to this commit; otherwise it follows its branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auto": {
+            "description": "What happens when its branch gets new commits.",
+            "oneOf": [
+              {
+                "description": "Nothing: it syncs only when asked.",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Say there are changes.",
+                "type": "string",
+                "const": "notify"
+              },
+              {
+                "description": "Sync at its next start.",
+                "type": "string",
+                "const": "next_start"
+              }
+            ]
+          },
+          "latest": {
+            "description": "The newest commit on its branch when Raptr last looked (every 10 minutes).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "behind": {
+            "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
+          }
+        },
+        "description": "A server's link to its blueprint.",
+        "type": "object"
+      }
+    },
+    "blueprint_settings": {
+      "description": "Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "sync_before_start": {
+            "description": "Sync before every start.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "auto": {
+            "description": "What happens when its branch gets new commits.",
+            "anyOf": [
+              {
+                "description": "What a linked server does when its branch gets new commits.",
+                "oneOf": [
+                  {
+                    "description": "Nothing: it syncs only when asked.",
+                    "type": "string",
+                    "const": "off"
+                  },
+                  {
+                    "description": "Say there are changes.",
+                    "type": "string",
+                    "const": "notify"
+                  },
+                  {
+                    "description": "Sync at its next start.",
+                    "type": "string",
+                    "const": "next_start"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "linked",
+          "repo",
+          "ref",
+          "path",
+          "server",
+          "sync_before_start",
+          "sync_at_next_start",
+          "synced",
+          "pinned",
+          "auto",
+          "latest",
+          "behind"
+        ],
+        "properties": {
+          "linked": {
+            "description": "Not linked: everything else is empty.",
+            "type": "boolean"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_before_start": {
+            "type": "boolean"
+          },
+          "sync_at_next_start": {
+            "description": "A sync asked for while it ran, done at its next start.",
+            "type": "boolean"
+          },
+          "synced": {
+            "description": "The last sync's commit, its first line and when.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "at": {
+                "description": "RFC 3339.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit",
+              "subject",
+              "at"
+            ]
+          },
+          "pinned": {
+            "description": "Pinned to this commit; otherwise it follows its branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auto": {
+            "description": "What happens when its branch gets new commits.",
+            "oneOf": [
+              {
+                "description": "Nothing: it syncs only when asked.",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Say there are changes.",
+                "type": "string",
+                "const": "notify"
+              },
+              {
+                "description": "Sync at its next start.",
+                "type": "string",
+                "const": "next_start"
+              }
+            ]
+          },
+          "latest": {
+            "description": "The newest commit on its branch when Raptr last looked (every 10 minutes).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "behind": {
+            "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
           }
         },
         "description": "A server's link to its blueprint.",

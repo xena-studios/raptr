@@ -994,6 +994,10 @@ export class FakeEngine implements Transport {
         sync_before_start: false,
         sync_at_next_start: false,
         synced: null,
+        pinned: null,
+        auto: "notify",
+        latest: null,
+        behind: false,
       }
     );
   }
@@ -2308,6 +2312,10 @@ export class FakeEngine implements Transport {
         sync_before_start: sync_before_start ?? false,
         sync_at_next_start: false,
         synced: null,
+        pinned: null,
+        auto: "notify",
+        latest: null,
+        behind: false,
       };
       return this.blueprintPreview(s);
     },
@@ -2359,6 +2367,10 @@ export class FakeEngine implements Transport {
           sync_before_start: false,
           sync_at_next_start: false,
           synced: null,
+          pinned: null,
+          auto: "notify",
+          latest: null,
+          behind: false,
         };
       if (link) s.blueprintSecrets = { ...s.blueprintSecrets, DB_PASSWORD: "kept" };
       return {
@@ -2376,9 +2388,56 @@ export class FakeEngine implements Transport {
         linked: !!link,
       };
     },
-    blueprint_settings: ({ id, sync_before_start }) => {
+    blueprint_settings: ({ id, sync_before_start, auto }) => {
       const s = this.linked(id);
-      (s.blueprint as NonNullable<FakeServer["blueprint"]>).sync_before_start = sync_before_start;
+      const link = s.blueprint as NonNullable<FakeServer["blueprint"]>;
+      if (sync_before_start != null) link.sync_before_start = sync_before_start;
+      if (auto) link.auto = auto;
+      return this.blueprintStatus(s);
+    },
+    blueprint_releases: ({ id }) => {
+      const s = this.linked(id);
+      const synced = s.blueprint?.synced;
+      return synced
+        ? [
+            {
+              commit: synced.commit,
+              subject: synced.subject,
+              at: synced.at,
+              changed: 4,
+              ok: true,
+              message: `Synced ${synced.commit.slice(0, 12)} (4 changes).`,
+            },
+            {
+              commit: "f00dfeedbeef",
+              subject: "Try a bigger view distance",
+              at: new Date(Date.now() - 86_400_000).toISOString(),
+              changed: 1,
+              ok: false,
+              message:
+                "It crashed soon after starting. The sync was undone and the server runs as before.",
+            },
+            {
+              commit: "0123456789ab",
+              subject: "First version",
+              at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+              changed: 9,
+              ok: true,
+              message: "Synced 0123456789ab (9 changes).",
+            },
+          ]
+        : [];
+    },
+    blueprint_pin: ({ id, commit }) => {
+      const s = this.linked(id);
+      (s.blueprint as NonNullable<FakeServer["blueprint"]>).pinned = commit || null;
+      return this.blueprintStatus(s);
+    },
+    blueprint_promote: ({ id, from }) => {
+      const s = this.linked(id);
+      const source = this.linked(from).blueprint?.synced;
+      if (!source) throw new RpcError(ErrorCode.Failed, "That server hasn't synced yet.");
+      (s.blueprint as NonNullable<FakeServer["blueprint"]>).pinned = source.commit;
       return this.blueprintStatus(s);
     },
     doctor: () => [

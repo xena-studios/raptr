@@ -696,6 +696,7 @@ mod tests {
             domain: None,
             install_pending: None,
             blueprint: None,
+            java: None,
         }
     }
 

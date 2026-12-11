@@ -36,6 +36,10 @@ const UNLINKED: BlueprintStatusResult = {
   sync_before_start: false,
   sync_at_next_start: false,
   synced: null,
+  pinned: null,
+  auto: "notify",
+  latest: null,
+  behind: false,
 };
 
 /** "owner/repo" for a GitHub link; anything else as it is. */

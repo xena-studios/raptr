@@ -27,6 +27,7 @@ fn core_with_server() -> (tempfile::TempDir, Core) {
         backups: Default::default(),
         install_pending: None,
         blueprint: None,
+        java: None,
     };
     store::save(&paths, &config).unwrap();
     let core = Core::new(paths).unwrap();

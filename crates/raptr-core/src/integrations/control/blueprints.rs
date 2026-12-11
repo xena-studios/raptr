@@ -23,6 +23,9 @@ pub const METHODS: &[&str] = &[
     "blueprint_secret_set",
     "blueprint_settings",
     "blueprint_save",
+    "blueprint_releases",
+    "blueprint_pin",
+    "blueprint_promote",
 ];
 
 pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
@@ -53,6 +56,9 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                         sync_before_start: q.sync_before_start,
                         sync_at_next_start: false,
                         synced: None,
+                        pinned: None,
+                        auto: Default::default(),
+                        latest: None,
                     },
                 )
                 .await?;
@@ -122,10 +128,40 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 linked: s.linked,
             })
         }
+        "blueprint_releases" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(
+                core.blueprint_releases(&q.id)?
+                    .into_iter()
+                    .map(|r| p::BlueprintRelease {
+                        commit: r.commit,
+                        subject: r.subject,
+                        at: r.at.to_rfc3339(),
+                        changed: r.changed as u32,
+                        ok: r.ok,
+                        message: r.message,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "blueprint_pin" => {
+            let q: p::BlueprintPin = parse(params)?;
+            server(core, &q.id)?;
+            core.blueprint_pin(&q.id, q.commit.filter(|c| !c.trim().is_empty()))?;
+            reply(status(core, &q.id)?)
+        }
+        "blueprint_promote" => {
+            let q: p::BlueprintPromote = parse(params)?;
+            server(core, &q.id)?;
+            server(core, &q.from)?;
+            core.blueprint_promote(&q.id, &q.from)?;
+            reply(status(core, &q.id)?)
+        }
         "blueprint_settings" => {
             let q: p::BlueprintSettings = parse(params)?;
             server(core, &q.id)?;
-            core.blueprint_settings(&q.id, q.sync_before_start)?;
+            core.blueprint_settings(&q.id, q.sync_before_start, q.auto.map(Into::into))?;
             reply(status(core, &q.id)?)
         }
         _ => Err(RpcError::new(
@@ -147,6 +183,10 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
             sync_before_start: false,
             sync_at_next_start: false,
             synced: None,
+            pinned: None,
+            auto: p::BlueprintAuto::Notify,
+            latest: None,
+            behind: false,
         },
         Some(l) => p::BlueprintStatus {
             linked: true,
@@ -156,6 +196,14 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
             server: Some(l.server),
             sync_before_start: l.sync_before_start,
             sync_at_next_start: l.sync_at_next_start,
+            behind: match (&l.latest, &l.synced, &l.pinned) {
+                (Some(latest), Some(synced), None) => *latest != synced.commit,
+                (Some(_), None, None) => true,
+                _ => false,
+            },
+            pinned: l.pinned,
+            auto: l.auto.into(),
+            latest: l.latest,
             synced: l.synced.map(|s| p::BlueprintSynced {
                 commit: s.commit,
                 subject: s.subject,

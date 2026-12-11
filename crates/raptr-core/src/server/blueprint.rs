@@ -24,6 +24,9 @@ use crate::model::{BlueprintLink, Synced};
 use crate::storage::activity::{Event as Activity, Kind};
 use crate::{Error, Result, ServerState};
 
+/// The settings change that stands for Java's heap and flags.
+const JAVA_KEY: &str = "\u{0}java";
+
 /// What a sync would do, for the preview.
 #[derive(Debug, Clone, Serialize)]
 pub struct Preview {
@@ -180,8 +183,9 @@ fn fetch(paths: &crate::storage::paths::Paths, link: &BlueprintLink) -> Result<F
                 git(paths, Some(&store), &["init", "--bare", "--quiet"])?;
             }
             let wanted = link
-                .r#ref
+                .pinned
                 .as_deref()
+                .or(link.r#ref.as_deref())
                 .filter(|r| !r.is_empty())
                 .unwrap_or("HEAD");
             git(
@@ -446,7 +450,55 @@ impl Inner {
                 ));
             }
         }
+        let java = self.java_for(id, loaded, server)?;
+        if java != config.java {
+            let words = match &java {
+                None => "Java: back to the server type's own settings".to_string(),
+                Some(j) => {
+                    let mut parts = Vec::new();
+                    if let Some(h) = j.heap_mb {
+                        parts.push(format!("a {h} MB heap"));
+                    }
+                    if !j.flags.is_empty() {
+                        parts.push(format!("flags {}", j.flags.join(" ")));
+                    }
+                    format!("Java: {}", parts.join(", "))
+                }
+            };
+            out.push((JAVA_KEY.into(), String::new(), words));
+        }
         Ok(out)
+    }
+
+    /// The Java heap and flags the blueprint gives this server (a share of its memory
+    /// worked out now).
+    fn java_for(
+        &self,
+        id: &str,
+        loaded: &Loaded,
+        server: &str,
+    ) -> Result<Option<crate::model::JavaTuning>> {
+        let config = self.config(id)?;
+        let Some(s) = loaded.blueprint.servers.get(server) else {
+            return Ok(None);
+        };
+        let Some(java) = &s.java else {
+            return Ok(None);
+        };
+        let memory = s
+            .memory
+            .or_else(|| config.values.get("MEMORY").and_then(|m| m.parse().ok()));
+        let heap_mb = match java.heap.as_deref().and_then(bp::format::parse_heap) {
+            Some(bp::format::Heap::Mib(n)) => Some(n),
+            Some(bp::format::Heap::Share(p)) => memory.map(|m| m * u64::from(p) / 100),
+            None => None,
+        };
+        let flags = java
+            .flags
+            .as_deref()
+            .map(|f| f.split_whitespace().map(str::to_string).collect())
+            .unwrap_or_default();
+        Ok(Some(crate::model::JavaTuning { heap_mb, flags }))
     }
 
     async fn plan_sync(
@@ -487,6 +539,12 @@ impl Inner {
             &Options {
                 cache: self.paths.blueprint_cache(),
                 github_token: bp::lock::github_token(),
+                commit: bp::lock::github_repo_of(&normalize_repo(&link.repo)).map(|repo| {
+                    bp::lock::Commit {
+                        repo,
+                        sha: fetched.commit.clone(),
+                    }
+                }),
                 locked: false,
                 take,
                 values: (fill && !missing).then_some(&lookup as apply::Values),
@@ -514,11 +572,16 @@ impl Inner {
         blocking(move || apply::apply(&plan, &folder, Some(&undo2))).await?;
         write_state(&self.paths, id, &state)?;
         let settings = self.setting_changes(id, &fetched.loaded, &self.link(id)?.server)?;
+        let java = self.java_for(id, &fetched.loaded, &self.link(id)?.server)?;
         let commit = fetched.commit.clone();
         let subject = fetched.subject.clone();
         self.modify_config(id, |c| {
             for (key, value, _) in &settings {
-                c.values.insert(key.clone(), value.clone());
+                if key == JAVA_KEY {
+                    c.java = java.clone();
+                } else {
+                    c.values.insert(key.clone(), value.clone());
+                }
             }
             if let Some(link) = &mut c.blueprint {
                 link.sync_at_next_start = false;
@@ -558,6 +621,50 @@ impl Inner {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+    }
+}
+
+/// One sync of a linked server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Release {
+    pub commit: String,
+    pub subject: String,
+    pub at: chrono::DateTime<chrono::Local>,
+    /// Files written or removed.
+    pub changed: usize,
+    /// It synced (and, when it was restarted, started).
+    pub ok: bool,
+    pub message: String,
+}
+
+fn releases_path(paths: &crate::storage::paths::Paths, id: &str) -> PathBuf {
+    paths.blueprint(id).join("releases.json")
+}
+
+fn read_releases(paths: &crate::storage::paths::Paths, id: &str) -> Vec<Release> {
+    std::fs::read_to_string(releases_path(paths, id))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Adds a sync to the history (the newest 50 are kept). A sync of the same commit
+/// that changed nothing isn't a new release.
+fn record_release(paths: &crate::storage::paths::Paths, id: &str, release: Release) {
+    let mut all = read_releases(paths, id);
+    if release.changed == 0
+        && release.ok
+        && all
+            .first()
+            .is_some_and(|r| r.commit == release.commit && r.ok)
+    {
+        return;
+    }
+    all.insert(0, release);
+    all.truncate(50);
+    if let Ok(text) = serde_json::to_string_pretty(&all) {
+        let _ = std::fs::create_dir_all(paths.blueprint(id));
+        let _ = crate::storage::store::write_atomic(&releases_path(paths, id), text.as_bytes());
     }
 }
 
@@ -640,6 +747,9 @@ impl Core {
             sync_before_start: false,
             sync_at_next_start: false,
             synced: None,
+            pinned: None,
+            auto: Default::default(),
+            latest: None,
         };
         let fetched = blocking(move || fetch(&paths, &link)).await?;
         Ok(fetched.loaded.blueprint.servers.keys().cloned().collect())
@@ -695,14 +805,89 @@ impl Core {
     }
 
     /// Changes how a linked server syncs.
-    pub fn blueprint_settings(&self, id: &str, sync_before_start: bool) -> Result<()> {
+    pub fn blueprint_settings(
+        &self,
+        id: &str,
+        sync_before_start: Option<bool>,
+        auto: Option<crate::model::AutoSync>,
+    ) -> Result<()> {
         self.inner.modify_config(id, |c| {
             let link = c.blueprint.as_mut().ok_or_else(|| {
                 Error::InvalidState("This server isn't linked to a blueprint.".into())
             })?;
-            link.sync_before_start = sync_before_start;
+            if let Some(on) = sync_before_start {
+                link.sync_before_start = on;
+            }
+            if let Some(auto) = auto {
+                link.auto = auto;
+            }
             Ok(())
         })
+    }
+
+    /// Looks at the server's branch for a new commit now (as the watcher does every few
+    /// minutes). Returns the newest commit.
+    pub async fn blueprint_check(&self, id: &str) -> Result<String> {
+        let link = self.inner.link(id)?;
+        if local_folder(&link.repo).is_some() {
+            return Err(Error::InvalidState(
+                "A blueprint in a folder on this computer has no branch to look at.".into(),
+            ));
+        }
+        let paths = self.inner.paths.clone();
+        let (url, r#ref) = (normalize_repo(&link.repo), link.r#ref.clone());
+        let latest = blocking(move || ls_remote(&paths, &url, r#ref.as_deref())).await?;
+        check_latest(&self.inner, id, &latest);
+        Ok(latest)
+    }
+
+    /// A linked server's syncs, newest first.
+    pub fn blueprint_releases(&self, id: &str) -> Result<Vec<Release>> {
+        self.inner.link(id)?;
+        Ok(read_releases(&self.inner.paths, id))
+    }
+
+    /// Pins a linked server to a commit (an earlier release, or another server's), or
+    /// with `None` has it follow its branch again. The next sync uses it.
+    pub fn blueprint_pin(&self, id: &str, commit: Option<String>) -> Result<()> {
+        let link = self.inner.link(id)?;
+        if commit.is_some() && local_folder(&link.repo).is_some() {
+            return Err(Error::InvalidState(
+                "A blueprint in a folder on this computer is used as it is; it can't be pinned."
+                    .into(),
+            ));
+        }
+        if let Some(c) = &commit
+            && (c.len() < 7 || c.len() > 64 || !c.chars().all(|ch| ch.is_ascii_hexdigit()))
+        {
+            return Err(Error::InvalidState("That isn't a commit.".into()));
+        }
+        self.inner.modify_config(id, |c| {
+            if let Some(link) = &mut c.blueprint {
+                link.pinned = commit.clone();
+            }
+            Ok(())
+        })
+    }
+
+    /// Pins a linked server to exactly what another one (following the same blueprint)
+    /// last synced and started with.
+    pub fn blueprint_promote(&self, id: &str, from: &str) -> Result<String> {
+        let to = self.inner.link(id)?;
+        let source = self.inner.link(from)?;
+        if normalize_repo(&to.repo) != normalize_repo(&source.repo) {
+            return Err(Error::InvalidState(
+                "The two servers follow different blueprints.".into(),
+            ));
+        }
+        let good = read_releases(&self.inner.paths, from)
+            .into_iter()
+            .find(|r| r.ok)
+            .map(|r| r.commit)
+            .or(source.synced.map(|s| s.commit))
+            .ok_or_else(|| Error::InvalidState("That server hasn't synced yet.".into()))?;
+        self.blueprint_pin(id, Some(good.clone()))?;
+        Ok(good)
     }
 
     /// Syncs a linked server. Stopped, it's synced now. Running: with `restart`, it's
@@ -818,15 +1003,27 @@ async fn sync_claimed(
             write_state(&inner.paths, id, &state_before)?;
             inner.modify_config(id, |c| {
                 c.values = config_before.values.clone();
+                c.java = config_before.java.clone();
                 if let (Some(now), Some(before)) = (&mut c.blueprint, &config_before.blueprint) {
                     now.synced = before.synced.clone();
                 }
                 Ok(())
             })?;
             let _ = super::update::start_and_wait(inner, id).await;
-            return Err(Error::InvalidState(format!(
-                "{why} The sync was undone and the server runs as before."
-            )));
+            let message = format!("{why} The sync was undone and the server runs as before.");
+            record_release(
+                &inner.paths,
+                id,
+                Release {
+                    commit: fetched.commit.clone(),
+                    subject: fetched.subject.clone(),
+                    at: chrono::Local::now(),
+                    changed,
+                    ok: false,
+                    message: message.clone(),
+                },
+            );
+            return Err(Error::InvalidState(message));
         }
         checked = true;
     }
@@ -845,6 +1042,18 @@ async fn sync_claimed(
         Activity::new(Kind::Install, message.clone())
             .event("blueprint_synced")
             .subject(fetched.commit.as_str()),
+    );
+    record_release(
+        &inner.paths,
+        id,
+        Release {
+            commit: fetched.commit.clone(),
+            subject: fetched.subject.clone(),
+            at: chrono::Local::now(),
+            changed,
+            ok: true,
+            message: message.clone(),
+        },
     );
     Ok(SyncOutcome {
         commit: fetched.commit,
@@ -1201,6 +1410,9 @@ impl Core {
                     sync_before_start: false,
                     sync_at_next_start: false,
                     synced: None,
+                    pinned: None,
+                    auto: Default::default(),
+                    latest: None,
                 });
                 Ok(())
             })?;
@@ -1223,5 +1435,106 @@ impl Core {
             secrets: secret_notes,
             linked: link,
         })
+    }
+}
+
+// ---- Looking for new commits ---------------------------------------------------------
+
+/// How often linked servers' branches are looked at.
+const WATCH_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// The newest commit on a remote branch, without fetching it.
+fn ls_remote(
+    paths: &crate::storage::paths::Paths,
+    url: &str,
+    r#ref: Option<&str>,
+) -> Result<String> {
+    let wanted = r#ref.filter(|r| !r.is_empty()).unwrap_or("HEAD");
+    let out = git(paths, None, &["ls-remote", "--", url, wanted])?;
+    // A branch is listed before a tag of the same name; HEAD alone for the default.
+    out.lines()
+        .find_map(|l| {
+            let (sha, name) = l.split_once('\t')?;
+            (name == wanted
+                || name == format!("refs/heads/{wanted}")
+                || name == format!("refs/tags/{wanted}"))
+            .then(|| sha.to_string())
+        })
+        .or_else(|| {
+            out.lines()
+                .next()
+                .and_then(|l| l.split('\t').next())
+                .map(str::to_string)
+        })
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Error::InvalidState(format!("The branch {wanted} isn't there.")))
+}
+
+/// Looks at each linked server's branch for new commits, every few minutes: notes the
+/// newest, and for servers that want it, queues a sync at their next start.
+pub(crate) async fn watcher(inner: Arc<Inner>) {
+    tokio::time::sleep(Duration::from_secs(90)).await;
+    loop {
+        let linked: Vec<(String, BlueprintLink)> = inner
+            .server_ids()
+            .into_iter()
+            .filter_map(|id| inner.config(&id).ok())
+            .filter_map(|c| c.blueprint.map(|l| (c.id, l)))
+            .filter(|(_, l)| {
+                l.auto != crate::model::AutoSync::Off
+                    && l.pinned.is_none()
+                    && local_folder(&l.repo).is_none()
+            })
+            .collect();
+        for (id, link) in linked {
+            let paths = inner.paths.clone();
+            let (url, r#ref) = (normalize_repo(&link.repo), link.r#ref.clone());
+            let Ok(Ok(latest)) =
+                tokio::task::spawn_blocking(move || ls_remote(&paths, &url, r#ref.as_deref()))
+                    .await
+            else {
+                continue;
+            };
+            check_latest(&inner, &id, &latest);
+        }
+        tokio::time::sleep(WATCH_EVERY).await;
+    }
+}
+
+/// Notes a branch's newest commit for a server, and queues a sync when it wants one.
+pub(crate) fn check_latest(inner: &Inner, id: &str, latest: &str) {
+    let Ok(config) = inner.config(id) else {
+        return;
+    };
+    let Some(link) = config.blueprint else {
+        return;
+    };
+    if link.latest.as_deref() == Some(latest) {
+        return;
+    }
+    let synced = link.synced.as_ref().map(|s| s.commit.as_str());
+    let new = synced != Some(latest);
+    let _ = inner.modify_config(id, |c| {
+        if let Some(l) = &mut c.blueprint {
+            l.latest = Some(latest.to_string());
+            if new && l.auto == crate::model::AutoSync::NextStart {
+                l.sync_at_next_start = true;
+            }
+        }
+        Ok(())
+    });
+    if new {
+        inner.log(
+            id,
+            Activity::new(
+                Kind::Install,
+                format!(
+                    "Its blueprint has a new commit ({})",
+                    &latest[..latest.len().min(7)]
+                ),
+            )
+            .event("blueprint_new_commit"),
+        );
+        inner.emit(crate::Event::ServersChanged);
     }
 }
