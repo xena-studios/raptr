@@ -11146,7 +11146,8 @@
           "pinned",
           "auto",
           "latest",
-          "behind"
+          "behind",
+          "dev"
         ],
         "properties": {
           "linked": {
@@ -11244,6 +11245,10 @@
           },
           "behind": {
             "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
+          },
+          "dev": {
+            "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
           }
         },
@@ -11679,7 +11684,8 @@
           "pinned",
           "auto",
           "latest",
-          "behind"
+          "behind",
+          "dev"
         ],
         "properties": {
           "linked": {
@@ -11777,6 +11783,10 @@
           },
           "behind": {
             "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
+          },
+          "dev": {
+            "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
           }
         },
@@ -11819,7 +11829,8 @@
           "pinned",
           "auto",
           "latest",
-          "behind"
+          "behind",
+          "dev"
         ],
         "properties": {
           "linked": {
@@ -11917,6 +11928,333 @@
           },
           "behind": {
             "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
+          },
+          "dev": {
+            "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
+            "type": "boolean"
+          }
+        },
+        "description": "A server's link to its blueprint.",
+        "type": "object"
+      }
+    },
+    "blueprint_create": {
+      "description": "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Eggs from the repo run in containers. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "repo"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "repo": {
+            "description": "A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on\nthis computer.",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The branch, tag or commit; empty: the repo's default branch.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "path": {
+            "description": "Where raptr-blueprint.toml is in the repo, when it isn't found by itself.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "servers": {
+            "description": "Which of its servers to make (from blueprint_servers); empty: all of them.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "accept_eula": {
+            "description": "The user read and accepted the servers' EULAs (Minecraft's).",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "description": "The new servers' ids, in start order.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      }
+    },
+    "blueprint_network": {
+      "description": "The servers here following the same blueprint as this one (its network), in start order, with their state.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "One server of a network.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "server": {
+              "description": "Its name in the blueprint.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name in Raptr.",
+              "type": "string"
+            },
+            "state": {
+              "description": "A server's state.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "installing",
+                    "install_failed",
+                    "starting",
+                    "running",
+                    "stopping",
+                    "crashed"
+                  ]
+                },
+                {
+                  "description": "Installed and not running.",
+                  "type": "string",
+                  "const": "stopped"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "server",
+            "name",
+            "state"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "blueprint_network_power": {
+      "description": "Start, stop, restart or sync every server of a blueprint's network, one at a time in start order (stop in reverse), each waiting for the one before; a restarting server's players wait on the network's fallback server. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "action"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Any server of the network.",
+            "type": "string"
+          },
+          "action": {
+            "description": "start, stop, restart, or sync (each from the blueprint, restarting the running ones).",
+            "type": "string",
+            "enum": [
+              "start",
+              "stop",
+              "restart",
+              "sync"
+            ]
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "blueprint_dev": {
+      "description": "Dev mode for a server linked to a blueprint in a folder on this computer: its plugins come from your own builds (their dev paths), and a change to them or the blueprint's files syncs by itself (restarting it when it runs).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "on"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "on": {
+            "description": "Dev mode on (a blueprint in a folder on this computer only).",
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "linked",
+          "repo",
+          "ref",
+          "path",
+          "server",
+          "sync_before_start",
+          "sync_at_next_start",
+          "synced",
+          "pinned",
+          "auto",
+          "latest",
+          "behind",
+          "dev"
+        ],
+        "properties": {
+          "linked": {
+            "description": "Not linked: everything else is empty.",
+            "type": "boolean"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_before_start": {
+            "type": "boolean"
+          },
+          "sync_at_next_start": {
+            "description": "A sync asked for while it ran, done at its next start.",
+            "type": "boolean"
+          },
+          "synced": {
+            "description": "The last sync's commit, its first line and when.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "at": {
+                "description": "RFC 3339.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit",
+              "subject",
+              "at"
+            ]
+          },
+          "pinned": {
+            "description": "Pinned to this commit; otherwise it follows its branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auto": {
+            "description": "What happens when its branch gets new commits.",
+            "oneOf": [
+              {
+                "description": "Nothing: it syncs only when asked.",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Say there are changes.",
+                "type": "string",
+                "const": "notify"
+              },
+              {
+                "description": "Sync at its next start.",
+                "type": "string",
+                "const": "next_start"
+              }
+            ]
+          },
+          "latest": {
+            "description": "The newest commit on its branch when Raptr last looked (every 10 minutes).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "behind": {
+            "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
+          },
+          "dev": {
+            "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
           }
         },
@@ -11991,7 +12329,8 @@
           "pinned",
           "auto",
           "latest",
-          "behind"
+          "behind",
+          "dev"
         ],
         "properties": {
           "linked": {
@@ -12089,6 +12428,10 @@
           },
           "behind": {
             "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
+          },
+          "dev": {
+            "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
           }
         },

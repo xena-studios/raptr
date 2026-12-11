@@ -71,6 +71,8 @@ pub struct BlueprintStatus {
     pub latest: Option<String>,
     /// Its branch has a commit it hasn't synced.
     pub behind: bool,
+    /// Dev mode: plugins come from your own builds, and changes sync by themselves.
+    pub dev: bool,
 }
 
 /// What a linked server does when its branch gets new commits.
@@ -275,4 +277,74 @@ pub struct BlueprintSaved {
     pub secrets: Vec<String>,
     /// The server now follows it.
     pub linked: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintCreate {
+    /// A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on
+    /// this computer.
+    pub repo: String,
+    /// The branch, tag or commit; empty: the repo's default branch.
+    #[serde(default)]
+    pub r#ref: Option<String>,
+    /// Where raptr-blueprint.toml is in the repo, when it isn't found by itself.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Which of its servers to make (from blueprint_servers); empty: all of them.
+    #[serde(default)]
+    pub servers: Vec<String>,
+    /// The user read and accepted the servers' EULAs (Minecraft's).
+    #[serde(default)]
+    pub accept_eula: bool,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BlueprintCreated {
+    /// The new servers' ids, in start order.
+    pub ids: Vec<String>,
+}
+
+/// One server of a network.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BlueprintPeer {
+    pub id: String,
+    /// Its name in the blueprint.
+    pub server: String,
+    /// Its name in Raptr.
+    pub name: String,
+    pub state: super::State,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkPower {
+    Start,
+    Stop,
+    Restart,
+    Sync,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintNetworkPower {
+    /// Any server of the network.
+    pub id: String,
+    /// start, stop, restart, or sync (each from the blueprint, restarting the running ones).
+    pub action: NetworkPower,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintDev {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// Dev mode on (a blueprint in a folder on this computer only).
+    pub on: bool,
 }
