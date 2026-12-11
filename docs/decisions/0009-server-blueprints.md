@@ -1,0 +1,438 @@
+# 0009: Server blueprints (servers from Git)
+
+Status: proposed (2026-12-11)
+
+## Context
+
+Our own servers already live in Git, each repo its own way:
+
+| | MostWanted, Airfields | AnchoredSMP, EffectDupe |
+| --- | --- | --- |
+| Servers per repo | a game server and an API | a network: proxy, survival, event, limbo, backend |
+| Configs | whole files in `server/files/`, copied over | overlays holding only the keys we set, merged in; two can land on one file |
+| Plugins | `manifest.json`, each pinned with its sha512 | a name and a source (Modrinth, Hangar, GeyserMC); CI locks "the newest the boot tests ran" |
+| Our own jars | a GitHub release (`server`) | an Actions artifact |
+| Eggs | Pterodactyl JSON in the repo | built by `build.py` into `deploy/eggs/built/`, two of them for our own software |
+| Secrets | `.tmpl` files with `${NAME}`, filled in by `start.sh` | hidden egg variables |
+| One-off setup | `setup/luckperms.txt`, pasted into the console | in code |
+| Applied by | `install.sh` + `start.sh` (a Reinstall) | `scripts/provision.py` |
+| Checked by | `test.sh` boots a copy | `expect_log` / `health` after each restart |
+
+Each repo re-invents the same five jobs: put files in, put pinned jars in, fill in
+secrets, apply it safely, and check it started. Raptr should do them, one way, so that
+a repo of configs is all a server needs, from a single Paper server to a network.
+
+## Decision
+
+A **blueprint** is a server, or several, described in Git. It's one file in the repo,
+`raptr-blueprint.toml`, and its lock, `raptr-blueprint.lock`. In the app it's called a
+blueprint: "Link a blueprint", "New server from a blueprint". Basic users never need to
+know it's Git or TOML. Advanced users get the file, the CLI and CI.
+
+### Principles
+
+1. **Declarative, never scripts.** Raptr never runs code from a repo: no install
+   scripts, no Git hooks, no build commands. Everything those scripts did is something
+   you declare. That's what makes it safe to link anyone's repo.
+2. **The lock decides what's installed.** Every jar Raptr installs (the server software
+   and each plugin) is an exact file with a checksum in the lock. The blueprint says what
+   you want; the lock says exactly what you get, like `Cargo.lock`.
+3. **Raptr owns only what it put there.** It keeps a list of what it placed. What leaves
+   the blueprint leaves the server. Worlds, plugin data, logs and anything else are
+   never touched.
+4. **Nothing changes before everything is ready.** Every download is fetched and checked
+   first. Then it's applied, checked against the server's log, and rolled back by itself
+   if the server doesn't start.
+5. **Small to begin, as big as you need.** A repo with no blueprint file works: the
+   folder you pick is copied over the server. Each feature below is optional, and adding
+   one never changes the others.
+
+### The file
+
+`raptr-blueprint.toml` lives anywhere in the repo: Raptr looks at the root, `server/` and
+`deploy/`, or you point it at a path. A JSON Schema (`raptr-blueprint.schema.json`,
+generated from the Rust types like the egg schema) gives editors autocomplete and
+errors.
+
+```toml
+format = 1
+name = "AnchoredSMP"                  # shown in Raptr; servers are grouped under it
+
+[servers.survival]
+egg = "minecraft/folia"               # from the library, or { path = "…" } in the repo
+version = "26.3"
+memory = 24576                        # MiB
+java = { heap = "80%", flags = "-XX:+UseZGC -XX:+ZGenerational" }
+layers = ["backend", "survival"]
+plugins = ["viaversion", "viabackwards", "packetevents", "floodgate", "chunky", "anchored-survival"]
+variables = { ANCHOREDSMP_NETWORK_NAME = "survival" }
+secrets = ["DB_PASSWORD", "FORWARDING_SECRET"]
+check = ["Done (", "as survival on Folia"]
+```
+
+Everything a server can have:
+
+| Key | What it does |
+| --- | --- |
+| `egg` | The server type. A library id (`"minecraft/paper"`), or `{ path = "deploy/eggs/built/egg-x.json" }` for an egg in the repo (see [Eggs in the repo](#eggs-in-the-repo)). |
+| `version` | The game version, as the egg's provider names it. Its build is pinned in the lock. |
+| `memory`, `java` | Memory in MiB; for Java eggs, the heap as a share of it and extra JVM flags. Most custom eggs only existed to set these. |
+| `layers` | Named groups of files, applied in order (below). |
+| `files` | Files for this server only, the same shapes as a layer. |
+| `plugins` | Named plugins, defined once (below). |
+| `variables` | The egg's variables that aren't secret. |
+| `secrets` | Names of values that never go in Git (below). |
+| `check` | Log lines that mean "it started fine". Without it, the egg's own "done" line counts. |
+| `once` | Console commands run once in the server's life, from a file: `once = "server/setup/luckperms.txt"`. |
+| `schedules`, `backups` | Raptr's own schedules and backup settings, in the same shape as the app saves them. |
+| `after` | Servers to start first, and stop after: `after = ["backend"]`. |
+| `port` | The port it wants. When it's taken on this computer, Raptr picks one and fills it in wherever it's used (below). |
+
+### Files: copy, merge, seed
+
+Files come in layers. A layer is a list, defined once and used by name, so servers that
+share configs don't repeat them:
+
+```toml
+[layers.backend]
+merge = [
+  { file = "deploy/config/backend/spigot.yml", into = "spigot.yml" },
+  { file = "deploy/config/backend/paper-global.yml", into = "config/paper-global.yml" },
+  { file = "deploy/config/backend/eula.properties", into = "eula.txt", create = true },
+]
+
+[layers.survival]
+merge = [
+  { file = "deploy/config/survival/server.properties", into = "server.properties" },
+  { file = "deploy/config/survival/folia-global.yml", into = "config/paper-global.yml" },
+]
+seed = [{ file = "maps/spawn.schem", into = "plugins/FastAsyncWorldEdit/schematics/spawn.schem" }]
+```
+
+Three ways to put a file in:
+
+- **`copy`**: whole files, or a whole folder, copied over the server's. Replaces what's
+  there. `copy = "server/files"` is MostWanted's and Airfields' `install.sh`.
+- **`merge`**: sets only the keys in the overlay and keeps the rest of the server's file,
+  comments included. Properties, YAML, JSON, TOML and INI. With `create = true` a missing
+  file is made. Several overlays can merge into one file, in order. This is the one to
+  prefer: when a plugin update adds settings, the server's file gets them and the overlay
+  doesn't go stale.
+- **`seed`**: written only when it's missing, then never touched again. For files the
+  game changes itself: a map, a first `whitelist.json`, a starting config.
+
+A file ending in `.tmpl` is filled in before every start, and the filled copy only exists
+in the server's folder (below). `remove = ["plugins/OldThing.jar"]` removes files the
+blueprint doesn't own, once, for moving a hand-made server over.
+
+**From whole files to overlays.** "Make overlays from this server" compares each config
+with what a fresh install of the same version writes, and saves only the keys you
+changed, comments kept. That's how `server/files/` turns into overlays without doing it
+by hand.
+
+### Plugins (and any other jar)
+
+Defined once, used by name, from one of five sources:
+
+```toml
+[plugins.viaversion]
+hangar = "ViaVersion"                  # newest release; or version = "5.12.2"
+
+[plugins.packetevents]
+modrinth = "packetevents"
+
+[plugins.geyser]
+geysermc = "geyser"
+
+[plugins.oldthing]
+path = "server/jars/OldThing.jar"      # a jar committed to the repo
+
+[plugins.anchored-survival]
+github = "xena-studios/anchoredsmp"
+artifact = "plugins"                   # an Actions artifact from the commit, or
+inside = "AnchoredSurvival.jar"        #   release = "server" and asset = "…" for a release
+replaces = ["AnchoredSMP-*.jar"]       # older names it cleans up
+dev = "gamemodes/survival/build/libs/AnchoredSurvival.jar"   # what your own build makes (dev mode)
+
+[plugins.anchored-backend]
+github = "xena-studios/anchoredsmp"
+artifact = "plugins"
+inside = "AnchoredBackend.jar"
+dir = "."                              # the server's folder, not plugins/: it's the server itself
+```
+
+`url = "…"` with `sha512 = "…"` is the fifth source. A release or artifact that's an
+archive (an Actions artifact always is; a release asset may be a `.zip` or `.tar.gz`)
+names the jar in it with `inside`. `file` renames it on the server; otherwise it keeps
+its own name. A plugin names the loader it wants only when
+it isn't the server's.
+
+**The lock.** `raptr-blueprint.lock` holds, for each server, its software build and every
+plugin's file name, URL and sha512. Raptr installs exactly that. It's made two ways:
+
+- **In the app:** "Update plugins" finds the newest of each (or the pinned version),
+  shows what changes, and writes the lock, which you commit.
+- **In CI:** `raptr blueprint lock --update`, then `raptr blueprint test`. A scheduled
+  workflow that opens a pull request with the changes replaces Renovate for plugins.
+  AnchoredSMP's "tested-latest" is exactly this.
+
+A plugin from `github` changes with every commit, so its hash goes in the lock when Raptr
+syncs that commit, and the sync's preview shows the commit it came from.
+
+### Eggs in the repo
+
+`egg = { path = "…" }` takes a Pterodactyl JSON egg or a Raptr `egg.yaml` folder from the
+repo. Raptr imports it as that repo's egg, separate from the user's own eggs, and records
+its hash in the lock.
+
+- A sync that changes it says how: "the start command changed", "the install script
+  changed". A changed install script offers a reinstall; a changed start command needs a
+  confirm.
+- **It always runs in Docker.** Its `native:` block (running directly on the computer) is
+  ignored unless the repo is trusted (below).
+- Most custom eggs aren't needed: `memory` and `java` set the heap and flags on a library
+  egg. Only software of your own, like AnchoredLimbo and AnchoredBackend, needs an egg,
+  and usually one that just runs a jar the blueprint puts in.
+
+### Secrets and values
+
+```toml
+[secrets]
+DB_PASSWORD = { ask = "The PostgreSQL password" }
+TEBEX_SECRET = { ask = "Tebex's secret key", optional = true }
+FORWARDING_SECRET = { generate = true }   # made once; the same on every server that names it
+```
+
+- **`ask`**: asked for once when the blueprint is linked, kept in Raptr's data folder
+  (readable only by the user), never in Git and never in exports.
+- **`generate`**: Raptr makes a random value once. Every server in the blueprint that
+  names it gets the same one: Velocity's forwarding secret, a shared API key.
+- They reach the server as the egg's variables of the same name and in `.tmpl` files as
+  `${NAME}`. `${NAME:-default}` gives a default. There's no other templating: no
+  conditionals, no loops.
+- **Built in:** `${SERVER_NAME}`, `${MEMORY}`, `${PORT}`, and each other server's
+  `${servers.<name>.port}` and `${servers.<name>.address}`.
+
+### Networks
+
+A blueprint with several servers is a network, and Raptr treats it as one:
+
+- **One group.** Its servers are grouped under the blueprint's name in the sidebar, with
+  "Start all" and "Stop all", in `after` order (backend, then limbo and the game servers,
+  then the proxy; stopping is the reverse).
+- **Wired up for you.** Servers find each other through `${servers.<name>.port}`, so a
+  proxy's `velocity.toml.tmpl` lists its backends without hard-coded ports. Each
+  server's port is filled in even when Raptr had to move it.
+- **Shared secrets** with `generate`, above.
+- **Restarts one at a time.** "Restart all" and a sync that needs restarts go server by
+  server, each waiting for its `check` before the next. Players on a game server can be
+  sent to `limbo` first, when the blueprint names one:
+  `[network] proxy = "proxy", fallback = "limbo"`.
+
+### Linking, syncing and releases
+
+**Linking** picks a repo (GitHub, any Git URL, or a folder on this computer), a branch or
+tag, and the blueprint's servers to make, or an existing server to follow one of them.
+Before anything is linked, Raptr shows what the blueprint brings: "4 servers, 11 plugins,
+Folia 26.3, 2 eggs from the repo".
+
+**Syncing**, every time:
+
+1. **Fetch** the commit; read the blueprint and the lock.
+2. **Stage**: download every jar and check its hash. One failure, and nothing changes.
+3. **Preview** what changes: files, plugin versions, the egg, settings. Files changed
+   on the server since the last sync are marked, and you choose: keep the server's, or
+   take the blueprint's. Nothing is overwritten silently.
+4. **Apply**: copy what's about to be replaced, then write. If the server is running:
+   "at the next restart", or "restart now" (warning players and waiting until it's
+   empty, as schedules do).
+5. **Check**: watch the log for `check`. If it doesn't start, everything is put back
+   by itself and the sync is marked failed.
+
+**When it syncs**, each opt-in: by hand, before every start, as a "Sync" schedule step,
+or when new commits are found (Raptr looks every few minutes; a desktop app can't take
+webhooks).
+
+**Releases.** Each sync is a release: the commit, the lock, what changed and whether it
+started. The server's page shows "main · a1b2c3d · 2 behind".
+
+- **Follow or pin.** A dev server follows `main`; a production server is pinned to a
+  tag or commit.
+- **Promote.** On a pinned server, "Promote" moves it to exactly what another server
+  (dev) runs and passed its check.
+- **Roll back** to any earlier release in one click.
+
+### Dev mode
+
+A server can follow a folder on this computer, your checkout, instead of a remote. Then:
+
+- Configs and overlays come from your working copy, uncommitted changes included.
+- Each plugin's `dev` path is watched. When your build (Gradle, IntelliJ) finishes, Raptr
+  copies the new jar in and restarts the server, or waits until it's empty.
+
+You build with your own tools; Raptr picks up the result. Production servers only ever
+take CI's builds through the lock.
+
+### Trust
+
+Plugins, eggs and configs from a repo are code. So by default a blueprint's servers run
+in Docker, its eggs' `native:` blocks are ignored, and every change goes through the
+preview. **Trusting a repo** (a setting per link, off by default) allows running on this
+computer and syncing new commits without a preview. Your own repos can be trusted;
+someone else's shouldn't be.
+
+Git runs as the computer's `git`, with hooks turned off, so SSH keys and saved sign-ins
+work for private repos. GitHub releases and Actions artifacts need a token: sign in to
+GitHub once in Raptr's settings, or Raptr uses the `gh` command's sign-in when it's
+there.
+
+### The command line and CI
+
+The same code, without the app:
+
+- `raptr blueprint check`: reads and validates the blueprint and lock; plain-words errors
+  with line numbers. Fast, no network.
+- `raptr blueprint lock [--update]`: resolves plugins and writes the lock.
+- `raptr blueprint test [server]`: makes a throwaway copy, boots it and waits for `check`.
+  Replaces each repo's `test.sh` and boot tests.
+- `raptr blueprint apply <server> <folder>`: applies to a folder outside Raptr, for a
+  panel install or a test machine. Replaces `install.sh`.
+- `raptr blueprint init`: writes a blueprint from an existing server (its egg, version,
+  plugins, and its configs as overlays).
+- `raptr blueprint link | sync | status | promote | rollback`: what the app does.
+
+A GitHub Action, `xena-studios/raptr-blueprint`, sets up `raptr` and runs `check`, `test`
+and `lock`. The MCP tools match the CLI; syncing, promoting and linking ask the user
+first when an AI tool starts them.
+
+### What it isn't
+
+Left out on purpose; each can come later if someone needs it:
+
+- **Server changes back into Git** (committing what was changed on the server). The
+  preview marks those changes; saving them to the repo is a manual copy for now.
+- **Building in Raptr.** CI builds, and dev mode picks up your local builds.
+- **Panels and remote machines** (panel uuids, nodes, allocations, A/B proxies). That's
+  `provision.py`'s job until Raptr's remote servers.
+- **Several copies of one blueprint server** (proxy a and b). The blueprint names
+  servers; running two of one is the next step after networks.
+
+## Examples
+
+### MostWanted: one server, whole files, pinned plugins
+
+`server/raptr-blueprint.toml`:
+
+```toml
+format = 1
+name = "MostWanted"
+
+[servers.game]
+egg = "minecraft/leaf"
+version = "26.3"
+memory = 5632
+java = { heap = "4096" }
+files = { copy = "server/files" }
+plugins = ["luckperms", "viaversion", "grimac", "libertybans", "xutilities", "zchat", "fancynpcs", "fancyholograms", "fastasyncworldedit", "mostwanted"]
+secrets = ["DB_PASSWORD", "TEBEX_SECRET"]
+once = "server/setup/luckperms.txt"
+check = ["Done (", "MostWanted enabled"]
+
+[plugins.luckperms]
+modrinth = "luckperms"
+version = "v5.5.71-bukkit"
+
+[plugins.mostwanted]
+github = "xena-studios/mostwanted"
+release = "server"
+asset = "mostwanted-server.tar.gz"
+inside = "core.jar"
+file = "MostWanted.jar"
+replaces = ["core-*.jar"]
+
+[secrets]
+DB_PASSWORD = { ask = "The PostgreSQL password" }
+TEBEX_SECRET = { ask = "Tebex's secret key", optional = true }
+```
+
+`manifest.json` becomes the lock (the same files and sha512s). `install.sh` and `start.sh`
+are no longer needed for Raptr. The `.tmpl` files stay as they are.
+
+### AnchoredSMP: a network
+
+`deploy/raptr-blueprint.toml`, shortened (the layers and plugins are as above):
+
+```toml
+format = 1
+name = "AnchoredSMP"
+
+[network]
+proxy = "proxy"
+fallback = "limbo"
+
+[servers.proxy]
+egg = "minecraft/velocity"
+memory = 2048
+port = 25565
+layers = ["proxy"]
+plugins = ["anchored-network", "geyser", "floodgate"]
+secrets = ["FORWARDING_SECRET", "DB_PASSWORD"]
+after = ["survival", "event", "limbo"]
+
+[servers.survival]
+egg = "minecraft/folia"
+version = "26.3"
+memory = 24576
+java = { heap = "80%" }
+layers = ["backend", "survival"]
+plugins = ["viaversion", "viabackwards", "packetevents", "floodgate", "chunky", "anchored-survival"]
+secrets = ["FORWARDING_SECRET", "DB_PASSWORD"]
+after = ["backend"]
+check = ["Done (", "as survival on Folia"]
+
+[servers.limbo]
+egg = { path = "deploy/eggs/built/egg-anchoredlimbo.json" }
+memory = 512
+plugins = ["anchored-limbo"]
+secrets = ["FORWARDING_SECRET"]
+
+[servers.backend]
+egg = { path = "deploy/eggs/built/egg-anchoredbackend.json" }
+memory = 768
+plugins = ["anchored-backend"]
+secrets = ["DB_PASSWORD"]
+
+[secrets]
+FORWARDING_SECRET = { generate = true }
+DB_PASSWORD = { ask = "The PostgreSQL password" }
+```
+
+`velocity.toml.tmpl` in the proxy's layer lists the backends as
+`survival = "127.0.0.1:${servers.survival.port}"`. The plugin lock CI makes today becomes
+`raptr-blueprint.lock`. `provision.py` keeps the panel's part.
+
+## Order of work
+
+1. **Blueprints on one server.** The file, `copy`/`merge`/`seed`, `.tmpl` and secrets,
+   the lock with `modrinth`, `hangar`, `geysermc`, `url` and `path` plugins, repo eggs,
+   `java` and `memory`, and the sync (stage, preview, apply, check, roll back). Linking in
+   the app, and `check`, `lock` and `apply` in the CLI. MostWanted runs on this.
+2. **CI and releases.** GitHub releases and Actions artifacts, `test`, the GitHub Action,
+   releases with follow/pin, promote and roll back, finding new commits, "Make overlays
+   from this server" and `init`.
+3. **Networks and dev mode.** Several servers per blueprint, `after`, Start/Stop all,
+   `${servers.*}`, generated secrets shared between servers, one-at-a-time restarts with
+   a fallback, and dev mode. AnchoredSMP and EffectDupe run on this.
+
+## Why not…
+
+- **…make the server folder a Git checkout?** Worlds, logs and plugin data would fight
+  with `.gitignore`, and every change the game makes to a config would be a conflict.
+  Applying on top keeps Git for what people write and the server folder for what the
+  game writes.
+- **…run the repo's install script, like Pterodactyl?** It would work for our repos and
+  make linking anyone else's repo dangerous. Declaring what the scripts did keeps it
+  safe, and lets Raptr preview, check and roll back.
+- **…keep each repo's own manifest?** Four formats, four test scripts and four deploy
+  scripts doing the same jobs. One format means one tested path, and every Raptr user
+  can use it.
