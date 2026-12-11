@@ -1,0 +1,888 @@
+//! Servers linked to a blueprint ([`crate::blueprint`]): linking, previewing a sync,
+//! syncing (and rolling back when the server doesn't start), secrets, and what happens
+//! at each start.
+//!
+//! The repo is fetched with this computer's `git` (so its SSH keys and saved sign-ins
+//! work), with hooks turned off, into `<data>/repos/`. Each sync reads an exact
+//! snapshot of one commit. A folder on this computer is read as it is, uncommitted
+//! changes included.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use sha2::Digest as _;
+
+use super::update::{Fail, START_TIMEOUT, WATCH, start_and_watch, stop_and_wait};
+use super::{Core, Inner, blocking};
+use crate::blueprint::apply::{self, Change, Options, State, Target};
+use crate::blueprint::{self as bp, Loaded};
+use crate::model::{BlueprintLink, Synced};
+use crate::storage::activity::{Event as Activity, Kind};
+use crate::{Error, Result, ServerState};
+
+/// What a sync would do, for the preview.
+#[derive(Debug, Clone, Serialize)]
+pub struct Preview {
+    pub commit: String,
+    pub subject: String,
+    /// The last synced commit, if any.
+    pub synced: Option<String>,
+    pub changes: Vec<Change>,
+    pub notes: Vec<String>,
+    /// Secrets the blueprint needs for this server, and whether each is set.
+    pub secrets: Vec<SecretNeed>,
+    /// Settings the blueprint sets that differ from the server's ("Memory: 4096 → 8192 MB").
+    pub settings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SecretNeed {
+    pub name: String,
+    pub ask: Option<String>,
+    pub optional: bool,
+    pub generate: bool,
+    pub set: bool,
+}
+
+/// How a sync ended.
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncOutcome {
+    pub commit: String,
+    pub changed: usize,
+    /// It runs the new files and passed its check.
+    pub checked: bool,
+    pub message: String,
+}
+
+/// A fetched commit, read from its snapshot.
+struct Fetched {
+    commit: String,
+    subject: String,
+    loaded: Loaded,
+}
+
+fn no_hooks(paths: &crate::storage::paths::Paths) -> PathBuf {
+    paths.repos().join(".no-hooks")
+}
+
+/// Runs `git`, never asking for a password in a terminal and never running hooks.
+fn git(paths: &crate::storage::paths::Paths, dir: Option<&Path>, args: &[&str]) -> Result<String> {
+    let hooks = no_hooks(paths);
+    let _ = std::fs::create_dir_all(&hooks);
+    let mut cmd = Command::new("git");
+    cmd.arg("-c")
+        .arg(format!("core.hooksPath={}", hooks.display()))
+        .args(["-c", "protocol.file.allow=user"])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .stdin(std::process::Stdio::null());
+    if let Some(dir) = dir {
+        cmd.current_dir(dir);
+    }
+    let out = cmd.output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Error::InvalidState(
+                "Git isn't installed. On a Mac, run `xcode-select --install`; elsewhere, install git."
+                    .into(),
+            )
+        } else {
+            Error::Other(format!("couldn't run git: {e}"))
+        }
+    })?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let err = err
+            .lines()
+            .rfind(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim();
+        let hint = if err.contains("Authentication failed")
+            || err.contains("could not read Username")
+            || err.contains("Permission denied (publickey)")
+            || err.contains("Repository not found")
+        {
+            " If it's private, check you can clone it with git on this computer (an SSH key or a saved sign-in)."
+        } else {
+            ""
+        };
+        return Err(Error::InvalidState(format!("Git: {err}{hint}")));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// A folder on this computer (rather than a Git address).
+fn local_folder(repo: &str) -> Option<PathBuf> {
+    let looks_remote = repo.contains("://") || (repo.contains('@') && repo.contains(':'));
+    let path = PathBuf::from(shellexpand_home(repo));
+    (!looks_remote && path.is_dir()).then_some(path)
+}
+
+fn shellexpand_home(path: &str) -> String {
+    match (path.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+        _ => path.to_string(),
+    }
+}
+
+/// `github.com/owner/repo` and `owner/repo` become full addresses.
+pub fn normalize_repo(repo: &str) -> String {
+    let repo = repo.trim().trim_end_matches('/');
+    if local_folder(repo).is_some() || repo.contains("://") || repo.contains('@') {
+        return repo.to_string();
+    }
+    if let Some(rest) = repo.strip_prefix("github.com/") {
+        return format!("https://github.com/{rest}");
+    }
+    let parts: Vec<&str> = repo.split('/').collect();
+    if parts.len() == 2 && parts.iter().all(|p| !p.is_empty() && !p.contains('.')) {
+        return format!("https://github.com/{repo}");
+    }
+    repo.to_string()
+}
+
+/// Fetches the link's commit and reads the blueprint in it.
+fn fetch(paths: &crate::storage::paths::Paths, link: &BlueprintLink) -> Result<Fetched> {
+    let (root, commit, subject) = match local_folder(&link.repo) {
+        Some(folder) => {
+            let is_git = folder.join(".git").exists();
+            let (commit, subject) = if is_git {
+                let head = git(paths, Some(&folder), &["rev-parse", "--short=12", "HEAD"])
+                    .unwrap_or_else(|_| "working copy".into());
+                let dirty = git(paths, Some(&folder), &["status", "--porcelain"])
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false);
+                let subject =
+                    git(paths, Some(&folder), &["log", "-1", "--format=%s"]).unwrap_or_default();
+                (
+                    if dirty {
+                        format!("{head} + changes")
+                    } else {
+                        head
+                    },
+                    subject,
+                )
+            } else {
+                ("folder".into(), String::new())
+            };
+            (folder, commit, subject)
+        }
+        None => {
+            let url = normalize_repo(&link.repo);
+            let key = hex::encode(&sha2::Sha256::digest(url.as_bytes())[..8]);
+            let store = paths.repos().join(&key);
+            if !store.join("HEAD").exists() {
+                std::fs::create_dir_all(&store).map_err(Error::io("create folder", &store))?;
+                git(paths, Some(&store), &["init", "--bare", "--quiet"])?;
+            }
+            let wanted = link
+                .r#ref
+                .as_deref()
+                .filter(|r| !r.is_empty())
+                .unwrap_or("HEAD");
+            git(
+                paths,
+                Some(&store),
+                &[
+                    "fetch",
+                    "--quiet",
+                    "--depth=1",
+                    "--no-tags",
+                    "--",
+                    &url,
+                    wanted,
+                ],
+            )?;
+            let commit = git(paths, Some(&store), &["rev-parse", "FETCH_HEAD"])?;
+            let subject = git(paths, Some(&store), &["log", "-1", "--format=%s", &commit])
+                .unwrap_or_default();
+            let snapshot = paths
+                .repos()
+                .join(format!("{key}-{}", &commit[..12.min(commit.len())]));
+            if !snapshot.is_dir() {
+                let part = snapshot.with_extension("part");
+                let _ = std::fs::remove_dir_all(&part);
+                std::fs::create_dir_all(&part).map_err(Error::io("create folder", &part))?;
+                let tar = Command::new("git")
+                    .args(["archive", "--format=tar", &commit])
+                    .current_dir(&store)
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .map_err(|e| Error::Other(format!("couldn't run git: {e}")))?;
+                if !tar.status.success() {
+                    return Err(Error::InvalidState(format!(
+                        "Git couldn't read commit {commit}."
+                    )));
+                }
+                let mut archive = tar::Archive::new(std::io::Cursor::new(tar.stdout));
+                archive.set_preserve_permissions(false);
+                for entry in archive.entries().map_err(Error::io("read", &store))? {
+                    let mut entry = entry.map_err(Error::io("read", &store))?;
+                    // Real files and folders only: a symlink in the repo stays out.
+                    if !matches!(
+                        entry.header().entry_type(),
+                        tar::EntryType::Regular | tar::EntryType::Directory
+                    ) {
+                        continue;
+                    }
+                    entry.unpack_in(&part).map_err(Error::io("unpack", &part))?;
+                }
+                std::fs::rename(&part, &snapshot).map_err(Error::io("move", &snapshot))?;
+                prune_snapshots(paths, &key, &snapshot);
+            }
+            (snapshot, commit, subject)
+        }
+    };
+    let file = match &link.path {
+        Some(p) if !p.is_empty() => {
+            if !bp::format::plain_relative(p) {
+                return Err(Error::InvalidState(
+                    "The blueprint's path must be inside the repo.".into(),
+                ));
+            }
+            root.join(p)
+        }
+        _ => bp::find(&root).ok_or_else(|| {
+            Error::InvalidState(format!(
+                "There's no {} in the repo (looked at the top, server/ and deploy/).",
+                bp::FILE
+            ))
+        })?,
+    };
+    let loaded = Loaded::read_in(&file, root)?;
+    Ok(Fetched {
+        commit,
+        subject,
+        loaded,
+    })
+}
+
+/// Keeps the newest two snapshots of a repo.
+fn prune_snapshots(paths: &crate::storage::paths::Paths, key: &str, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(paths.repos()) else {
+        return;
+    };
+    let mut old: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with(&format!("{key}-")) && !name.ends_with(".part") && e.path() != keep
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    old.sort();
+    old.reverse();
+    for (_, path) in old.into_iter().skip(1) {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+// ---- Saved state and secrets -------------------------------------------------------
+
+fn state_path(paths: &crate::storage::paths::Paths, id: &str) -> PathBuf {
+    paths.blueprint(id).join("state.json")
+}
+
+fn secrets_path(paths: &crate::storage::paths::Paths, id: &str) -> PathBuf {
+    paths.blueprint(id).join("secrets.json")
+}
+
+fn read_state(paths: &crate::storage::paths::Paths, id: &str) -> State {
+    std::fs::read_to_string(state_path(paths, id))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn write_state(paths: &crate::storage::paths::Paths, id: &str, state: &State) -> Result<()> {
+    let path = state_path(paths, id);
+    std::fs::create_dir_all(paths.blueprint(id))
+        .map_err(Error::io("create folder", paths.blueprint(id)))?;
+    let text = serde_json::to_string_pretty(state).map_err(|e| Error::Other(e.to_string()))?;
+    crate::storage::store::write_atomic(&path, text.as_bytes())
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct Secrets(BTreeMap<String, String>);
+
+fn read_secrets(paths: &crate::storage::paths::Paths, id: &str) -> Secrets {
+    std::fs::read_to_string(secrets_path(paths, id))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn write_secrets(paths: &crate::storage::paths::Paths, id: &str, secrets: &Secrets) -> Result<()> {
+    std::fs::create_dir_all(paths.blueprint(id))
+        .map_err(Error::io("create folder", paths.blueprint(id)))?;
+    let text = serde_json::to_string_pretty(secrets).map_err(|e| Error::Other(e.to_string()))?;
+    crate::storage::store::write_atomic_private(&secrets_path(paths, id), text.as_bytes())
+}
+
+/// A random value for a `generate`d secret.
+fn generated() -> String {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).expect("random numbers");
+    hex::encode(bytes)
+}
+
+// ---- The sync ----------------------------------------------------------------------
+
+impl Inner {
+    fn link(&self, id: &str) -> Result<BlueprintLink> {
+        self.config(id)?
+            .blueprint
+            .ok_or_else(|| Error::InvalidState("This server isn't linked to a blueprint.".into()))
+    }
+
+    /// The values `.tmpl` files and the egg's variables get: the server's variables,
+    /// its secrets (generated ones made now), and its port.
+    fn values(&self, id: &str, loaded: &Loaded, server: &str) -> Result<BTreeMap<String, String>> {
+        let config = self.config(id)?;
+        let mut values: BTreeMap<String, String> = config.values.clone();
+        let mut secrets = read_secrets(&self.paths, id);
+        let mut made = false;
+        if let Some(s) = loaded.blueprint.servers.get(server) {
+            for name in &s.secrets {
+                let def = loaded
+                    .blueprint
+                    .secrets
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default();
+                if def.generate && !secrets.0.contains_key(name) {
+                    secrets.0.insert(name.clone(), generated());
+                    made = true;
+                }
+                if let Some(v) = secrets.0.get(name) {
+                    values.insert(name.clone(), v.clone());
+                }
+            }
+        }
+        if made {
+            write_secrets(&self.paths, id, &secrets)?;
+        }
+        if let Some(port) = values
+            .get("PORT")
+            .or_else(|| values.get("SERVER_PORT"))
+            .cloned()
+        {
+            values.entry("PORT".into()).or_insert(port.clone());
+            values.entry("SERVER_PORT".into()).or_insert(port);
+        }
+        values.insert("SERVER_NAME".into(), config.name.clone());
+        if let Some(m) = values.get("MEMORY").cloned() {
+            values.entry("SERVER_MEMORY".into()).or_insert(m);
+        }
+        Ok(values)
+    }
+
+    fn needs(&self, id: &str, loaded: &Loaded, server: &str) -> Vec<SecretNeed> {
+        let secrets = read_secrets(&self.paths, id);
+        loaded
+            .blueprint
+            .servers
+            .get(server)
+            .map(|s| {
+                s.secrets
+                    .iter()
+                    .map(|name| {
+                        let def = loaded
+                            .blueprint
+                            .secrets
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_default();
+                        SecretNeed {
+                            name: name.clone(),
+                            ask: def.ask.clone(),
+                            optional: def.optional,
+                            generate: def.generate,
+                            set: def.generate || secrets.0.get(name).is_some_and(|v| !v.is_empty()),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The blueprint's settings for this server that differ from its own, as
+    /// `(key, new value, words)`.
+    fn setting_changes(
+        &self,
+        id: &str,
+        loaded: &Loaded,
+        server: &str,
+    ) -> Result<Vec<(String, String, String)>> {
+        let config = self.config(id)?;
+        let Some(s) = loaded.blueprint.servers.get(server) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        if let Some(memory) = s.memory {
+            let now = config.values.get("MEMORY").cloned().unwrap_or_default();
+            if now != memory.to_string() {
+                out.push((
+                    "MEMORY".into(),
+                    memory.to_string(),
+                    format!(
+                        "Memory: {} → {memory} MB",
+                        if now.is_empty() { "—" } else { &now }
+                    ),
+                ));
+            }
+        }
+        for (key, value) in &s.variables {
+            let now = config.values.get(key).cloned().unwrap_or_default();
+            if now != *value {
+                out.push((
+                    key.clone(),
+                    value.clone(),
+                    format!("{key}: {now:?} → {value:?}"),
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    async fn plan_sync(
+        self: &Arc<Self>,
+        id: &str,
+        take: BTreeSet<String>,
+        fill: bool,
+    ) -> Result<(Fetched, apply::Plan, Vec<SecretNeed>)> {
+        let link = self.link(id)?;
+        let paths = self.paths.clone();
+        let link2 = link.clone();
+        let fetched = blocking(move || fetch(&paths, &link2)).await?;
+        let server = link.server.clone();
+        if !fetched.loaded.blueprint.servers.contains_key(&server) {
+            return Err(Error::InvalidState(format!(
+                "The blueprint has no server {server:?} any more."
+            )));
+        }
+        let needs = self.needs(id, &fetched.loaded, &server);
+        let missing = needs.iter().any(|n| !n.set && !n.optional);
+        let values = self.values(id, &fetched.loaded, &server)?;
+        let lookup = |name: &str| values.get(name).cloned();
+        let (plugin_dir, fit) = fetched.loaded.fit(&server);
+        let folder = self.paths.server(id);
+        let old = read_state(&self.paths, id);
+        let plan = apply::plan(
+            &self.http,
+            &fetched.loaded.root,
+            &fetched.loaded.blueprint,
+            &fetched.loaded.lock,
+            &Target {
+                name: &server,
+                folder: &folder,
+                plugin_dir,
+                fit,
+            },
+            &old,
+            &Options {
+                cache: self.paths.blueprint_cache(),
+                github_token: bp::lock::github_token(),
+                locked: false,
+                take,
+                values: (fill && !missing).then_some(&lookup as apply::Values),
+            },
+        )
+        .await?;
+        Ok((fetched, plan, needs))
+    }
+
+    /// Applies a sync to a stopped server: files, then settings. Returns the undo folder.
+    async fn apply_sync(
+        self: &Arc<Self>,
+        id: &str,
+        fetched: &Fetched,
+        plan: apply::Plan,
+    ) -> Result<PathBuf> {
+        let undo = self
+            .paths
+            .blueprint(id)
+            .join("undo")
+            .join(chrono::Local::now().format("%Y%m%d-%H%M%S%3f").to_string());
+        let folder = self.paths.server(id);
+        let undo2 = undo.clone();
+        let state = plan.state.clone();
+        blocking(move || apply::apply(&plan, &folder, Some(&undo2))).await?;
+        write_state(&self.paths, id, &state)?;
+        let settings = self.setting_changes(id, &fetched.loaded, &self.link(id)?.server)?;
+        let commit = fetched.commit.clone();
+        let subject = fetched.subject.clone();
+        self.modify_config(id, |c| {
+            for (key, value, _) in &settings {
+                c.values.insert(key.clone(), value.clone());
+            }
+            if let Some(link) = &mut c.blueprint {
+                link.sync_at_next_start = false;
+                link.synced = Some(Synced {
+                    commit,
+                    subject,
+                    at: chrono::Local::now(),
+                });
+            }
+            Ok(())
+        })?;
+        prune_undo(&self.paths.blueprint(id).join("undo"));
+        Ok(undo)
+    }
+
+    /// Waits for the blueprint's `check` lines in this run's console.
+    async fn wait_for_check(&self, id: &str, lines: &[String]) -> std::result::Result<(), String> {
+        let began = Instant::now();
+        loop {
+            let missing: Vec<&String> = lines.iter().filter(|l| !self.console_has(id, l)).collect();
+            if missing.is_empty() {
+                return Ok(());
+            }
+            match self.state(id) {
+                Ok(ServerState::Running | ServerState::Starting) => {}
+                _ => return Err("It stopped before saying it started.".into()),
+            }
+            if began.elapsed() > START_TIMEOUT {
+                return Err(format!(
+                    "It never said {}.",
+                    missing
+                        .iter()
+                        .map(|m| format!("{m:?}"))
+                        .collect::<Vec<_>>()
+                        .join(" or ")
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+}
+
+/// Keeps the newest five undo copies.
+fn prune_undo(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut names: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    names.sort();
+    let n = names.len();
+    for path in names.into_iter().take(n.saturating_sub(5)) {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+impl Core {
+    /// Links a server to a blueprint after checking it: the repo is fetched and the
+    /// blueprint read, and it has to have the server named.
+    pub async fn blueprint_link(&self, id: &str, mut link: BlueprintLink) -> Result<Preview> {
+        let inner = self.inner.clone();
+        inner.config(id)?;
+        link.repo = normalize_repo(&link.repo);
+        link.synced = None;
+        link.sync_at_next_start = false;
+        let paths = inner.paths.clone();
+        let probe = link.clone();
+        let fetched = blocking(move || fetch(&paths, &probe)).await?;
+        if !fetched.loaded.blueprint.servers.contains_key(&link.server) {
+            let names: Vec<&String> = fetched.loaded.blueprint.servers.keys().collect();
+            return Err(Error::InvalidState(format!(
+                "The blueprint has no server {:?}; it has {}.",
+                link.server,
+                names
+                    .iter()
+                    .map(|n| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        inner.modify_config(id, |c| {
+            c.blueprint = Some(link.clone());
+            Ok(())
+        })?;
+        let _ = std::fs::remove_file(state_path(&inner.paths, id));
+        inner.log(
+            id,
+            Activity::new(
+                Kind::Settings,
+                format!("Linked to the blueprint in {}", link.repo),
+            )
+            .event("blueprint_linked"),
+        );
+        self.blueprint_preview(id).await
+    }
+
+    /// Unlinks a server. Its files stay as they are.
+    pub fn blueprint_unlink(&self, id: &str) -> Result<()> {
+        self.inner.modify_config(id, |c| {
+            c.blueprint = None;
+            Ok(())
+        })?;
+        let _ = std::fs::remove_dir_all(self.inner.paths.blueprint(id));
+        Ok(())
+    }
+
+    /// The blueprints' servers in a repo, for picking one when linking.
+    pub async fn blueprint_servers(
+        &self,
+        repo: &str,
+        r#ref: Option<String>,
+        path: Option<String>,
+    ) -> Result<Vec<String>> {
+        let paths = self.inner.paths.clone();
+        let link = BlueprintLink {
+            repo: normalize_repo(repo),
+            r#ref,
+            path,
+            server: String::new(),
+            sync_before_start: false,
+            sync_at_next_start: false,
+            synced: None,
+        };
+        let fetched = blocking(move || fetch(&paths, &link)).await?;
+        Ok(fetched.loaded.blueprint.servers.keys().cloned().collect())
+    }
+
+    /// What a sync would do now. Nothing changes.
+    pub async fn blueprint_preview(&self, id: &str) -> Result<Preview> {
+        let inner = self.inner.clone();
+        let (fetched, plan, secrets) = inner.plan_sync(id, BTreeSet::new(), true).await?;
+        let link = inner.link(id)?;
+        let mut notes = plan.notes.clone();
+        if secrets.iter().any(|s| !s.set && !s.optional) {
+            notes.push("Fill in the secrets it needs; files that use them are made then.".into());
+        }
+        let settings = inner
+            .setting_changes(id, &fetched.loaded, &link.server)?
+            .into_iter()
+            .map(|(_, _, words)| words)
+            .collect();
+        Ok(Preview {
+            commit: fetched.commit,
+            subject: fetched.subject,
+            synced: link.synced.map(|s| s.commit),
+            changes: plan.changes,
+            notes,
+            secrets,
+            settings,
+        })
+    }
+
+    /// Sets (or, with an empty value, clears) one of a linked server's secrets.
+    pub fn blueprint_set_secret(&self, id: &str, name: &str, value: &str) -> Result<()> {
+        self.inner.link(id)?;
+        if !bp::format::is_env_name(name) {
+            return Err(Error::InvalidState("That isn't a secret's name.".into()));
+        }
+        let mut secrets = read_secrets(&self.inner.paths, id);
+        if value.is_empty() {
+            secrets.0.remove(name);
+        } else {
+            secrets.0.insert(name.to_string(), value.to_string());
+        }
+        write_secrets(&self.inner.paths, id, &secrets)?;
+        // Files filled in with it are made again at the next start.
+        self.inner.modify_config(id, |c| {
+            if let Some(link) = &mut c.blueprint
+                && link.synced.is_some()
+            {
+                link.sync_at_next_start = true;
+            }
+            Ok(())
+        })
+    }
+
+    /// Changes how a linked server syncs.
+    pub fn blueprint_settings(&self, id: &str, sync_before_start: bool) -> Result<()> {
+        self.inner.modify_config(id, |c| {
+            let link = c.blueprint.as_mut().ok_or_else(|| {
+                Error::InvalidState("This server isn't linked to a blueprint.".into())
+            })?;
+            link.sync_before_start = sync_before_start;
+            Ok(())
+        })
+    }
+
+    /// Syncs a linked server. Stopped, it's synced now. Running: with `restart`, it's
+    /// stopped, synced, started and watched (and put back as it was if it doesn't
+    /// start); without, the sync waits for its next start. `take` names files changed
+    /// on the server to replace anyway.
+    pub fn blueprint_sync(
+        &self,
+        id: &str,
+        take: Vec<String>,
+        restart: bool,
+    ) -> impl std::future::Future<Output = Result<SyncOutcome>> + 'static {
+        let inner = self.inner.clone();
+        let id = id.to_string();
+        self.spawn(async move { sync(&inner, &id, take.into_iter().collect(), restart).await })
+    }
+}
+
+async fn sync(
+    inner: &Arc<Inner>,
+    id: &str,
+    take: BTreeSet<String>,
+    restart: bool,
+) -> Result<SyncOutcome> {
+    let running = inner.state(id)?.can_stop();
+    if running && !restart {
+        inner.modify_config(id, |c| {
+            if let Some(link) = &mut c.blueprint {
+                link.sync_at_next_start = true;
+            }
+            Ok(())
+        })?;
+        return Ok(SyncOutcome {
+            commit: String::new(),
+            changed: 0,
+            checked: false,
+            message: "It syncs when it next starts.".into(),
+        });
+    }
+    inner.set_busy(id, Some("Syncing its blueprint…".into()))?;
+    let result = sync_claimed(inner, id, take, running).await;
+    let _ = inner.set_busy(id, None);
+    if let Err(e) = &result {
+        inner.say(id, format!("Sync failed: {e}"));
+        inner.log(
+            id,
+            Activity::new(Kind::Install, format!("Blueprint sync failed: {e}"))
+                .event("blueprint_sync_failed"),
+        );
+    }
+    result
+}
+
+async fn sync_claimed(
+    inner: &Arc<Inner>,
+    id: &str,
+    take: BTreeSet<String>,
+    running: bool,
+) -> Result<SyncOutcome> {
+    let (fetched, plan, needs) = inner.plan_sync(id, take, true).await?;
+    let missing: Vec<String> = needs
+        .iter()
+        .filter(|n| !n.set && !n.optional)
+        .map(|n| n.name.clone())
+        .collect();
+    if !missing.is_empty() {
+        return Err(Error::InvalidState(format!(
+            "Fill in its secrets first: {}.",
+            missing.join(", ")
+        )));
+    }
+    let changed = plan
+        .changes
+        .iter()
+        .filter(|c| c.change != apply::ChangeKind::ChangedOnServer)
+        .count();
+    let config_before = inner.config(id)?;
+    let state_before = read_state(&inner.paths, id);
+    if running {
+        inner.say(id, "Stopping to sync its blueprint…".into());
+        stop_and_wait(inner, id).await?;
+    }
+    inner.say(
+        id,
+        format!("Syncing {} ({})…", fetched.commit, fetched.subject),
+    );
+    let undo = inner.apply_sync(id, &fetched, plan).await?;
+    let check: Vec<String> = inner
+        .link(id)
+        .ok()
+        .and_then(|l| {
+            fetched
+                .loaded
+                .blueprint
+                .servers
+                .get(&l.server)
+                .map(|s| s.check.clone())
+        })
+        .unwrap_or_default();
+    let mut checked = false;
+    if running {
+        let verdict = match start_and_watch(inner, id, WATCH.min(Duration::from_secs(30))).await {
+            Ok(()) => inner.wait_for_check(id, &check).await,
+            Err(Fail::Cancelled) => Err("It was stopped.".into()),
+            Err(Fail::Broken(why)) => Err(why),
+        };
+        if let Err(why) = verdict {
+            inner.say(id, format!("{why} Putting it back as it was…"));
+            let _ = stop_and_wait(inner, id).await;
+            let folder = inner.paths.server(id);
+            let undo2 = undo.clone();
+            blocking(move || apply::undo(&folder, &undo2)).await?;
+            write_state(&inner.paths, id, &state_before)?;
+            inner.modify_config(id, |c| {
+                c.values = config_before.values.clone();
+                if let (Some(now), Some(before)) = (&mut c.blueprint, &config_before.blueprint) {
+                    now.synced = before.synced.clone();
+                }
+                Ok(())
+            })?;
+            let _ = super::update::start_and_wait(inner, id).await;
+            return Err(Error::InvalidState(format!(
+                "{why} The sync was undone and the server runs as before."
+            )));
+        }
+        checked = true;
+    }
+    let message = if changed == 0 {
+        format!("Already up to date with {}.", fetched.commit)
+    } else {
+        format!(
+            "Synced {} ({changed} change{}).",
+            fetched.commit,
+            if changed == 1 { "" } else { "s" }
+        )
+    };
+    inner.say(id, message.clone());
+    inner.log(
+        id,
+        Activity::new(Kind::Install, message.clone())
+            .event("blueprint_synced")
+            .subject(fetched.commit.as_str()),
+    );
+    Ok(SyncOutcome {
+        commit: fetched.commit,
+        changed,
+        checked,
+        message,
+    })
+}
+
+/// Whether a server syncs before this start.
+pub(crate) fn due(inner: &Inner, id: &str) -> bool {
+    inner
+        .config(id)
+        .ok()
+        .and_then(|c| c.blueprint)
+        .is_some_and(|l| l.sync_before_start || l.sync_at_next_start)
+}
+
+/// Syncs, then starts. A failed sync stops the start and says why.
+pub(crate) async fn sync_then_start(inner: Arc<Inner>, id: String) {
+    let result = async {
+        inner.set_busy(&id, Some("Syncing its blueprint…".into()))?;
+        inner.say(&id, "Syncing its blueprint before it starts…".into());
+        let synced = sync_claimed(&inner, &id, BTreeSet::new(), false).await;
+        let _ = inner.set_busy(&id, None);
+        synced?;
+        inner.start(&id)
+    }
+    .await;
+    if let Err(e) = result {
+        inner.say(&id, format!("It didn't start: {e}"));
+        inner.log(
+            &id,
+            Activity::new(
+                Kind::Install,
+                format!("Blueprint sync before starting failed: {e}"),
+            )
+            .event("blueprint_sync_failed"),
+        );
+    }
+}

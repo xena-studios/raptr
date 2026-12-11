@@ -22,6 +22,7 @@
 
 mod app;
 mod backups;
+mod blueprints;
 mod client;
 mod console;
 mod eggs;

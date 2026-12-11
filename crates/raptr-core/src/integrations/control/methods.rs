@@ -405,6 +405,9 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             super::backups::dispatch(core, m, params).await
         }
         m if super::app::METHODS.contains(&m) => super::app::dispatch(core, m, params).await,
+        m if super::blueprints::METHODS.contains(&m) => {
+            super::blueprints::dispatch(core, m, params).await
+        }
         _ => Err(RpcError::new(
             RpcError::NO_METHOD,
             format!(

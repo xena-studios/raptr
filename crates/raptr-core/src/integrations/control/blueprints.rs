@@ -1,0 +1,193 @@
+//! The blueprint methods: `blueprint_servers`, `blueprint_link`, `blueprint_unlink`,
+//! `blueprint_status`, `blueprint_preview`, `blueprint_sync`, `blueprint_secret_set` and
+//! `blueprint_settings`.
+
+use serde_json::Value;
+
+use crate::Core;
+use crate::blueprint::apply::{ChangeKind, What};
+use crate::model::BlueprintLink;
+use crate::protocol as p;
+use crate::server::blueprint::Preview;
+
+use super::methods::{confirm_if_ai, parse, reply, server};
+use super::{RpcError, RpcResult};
+
+pub const METHODS: &[&str] = &[
+    "blueprint_servers",
+    "blueprint_link",
+    "blueprint_unlink",
+    "blueprint_status",
+    "blueprint_preview",
+    "blueprint_sync",
+    "blueprint_secret_set",
+    "blueprint_settings",
+];
+
+pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
+    match method {
+        "blueprint_servers" => {
+            let q: p::BlueprintRepo = parse(params)?;
+            let servers = core.blueprint_servers(&q.repo, q.r#ref, q.path).await?;
+            reply(p::BlueprintServers { servers })
+        }
+        "blueprint_link" => {
+            let q: p::BlueprintLinkParams = parse(params)?;
+            server(core, &q.id)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This links the server to the blueprint in {}; syncing puts its files and plugins (code) in the server.",
+                    q.repo
+                ),
+            )?;
+            let preview = core
+                .blueprint_link(
+                    &q.id,
+                    BlueprintLink {
+                        repo: q.repo,
+                        r#ref: q.r#ref.filter(|r| !r.trim().is_empty()),
+                        path: q.path.filter(|r| !r.trim().is_empty()),
+                        server: q.server,
+                        sync_before_start: q.sync_before_start,
+                        sync_at_next_start: false,
+                        synced: None,
+                    },
+                )
+                .await?;
+            reply(preview_view(preview))
+        }
+        "blueprint_unlink" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            core.blueprint_unlink(&q.id)?;
+            reply(p::Done {
+                message: "Unlinked. Its files stay as they are.".into(),
+            })
+        }
+        "blueprint_status" => {
+            let q: p::ServerId = parse(params)?;
+            reply(status(core, &q.id)?)
+        }
+        "blueprint_preview" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(preview_view(core.blueprint_preview(&q.id).await?))
+        }
+        "blueprint_sync" => {
+            let q: p::BlueprintSync = parse(params)?;
+            server(core, &q.id)?;
+            confirm_if_ai(
+                q.confirm,
+                "This writes the blueprint's files and plugins into the server (and restarts it, with restart).",
+            )?;
+            let out = core.blueprint_sync(&q.id, q.take, q.restart).await?;
+            reply(p::BlueprintSyncResult {
+                commit: out.commit,
+                changed: out.changed as u32,
+                checked: out.checked,
+                message: out.message,
+            })
+        }
+        "blueprint_secret_set" => {
+            let q: p::BlueprintSecretSet = parse(params)?;
+            server(core, &q.id)?;
+            core.blueprint_set_secret(&q.id, &q.name, &q.value)?;
+            reply(p::Done {
+                message: if q.value.is_empty() {
+                    format!("Cleared {}.", q.name)
+                } else {
+                    format!("Set {}.", q.name)
+                },
+            })
+        }
+        "blueprint_settings" => {
+            let q: p::BlueprintSettings = parse(params)?;
+            server(core, &q.id)?;
+            core.blueprint_settings(&q.id, q.sync_before_start)?;
+            reply(status(core, &q.id)?)
+        }
+        _ => Err(RpcError::new(
+            RpcError::NO_METHOD,
+            format!("no method {method:?}"),
+        )),
+    }
+}
+
+fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
+    let info = server(core, id)?;
+    Ok(match info.config.blueprint {
+        None => p::BlueprintStatus {
+            linked: false,
+            repo: None,
+            r#ref: None,
+            path: None,
+            server: None,
+            sync_before_start: false,
+            sync_at_next_start: false,
+            synced: None,
+        },
+        Some(l) => p::BlueprintStatus {
+            linked: true,
+            repo: Some(l.repo),
+            r#ref: l.r#ref,
+            path: l.path,
+            server: Some(l.server),
+            sync_before_start: l.sync_before_start,
+            sync_at_next_start: l.sync_at_next_start,
+            synced: l.synced.map(|s| p::BlueprintSynced {
+                commit: s.commit,
+                subject: s.subject,
+                at: s.at.to_rfc3339(),
+            }),
+        },
+    })
+}
+
+fn preview_view(p: Preview) -> p::BlueprintPreview {
+    p::BlueprintPreview {
+        commit: p.commit,
+        subject: p.subject,
+        synced: p.synced,
+        changes: p
+            .changes
+            .into_iter()
+            .map(|c| {
+                let (from, plugin, version) = match c.from {
+                    What::Copy => ("copy", None, None),
+                    What::Merge => ("merge", None, None),
+                    What::Seed => ("seed", None, None),
+                    What::Template => ("template", None, None),
+                    What::Remove => ("remove", None, None),
+                    What::Plugin { name, version } => ("plugin", Some(name), version),
+                };
+                p::BlueprintChange {
+                    path: c.path,
+                    change: match c.change {
+                        ChangeKind::Add => "add",
+                        ChangeKind::Update => "update",
+                        ChangeKind::Remove => "remove",
+                        ChangeKind::ChangedOnServer => "changed_on_server",
+                    }
+                    .into(),
+                    from: from.into(),
+                    plugin,
+                    version,
+                }
+            })
+            .collect(),
+        notes: p.notes,
+        secrets: p
+            .secrets
+            .into_iter()
+            .map(|s| p::BlueprintSecret {
+                name: s.name,
+                ask: s.ask,
+                optional: s.optional,
+                generate: s.generate,
+                set: s.set,
+            })
+            .collect(),
+        settings: p.settings,
+    }
+}

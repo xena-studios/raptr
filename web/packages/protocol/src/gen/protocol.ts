@@ -4646,6 +4646,342 @@ export interface CrashDismissResult {
   message: string;
 }
 
+/** The servers in a blueprint: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Fetches the repo. */
+export interface BlueprintServersParams {
+  /**
+   * A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on
+   * this computer.
+   */
+  repo: string;
+  /**
+   * The branch, tag or commit; empty: the repo's default branch.
+   */
+  ref?: string | null;
+  /**
+   * Where raptr-blueprint.toml is in the repo, when it isn't at the top, in server/ or
+   * in deploy/.
+   */
+  path?: string | null;
+}
+
+export interface BlueprintServersResult {
+  /**
+   * The blueprint's servers, by name.
+   */
+  servers: string[];
+}
+
+/** Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm. */
+export interface BlueprintLinkParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on
+   * this computer.
+   */
+  repo: string;
+  /**
+   * The branch, tag or commit; empty: the repo's default branch.
+   */
+  ref?: string | null;
+  /**
+   * Where raptr-blueprint.toml is in the repo, when it isn't found by itself.
+   */
+  path?: string | null;
+  /**
+   * Which of the blueprint's servers this server is (from blueprint_servers).
+   */
+  server: string;
+  /**
+   * Sync before every start.
+   */
+  sync_before_start?: boolean;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+/**
+ * What a sync would do now.
+ */
+export interface BlueprintLinkResult {
+  /**
+   * The commit a sync would use (a folder on this computer: its commit, "+ changes"
+   * when it has uncommitted ones).
+   */
+  commit: string;
+  subject: string;
+  /**
+   * The last synced commit.
+   */
+  synced: string | null;
+  /**
+   * Items: One line of a sync's preview.
+   */
+  changes: {
+    /**
+     * The file, relative to the server's folder.
+     */
+    path: string;
+    /**
+     * "add", "update", "remove", or "changed_on_server" (kept unless taken).
+     */
+    change: string;
+    /**
+     * "copy", "merge", "seed", "template", "plugin" or "remove".
+     */
+    from: string;
+    /**
+     * For plugins: its name in the blueprint and its version.
+     */
+    plugin: string | null;
+    version: string | null;
+  }[];
+  notes: string[];
+  secrets: {
+    name: string;
+    /**
+     * The question to ask for it.
+     */
+    ask: string | null;
+    optional: boolean;
+    /**
+     * Raptr makes it.
+     */
+    generate: boolean;
+    /**
+     * It has a value.
+     */
+    set: boolean;
+  }[];
+  /**
+   * The server's settings the blueprint changes, in words.
+   */
+  settings: string[];
+}
+
+/** Stop syncing a server from its blueprint. Its files stay as they are. */
+export interface BlueprintUnlinkParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface BlueprintUnlinkResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Whether a server is linked to a blueprint, where, and its last sync. */
+export interface BlueprintStatusParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+/**
+ * A server's link to its blueprint.
+ */
+export interface BlueprintStatusResult {
+  /**
+   * Not linked: everything else is empty.
+   */
+  linked: boolean;
+  repo: string | null;
+  ref: string | null;
+  path: string | null;
+  server: string | null;
+  sync_before_start: boolean;
+  /**
+   * A sync asked for while it ran, done at its next start.
+   */
+  sync_at_next_start: boolean;
+  /**
+   * The last sync's commit, its first line and when.
+   */
+  synced: {
+    commit: string;
+    subject: string;
+    /**
+     * RFC 3339.
+     */
+    at: string;
+  } | null;
+}
+
+/** What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, and secrets still to fill in. Changes nothing. */
+export interface BlueprintPreviewParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+/**
+ * What a sync would do now.
+ */
+export interface BlueprintPreviewResult {
+  /**
+   * The commit a sync would use (a folder on this computer: its commit, "+ changes"
+   * when it has uncommitted ones).
+   */
+  commit: string;
+  subject: string;
+  /**
+   * The last synced commit.
+   */
+  synced: string | null;
+  /**
+   * Items: One line of a sync's preview.
+   */
+  changes: {
+    /**
+     * The file, relative to the server's folder.
+     */
+    path: string;
+    /**
+     * "add", "update", "remove", or "changed_on_server" (kept unless taken).
+     */
+    change: string;
+    /**
+     * "copy", "merge", "seed", "template", "plugin" or "remove".
+     */
+    from: string;
+    /**
+     * For plugins: its name in the blueprint and its version.
+     */
+    plugin: string | null;
+    version: string | null;
+  }[];
+  notes: string[];
+  secrets: {
+    name: string;
+    /**
+     * The question to ask for it.
+     */
+    ask: string | null;
+    optional: boolean;
+    /**
+     * Raptr makes it.
+     */
+    generate: boolean;
+    /**
+     * It has a value.
+     */
+    set: boolean;
+  }[];
+  /**
+   * The server's settings the blueprint changes, in words.
+   */
+  settings: string[];
+}
+
+/** Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first and pass confirm. */
+export interface BlueprintSyncParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Files changed on the server since the last sync to replace anyway.
+   */
+  take?: string[];
+  /**
+   * While it runs: stop it, sync, start it and check it started (put back as it was
+   * if not). Without, a running server syncs at its next start.
+   */
+  restart?: boolean;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface BlueprintSyncResult {
+  commit: string;
+  /**
+   * Files written or removed.
+   */
+  changed: number;
+  /**
+   * It was restarted and passed its check.
+   */
+  checked: boolean;
+  message: string;
+}
+
+/** Set one of a linked server's secrets (kept out of Git and out of the server's settings file). */
+export interface BlueprintSecretSetParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The secret's name in the blueprint (DB_PASSWORD).
+   */
+  name: string;
+  /**
+   * Empty clears it.
+   */
+  value: string;
+}
+
+export interface BlueprintSecretSetResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Turn syncing before every start on or off for a linked server. */
+export interface BlueprintSettingsParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Sync before every start.
+   */
+  sync_before_start: boolean;
+}
+
+/**
+ * A server's link to its blueprint.
+ */
+export interface BlueprintSettingsResult {
+  /**
+   * Not linked: everything else is empty.
+   */
+  linked: boolean;
+  repo: string | null;
+  ref: string | null;
+  path: string | null;
+  server: string | null;
+  sync_before_start: boolean;
+  /**
+   * A sync asked for while it ran, done at its next start.
+   */
+  sync_at_next_start: boolean;
+  /**
+   * The last sync's commit, its first line and when.
+   */
+  synced: {
+    commit: string;
+    subject: string;
+    /**
+     * RFC 3339.
+     */
+    at: string;
+  } | null;
+}
+
 /** Something that happened in the engine, pushed to subscribers. */
 /**
  * Something that happened in the engine, pushed to subscribers.
@@ -4899,8 +5235,16 @@ export interface Methods {
   doctor: { params: DoctorParams; result: DoctorResult; readOnly: true; destructive: false };
   crash_report: { params: CrashReportParams; result: CrashReportResult; readOnly: true; destructive: false };
   crash_dismiss: { params: CrashDismissParams; result: CrashDismissResult; readOnly: false; destructive: false };
+  blueprint_servers: { params: BlueprintServersParams; result: BlueprintServersResult; readOnly: true; destructive: false };
+  blueprint_link: { params: BlueprintLinkParams; result: BlueprintLinkResult; readOnly: false; destructive: false };
+  blueprint_unlink: { params: BlueprintUnlinkParams; result: BlueprintUnlinkResult; readOnly: false; destructive: false };
+  blueprint_status: { params: BlueprintStatusParams; result: BlueprintStatusResult; readOnly: true; destructive: false };
+  blueprint_preview: { params: BlueprintPreviewParams; result: BlueprintPreviewResult; readOnly: true; destructive: false };
+  blueprint_sync: { params: BlueprintSyncParams; result: BlueprintSyncResult; readOnly: false; destructive: false };
+  blueprint_secret_set: { params: BlueprintSecretSetParams; result: BlueprintSecretSetResult; readOnly: false; destructive: false };
+  blueprint_settings: { params: BlueprintSettingsParams; result: BlueprintSettingsResult; readOnly: false; destructive: false };
 }
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_settings"] as const satisfies readonly MethodName[];

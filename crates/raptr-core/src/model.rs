@@ -63,6 +63,44 @@ pub struct ServerConfig {
     /// short by a crash or quit shows as failed instead of Offline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_pending: Option<PendingInstall>,
+    /// The blueprint it follows, when it's linked to one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blueprint: Option<BlueprintLink>,
+}
+
+/// Where a linked server's blueprint is and how it syncs. Its secrets aren't here:
+/// they're in Raptr's data folder, where the server can't read them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BlueprintLink {
+    /// A Git address (`https://github.com/owner/repo`, `git@…`) or a folder on this
+    /// computer.
+    pub repo: String,
+    /// The branch, tag or commit; empty: the repo's default branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#ref: Option<String>,
+    /// Where the blueprint is in the repo, when it isn't found by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Which of the blueprint's servers this is.
+    pub server: String,
+    /// Sync before every start.
+    #[serde(default)]
+    pub sync_before_start: bool,
+    /// Sync at the next start (a sync asked for while it ran).
+    #[serde(default)]
+    pub sync_at_next_start: bool,
+    /// The last sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced: Option<Synced>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Synced {
+    pub commit: String,
+    /// The commit's first line.
+    #[serde(default)]
+    pub subject: String,
+    pub at: chrono::DateTime<chrono::Local>,
 }
 
 /// An install or safe update that started and hasn't finished.

@@ -77,4 +77,19 @@ impl Paths {
     pub fn temp(&self) -> PathBuf {
         self.root.join("tmp")
     }
+
+    /// Each linked server's sync state, secrets and undo copies.
+    pub fn blueprint(&self, id: &str) -> PathBuf {
+        self.root.join("blueprints").join(id)
+    }
+
+    /// Git repos fetched for blueprints, and their snapshots.
+    pub fn repos(&self) -> PathBuf {
+        self.root.join("repos")
+    }
+
+    /// Plugins downloaded for blueprints, by hash.
+    pub fn blueprint_cache(&self) -> PathBuf {
+        self.root.join("cache").join("blueprint")
+    }
 }
