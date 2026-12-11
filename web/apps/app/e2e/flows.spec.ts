@@ -666,3 +666,114 @@ test("blueprints: save a server as one and follow it", async ({ page }) => {
   await expect(part).toContainText("vikings-blueprint");
   expect(errors).toEqual([]);
 });
+
+/** Links a server to acme/servers on main, fills in its secret and syncs it (stopped). */
+async function linkAndSync(page: Page, id: string) {
+  await page.goto(`/#/servers/${id}/settings`);
+  const part = page.getByRole("region", { name: "Blueprint" });
+  await part.getByRole("button", { name: "Link a blueprint" }).click();
+  const link = page.getByRole("dialog", { name: "Link a blueprint" });
+  await link.getByLabel("Blueprint").fill("acme/servers");
+  await link.getByLabel("Branch").fill("main");
+  await link.getByRole("button", { name: "Find servers" }).click();
+  await link.getByLabel("Which server is this?").selectOption("game");
+  await link.getByRole("button", { name: "Link", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Changes from the blueprint" })
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await part.getByLabel(/DB_PASSWORD/).fill("hunter2");
+  await part.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved DB_PASSWORD")).toBeVisible();
+  await part.getByRole("button", { name: "Check for changes" }).click();
+  const preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
+  await preview.getByRole("button", { name: "Sync", exact: true }).click();
+  await expect(part.getByTestId("last-sync")).toContainText("a1b2c3d");
+  return part;
+}
+
+test("blueprints: history, roll back, follow again and what happens on changes", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  const part = await linkAndSync(page, "valheim");
+  await expect(part.getByTestId("blueprint-version")).toHaveText("Following main");
+
+  // The history: what it runs now, a failed sync (and why), an older one.
+  const history = part.getByRole("list", { name: "History" });
+  const rows = history.getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("Now");
+  await expect(rows.nth(1)).toContainText("Failed");
+  await rows.nth(1).getByText("Why it didn't work").click();
+  await expect(rows.nth(1)).toContainText("It crashed soon after starting");
+  await expect(rows.nth(1).getByRole("button", { name: "Roll back to this" })).toHaveCount(0);
+
+  // Roll back to the first version: confirm, see what changes, sync.
+  await rows.nth(2).getByRole("button", { name: "Roll back to this" }).click();
+  await page
+    .getByRole("dialog", { name: "Roll back to 0123456?" })
+    .getByRole("button", { name: "Roll back" })
+    .click();
+  let preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
+  await expect(preview).toContainText("First version");
+  await preview.getByRole("button", { name: "Sync", exact: true }).click();
+  await expect(part.getByTestId("blueprint-version")).toHaveText("Pinned to 0123456");
+  await expect(part.getByTestId("last-sync")).toContainText("0123456 First version");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0)).toContainText("Now");
+  // Pinned on purpose: no nudge about newer changes.
+  await expect(part.getByText("New changes on")).toHaveCount(0);
+
+  // Follow the branch again: the preview shows the newest changes; not synced yet.
+  await part.getByRole("button", { name: "Follow main again" }).click();
+  preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
+  await expect(preview).toContainText("Lower the view distance");
+  await preview.getByRole("button", { name: "Cancel" }).click();
+  await expect(part.getByTestId("blueprint-version")).toHaveText("Following main");
+  await expect(part.getByRole("status").filter({ hasText: "New changes on main" })).toContainText(
+    "a1b2c3d",
+  );
+  await expect(page.getByRole("button", { name: "Blueprint changes" })).toBeVisible();
+
+  // What happens when it changes.
+  const when = part.getByLabel("When it changes");
+  await expect(when).toHaveValue("notify");
+  await when.selectOption({ label: "Sync at next start" });
+  await expect(when).toHaveValue("next_start");
+  await when.selectOption({ label: "Do nothing" });
+  await expect(when).toHaveValue("off");
+  expect(errors).toEqual([]);
+});
+
+test("blueprints: use what another server on the same blueprint runs", async ({ page }) => {
+  const errors = watchErrors(page);
+  await linkAndSync(page, "valheim");
+
+  await page.goto("/#/servers/smp/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  await expect(part.getByText("Use what Vikings runs")).toHaveCount(0);
+  await part.getByRole("button", { name: "Link a blueprint" }).click();
+  const link = page.getByRole("dialog", { name: "Link a blueprint" });
+  await link.getByLabel("Blueprint").fill("acme/servers");
+  await link.getByRole("button", { name: "Find servers" }).click();
+  await link.getByLabel("Which server is this?").selectOption("proxy");
+  await link.getByRole("button", { name: "Link", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Changes from the blueprint" })
+    .getByRole("button", { name: "Cancel" })
+    .click();
+
+  await expect(part.getByText("Use what Vikings runs")).toBeVisible();
+  await part.getByRole("button", { name: "Use it" }).click();
+  await page
+    .getByRole("dialog", { name: "Use what Vikings runs?" })
+    .getByRole("button", { name: "Use it" })
+    .click();
+  await expect(page.getByRole("dialog", { name: "Changes from the blueprint" })).toContainText(
+    "a1b2c3d",
+  );
+  await page.keyboard.press("Escape");
+  await expect(part.getByTestId("blueprint-version")).toHaveText("Pinned to a1b2c3d");
+  expect(errors).toEqual([]);
+});
