@@ -1,0 +1,78 @@
+name: Raptr blueprint
+description: Check a Raptr blueprint (raptr-blueprint.toml), lock its plugins, or boot a throwaway copy of its servers to test them.
+branding:
+  icon: layers
+  color: red
+inputs:
+  command:
+    description: "check (fast, no network), lock (pin plugins; add --update in args for the newest) or test (boot each server and wait for its check lines)"
+    default: check
+  path:
+    description: The repo, or the blueprint file (default the repo's top, server/ or deploy/)
+    default: "."
+  server:
+    description: "For test: just this server (default: every one)"
+    default: ""
+  accept-eula:
+    description: "For test: accept the servers' EULAs (Minecraft's: https://aka.ms/MinecraftEULA) for the throwaway copies"
+    default: "false"
+  dummy-secrets:
+    description: "For test: fill secrets missing from the environment with \"test\""
+    default: "false"
+  args:
+    description: More arguments for the command (e.g. --update, --timeout 15)
+    default: ""
+  raptr-version:
+    description: The Raptr to use (a branch, or a tag like v1.0.0)
+    default: main
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: raptr-${{ inputs.raptr-version }}
+        cache-bin: "true"
+        cache-targets: "false"
+    - name: Install raptr
+      shell: bash
+      env:
+        VERSION: ${{ inputs.raptr-version }}
+      run: |
+        if command -v raptr >/dev/null && [ -f "$HOME/.cargo/bin/.raptr-$VERSION" ]; then
+          echo "raptr is installed"
+        else
+          case "$VERSION" in
+            v[0-9]*) which=(--tag "$VERSION") ;;
+            *) which=(--branch "$VERSION") ;;
+          esac
+          cargo install --locked --git https://github.com/xena-studios/raptr "${which[@]}" raptr-cli
+          touch "$HOME/.cargo/bin/.raptr-$VERSION"
+        fi
+    - name: raptr blueprint ${{ inputs.command }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        COMMAND: ${{ inputs.command }}
+        BLUEPRINT: ${{ inputs.path }}
+        SERVER: ${{ inputs.server }}
+        ACCEPT_EULA: ${{ inputs.accept-eula }}
+        DUMMY: ${{ inputs.dummy-secrets }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        args=()
+        case "$COMMAND" in
+          check|lock) args=("$COMMAND" "$BLUEPRINT") ;;
+          test)
+            args=(test)
+            [ -n "$SERVER" ] && args+=("$SERVER")
+            args+=("$BLUEPRINT")
+            [ "$ACCEPT_EULA" = true ] && args+=(--accept-eula)
+            [ "$DUMMY" = true ] && args+=(--dummy-secrets)
+            ;;
+          *) echo "command must be check, lock or test" >&2; exit 2 ;;
+        esac
+        # shellcheck disable=SC2206 # extra arguments split on spaces, as typed
+        extra=($ARGS)
+        raptr blueprint "${args[@]}" "${extra[@]}"

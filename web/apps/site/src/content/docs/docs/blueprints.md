@@ -1,0 +1,132 @@
+---
+title: Blueprints
+description: Keep a server's files, plugins and settings in Git, and sync them to Raptr. From one Paper server to a whole network.
+---
+
+A **blueprint** describes servers in a Git repo: what they run, their config files,
+their plugins (pinned to exact files) and the secrets they need. Link a server to it and
+Raptr keeps the server in line with it: you see every change before it happens, and a
+change that stops the server starting is undone by itself.
+
+Raptr never runs anything from a blueprint's repo. Everything is declared, so linking
+someone else's blueprint can't run their scripts on your computer.
+
+## Start from a server you have
+
+In the app: the server's **Settings** → **Blueprint** → **Save as blueprint**. Raptr writes
+a new folder:
+
+- `raptr-blueprint.toml`: what the server runs, its memory and settings, its plugins.
+- `raptr-blueprint.lock`: each plugin pinned to an exact file and checksum.
+- `server/files/`: its config files. Passwords, tokens and keys are taken out and become
+  `${NAME}` in `.tmpl` files; their values stay in Raptr.
+- `jars/`: plugins nobody publishes, copied as they are.
+
+Put the folder in Git (`git init`, then push it to GitHub) to share it or keep its history.
+
+From a terminal: `raptr blueprint init <server> <folder> [--link]`.
+
+## Link a server to a blueprint
+
+**Settings** → **Blueprint** → **Link a blueprint**: a GitHub repo (`owner/repo`), any Git
+link, or a folder on this computer, and optionally a branch. Raptr shows what a first sync
+would change. Private repos work with the sign-in your computer's `git` already has (an
+SSH key, or GitHub's credential helper).
+
+Each sync:
+
+1. fetches the commit and downloads every plugin, checking each one;
+2. shows what changes: files added, updated or removed, plugin versions, settings, and
+   files someone changed on the server since the last sync (kept unless you tick them);
+3. writes it, keeping a copy of what it replaces;
+4. if the server was running, restarts it and waits for it to start (and for its `check`
+   lines). If it doesn't, everything is put back and it runs as before.
+
+A server can also **sync before every start**, and when its branch gets new commits
+(Raptr looks every 10 minutes) it can let you know, or sync at its next start.
+
+**History** lists every sync. **Roll back** pins the server to an earlier one; **Use what
+… runs** pins it to exactly what another server (say, your test server) last ran.
+
+## The file
+
+```toml
+#:schema https://raw.githubusercontent.com/xena-studios/raptr/main/schemas/raptr-blueprint.schema.json
+format = 1
+name = "My network"
+
+[servers.survival]
+egg = "minecraft/paper"           # from the library, or { path = "eggs/my-egg" } in the repo
+version = "1.21.4"
+memory = 8192
+java = { heap = "80%", flags = "-XX:+UseZGC" }
+layers = ["backend"]
+files = { copy = "server/files" }
+plugins = ["viaversion", "luckperms", "our-plugin"]
+secrets = ["DB_PASSWORD"]
+check = ["Done (", "Enabling LuckPerms"]
+
+[layers.backend]                  # files several servers share
+merge = [{ file = "config/spigot.yml", into = "spigot.yml" }]
+seed = [{ file = "maps/spawn.schem", into = "plugins/WorldEdit/schematics/" }]
+
+[plugins.viaversion]
+hangar = "ViaVersion"             # newest that fits; or version = "5.12.3"
+
+[plugins.luckperms]
+modrinth = "luckperms"
+
+[plugins.our-plugin]
+github = "me/my-network"
+artifact = "plugins"              # from Actions; or release = "server" + asset = "…"
+inside = "OurPlugin.jar"
+
+[secrets]
+DB_PASSWORD = { ask = "The database password" }
+```
+
+Editors that read `#:schema` (VS Code with Even Better TOML, IntelliJ) complete and check it.
+
+### Files
+
+- **`copy`**: whole files or a folder, copied over the server's.
+- **`merge`**: only the keys in the overlay change; the rest of the server's file stays,
+  comments included. Properties, YAML, JSON, TOML and INI. Prefer it: when a plugin
+  update adds settings, the server's file gets them.
+- **`seed`**: written only when missing, then left to the server (maps, first configs).
+- **`remove`**: files removed once, for moving a hand-made server over.
+
+A file ending in `.tmpl` is filled in from the server's secrets and settings: `${NAME}`,
+or `${NAME:-default}`. What Raptr put in, it owns: a file that leaves the blueprint leaves
+the server. Worlds, logs and plugin data are never touched.
+
+### Plugins
+
+One source each: `modrinth`, `hangar`, `geysermc`, `url` (with `sha512`), `github`
+(`release` + `asset`, or `artifact`), or `path` (a jar in the repo). `inside` takes a jar out
+of a `.zip` or `.tar.gz`; `dir` puts it somewhere other than the plugin folder; `replaces`
+cleans up older names.
+
+`raptr-blueprint.lock` pins Modrinth, Hangar, GeyserMC and URL plugins. Update it in the app,
+or with `raptr blueprint lock --update`, and commit it. GitHub plugins follow the synced
+commit and need a GitHub sign-in for Actions artifacts (`gh auth login` or `GITHUB_TOKEN`).
+
+## In CI
+
+```yaml
+- uses: actions/checkout@v7
+- uses: xena-studios/raptr/actions/blueprint@main
+  with:
+    command: test          # or check, or lock
+    accept-eula: true      # for the throwaway copies (Minecraft's EULA)
+    dummy-secrets: true
+```
+
+From a terminal:
+
+```sh
+raptr blueprint check                      # the file and its lock, no network
+raptr blueprint lock --update              # pin the newest plugins
+raptr blueprint test --accept-eula         # boot each server and wait for its check lines
+raptr blueprint apply survival ./server    # put one server into a folder (outside Raptr)
+```

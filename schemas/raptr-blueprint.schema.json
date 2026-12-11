@@ -1,0 +1,509 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Blueprint",
+  "description": "A blueprint: one or more servers described in Git ([decision 0009]).\n\n[decision 0009]: https://github.com/xena-studios/raptr/blob/main/docs/decisions/0009-server-blueprints.md",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "The file's format: `1`.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "name": {
+      "description": "What it's called in Raptr; its servers are grouped under it.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "servers": {
+      "description": "The servers, by name (`survival`, `proxy`), in this order.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Server"
+      }
+    },
+    "layers": {
+      "description": "Groups of files servers share, by name.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Files"
+      },
+      "default": {}
+    },
+    "plugins": {
+      "description": "Plugins (and other jars), by name, defined once and used by servers.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Plugin"
+      },
+      "default": {}
+    },
+    "secrets": {
+      "description": "Values that never go in Git, by name.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Secret"
+      },
+      "default": {}
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "servers"
+  ],
+  "$defs": {
+    "Server": {
+      "description": "One server.",
+      "type": "object",
+      "properties": {
+        "egg": {
+          "description": "The server type: a library id (`minecraft/paper`) or `{ path = \"…\" }`, an egg in\nthe repo.",
+          "$ref": "#/$defs/EggRef"
+        },
+        "version": {
+          "description": "The game version, as the egg's provider names it (`26.3`). Empty: the newest.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "memory": {
+          "description": "Memory in MiB.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        },
+        "java": {
+          "description": "For Java servers: the heap and extra JVM flags.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Java"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "layers": {
+          "description": "Layers, applied in order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "files": {
+          "description": "Files for this server only, applied after its layers.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Files"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "plugins": {
+          "description": "Plugins by name (from `[plugins]`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "variables": {
+          "description": "The egg's variables that aren't secret.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "secrets": {
+          "description": "Secrets by name (from `[secrets]`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "check": {
+          "description": "Log lines that mean \"it started fine\". Empty: the egg's own.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "once": {
+          "description": "A file of console commands, run once in the server's life.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "after": {
+          "description": "Servers to start before this one (and stop after it).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "port": {
+          "description": "The port it wants.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "egg"
+      ]
+    },
+    "EggRef": {
+      "description": "Where a server's egg comes from.",
+      "anyOf": [
+        {
+          "description": "A library egg: `minecraft/paper`.",
+          "type": "string"
+        },
+        {
+          "description": "An egg in the repo: a Pterodactyl JSON file or a Raptr egg's folder.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      ]
+    },
+    "Java": {
+      "type": "object",
+      "properties": {
+        "heap": {
+          "description": "The heap: a share of the memory (`80%`) or MiB (`4096`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "flags": {
+          "description": "Extra JVM flags.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Files": {
+      "description": "Files to put in a server: whole files, keys merged into its files, and files only\nwritten when missing.",
+      "type": "object",
+      "properties": {
+        "copy": {
+          "description": "Whole files or folders, copied over the server's. `\"server/files\"` copies that\nfolder into the server's.",
+          "$ref": "#/$defs/Entries",
+          "default": null
+        },
+        "merge": {
+          "description": "Overlays: only their keys are set in the server's file; the rest stays.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Merge"
+          },
+          "default": []
+        },
+        "seed": {
+          "description": "Written only when missing, then left alone.",
+          "$ref": "#/$defs/Entries",
+          "default": null
+        },
+        "remove": {
+          "description": "Files removed from the server once (things put there by hand before).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "Entries": {
+      "description": "One entry or several; a string is a folder copied into the server's.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Entry"
+          }
+        }
+      ]
+    },
+    "Entry": {
+      "description": "A file or folder from the repo, and where it goes in the server.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "In the repo.",
+          "type": "string"
+        },
+        "into": {
+          "description": "In the server; empty: the top. A folder lands inside it under its own files.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file"
+      ]
+    },
+    "Merge": {
+      "description": "An overlay merged into one of the server's files.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "The overlay, in the repo.",
+          "type": "string"
+        },
+        "into": {
+          "description": "The server's file it's merged into.",
+          "type": "string"
+        },
+        "format": {
+          "description": "`properties`, `yaml`, `json`, `toml` or `ini`; from the name when not given.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Format"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "create": {
+          "description": "Make the file when it's missing (otherwise it waits until the server makes it).",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "into"
+      ]
+    },
+    "Format": {
+      "type": "string",
+      "enum": [
+        "properties",
+        "yaml",
+        "json",
+        "toml",
+        "ini"
+      ]
+    },
+    "Plugin": {
+      "description": "A plugin, or any jar, and where it comes from: exactly one source.",
+      "type": "object",
+      "properties": {
+        "modrinth": {
+          "description": "A Modrinth project (slug or id).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "hangar": {
+          "description": "A Hangar project (`ViaVersion`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "geysermc": {
+          "description": "A GeyserMC project (`geyser`, `floodgate`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "github": {
+          "description": "A GitHub repository (`owner/name`), with `release` and `asset`, or `artifact`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "url": {
+          "description": "A download address; needs `sha512`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "path": {
+          "description": "A jar in the repo.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "version": {
+          "description": "The version to pin; empty: the newest that fits the server.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "sha512": {
+          "description": "For `url`: the file's SHA-512.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "release": {
+          "description": "For `github`: the release's tag (`server`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "asset": {
+          "description": "For `github` releases: the asset's name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "artifact": {
+          "description": "For `github`: an Actions artifact's name, from the synced commit's run.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "inside": {
+          "description": "The jar inside an archive (an artifact, or a `.zip`/`.tar.gz` asset).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "file": {
+          "description": "Its name on the server; otherwise its own.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "dir": {
+          "description": "The folder it goes in; otherwise the egg's plugin folder (`.` is the top).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "replaces": {
+          "description": "Older names it replaces (`AnchoredSMP-*.jar`), removed when it's installed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "dev": {
+          "description": "Where your own build writes it, for dev mode.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "loader": {
+          "description": "The loader to look for when it isn't the server's (`velocity`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Secret": {
+      "description": "A value kept out of Git.",
+      "type": "object",
+      "properties": {
+        "ask": {
+          "description": "Asked for once, with this question.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "generate": {
+          "description": "Made by Raptr once: a random value, the same on every server that names it.",
+          "type": "boolean",
+          "default": false
+        },
+        "optional": {
+          "description": "May be left empty.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

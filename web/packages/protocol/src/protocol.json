@@ -11516,6 +11516,11 @@
             "type": "boolean",
             "default": false
           },
+          "overlays": {
+            "description": "Keep only the settings changed from the defaults (slower: Raptr starts a\nthrowaway copy of the same server type once to compare with).",
+            "type": "boolean",
+            "default": false
+          },
           "confirm": {
             "description": "Must be true when an AI tool calls this. Ask the user first.",
             "type": "boolean",
