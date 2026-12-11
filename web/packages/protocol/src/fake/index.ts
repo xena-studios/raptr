@@ -71,7 +71,17 @@ interface FakeServer {
   /** Its blueprint link, when linked. */
   blueprint?: Result<"blueprint_status">;
   blueprintSecrets?: Record<string, string>;
+  /** Its syncs, newest first. */
+  blueprintReleases?: Result<"blueprint_releases">;
 }
+
+/** The fake blueprint's branch: its newest commit and the ones before it. */
+const BLUEPRINT_HEAD = "a1b2c3d4e5f6";
+const BLUEPRINT_COMMITS: Record<string, string> = {
+  a1b2c3d4e5f6: "Lower the view distance",
+  f00dfeedbeef: "Try a bigger view distance",
+  "0123456789ab": "First version",
+};
 
 const APP_SETTINGS = {
   theme: "system",
@@ -984,22 +994,28 @@ export class FakeEngine implements Transport {
   }
 
   private blueprintStatus(s: FakeServer): Result<"blueprint_status"> {
-    return (
-      s.blueprint ?? {
-        linked: false,
-        repo: null,
-        ref: null,
-        path: null,
-        server: null,
-        sync_before_start: false,
-        sync_at_next_start: false,
-        synced: null,
-        pinned: null,
-        auto: "notify",
-        latest: null,
-        behind: false,
-      }
-    );
+    if (s.blueprint) {
+      const synced = s.blueprint.synced?.commit;
+      return {
+        ...s.blueprint,
+        latest: BLUEPRINT_HEAD,
+        behind: !!synced && synced !== BLUEPRINT_HEAD,
+      };
+    }
+    return {
+      linked: false,
+      repo: null,
+      ref: null,
+      path: null,
+      server: null,
+      sync_before_start: false,
+      sync_at_next_start: false,
+      synced: null,
+      pinned: null,
+      auto: "notify",
+      latest: null,
+      behind: false,
+    };
   }
 
   private linked(id: string): FakeServer {
@@ -1012,12 +1028,13 @@ export class FakeEngine implements Transport {
   private blueprintPreview(s: FakeServer): Result<"blueprint_preview"> {
     const synced = s.blueprint?.synced?.commit ?? null;
     const set = !!s.blueprintSecrets?.DB_PASSWORD;
+    const commit = s.blueprint?.pinned ?? BLUEPRINT_HEAD;
     return {
-      commit: "a1b2c3d4e5f6",
-      subject: "Lower the view distance",
+      commit,
+      subject: BLUEPRINT_COMMITS[commit] ?? "A pinned release",
       synced,
       changes:
-        synced === "a1b2c3d4e5f6"
+        synced === commit
           ? []
           : [
               {
@@ -1067,7 +1084,7 @@ export class FakeEngine implements Transport {
         },
         { name: "FORWARDING_SECRET", ask: null, optional: false, generate: true, set: true },
       ],
-      settings: synced === "a1b2c3d4e5f6" ? [] : ["Memory: 4096 → 6144 MB"],
+      settings: synced === commit ? [] : ["Memory: 4096 → 6144 MB"],
     };
   }
   private server(id: string): FakeServer {
@@ -2322,6 +2339,7 @@ export class FakeEngine implements Transport {
     blueprint_unlink: ({ id }) => {
       const s = this.server(id);
       s.blueprint = undefined;
+      s.blueprintReleases = undefined;
       return { message: "Unlinked. Its files stay as they are." };
     },
     blueprint_status: ({ id }) => this.blueprintStatus(this.server(id)),
@@ -2335,18 +2353,34 @@ export class FakeEngine implements Transport {
         link.sync_at_next_start = true;
         return { commit: "", changed: 0, checked: false, message: "It syncs when it next starts." };
       }
-      link.synced = {
-        commit: "a1b2c3d4e5f6",
-        subject: "Lower the view distance",
-        at: new Date().toISOString(),
-      };
+      const commit = link.pinned ?? BLUEPRINT_HEAD;
+      const at = new Date().toISOString();
+      const subject = BLUEPRINT_COMMITS[commit] ?? "A pinned release";
+      const message = `Synced ${commit} (4 changes).`;
+      // The first sync comes with a little history: an older release and a failed one.
+      s.blueprintReleases ??= [
+        {
+          commit: "f00dfeedbeef",
+          subject: "Try a bigger view distance",
+          at: new Date(Date.now() - 86_400_000).toISOString(),
+          changed: 1,
+          ok: false,
+          message:
+            "It crashed soon after starting. The sync was undone and the server runs as before.",
+        },
+        {
+          commit: "0123456789ab",
+          subject: "First version",
+          at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+          changed: 9,
+          ok: true,
+          message: "Synced 0123456789ab (9 changes).",
+        },
+      ];
+      s.blueprintReleases.unshift({ commit, subject, at, changed: 4, ok: true, message });
+      link.synced = { commit, subject, at };
       link.sync_at_next_start = false;
-      return {
-        commit: "a1b2c3d4e5f6",
-        changed: 4,
-        checked: s.state === "running",
-        message: "Synced a1b2c3d4e5f6 (4 changes).",
-      };
+      return { commit, changed: 4, checked: s.state === "running", message };
     },
     blueprint_secret_set: ({ id, name, value }) => {
       const s = this.linked(id);
@@ -2395,39 +2429,7 @@ export class FakeEngine implements Transport {
       if (auto) link.auto = auto;
       return this.blueprintStatus(s);
     },
-    blueprint_releases: ({ id }) => {
-      const s = this.linked(id);
-      const synced = s.blueprint?.synced;
-      return synced
-        ? [
-            {
-              commit: synced.commit,
-              subject: synced.subject,
-              at: synced.at,
-              changed: 4,
-              ok: true,
-              message: `Synced ${synced.commit.slice(0, 12)} (4 changes).`,
-            },
-            {
-              commit: "f00dfeedbeef",
-              subject: "Try a bigger view distance",
-              at: new Date(Date.now() - 86_400_000).toISOString(),
-              changed: 1,
-              ok: false,
-              message:
-                "It crashed soon after starting. The sync was undone and the server runs as before.",
-            },
-            {
-              commit: "0123456789ab",
-              subject: "First version",
-              at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
-              changed: 9,
-              ok: true,
-              message: "Synced 0123456789ab (9 changes).",
-            },
-          ]
-        : [];
-    },
+    blueprint_releases: ({ id }) => this.linked(id).blueprintReleases ?? [],
     blueprint_pin: ({ id, commit }) => {
       const s = this.linked(id);
       (s.blueprint as NonNullable<FakeServer["blueprint"]>).pinned = commit || null;
