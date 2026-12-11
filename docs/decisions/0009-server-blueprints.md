@@ -128,7 +128,8 @@ blueprint doesn't own, once, for moving a hand-made server over.
 **From whole files to overlays.** "Make overlays from this server" compares each config
 with what a fresh install of the same version writes, and saves only the keys you
 changed, comments kept. That's how `server/files/` turns into overlays without doing it
-by hand.
+by hand (and it's how [Save as blueprint](#making-a-blueprint-from-a-server) writes
+configs).
 
 ### Plugins (and any other jar)
 
@@ -273,6 +274,52 @@ A server can follow a folder on this computer, your checkout, instead of a remot
 You build with your own tools; Raptr picks up the result. Production servers only ever
 take CI's builds through the lock.
 
+### Making a blueprint from a server
+
+Most people won't start with a repo: they'll have a server they've set up by hand. **Save
+as blueprint** (on the server's page, or on a group of servers) writes the blueprint for
+them, and is the easiest way in.
+
+1. **What it runs.** The egg, version, memory, Java flags, the egg's variables, and
+   Raptr's own schedules and backup settings.
+2. **Its plugins (and mods).** Each jar is looked up by its hash on Modrinth (Raptr does
+   this already for the Add-ons tab), then Hangar. Found: a named plugin pinned to that
+   exact version, and its line in the lock. Not found: listed for you to choose: commit
+   the jar to the repo (`path`), give a URL, or leave it out.
+3. **Its configs, as overlays.** Raptr makes a throwaway copy of the same egg and version,
+   starts it once to get the default files, and keeps only the keys that differ, with
+   their comments. Files with no defaults to compare to (your own plugin's config) are
+   kept whole. "Whole files instead" is one switch away, for people who'd rather.
+4. **Secrets taken out.** Values that look secret are never written: the egg's hidden
+   variables, and config keys like `password`, `token`, `secret`, `key` or database
+   URLs with a password in them. Each becomes a `${NAME}` in a `.tmpl` file and a
+   `[secrets]` entry. The preview lists every one it found, so nothing secret reaches
+   Git by accident.
+5. **Left out by default:** worlds, logs, caches, libraries, plugin data (databases,
+   `userdata/`, `playerdata/`), and anything bigger than 1 MB. The preview is a tree of
+   what's in and what's out, and you can tick or untick anything.
+6. **Where it goes:** a folder on this computer, or a **new private GitHub repo** that
+   Raptr creates, commits and pushes. Either way the server is then linked to it, so the
+   next change can come from the blueprint.
+
+**Several servers at once** make one blueprint with a server each. Raptr also spots what a
+network has in common:
+- overlays that are the same on several servers become a shared layer
+- a value that's the same secret on several servers, like a forwarding secret, becomes
+  one `generate`d secret
+- another server's port written into a config (a proxy's backends) becomes
+  `${servers.<name>.port}`
+- the order to start them in, from what points at what
+
+**Saving later changes.** For a server linked to a folder on this computer (dev mode, or
+a blueprint you saved there), **Save changes to blueprint** writes what's changed on the
+server since the last sync back into that folder, as the same overlays. You review and
+commit them with your own Git tools. Raptr never commits or pushes for you after the
+first save.
+
+`raptr blueprint init <server…> [--into <folder>] [--whole-files]` does the same from the
+command line.
+
 ### Trust
 
 Plugins, eggs and configs from a repo are code. So by default a blueprint's servers run
@@ -297,8 +344,8 @@ The same code, without the app:
   Replaces each repo's `test.sh` and boot tests.
 - `raptr blueprint apply <server> <folder>`: applies to a folder outside Raptr, for a
   panel install or a test machine. Replaces `install.sh`.
-- `raptr blueprint init`: writes a blueprint from an existing server (its egg, version,
-  plugins, and its configs as overlays).
+- `raptr blueprint init <server…>`: writes a blueprint from existing servers (see
+  [Making a blueprint from a server](#making-a-blueprint-from-a-server)).
 - `raptr blueprint link | sync | status | promote | rollback`: what the app does.
 
 A GitHub Action, `xena-studios/raptr-blueprint`, sets up `raptr` and runs `check`, `test`
@@ -309,8 +356,9 @@ first when an AI tool starts them.
 
 Left out on purpose; each can come later if someone needs it:
 
-- **Server changes back into Git** (committing what was changed on the server). The
-  preview marks those changes; saving them to the repo is a manual copy for now.
+- **Committing server changes for you.** "Save changes to blueprint" writes them into a
+  local folder; committing and pushing them stays with your own Git tools (the first
+  save to a new GitHub repo is the one exception).
 - **Building in Raptr.** CI builds, and dev mode picks up your local builds.
 - **Panels and remote machines** (panel uuids, nodes, allocations, A/B proxies). That's
   `provision.py`'s job until Raptr's remote servers.
@@ -416,13 +464,17 @@ DB_PASSWORD = { ask = "The PostgreSQL password" }
 1. **Blueprints on one server.** The file, `copy`/`merge`/`seed`, `.tmpl` and secrets,
    the lock with `modrinth`, `hangar`, `geysermc`, `url` and `path` plugins, repo eggs,
    `java` and `memory`, and the sync (stage, preview, apply, check, roll back). Linking in
-   the app, and `check`, `lock` and `apply` in the CLI. MostWanted runs on this.
+   the app, and `check`, `lock` and `apply` in the CLI. **Save as blueprint** for one
+   server into a folder: plugins by hash, whole-file configs, secrets taken out.
+   MostWanted runs on this.
 2. **CI and releases.** GitHub releases and Actions artifacts, `test`, the GitHub Action,
-   releases with follow/pin, promote and roll back, finding new commits, "Make overlays
-   from this server" and `init`.
+   releases with follow/pin, promote and roll back, finding new commits. Save as
+   blueprint gets overlays (from a throwaway copy's defaults), a new private GitHub repo,
+   and **Save changes to blueprint**.
 3. **Networks and dev mode.** Several servers per blueprint, `after`, Start/Stop all,
    `${servers.*}`, generated secrets shared between servers, one-at-a-time restarts with
-   a fallback, and dev mode. AnchoredSMP and EffectDupe run on this.
+   a fallback, and dev mode. Save as blueprint for a group, with shared layers, secrets
+   and ports found. AnchoredSMP and EffectDupe run on this.
 
 ## Why not…
 
