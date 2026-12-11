@@ -1466,7 +1466,6 @@ impl Core {
         if let Some((tmp, _)) = defaults {
             let _ = std::fs::remove_dir_all(tmp);
         }
-        let mut kept = kept;
         kept.extend(merges.iter().map(|m| format!("{m} (only what changed)")));
 
         if link {
