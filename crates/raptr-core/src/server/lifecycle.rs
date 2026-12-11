@@ -166,7 +166,14 @@ impl Core {
                 .spawn(super::blueprint::sync_then_start(inner, id));
             return Ok(());
         }
-        self.inner.start(id)
+        self.inner.start(id)?;
+        if super::blueprint::once_waiting(&self.inner, id) {
+            self.inner.rt.spawn(super::blueprint::once_after_start(
+                self.inner.clone(),
+                id.to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// Sends the stop command, and kills the server if it hasn't exited after 30 seconds.

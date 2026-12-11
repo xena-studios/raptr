@@ -83,7 +83,18 @@ impl Loaded {
         let text = std::fs::read_to_string(file).map_err(Error::io("read", file))?;
         let blueprint =
             Blueprint::parse(&text).map_err(|p| Error::InvalidState(format!("{FILE}: {p}")))?;
-        let problems = blueprint.check(&root, egg_exists);
+        let mut problems = blueprint.check(&root, egg_exists);
+        if problems.is_empty() {
+            // What each server's egg takes: Minecraft add-on sources only where there's
+            // a loader, and a folder for every plugin.
+            let probe = Loaded {
+                file: file.to_path_buf(),
+                root: root.clone(),
+                blueprint: blueprint.clone(),
+                lock: Lock::default(),
+            };
+            problems.extend(probe.egg_problems());
+        }
         if !problems.is_empty() {
             let list: Vec<String> = problems.iter().map(|p| format!("  {p}")).collect();
             return Err(Error::InvalidState(format!(
@@ -109,6 +120,59 @@ impl Loaded {
         })
     }
 
+    /// What doesn't fit the servers' eggs: a plugin from Modrinth, Hangar or GeyserMC on
+    /// a server whose egg takes no Minecraft add-ons (without a `loader`), and a plugin
+    /// with no `dir` on one that has no plugin folder.
+    fn egg_problems(&self) -> Vec<Problem> {
+        let mut out = Vec::new();
+        for (name, server) in &self.blueprint.servers {
+            let recipe = match self.recipe(name) {
+                Ok(r) => r,
+                Err(e) => {
+                    out.push(Problem {
+                        at: format!("servers.{name}.egg"),
+                        message: format!("can't be read: {e}"),
+                    });
+                    continue;
+                }
+            };
+            let has_folder = recipe
+                .addons
+                .iter()
+                .any(|a| matches!(a.kind, AddonKind::Plugin | AddonKind::Mod));
+            for plugin_name in &server.plugins {
+                let Some(plugin) = self.blueprint.plugins.get(plugin_name) else {
+                    continue;
+                };
+                let minecraft_source = matches!(
+                    plugin.source(),
+                    Ok(format::Source::Modrinth(_)
+                        | format::Source::Hangar(_)
+                        | format::Source::GeyserMc(_))
+                );
+                if minecraft_source && !has_folder && plugin.loader.is_none() {
+                    out.push(Problem {
+                        at: format!("servers.{name}.plugins"),
+                        message: format!(
+                            "{plugin_name:?} comes from a Minecraft add-on site, and {} doesn't take Minecraft add-ons. Use url, github or path for it (or set its loader).",
+                            recipe.name
+                        ),
+                    });
+                }
+                if !has_folder && plugin.dir.is_none() {
+                    out.push(Problem {
+                        at: format!("plugins.{plugin_name}"),
+                        message: format!(
+                            "say where it goes with dir = \"…\": {} has no plugin folder of its own (BepInEx/plugins, oxide/plugins, …)",
+                            recipe.name
+                        ),
+                    });
+                }
+            }
+        }
+        out
+    }
+
     pub fn lock_path(&self) -> PathBuf {
         self.file.with_file_name(LOCK_FILE)
     }
@@ -123,7 +187,12 @@ impl Loaded {
             EggRef::Repo { path } => {
                 let imported = crate::catalog::egg::read_any(&self.root.join(path))
                     .map_err(Error::InvalidState)?;
+                // Its container side, or (an egg that only runs on a computer) its native one.
                 crate::catalog::egg::compile(&imported.egg, imported.install.as_deref(), None)
+                    .or_else(|e| match crate::catalog::egg::native::compile(&imported.egg, "repo") {
+                        Some(native) => native,
+                        None => Err(e),
+                    })
                     .map_err(Error::InvalidState)
             }
         }
