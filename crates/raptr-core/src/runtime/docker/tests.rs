@@ -305,3 +305,21 @@ fn docker_problems_say_how_to_fix_them() {
         "{not_running}"
     );
 }
+
+#[test]
+fn containers_get_the_settings_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launch(Some(1024));
+    l.cwd = dir.path().to_path_buf();
+    // No settings file: no mount (Docker would make a folder for it).
+    let body = server_container("busybox:1.36", "raptr-one", &l);
+    assert_eq!(body.host_config.unwrap().binds.unwrap().len(), 1);
+    std::fs::write(dir.path().join("raptr.toml"), "name = \"S\"\n").unwrap();
+    let body = server_container("busybox:1.36", "raptr-one", &l);
+    let binds = body.host_config.unwrap().binds.unwrap();
+    assert!(
+        binds[1].ends_with("raptr.toml:/home/container/raptr.toml:ro")
+            || binds[1].ends_with("raptr.toml:/home/container/raptr.toml:ro,z"),
+        "{binds:?}"
+    );
+}

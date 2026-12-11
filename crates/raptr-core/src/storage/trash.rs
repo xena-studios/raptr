@@ -57,6 +57,7 @@ pub fn delete(paths: &Paths, id: &str, rels: &[String]) -> Result<Vec<TrashEntry
     let mut entries = Vec::new();
     for rel in rels {
         let from = files::resolve(paths, id, rel)?;
+        files::not_settings(paths, id, &from)?;
         if from == paths.server(id) {
             return Err(Error::InvalidState(
                 "The server's own folder can't be deleted here.".into(),

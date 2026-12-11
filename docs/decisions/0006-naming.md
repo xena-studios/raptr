@@ -41,8 +41,8 @@ eggs into **recipes**, an internal word. In the app, people see "server", "game"
   as `Raptr.app` / `Raptr.exe` with `raptr` inside; bundle id `dev.raptr.desktop`.
 - Crates `raptr-core`, `raptr-cli`, `raptr-desktop`, `raptr-relay`; `web/` packages
   `@raptr/app`, `@raptr/site`, `@raptr/cloud`, `@raptr/protocol`, `@raptr/tokens`.
-- `RAPTR_HOME` moves the data folder; each server's settings are `configs/<id>.toml` in the
-  data folder (`raptr.toml` in exports; older versions kept it in the server's folder); files Raptr leaves in a server's folder start with `.raptr-`.
+- `RAPTR_HOME` moves the data folder; each server's settings are `raptr.toml` in its
+  folder, so a folder is the whole server (containers see it read-only); files Raptr leaves in a server's folder start with `.raptr-`.
 
 ## Domains (Cloudflare Registrar, Xena Studios)
 | Address | What |

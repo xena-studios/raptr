@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::model::BackendKind;
 use crate::runtime::docker;
 use crate::runtime::supervisor::{self, ProcessHandle};
-use crate::storage::{activity, store, trash};
+use crate::storage::{activity, trash};
 use crate::{ConsoleLine, Error, Event, LineSource, PendingInstall, Result, ServerState};
 
 use super::install::{Extras, install};
@@ -135,9 +135,6 @@ impl Core {
             if let Err(e) = tokio::fs::remove_dir_all(&folder).await {
                 let _ = inner.set_busy(&id, None);
                 return Err(Error::io("delete", &folder)(e));
-            }
-            if let Err(e) = store::remove(&inner.paths, &id) {
-                tracing::warn!("couldn't delete {id}'s settings: {e}");
             }
             // Its trash goes with it; backups stay.
             let (paths, trashed) = (inner.paths.clone(), id.clone());
