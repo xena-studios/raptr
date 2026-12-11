@@ -1,6 +1,6 @@
 # 0009: Server blueprints (servers from Git)
 
-Status: accepted (2026-12-11); stage 1 in progress
+Status: accepted (2026-12-11); built in #67–#75 (stages 1 to 3)
 
 ## Context
 
