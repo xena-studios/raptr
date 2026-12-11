@@ -32,6 +32,12 @@ pub struct State {
     /// `remove` entries already done.
     #[serde(default)]
     pub removed: BTreeSet<String>,
+    /// The SHA-256 of the `once` commands last run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once_done: Option<String>,
+    /// `once` commands waiting for the server to run: their SHA-256 and the commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once_pending: Option<(String, Vec<String>)>,
 }
 
 /// Where a blueprint server is going.
@@ -508,6 +514,8 @@ pub async fn plan(
     let mut state = State {
         owned: BTreeMap::new(),
         removed,
+        once_done: old.once_done.clone(),
+        once_pending: old.once_pending.clone(),
     };
     for (rel, d) in &desired {
         let now = match std::fs::symlink_metadata(folder.join(rel)) {

@@ -35,6 +35,7 @@ pub fn merge(format: Format, existing: &str, overlay: &str) -> Result<Merged, St
     match format {
         Format::Properties => Ok(kept(properties(existing, overlay))),
         Format::Ini => Ok(kept(ini(existing, overlay))),
+        Format::Cfg => Ok(kept(cfg(existing, overlay))),
         Format::Toml => toml(existing, overlay).map(kept),
         Format::Json => json(existing, overlay).map(kept),
         Format::Yaml => yaml(existing, overlay),
@@ -89,6 +90,58 @@ fn ini(existing: &str, overlay: &str) -> String {
     }
     let pairs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     crate::catalog::configfile::edit_ini(existing, &pairs)
+}
+
+// ---- cfg: `key value` lines ----
+
+/// A line's key: the text before the first space or `=`, in lower case (cvars don't
+/// care about case). `None` for blank lines and comments.
+pub(crate) fn cfg_key(line: &str) -> Option<String> {
+    let t = line.trim();
+    if t.is_empty() || t.starts_with("//") || t.starts_with('#') || t.starts_with(';') {
+        return None;
+    }
+    let end = t
+        .find(|c: char| c.is_whitespace() || c == '=')
+        .unwrap_or(t.len());
+    Some(t[..end].to_ascii_lowercase()).filter(|k| !k.is_empty())
+}
+
+fn cfg(existing: &str, overlay: &str) -> String {
+    let wanted: Vec<(String, &str)> = overlay
+        .lines()
+        .filter_map(|l| cfg_key(l).map(|k| (k, l.trim())))
+        .collect();
+    let mut done = vec![false; wanted.len()];
+    let mut out = String::with_capacity(existing.len() + overlay.len());
+    for line in existing.lines() {
+        match cfg_key(line).and_then(|k| wanted.iter().rposition(|(w, _)| *w == k)) {
+            Some(i) => {
+                if !done[i] {
+                    out.push_str(wanted[i].1);
+                    out.push('\n');
+                }
+                // Every line with that key becomes the one line.
+                for (j, (w, _)) in wanted.iter().enumerate() {
+                    if *w == wanted[i].0 {
+                        done[j] = true;
+                    }
+                }
+            }
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    for (i, (k, line)) in wanted.iter().enumerate() {
+        // The last line for a key wins.
+        if !done[i] && wanted.iter().rposition(|(w, _)| w == k) == Some(i) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 // ---- toml ----
@@ -500,6 +553,23 @@ mod tests {
             out.text,
             "{\n    \"b\": 1,\n    \"a\": {\n        \"x\": 1,\n        \"y\": 3\n    },\n    \"c\": true\n}\n"
         );
+    }
+
+    #[test]
+    fn cfg_lines_by_their_key() {
+        let out = merge(
+            Format::Cfg,
+            "// Rust\nserver.hostname \"Old\"\nserver.maxplayers 50\nHOSTNAME_LIKE 1\n",
+            "server.hostname \"My server\"\nserver.seed 1234\n",
+        )
+        .unwrap();
+        assert_eq!(
+            out.text,
+            "// Rust\nserver.hostname \"My server\"\nserver.maxplayers 50\nHOSTNAME_LIKE 1\nserver.seed 1234\n"
+        );
+        // Keys match whatever their case; key=value works too.
+        let out = merge(Format::Cfg, "MaxPlayers=8\n", "maxplayers=16\n").unwrap();
+        assert_eq!(out.text, "maxplayers=16\n");
     }
 
     #[test]

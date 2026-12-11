@@ -17,7 +17,13 @@ const CONFIG_EXTENSIONS: &[&str] = &[
     "txt",
     "hocon",
     "json5",
+    "xml",
+    "lua",
 ];
+
+/// Folders whose files count as config wherever they are (`ShooterGame/Saved/Config/…`,
+/// `BepInEx/config`, `oxide/config`, `cfg/`).
+const CONFIG_FOLDERS: &[&str] = &["config", "configs", "cfg", "settings", "serverconfig"];
 
 /// Never kept: what the game, its players and Raptr write, and what the EULA needs a
 /// person to accept.
@@ -59,6 +65,16 @@ const LEFT_OUT_FOLDERS: &[&str] = &[
     "steamcmd",
     "steamapps",
     ".git",
+    "node_modules",
+    // A game's own install: engines, binaries and content.
+    "engine",
+    "binaries",
+    "content",
+    "paks",
+    "linux64",
+    "win64",
+    "managed",
+    "mono",
 ];
 
 /// The biggest config file kept.
@@ -67,11 +83,11 @@ const MAX_SIZE: u64 = 1024 * 1024;
 /// The server's config files worth keeping in a blueprint, relative to its folder:
 /// text configs at the top, in `config/`, and in each plugin's (or mod's) folder,
 /// without worlds, logs, caches, player lists, plugin data and big files.
-pub fn pick_files(folder: &Path, plugin_dir: &str) -> Vec<String> {
+pub fn pick_files(folder: &Path, plugin_dir: &str, declared: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let walker = walkdir::WalkDir::new(folder)
         .follow_links(false)
-        .max_depth(4)
+        .max_depth(8)
         .sort_by_file_name()
         .into_iter()
         .filter_entry(|e| {
@@ -105,8 +121,15 @@ pub fn pick_files(folder: &Path, plugin_dir: &str) -> Vec<String> {
         let top = rel.split('/').next().unwrap_or_default();
         // The top's own files; `config/…`; and `plugins/<Plugin>/…` (one level of
         // subfolder at most).
+        let in_config_folder = rel
+            .split('/')
+            .rev()
+            .skip(1)
+            .any(|seg| CONFIG_FOLDERS.contains(&seg.to_ascii_lowercase().as_str()));
         let wanted = depth == 0
             || top == "config"
+            || in_config_folder
+            || declared.iter().any(|d| d.trim_start_matches("./") == rel)
             || (!plugin_dir.is_empty() && rel.starts_with(&format!("{plugin_dir}/")) && depth <= 3);
         if !wanted {
             continue;
@@ -397,6 +420,46 @@ mod tests {
     }
 
     #[test]
+    fn picks_other_games_configs() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = dir.path();
+        for (rel, text) in [
+            (
+                "ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini",
+                "[ServerSettings]\nDifficultyOffset=1\n",
+            ),
+            ("ShooterGame/Binaries/Linux/thing.ini", "x=1"),
+            ("ShooterGame/Content/Paks/a.ini", "x=1"),
+            (
+                "BepInEx/config/valheim_plus.cfg",
+                "[Server]\nenabled=true\n",
+            ),
+            ("BepInEx/plugins/ValheimPlus.dll", "\0dll"),
+            ("server/cfg/server.cfg", "hostname \"Mine\"\n"),
+            (
+                "Pal/Saved/Config/LinuxServer/PalWorldSettings.ini",
+                "[/Script/Pal.PalGameWorldSettings]\n",
+            ),
+            ("deep/declared/settings.xml", "<x/>"),
+            ("steamapps/appmanifest.txt", "x"),
+        ] {
+            let p = r.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        assert_eq!(
+            pick_files(r, "", &["deep/declared/settings.xml".to_string()]),
+            [
+                "BepInEx/config/valheim_plus.cfg",
+                "Pal/Saved/Config/LinuxServer/PalWorldSettings.ini",
+                "ShooterGame/Saved/Config/LinuxServer/GameUserSettings.ini",
+                "deep/declared/settings.xml",
+                "server/cfg/server.cfg",
+            ]
+        );
+    }
+
+    #[test]
     fn picks_configs_not_worlds_or_data() {
         let dir = tempfile::tempdir().unwrap();
         let r = dir.path();
@@ -419,7 +482,7 @@ mod tests {
             std::fs::write(p, text).unwrap();
         }
         assert_eq!(
-            pick_files(r, "plugins"),
+            pick_files(r, "plugins", &[]),
             [
                 "config/paper-global.yml",
                 "plugins/LuckPerms/config.yml",
@@ -444,6 +507,7 @@ pub fn overlay(format: Format, server: &str, default: &str) -> Option<String> {
     let text = match format {
         Format::Properties => overlay_lines(server, default, false)?,
         Format::Ini => overlay_lines(server, default, true)?,
+        Format::Cfg => overlay_cfg(server, default),
         Format::Yaml => overlay_yaml(server, default)?,
         Format::Json => overlay_json(server, default)?,
         Format::Toml => overlay_toml(server, default)?,
@@ -511,6 +575,7 @@ fn adopt_own_values(format: Format, server: &str, default: &str) -> String {
 /// Whether two files hold the same settings.
 fn same_data(format: Format, a: &str, b: &str) -> bool {
     match format {
+        Format::Cfg => cfg_lines(a) == cfg_lines(b),
         Format::Properties | Format::Ini => {
             line_pairs(a, format == Format::Ini) == line_pairs(b, format == Format::Ini)
         }
@@ -607,6 +672,42 @@ fn overlay_lines(server: &str, default: &str, sections: bool) -> Option<String> 
     } else {
         out.join("\n") + "\n"
     })
+}
+
+/// A cfg file's settings: each key's last line, spaces evened out.
+fn cfg_lines(text: &str) -> std::collections::BTreeMap<String, String> {
+    text.lines()
+        .filter_map(|l| {
+            let k = super::merge::cfg_key(l)?;
+            Some((k, l.split_whitespace().collect::<Vec<_>>().join(" ")))
+        })
+        .collect()
+}
+
+/// cfg: the lines whose setting changed or is new, with the comments right above.
+fn overlay_cfg(server: &str, default: &str) -> String {
+    let defaults = cfg_lines(default);
+    let mut out: Vec<&str> = Vec::new();
+    let mut comments: Vec<&str> = Vec::new();
+    for line in server.lines() {
+        match super::merge::cfg_key(line) {
+            None if line.trim().is_empty() => comments.clear(),
+            None => comments.push(line),
+            Some(k) => {
+                let even = line.split_whitespace().collect::<Vec<_>>().join(" ");
+                if defaults.get(&k) != Some(&even) {
+                    out.append(&mut comments);
+                    out.push(line);
+                }
+                comments.clear();
+            }
+        }
+    }
+    if out.is_empty() {
+        String::new()
+    } else {
+        out.join("\n") + "\n"
+    }
 }
 
 /// JSON: the changed values only (objects merge; anything else is whole).
@@ -820,6 +921,17 @@ mod overlay_tests {
         let server = "worlds:\n- world\n- lobby\nx: 1\n";
         let o = overlay(Format::Yaml, server, default).unwrap();
         assert_eq!(o, "worlds:\n- world\n- lobby\n");
+    }
+
+    #[test]
+    fn cfg_overlays() {
+        let default = "hostname \"Counter-Strike 2\"\nsv_cheats 0\nmp_maxrounds 24\n";
+        let server =
+            "// ours\nhostname \"My CS2\"\nsv_cheats 0\nmp_maxrounds 30\nsv_password \"\"\n";
+        assert_eq!(
+            overlay(Format::Cfg, server, default).unwrap(),
+            "// ours\nhostname \"My CS2\"\nmp_maxrounds 30\nsv_password \"\"\n"
+        );
     }
 
     #[test]

@@ -490,6 +490,29 @@ impl Inner {
                 ));
             }
         }
+        // Secrets that are the egg's own settings (Valheim's PASSWORD, Rust's RCON_PASS)
+        // reach it as those settings; the preview never shows their values.
+        if let Ok(recipe) = loaded.recipe(server) {
+            let secrets = read_secrets(&self.paths, id);
+            for name in &s.secrets {
+                let is_variable = recipe.variables.iter().any(|v| v.key == *name);
+                let generated = loaded
+                    .blueprint
+                    .secrets
+                    .get(name)
+                    .is_some_and(|d| d.generate);
+                let value = secrets.0.get(name).cloned().or_else(|| {
+                    generated
+                        .then(|| self.values(id, loaded, server).ok()?.get(name).cloned())
+                        .flatten()
+                });
+                if let (true, Some(value)) = (is_variable, value)
+                    && config.values.get(name) != Some(&value)
+                {
+                    out.push((name.clone(), value, format!("{name}: set from its secret")));
+                }
+            }
+        }
         let java = self.java_for(id, loaded, server)?;
         if java != config.java {
             let words = match &java {
@@ -609,8 +632,28 @@ impl Inner {
             .join(chrono::Local::now().format("%Y%m%d-%H%M%S%3f").to_string());
         let folder = self.paths.server(id);
         let undo2 = undo.clone();
-        let state = plan.state.clone();
+        let mut state = plan.state.clone();
         blocking(move || apply::apply(&plan, &folder, Some(&undo2))).await?;
+        // `once` commands not run yet (this version of them) wait for the server to run.
+        let server = self.link(id)?.server;
+        if let Some(once) = fetched
+            .loaded
+            .blueprint
+            .servers
+            .get(&server)
+            .and_then(|s| s.once.as_ref())
+            && let Ok(text) = std::fs::read_to_string(fetched.loaded.root.join(once))
+        {
+            let hash = hex::encode(sha2::Sha256::digest(text.as_bytes()));
+            if state.once_done.as_deref() != Some(hash.as_str()) {
+                let commands = text
+                    .lines()
+                    .map(|l| l.trim().trim_start_matches('/').to_string())
+                    .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"))
+                    .collect();
+                state.once_pending = Some((hash, commands));
+            }
+        }
         write_state(&self.paths, id, &state)?;
         let settings = self.setting_changes(id, &fetched.loaded, &self.link(id)?.server)?;
         let java = self.java_for(id, &fetched.loaded, &self.link(id)?.server)?;
@@ -1087,6 +1130,7 @@ async fn sync_claimed(
             return Err(Error::InvalidState(message));
         }
         checked = true;
+        run_once(inner, id).await;
     }
     let message = if changed == 0 {
         format!("Already up to date with {}.", fetched.commit)
@@ -1141,7 +1185,11 @@ pub(crate) async fn sync_then_start(inner: Arc<Inner>, id: String) {
         let synced = sync_claimed(&inner, &id, BTreeSet::new(), false).await;
         let _ = inner.set_busy(&id, None);
         synced?;
-        inner.start(&id)
+        inner.start(&id)?;
+        if once_waiting(&inner, &id) {
+            inner.rt.spawn(once_after_start(inner.clone(), id.clone()));
+        }
+        Ok::<(), Error>(())
     }
     .await;
     if let Err(e) = result {
@@ -1309,7 +1357,26 @@ impl Core {
             None
         };
         let mut merges: Vec<String> = Vec::new();
-        for rel in save::pick_files(&server_dir, &plugin_dir) {
+        let declared: Vec<String> = recipe
+            .as_ref()
+            .map(|r| r.config_files.iter().map(|f| f.path.clone()).collect())
+            .unwrap_or_default();
+        // Only eggs with a plugin folder of their own have one to look in.
+        let takes_plugins = recipe.as_ref().is_some_and(|r| {
+            r.addons.iter().any(|a| {
+                matches!(
+                    a.kind,
+                    crate::catalog::recipe::AddonKind::Plugin
+                        | crate::catalog::recipe::AddonKind::Mod
+                )
+            })
+        });
+        let plugin_dir = if takes_plugins {
+            plugin_dir
+        } else {
+            String::new()
+        };
+        for rel in save::pick_files(&server_dir, &plugin_dir, &declared) {
             let Ok(text) = std::fs::read_to_string(server_dir.join(&rel)) else {
                 continue;
             };
@@ -1379,7 +1446,9 @@ impl Core {
 
         // Plugins: pinned when Modrinth knows them, otherwise the jar itself.
         let mut jars: Vec<(String, PathBuf, String)> = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(server_dir.join(&plugin_dir)) {
+        if let Ok(entries) = std::fs::read_dir(server_dir.join(&plugin_dir))
+            && !plugin_dir.is_empty()
+        {
             for e in entries.flatten() {
                 let file = e.file_name().to_string_lossy().into_owned();
                 if e.path().is_file() && file.to_ascii_lowercase().ends_with(".jar") {
@@ -2179,5 +2248,58 @@ pub(crate) async fn dev_watcher(inner: Arc<Inner>) {
                 }
             }
         }
+    }
+}
+
+// ---- `once` commands -----------------------------------------------------------------
+
+/// Types a linked server's waiting `once` commands into its console (it has to be
+/// running), and remembers they ran.
+pub(crate) async fn run_once(inner: &Arc<Inner>, id: &str) {
+    let mut state = read_state(&inner.paths, id);
+    let Some((hash, commands)) = state.once_pending.take() else {
+        return;
+    };
+    if inner.state(id).ok() != Some(ServerState::Running) {
+        return;
+    }
+    inner.say(
+        id,
+        format!(
+            "Running its blueprint's one-time commands ({})…",
+            commands.len()
+        ),
+    );
+    for command in &commands {
+        if let Err(e) = inner.send_command(id, command) {
+            inner.say(id, format!("A one-time command didn't go through: {e}"));
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    state.once_done = Some(hash);
+    let _ = write_state(&inner.paths, id, &state);
+    inner.log(
+        id,
+        Activity::new(
+            Kind::Settings,
+            format!("Ran its blueprint's {} one-time command(s)", commands.len()),
+        )
+        .event("blueprint_once"),
+    );
+}
+
+/// Whether a server has `once` commands waiting.
+pub(crate) fn once_waiting(inner: &Inner, id: &str) -> bool {
+    read_state(&inner.paths, id).once_pending.is_some()
+}
+
+/// After a start: once the server runs, its waiting `once` commands.
+pub(crate) async fn once_after_start(inner: Arc<Inner>, id: String) {
+    if wait_state(&inner, &id, &[ServerState::Running], START_TIMEOUT)
+        .await
+        .is_ok()
+    {
+        run_once(&inner, &id).await;
     }
 }

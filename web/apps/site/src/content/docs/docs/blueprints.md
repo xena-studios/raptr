@@ -111,6 +111,27 @@ cleans up older names.
 or with `raptr blueprint lock --update`, and commit it. GitHub plugins follow the synced
 commit and need a GitHub sign-in for Actions artifacts (`gh auth login` or `GITHUB_TOKEN`).
 
+## Other games
+
+Blueprints work with every egg, not only Minecraft:
+
+- **Settings:** `variables` are the egg's own settings (`WORLD`, `MAX_PLAYERS`, …). A
+  secret with the same name as one of them (Valheim's `PASSWORD`, Rust's `RCON_PASS`) is
+  set as that setting; the preview never shows its value.
+- **Config files:** `ini` (Unreal games' `GameUserSettings.ini`, Palworld), `json`,
+  `properties` and `yaml` merge as above; `cfg` merges files with one setting per line,
+  the key first (`hostname "My server"` in a Source or Rust `server.cfg`).
+- **Mods:** a game without a plugin folder of its own needs `dir` for each one
+  (`dir = "BepInEx/plugins"`, `dir = "oxide/plugins"`), and its mods come from `url`,
+  `github` or `path`: Modrinth, Hangar and GeyserMC are Minecraft's.
+- **Save as blueprint** finds a game's configs wherever they are: in any `config`, `cfg`
+  or `settings` folder (`ShooterGame/Saved/Config/…`, `BepInEx/config`), and the files its
+  egg sets.
+
+`once = "setup.txt"` types each line of a file into the server's console the first time it
+runs with it (lines starting with `#` are skipped): ranks, permissions, a first world
+border. A changed file runs again, once.
+
 ## In CI
 
 ```yaml
