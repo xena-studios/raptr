@@ -193,6 +193,22 @@ export const q = {
   engines: () =>
     queryOptions({ queryKey: ["engines"], queryFn: () => raptr.call("container_engines") }),
   doctor: () => queryOptions({ queryKey: ["doctor"], queryFn: () => raptr.call("doctor") }),
+  /** Whether it's linked to a blueprint, and its last sync. */
+  blueprint: (id: string) =>
+    queryOptions({
+      queryKey: ["blueprint", id],
+      queryFn: () => raptr.call("blueprint_status", { id }),
+    }),
+  /** What a sync would change now. It fetches the blueprint's repo, so it's kept a while;
+   *  under ["blueprint", id] so a link, sync or secret refreshes it too. */
+  blueprintPreview: (id: string, linked: boolean) =>
+    queryOptions({
+      queryKey: ["blueprint", id, "preview"],
+      queryFn: () => raptr.call("blueprint_preview", { id }),
+      enabled: linked,
+      retry: false,
+      staleTime: 5 * 60_000,
+    }),
   updateCheck: (id: string) =>
     queryOptions({
       queryKey: ["update-check", id],

@@ -605,3 +605,44 @@ for (const scheme of ["dark", "light"] as const) {
     });
   }
 }
+
+test("blueprints: link one, fill in a secret, see the changes and sync", async ({ page }) => {
+  const errors = watchErrors(page);
+  // Vikings is stopped, so a sync happens straight away.
+  await page.goto("/#/servers/valheim/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  await part.getByRole("button", { name: "Link a blueprint" }).click();
+
+  const link = page.getByRole("dialog", { name: "Link a blueprint" });
+  await link.getByLabel("Blueprint").fill("acme/servers");
+  await link.getByRole("button", { name: "Find servers" }).click();
+  await link.getByLabel("Which server is this?").selectOption("game");
+  await link.getByRole("button", { name: "Link", exact: true }).click();
+
+  // The first sync's preview: it needs a secret before it can sync.
+  let preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
+  await expect(preview).toContainText("Lower the view distance");
+  await expect(preview.getByText("viaversion")).toBeVisible();
+  await expect(preview.getByRole("button", { name: "Sync", exact: true })).toBeDisabled();
+  await preview.getByRole("button", { name: "Cancel" }).click();
+
+  // Fill it in from the settings, then check again.
+  await expect(part).toContainText("acme/servers");
+  await expect(part.getByText("Not synced yet")).toBeVisible();
+  await part.getByLabel(/DB_PASSWORD/).fill("hunter2");
+  await part.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved DB_PASSWORD")).toBeVisible();
+  await expect(part.getByText("Made by Raptr")).toBeVisible();
+
+  await part.getByRole("button", { name: "Check for changes" }).click();
+  preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
+  await expect(preview.getByText("Fill in this secret to sync")).toHaveCount(0);
+  await preview.getByText("Replace with the blueprint's").click();
+  await preview.getByRole("button", { name: "Sync", exact: true }).click();
+  await expect(page.getByText(/Synced a1b2c3d/)).toBeVisible();
+  await expect(part.getByTestId("last-sync")).toContainText("a1b2c3d Lower the view distance");
+
+  // Up to date now: the header has nothing to show.
+  await expect(page.getByRole("button", { name: "Blueprint changes" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
