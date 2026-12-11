@@ -948,6 +948,12 @@ impl Core {
         use std::fmt::Write as _;
 
         let inner = self.inner.clone();
+        let folder = PathBuf::from(shellexpand_home(&folder.to_string_lossy()));
+        if !folder.is_absolute() {
+            return Err(Error::InvalidState(
+                "Give the folder's whole path, like ~/Projects/my-server.".into(),
+            ));
+        }
         let config = inner.config(id)?;
         if inner.state(id)? == ServerState::Installing {
             return Err(Error::InvalidState("Wait until it's installed.".into()));
