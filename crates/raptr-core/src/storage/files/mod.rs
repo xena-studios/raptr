@@ -59,6 +59,23 @@ pub fn resolve(paths: &Paths, id: &str, rel: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The server's settings (`raptr.toml`) change in Raptr, never as a file: this
+/// refuses saving over them, renaming, moving or deleting them. (Anything else that
+/// writes into the folder never replaces what's there.)
+pub(crate) fn not_settings(paths: &Paths, id: &str, path: &Path) -> Result<()> {
+    let settings = paths.config(id);
+    let named_so = path.parent() == settings.parent()
+        && path
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(crate::storage::store::CONFIG_FILE));
+    if named_so || same_file(path, &settings) {
+        return Err(Error::InvalidState(
+            "raptr.toml holds Raptr's settings for this server. Change them in Settings.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Fails unless `path`, or the nearest part of it that exists, is inside `real_root`
 /// (which must already be canonical).
 pub(crate) fn ensure_inside(real_root: &Path, path: &Path) -> Result<()> {
@@ -239,6 +256,7 @@ pub fn write_text(paths: &Paths, id: &str, rel: &str, text: &str) -> Result<()> 
         return Err(Error::InvalidState("Say which file to save.".into()));
     }
     let path = resolve(paths, id, rel)?;
+    not_settings(paths, id, &path)?;
     crate::storage::store::write_atomic(&path, text.as_bytes())
 }
 
@@ -359,6 +377,7 @@ pub fn create_file(paths: &Paths, id: &str, dir: &str, name: &str) -> Result<Str
 pub fn rename(paths: &Paths, id: &str, rel: &str, new_name: &str) -> Result<String> {
     let new_name = check_name(new_name)?;
     let from = resolve(paths, id, rel)?;
+    not_settings(paths, id, &from)?;
     let dir = parent_of(rel);
     let to = resolve(paths, id, dir)?.join(new_name);
     if to.exists() && !same_file(&from, &to) {
@@ -388,6 +407,7 @@ pub fn move_into(paths: &Paths, id: &str, rels: &[String], dest_dir: &str) -> Re
     let mut moved = 0;
     for rel in rels {
         let from = resolve(paths, id, rel)?;
+        not_settings(paths, id, &from)?;
         let name = from
             .file_name()
             .ok_or_else(|| Error::InvalidState("Can't move the top folder.".into()))?;

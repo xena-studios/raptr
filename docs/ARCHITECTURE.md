@@ -42,7 +42,7 @@ the `raptr` command, and Windows and macOS file names ignore case.
 | `server/` | [`Core`], the handle, and everything it does to a server: `create`, `presets` (making one from a preset), `import` (bringing in an existing server), `config`, `files`, `addons`, `lifecycle` (start/stop/kill), `state` (the state machine and events), `install`, `update` (safe updates: check for newer builds, update with automatic rollback), `idle` (stop when nobody is playing), `memory` (the memory guide), `players` and `worlds` (Minecraft); plus `tools` (Java choice, MOTD, version changes, mclo.gs), `doctor`, and `diagnose/` (the crash explainer: rules in `diagnose/rules.rs`, fixes). |
 | `runtime/` | What a server runs on: `backend` (Native or Docker), `supervisor` (one running process), `stats` (samples running servers; also keeps the computer awake via `awake` and stops empty servers via `server/idle`), `awake`, `docker/`, `java`, `steam`, `download`, `archive`. |
 | `catalog/` | Kinds of server: `recipe`, `eggs`, `library` (also which entries can run on this CPU), `configfile`, `presets` (read from `presets/`), `detect` (what kind of server an imported folder holds), and `providers/` (versions and downloads per game). |
-| `storage/` | On disk: `paths`, `store` (`configs/<id>.toml`), `files/` (paths kept inside the server's folder, archives, downloads), `trash`, `backup/`, `activity`, `settings`. |
+| `storage/` | On disk: `paths`, `store` (each server's `raptr.toml`), `files/` (paths kept inside the server's folder, archives, downloads), `trash`, `backup/`, `activity`, `settings`. |
 | `minecraft/` | `ping` and `motd`, `properties`, `modrinth` (add-ons), `modpack` (`.mrpack`), `players` (whitelist, ops, bans, console replies) and `worlds`. |
 | `integrations/` | `control/` (the control API: `methods`, `game` for players and worlds, `console` capture, the blocking `client`), `agent_guide` (`AGENTS.md` and `CLAUDE.md` in each server folder), `tools` (finding editors, terminals and AI assistants (Claude Code, Codex, Gemini CLI), opening paths in them, "Ask AI"), `ai_tools` (adding `raptr mcp` to AI tools' configs), `playit/` (share online), `network` (UPnP), `alerts` (webhooks), `updates` (the servers an app update stopped, started again after; the update itself is Tauri's updater in `raptr-desktop`). |
 | `schedules/` | Multi-step schedules (the daily restart and automatic backups are schedules too) and the one scheduler loop (`run.rs`): schedules once a minute, old trash hourly. |
@@ -159,8 +159,8 @@ left behind, so a CLI command that makes its own `Core` never touches the owner'
 `~/.local/share/raptr`):
 
 ```
-servers/<id>/          the server's own files, CLAUDE.md and AGENTS.md
-configs/<id>.toml      each server's settings (outside its folder, which the server can write)
+servers/<id>/          the server's own files, CLAUDE.md and AGENTS.md, and raptr.toml: its
+                       settings (read-only in its container; Raptr's file tools won't change it)
 backups/<id>/          objects/ (deduplicated, zstd) and snapshots/ (one manifest each)
 trash/<id>/            deleted files, kept 7 days
 activity/<id>.jsonl    the activity log

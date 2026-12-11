@@ -75,7 +75,10 @@ fn export_and_import_round_trip() {
     let imported = core.server(&new_id).unwrap();
     // Its settings came along, but nothing that runs by itself or opens it up.
     assert!(!imported.config.autostart && !imported.config.upnp);
-    assert!(!dir.path().join("servers/fake-2/raptr.toml").exists());
+    assert_eq!(
+        core.paths().config(&new_id),
+        dir.path().join("servers/fake-2/raptr.toml")
+    );
     assert!(core.paths().config(&new_id).is_file());
     assert_eq!(
         imported.config.values["PORT"],

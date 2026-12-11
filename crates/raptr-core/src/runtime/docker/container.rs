@@ -62,7 +62,11 @@ pub(super) fn hardened(memory_mb: u64, binds: Vec<String>) -> HostConfig {
     let label = super::engine::selinux_enforcing();
     let binds = binds
         .into_iter()
-        .map(|b| if label { format!("{b}:z") } else { b })
+        .map(|b| match (label, b.ends_with(":ro")) {
+            (false, _) => b,
+            (true, true) => format!("{b},z"),
+            (true, false) => format!("{b}:z"),
+        })
         .collect();
     let keep_id = super::engine::current().is_some_and(|e| e.rootless_podman);
     HostConfig {
@@ -149,10 +153,9 @@ pub(super) fn server_container(image: &str, name: &str, launch: &Launch) -> Cont
         Some((program, args)) => (Some(vec![program.clone()]), Some(args.to_vec())),
         None => (None, None),
     };
-    let mut host_config = hardened(
-        runtime_memory_mb(launch.memory_mb),
-        vec![format!("{}:{CONTAINER_HOME}", host_path(&launch.cwd))],
-    );
+    let mut binds = vec![format!("{}:{CONTAINER_HOME}", host_path(&launch.cwd))];
+    binds.extend(settings_read_only(&launch.cwd, CONTAINER_HOME));
+    let mut host_config = hardened(runtime_memory_mb(launch.memory_mb), binds);
     host_config.port_bindings = Some(bindings);
     host_config.publish_all_ports = Some(false);
     host_config.init = Some(true);
@@ -176,6 +179,23 @@ pub(super) fn server_container(image: &str, name: &str, launch: &Launch) -> Cont
     }
 }
 
+/// Raptr's settings for the server (`raptr.toml`), mounted read-only over the
+/// folder's copy: what runs in the container can read them, but can't change, replace
+/// or delete them, so it can't change how Raptr runs it (say, outside the container).
+/// Nothing when there's no file (a mount of a missing file would make a folder).
+fn settings_read_only(folder: &Path, at: &str) -> Option<String> {
+    let settings = folder.join(crate::storage::store::CONFIG_FILE);
+    std::fs::symlink_metadata(&settings)
+        .is_ok_and(|m| m.is_file())
+        .then(|| {
+            format!(
+                "{}:{at}/{}:ro",
+                host_path(&settings),
+                crate::storage::store::CONFIG_FILE
+            )
+        })
+}
+
 /// The install container: the egg's script runs as root (eggs expect it) with the
 /// server's folder at `/mnt/server`, as Pterodactyl does it.
 pub(super) fn install_container(
@@ -193,10 +213,13 @@ pub(super) fn install_container(
         labels: Some(HashMap::from([(LABEL.to_string(), name.to_string())])),
         host_config: Some(hardened(
             install_memory_mb(env),
-            vec![
+            [
                 format!("{}:/mnt/server", host_path(folder)),
                 format!("{}:/mnt/install", host_path(scratch)),
-            ],
+            ]
+            .into_iter()
+            .chain(settings_read_only(folder, "/mnt/server"))
+            .collect(),
         )),
         ..Default::default()
     }
