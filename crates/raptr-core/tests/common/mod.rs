@@ -87,6 +87,7 @@ pub fn setup() -> (tempfile::TempDir, Core, String) {
         domain: None,
         backups: Default::default(),
         install_pending: None,
+        blueprint: None,
     };
     store::save(&paths, &config).unwrap();
     let core = Core::new(paths).unwrap();

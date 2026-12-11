@@ -10863,6 +10863,689 @@
         },
         "type": "object"
       }
+    },
+    "blueprint_servers": {
+      "description": "The servers in a blueprint: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Fetches the repo.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "repo"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "repo": {
+            "description": "A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on\nthis computer.",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The branch, tag or commit; empty: the repo's default branch.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "path": {
+            "description": "Where raptr-blueprint.toml is in the repo, when it isn't at the top, in server/ or\nin deploy/.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "servers"
+        ],
+        "properties": {
+          "servers": {
+            "description": "The blueprint's servers, by name.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      }
+    },
+    "blueprint_link": {
+      "description": "Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "repo",
+          "server"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "repo": {
+            "description": "A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on\nthis computer.",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The branch, tag or commit; empty: the repo's default branch.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "path": {
+            "description": "Where raptr-blueprint.toml is in the repo, when it isn't found by itself.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "server": {
+            "description": "Which of the blueprint's servers this server is (from blueprint_servers).",
+            "type": "string"
+          },
+          "sync_before_start": {
+            "description": "Sync before every start.",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "commit",
+          "subject",
+          "synced",
+          "changes",
+          "notes",
+          "secrets",
+          "settings"
+        ],
+        "properties": {
+          "commit": {
+            "description": "The commit a sync would use (a folder on this computer: its commit, \"+ changes\"\nwhen it has uncommitted ones).",
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "synced": {
+            "description": "The last synced commit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "description": "One line of a sync's preview.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The file, relative to the server's folder.",
+                  "type": "string"
+                },
+                "change": {
+                  "description": "\"add\", \"update\", \"remove\", or \"changed_on_server\" (kept unless taken).",
+                  "type": "string"
+                },
+                "from": {
+                  "description": "\"copy\", \"merge\", \"seed\", \"template\", \"plugin\" or \"remove\".",
+                  "type": "string"
+                },
+                "plugin": {
+                  "description": "For plugins: its name in the blueprint and its version.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "change",
+                "from",
+                "plugin",
+                "version"
+              ]
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "ask": {
+                  "description": "The question to ask for it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "optional": {
+                  "type": "boolean"
+                },
+                "generate": {
+                  "description": "Raptr makes it.",
+                  "type": "boolean"
+                },
+                "set": {
+                  "description": "It has a value.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "ask",
+                "optional",
+                "generate",
+                "set"
+              ]
+            }
+          },
+          "settings": {
+            "description": "The server's settings the blueprint changes, in words.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "What a sync would do now.",
+        "type": "object"
+      }
+    },
+    "blueprint_unlink": {
+      "description": "Stop syncing a server from its blueprint. Its files stay as they are.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "blueprint_status": {
+      "description": "Whether a server is linked to a blueprint, where, and its last sync.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "linked",
+          "repo",
+          "ref",
+          "path",
+          "server",
+          "sync_before_start",
+          "sync_at_next_start",
+          "synced"
+        ],
+        "properties": {
+          "linked": {
+            "description": "Not linked: everything else is empty.",
+            "type": "boolean"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_before_start": {
+            "type": "boolean"
+          },
+          "sync_at_next_start": {
+            "description": "A sync asked for while it ran, done at its next start.",
+            "type": "boolean"
+          },
+          "synced": {
+            "description": "The last sync's commit, its first line and when.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "at": {
+                "description": "RFC 3339.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit",
+              "subject",
+              "at"
+            ]
+          }
+        },
+        "description": "A server's link to its blueprint.",
+        "type": "object"
+      }
+    },
+    "blueprint_preview": {
+      "description": "What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, and secrets still to fill in. Changes nothing.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "commit",
+          "subject",
+          "synced",
+          "changes",
+          "notes",
+          "secrets",
+          "settings"
+        ],
+        "properties": {
+          "commit": {
+            "description": "The commit a sync would use (a folder on this computer: its commit, \"+ changes\"\nwhen it has uncommitted ones).",
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "synced": {
+            "description": "The last synced commit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "description": "One line of a sync's preview.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The file, relative to the server's folder.",
+                  "type": "string"
+                },
+                "change": {
+                  "description": "\"add\", \"update\", \"remove\", or \"changed_on_server\" (kept unless taken).",
+                  "type": "string"
+                },
+                "from": {
+                  "description": "\"copy\", \"merge\", \"seed\", \"template\", \"plugin\" or \"remove\".",
+                  "type": "string"
+                },
+                "plugin": {
+                  "description": "For plugins: its name in the blueprint and its version.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "change",
+                "from",
+                "plugin",
+                "version"
+              ]
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "ask": {
+                  "description": "The question to ask for it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "optional": {
+                  "type": "boolean"
+                },
+                "generate": {
+                  "description": "Raptr makes it.",
+                  "type": "boolean"
+                },
+                "set": {
+                  "description": "It has a value.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "ask",
+                "optional",
+                "generate",
+                "set"
+              ]
+            }
+          },
+          "settings": {
+            "description": "The server's settings the blueprint changes, in words.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "What a sync would do now.",
+        "type": "object"
+      }
+    },
+    "blueprint_sync": {
+      "description": "Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "take": {
+            "description": "Files changed on the server since the last sync to replace anyway.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "restart": {
+            "description": "While it runs: stop it, sync, start it and check it started (put back as it was\nif not). Without, a running server syncs at its next start.",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "commit",
+          "changed",
+          "checked",
+          "message"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "changed": {
+            "description": "Files written or removed.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "checked": {
+            "description": "It was restarted and passed its check.",
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "blueprint_secret_set": {
+      "description": "Set one of a linked server's secrets (kept out of Git and out of the server's settings file).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "name",
+          "value"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The secret's name in the blueprint (DB_PASSWORD).",
+            "type": "string"
+          },
+          "value": {
+            "description": "Empty clears it.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "blueprint_settings": {
+      "description": "Turn syncing before every start on or off for a linked server.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "sync_before_start"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "sync_before_start": {
+            "description": "Sync before every start.",
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "linked",
+          "repo",
+          "ref",
+          "path",
+          "server",
+          "sync_before_start",
+          "sync_at_next_start",
+          "synced"
+        ],
+        "properties": {
+          "linked": {
+            "description": "Not linked: everything else is empty.",
+            "type": "boolean"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_before_start": {
+            "type": "boolean"
+          },
+          "sync_at_next_start": {
+            "description": "A sync asked for while it ran, done at its next start.",
+            "type": "boolean"
+          },
+          "synced": {
+            "description": "The last sync's commit, its first line and when.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "at": {
+                "description": "RFC 3339.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit",
+              "subject",
+              "at"
+            ]
+          }
+        },
+        "description": "A server's link to its blueprint.",
+        "type": "object"
+      }
     }
   },
   "event": {

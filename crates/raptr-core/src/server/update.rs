@@ -28,7 +28,7 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 /// How long the new build must keep running before the update counts as done.
 pub const WATCH: Duration = Duration::from_secs(60);
 /// How long a start may take to reach Running.
-const START_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub(super) const START_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How long a whole check may take (it's a few requests).
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -99,7 +99,7 @@ enum Installer {
 }
 
 /// Why the new build was given up on.
-enum Fail {
+pub(super) enum Fail {
     /// Stopped or killed by the user.
     Cancelled,
     Broken(String),
@@ -401,7 +401,7 @@ async fn install_new(
 
 /// Starts the new build and watches it: it must reach Running, then keep running for
 /// `watch`.
-async fn start_and_watch(
+pub(super) async fn start_and_watch(
     inner: &Arc<Inner>,
     id: &str,
     watch: Duration,
@@ -547,7 +547,7 @@ async fn rollback(
     Ok(outcome)
 }
 
-async fn start_and_wait(inner: &Arc<Inner>, id: &str) -> Result<()> {
+pub(super) async fn start_and_wait(inner: &Arc<Inner>, id: &str) -> Result<()> {
     inner.start_for_job(id)?;
     wait_running(inner, id, START_TIMEOUT)
         .await
@@ -558,7 +558,7 @@ async fn start_and_wait(inner: &Arc<Inner>, id: &str) -> Result<()> {
 }
 
 /// Stops the server (killing it if it hangs) and waits until it has exited.
-async fn stop_and_wait(inner: &Arc<Inner>, id: &str) -> Result<()> {
+pub(super) async fn stop_and_wait(inner: &Arc<Inner>, id: &str) -> Result<()> {
     if inner.state(id)?.can_stop() {
         inner.stop(id)?;
     }

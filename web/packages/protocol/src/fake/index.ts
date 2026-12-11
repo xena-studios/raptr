@@ -68,6 +68,9 @@ interface FakeServer {
   domain: string | null;
   /** The router forwards its ports (UPnP), while it runs. */
   forwarded: boolean;
+  /** Its blueprint link, when linked. */
+  blueprint?: Result<"blueprint_status">;
+  blueprintSecrets?: Record<string, string>;
 }
 
 const APP_SETTINGS = {
@@ -980,6 +983,89 @@ export class FakeEngine implements Transport {
     if (!confirm) throw new RpcError(ErrorCode.NeedsConfirm, what);
   }
 
+  private blueprintStatus(s: FakeServer): Result<"blueprint_status"> {
+    return (
+      s.blueprint ?? {
+        linked: false,
+        repo: null,
+        ref: null,
+        path: null,
+        server: null,
+        sync_before_start: false,
+        sync_at_next_start: false,
+        synced: null,
+      }
+    );
+  }
+
+  private linked(id: string): FakeServer {
+    const s = this.server(id);
+    if (!s.blueprint)
+      throw new RpcError(ErrorCode.Failed, "This server isn't linked to a blueprint.");
+    return s;
+  }
+
+  private blueprintPreview(s: FakeServer): Result<"blueprint_preview"> {
+    const synced = s.blueprint?.synced?.commit ?? null;
+    const set = !!s.blueprintSecrets?.DB_PASSWORD;
+    return {
+      commit: "a1b2c3d4e5f6",
+      subject: "Lower the view distance",
+      synced,
+      changes:
+        synced === "a1b2c3d4e5f6"
+          ? []
+          : [
+              {
+                path: "server.properties",
+                change: "update",
+                from: "merge",
+                plugin: null,
+                version: null,
+              },
+              {
+                path: "plugins/ViaVersion-5.12.3.jar",
+                change: "add",
+                from: "plugin",
+                plugin: "viaversion",
+                version: "5.12.3",
+              },
+              {
+                path: "plugins/LuckPerms/config.yml",
+                change: "add",
+                from: "template",
+                plugin: null,
+                version: null,
+              },
+              {
+                path: "bukkit.yml",
+                change: "changed_on_server",
+                from: "copy",
+                plugin: null,
+                version: null,
+              },
+              {
+                path: "plugins/OldThing.jar",
+                change: "remove",
+                from: "remove",
+                plugin: null,
+                version: null,
+              },
+            ],
+      notes: set ? [] : ["Fill in the secrets it needs; files that use them are made then."],
+      secrets: [
+        {
+          name: "DB_PASSWORD",
+          ask: "The database password",
+          optional: false,
+          generate: false,
+          set,
+        },
+        { name: "FORWARDING_SECRET", ask: null, optional: false, generate: true, set: true },
+      ],
+      settings: ["Memory: 4096 → 6144 MB"],
+    };
+  }
   private server(id: string): FakeServer {
     const server = this.servers.get(id);
     if (!server)
@@ -2201,6 +2287,70 @@ export class FakeEngine implements Transport {
     }),
     crash_report: () => null,
     crash_dismiss: () => ({ message: "Dismissed." }),
+    blueprint_servers: ({ repo }) => {
+      if (repo.includes("missing"))
+        throw new RpcError(ErrorCode.Failed, "Git: repository not found");
+      return { servers: ["game", "proxy"] };
+    },
+    blueprint_link: ({ id, repo, ref, path, server, sync_before_start }) => {
+      const s = this.server(id);
+      if (!["game", "proxy"].includes(server))
+        throw new RpcError(
+          ErrorCode.Failed,
+          `The blueprint has no server "${server}"; it has game, proxy.`,
+        );
+      s.blueprint = {
+        linked: true,
+        repo: repo.includes("://") || repo.startsWith("/") ? repo : `https://github.com/${repo}`,
+        ref: ref ?? null,
+        path: path ?? null,
+        server,
+        sync_before_start: sync_before_start ?? false,
+        sync_at_next_start: false,
+        synced: null,
+      };
+      return this.blueprintPreview(s);
+    },
+    blueprint_unlink: ({ id }) => {
+      const s = this.server(id);
+      s.blueprint = undefined;
+      return { message: "Unlinked. Its files stay as they are." };
+    },
+    blueprint_status: ({ id }) => this.blueprintStatus(this.server(id)),
+    blueprint_preview: ({ id }) => this.blueprintPreview(this.linked(id)),
+    blueprint_sync: ({ id, restart }) => {
+      const s = this.linked(id);
+      const link = s.blueprint as NonNullable<FakeServer["blueprint"]>;
+      if (!s.blueprintSecrets?.DB_PASSWORD)
+        throw new RpcError(ErrorCode.Failed, "Fill in its secrets first: DB_PASSWORD.");
+      if (s.state === "running" && !restart) {
+        link.sync_at_next_start = true;
+        return { commit: "", changed: 0, checked: false, message: "It syncs when it next starts." };
+      }
+      link.synced = {
+        commit: "a1b2c3d4e5f6",
+        subject: "Lower the view distance",
+        at: new Date().toISOString(),
+      };
+      link.sync_at_next_start = false;
+      return {
+        commit: "a1b2c3d4e5f6",
+        changed: 4,
+        checked: s.state === "running",
+        message: "Synced a1b2c3d4e5f6 (4 changes).",
+      };
+    },
+    blueprint_secret_set: ({ id, name, value }) => {
+      const s = this.linked(id);
+      s.blueprintSecrets = { ...s.blueprintSecrets, [name]: value };
+      if (!value) delete s.blueprintSecrets[name];
+      return { message: value ? `Set ${name}.` : `Cleared ${name}.` };
+    },
+    blueprint_settings: ({ id, sync_before_start }) => {
+      const s = this.linked(id);
+      (s.blueprint as NonNullable<FakeServer["blueprint"]>).sync_before_start = sync_before_start;
+      return this.blueprintStatus(s);
+    },
     doctor: () => [
       { title: "Containers", status: "ok", detail: "OrbStack 28.5.1 answers.", fix: null },
       {

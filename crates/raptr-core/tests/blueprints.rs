@@ -1,0 +1,246 @@
+//! Linking a server to a blueprint in a Git repo, previewing and syncing it.
+
+mod common;
+
+use std::path::Path;
+use std::process::Command;
+
+use raptr_core::model::BlueprintLink;
+
+use common::*;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+const BLUEPRINT: &str = r#"
+format = 1
+[servers.game]
+egg = "minecraft/paper"
+memory = 2048
+files = { copy = "server/files" }
+plugins = ["core"]
+secrets = ["DB_PASSWORD", "API_KEY"]
+
+[plugins.core]
+path = "jars/Core.jar"
+
+[secrets]
+DB_PASSWORD = { ask = "The database password" }
+API_KEY = { generate = true }
+"#;
+
+#[test]
+fn a_server_links_previews_and_syncs_from_git() {
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("no git here; skipped");
+        return;
+    }
+    let (dir, core, id) = setup();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet", "-b", "main"]);
+    write(&repo, "server/raptr-blueprint.toml", BLUEPRINT);
+    write(
+        &repo,
+        "server/files/config.yml.tmpl",
+        "db: '${DB_PASSWORD}'\nkey: '${API_KEY}'\n",
+    );
+    write(&repo, "server/files/motd.txt", "hello\n");
+    write(&repo, "jars/Core.jar", "core v1");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "--quiet", "-m", "first"]);
+    let url = format!("file://{}", repo.display());
+
+    assert_eq!(
+        core.block_on(core.blueprint_servers(&url, None, None))
+            .unwrap(),
+        ["game"]
+    );
+    let link = |server: &str| BlueprintLink {
+        repo: url.clone(),
+        r#ref: Some("main".into()),
+        path: None,
+        server: server.into(),
+        sync_before_start: false,
+        sync_at_next_start: false,
+        synced: None,
+    };
+    assert!(
+        core.block_on(core.blueprint_link(&id, link("nope")))
+            .is_err()
+    );
+
+    // Linked: the preview lists what's coming and the secret to fill in.
+    let preview = core
+        .block_on(core.blueprint_link(&id, link("game")))
+        .unwrap();
+    assert_eq!(preview.subject, "first");
+    let missing: Vec<&str> = preview
+        .secrets
+        .iter()
+        .filter(|s| !s.set)
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(missing, ["DB_PASSWORD"]);
+    assert!(preview.settings.iter().any(|s| s.starts_with("Memory")));
+    assert!(
+        core.block_on(core.blueprint_sync(&id, vec![], false))
+            .is_err()
+    );
+
+    core.blueprint_set_secret(&id, "DB_PASSWORD", "hunter2")
+        .unwrap();
+    let preview = core.block_on(core.blueprint_preview(&id)).unwrap();
+    let paths: Vec<&str> = preview.changes.iter().map(|c| c.path.as_str()).collect();
+    assert!(
+        paths.contains(&"config.yml") && paths.contains(&"plugins/Core.jar"),
+        "{paths:?}"
+    );
+
+    // Synced (it's stopped, so right away).
+    let out = core
+        .block_on(core.blueprint_sync(&id, vec![], false))
+        .unwrap();
+    assert!(out.changed >= 4, "{out:?}");
+    let folder = core.paths().server(&id);
+    let config = std::fs::read_to_string(folder.join("config.yml")).unwrap();
+    assert!(config.starts_with("db: 'hunter2'\nkey: '"), "{config}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("plugins/Core.jar")).unwrap(),
+        "core v1"
+    );
+    let saved = core.server(&id).unwrap().config;
+    assert_eq!(saved.values["MEMORY"], "2048");
+    assert_eq!(saved.blueprint.unwrap().synced.unwrap().subject, "first");
+    // The generated secret stays the same from sync to sync.
+    let key = config.lines().nth(1).unwrap().to_string();
+
+    // A new commit: only what changed.
+    write(&repo, "jars/Core.jar", "core v2");
+    git(&repo, &["commit", "--quiet", "-am", "core v2"]);
+    let preview = core.block_on(core.blueprint_preview(&id)).unwrap();
+    assert_eq!(preview.subject, "core v2");
+    let changed: Vec<&str> = preview.changes.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(changed, ["plugins/Core.jar"]);
+    core.block_on(core.blueprint_sync(&id, vec![], false))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(folder.join("plugins/Core.jar")).unwrap(),
+        "core v2"
+    );
+    let config = std::fs::read_to_string(folder.join("config.yml")).unwrap();
+    assert_eq!(config.lines().nth(1).unwrap(), key);
+
+    // Sync before every start: the start syncs first.
+    write(&repo, "server/files/motd.txt", "hello again\n");
+    git(&repo, &["commit", "--quiet", "-am", "motd"]);
+    core.blueprint_settings(&id, true).unwrap();
+    core.start(&id).unwrap();
+    let mut console = Vec::new();
+    wait_for(&core, raptr_core::ServerState::Running, &mut console);
+    assert_eq!(
+        std::fs::read_to_string(folder.join("motd.txt")).unwrap(),
+        "hello again\n"
+    );
+    core.stop(&id).unwrap();
+    wait_for(&core, raptr_core::ServerState::Offline, &mut console);
+
+    // Unlinked: the files stay.
+    core.blueprint_unlink(&id).unwrap();
+    assert!(core.server(&id).unwrap().config.blueprint.is_none());
+    assert!(folder.join("plugins/Core.jar").is_file());
+}
+
+#[test]
+fn a_folder_on_this_computer_syncs_as_it_is() {
+    let (dir, core, id) = setup();
+    let repo = dir.path().join("checkout");
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nfiles = { copy = \"files\" }\n",
+    );
+    write(&repo, "files/a.txt", "uncommitted\n");
+    let link = BlueprintLink {
+        repo: repo.display().to_string(),
+        r#ref: None,
+        path: None,
+        server: "game".into(),
+        sync_before_start: false,
+        sync_at_next_start: false,
+        synced: None,
+    };
+    let preview = core.block_on(core.blueprint_link(&id, link)).unwrap();
+    assert_eq!(preview.commit, "folder");
+    core.block_on(core.blueprint_sync(&id, vec![], false))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(core.paths().server(&id).join("a.txt")).unwrap(),
+        "uncommitted\n"
+    );
+}
+
+#[test]
+fn a_sync_that_breaks_the_server_is_undone() {
+    let (dir, core, id) = setup();
+    let repo = dir.path().join("checkout");
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nfiles = { copy = \"files\" }\n",
+    );
+    write(&repo, "files/good.txt", "v1\n");
+    let link = BlueprintLink {
+        repo: repo.display().to_string(),
+        r#ref: None,
+        path: None,
+        server: "game".into(),
+        sync_before_start: false,
+        sync_at_next_start: false,
+        synced: None,
+    };
+    core.block_on(core.blueprint_link(&id, link)).unwrap();
+    core.block_on(core.blueprint_sync(&id, vec![], false))
+        .unwrap();
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, raptr_core::ServerState::Running, &mut console);
+
+    // The next version breaks it: synced while running, with a restart.
+    write(&repo, "files/good.txt", "v2\n");
+    write(&repo, "files/broken-build", "");
+    let err = core
+        .block_on(core.blueprint_sync(&id, vec![], true))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("undone"), "{err}");
+    let folder = core.paths().server(&id);
+    assert!(!folder.join("broken-build").exists());
+    assert_eq!(
+        std::fs::read_to_string(folder.join("good.txt")).unwrap(),
+        "v1\n"
+    );
+    assert_eq!(
+        core.server(&id).unwrap().state,
+        raptr_core::ServerState::Running
+    );
+    core.stop(&id).unwrap();
+    wait_for(&core, raptr_core::ServerState::Offline, &mut console);
+}
