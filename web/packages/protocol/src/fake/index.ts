@@ -1063,7 +1063,7 @@ export class FakeEngine implements Transport {
         },
         { name: "FORWARDING_SECRET", ask: null, optional: false, generate: true, set: true },
       ],
-      settings: ["Memory: 4096 → 6144 MB"],
+      settings: synced === "a1b2c3d4e5f6" ? [] : ["Memory: 4096 → 6144 MB"],
     };
   }
   private server(id: string): FakeServer {

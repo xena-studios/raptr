@@ -9,6 +9,7 @@ import {
   Cog,
   Gauge,
   HardDrive,
+  Layers,
   type LucideIcon,
   MessageSquareText,
   Server,
@@ -20,6 +21,7 @@ import { cn } from "@/lib/cn";
 import { q } from "@/lib/queries";
 import type { ServerDetails } from "@/lib/types";
 import { Automation } from "./automation";
+import { BlueprintPart } from "./blueprint";
 import { Danger, Storage } from "./danger";
 import { GameSettings } from "./game";
 import { Identity } from "./identity";
@@ -49,6 +51,7 @@ export default function SettingsTab({ server }: { server: ServerDetails }) {
     { id: "server", label: "Server", icon: Server },
     ...(s.values.length ? [{ id: "game", label: "Game settings", icon: Cog }] : []),
     { id: "automation", label: "Automation", icon: Gauge },
+    { id: "blueprint", label: "Blueprint", icon: Layers },
     ...(s.java_choices?.length || s.motd != null
       ? [
           {
@@ -77,6 +80,7 @@ export default function SettingsTab({ server }: { server: ServerDetails }) {
         <Identity server={server} s={s} />
         {s.values.length > 0 && <GameSettings server={server} s={s} stopped={stopped} />}
         <Automation server={server} s={s} />
+        <BlueprintPart server={server} />
         {(s.java_choices?.length || s.motd != null) && <JavaAndList server={server} s={s} />}
         {s.has_versions && s.runtime === "native" && (
           <VersionPart server={server} s={s} stopped={stopped} />

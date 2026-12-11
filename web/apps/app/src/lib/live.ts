@@ -62,6 +62,8 @@ export function onEvent(event: Event) {
       // Whether it runs decides what the players and worlds tabs allow.
       void queryClient.invalidateQueries({ queryKey: ["players", event.id] });
       void queryClient.invalidateQueries({ queryKey: ["worlds", event.id] });
+      // A sync waiting for its next start happens then (only the link, not the preview).
+      void queryClient.invalidateQueries({ queryKey: ["blueprint", event.id], exact: true });
       if (event.state !== "running") {
         pushSample(event.id, { at: Date.now(), cpu: null, memory: null });
       }
