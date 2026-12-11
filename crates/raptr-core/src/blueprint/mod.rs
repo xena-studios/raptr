@@ -17,6 +17,7 @@ pub mod apply;
 pub mod format;
 pub mod lock;
 pub mod merge;
+pub mod save;
 pub mod template;
 
 use std::path::{Path, PathBuf};

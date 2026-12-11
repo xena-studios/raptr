@@ -886,3 +886,336 @@ pub(crate) async fn sync_then_start(inner: Arc<Inner>, id: String) {
         );
     }
 }
+
+// ---- Save as blueprint -------------------------------------------------------------
+
+/// What "Save as blueprint" wrote.
+#[derive(Debug, Clone, Serialize)]
+pub struct Saved {
+    /// The blueprint file.
+    pub file: String,
+    /// The server's name in it.
+    pub server: String,
+    /// Config files kept.
+    pub files: Vec<String>,
+    /// Plugins found on Modrinth and pinned ("viaversion 5.12.3").
+    pub plugins: Vec<String>,
+    /// Jars nobody publishes, copied into the blueprint's `jars/`.
+    pub jars: Vec<String>,
+    /// Secrets taken out, by name and where they were.
+    pub secrets: Vec<String>,
+    /// The server now follows it.
+    pub linked: bool,
+}
+
+/// `My SMP!` → `my-smp`.
+fn slug(name: &str) -> String {
+    let mut out: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    while out.contains("--") {
+        out = out.replace("--", "-");
+    }
+    let out: String = out.trim_matches('-').chars().take(40).collect();
+    if out.is_empty() { "server".into() } else { out }
+}
+
+fn sha512_file(path: &Path) -> Result<String> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).map_err(Error::io("open", path))?;
+    let mut hasher = sha2::Sha512::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(Error::io("read", path))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+impl Core {
+    /// Writes a blueprint of a server into `folder` (new, or empty): what it runs, its
+    /// plugins (pinned when Modrinth knows them, otherwise copied), its config files
+    /// with secrets taken out, and the lock. With `link`, the server then follows it,
+    /// with the secrets kept in Raptr.
+    pub async fn blueprint_save(&self, id: &str, folder: PathBuf, link: bool) -> Result<Saved> {
+        use crate::blueprint::lock::{Lock, LockedServer, Pin};
+        use crate::blueprint::save;
+        use std::fmt::Write as _;
+
+        let inner = self.inner.clone();
+        let config = inner.config(id)?;
+        if inner.state(id)? == ServerState::Installing {
+            return Err(Error::InvalidState("Wait until it's installed.".into()));
+        }
+        if folder.exists()
+            && std::fs::read_dir(&folder)
+                .map_err(Error::io("read", &folder))?
+                .flatten()
+                .any(|e| e.file_name() != ".DS_Store" && e.file_name() != ".git")
+        {
+            return Err(Error::InvalidState(format!(
+                "{} isn't empty: pick a new folder (or an empty one).",
+                folder.display()
+            )));
+        }
+        std::fs::create_dir_all(&folder).map_err(Error::io("create folder", &folder))?;
+        let server_dir = inner.paths.server(id);
+        let recipe = inner.recipe(&config.recipe);
+        let name = slug(&config.name);
+
+        // What it runs: a library egg by id, or its own egg copied in.
+        let library = crate::catalog::library::entries().iter().find(|e| {
+            e.native.as_deref() == Some(config.recipe.as_str())
+                || config.recipe == format!("lib-{}", e.id.replace('/', "-"))
+        });
+        let egg_line = match library {
+            Some(entry) => format!("egg = {}", save::quote(&entry.id)),
+            None => {
+                // An imported egg: `<data>/eggs/<id>/`, whose native type is `<id>-native`.
+                let egg_id = config
+                    .recipe
+                    .strip_suffix("-native")
+                    .unwrap_or(&config.recipe)
+                    .to_string();
+                let from = inner.paths.eggs().join(&egg_id);
+                if egg_id.contains(['/', '\\']) || !from.join("egg.yaml").is_file() {
+                    return Err(Error::InvalidState(
+                        "Raptr can't tell which egg this server was made from.".into(),
+                    ));
+                }
+                let to = folder.join("eggs").join(&egg_id);
+                crate::storage::files::copy_recursive(&from, &to)?;
+                format!(
+                    "egg = {{ path = {} }}",
+                    save::quote(&format!("eggs/{egg_id}"))
+                )
+            }
+        };
+        let (plugin_dir, fit) = crate::blueprint::fit_of(recipe.as_ref(), config.version.clone());
+
+        // Configs, with secrets taken out.
+        let mut taken: BTreeMap<String, String> = BTreeMap::new();
+        let mut secret_notes = Vec::new();
+        let mut asks: BTreeMap<String, String> = BTreeMap::new();
+        let mut kept = Vec::new();
+        for rel in save::pick_files(&server_dir, &plugin_dir) {
+            let Ok(text) = std::fs::read_to_string(server_dir.join(&rel)) else {
+                continue;
+            };
+            let (text, found) = save::scrub(&rel, &text, &mut taken);
+            let out = if found.is_empty() {
+                rel.clone()
+            } else {
+                format!("{rel}.tmpl")
+            };
+            for f in &found {
+                secret_notes.push(format!("{} ({})", f.name, f.key));
+                asks.insert(f.name.clone(), f.key.clone());
+            }
+            let dest = folder.join("server/files").join(&out);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
+            }
+            std::fs::write(&dest, text).map_err(Error::io("write", &dest))?;
+            kept.push(out);
+        }
+
+        // The egg's settings: memory, plain variables, and secret ones.
+        let mut variables: BTreeMap<String, String> = BTreeMap::new();
+        for (key, value) in &config.values {
+            if matches!(key.as_str(), "MEMORY" | "PORT" | "SERVER_PORT") || value.is_empty() {
+                continue;
+            }
+            let var = recipe
+                .as_ref()
+                .and_then(|r| r.variables.iter().find(|v| v.key == *key));
+            if var.is_some_and(|v| v.kind == crate::catalog::recipe::VariableKind::Port) {
+                continue;
+            }
+            if var.is_some_and(|v| v.hidden) || save::secret_key(key) {
+                if !taken.contains_key(key) {
+                    taken.insert(key.clone(), value.clone());
+                    secret_notes.push(format!("{key} (a setting)"));
+                    let label = var.map(|v| v.label.clone()).unwrap_or_else(|| key.clone());
+                    asks.insert(key.clone(), label);
+                }
+                continue;
+            }
+            if var.is_some_and(|v| v.default == *value) {
+                continue;
+            }
+            variables.insert(key.clone(), value.clone());
+        }
+
+        // Plugins: pinned when Modrinth knows them, otherwise the jar itself.
+        let mut jars: Vec<(String, PathBuf, String)> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(server_dir.join(&plugin_dir)) {
+            for e in entries.flatten() {
+                let file = e.file_name().to_string_lossy().into_owned();
+                if e.path().is_file() && file.to_ascii_lowercase().ends_with(".jar") {
+                    let hash = sha512_file(&e.path())?;
+                    jars.push((file, e.path(), hash));
+                }
+            }
+        }
+        jars.sort();
+        let hashes: Vec<String> = jars.iter().map(|(_, _, h)| h.clone()).collect();
+        let known = crate::minecraft::modrinth::identify(&inner.http, &hashes)
+            .await
+            .unwrap_or_default();
+        let mut plugin_defs = String::new();
+        let mut plugin_names = Vec::new();
+        let mut pinned = Vec::new();
+        let mut copied = Vec::new();
+        let mut locked = LockedServer::default();
+        for (file, path, hash) in &jars {
+            let mut pname = match known.get(hash) {
+                Some((slug_, _)) => slug(slug_),
+                None => slug(file.trim_end_matches(".jar")),
+            };
+            while plugin_names.contains(&pname) {
+                pname.push_str("-2");
+            }
+            match known.get(hash) {
+                Some((project, f)) => {
+                    let def = crate::blueprint::format::Plugin {
+                        modrinth: Some(project.clone()),
+                        version: Some(f.version.clone()),
+                        ..Default::default()
+                    };
+                    let _ = writeln!(
+                        plugin_defs,
+                        "\n[plugins.{pname}]\nmodrinth = {}\nversion = {}",
+                        save::quote(project),
+                        save::quote(&f.version)
+                    );
+                    locked.plugins.insert(
+                        pname.clone(),
+                        Pin {
+                            wants: crate::blueprint::lock::wants(&def, &fit),
+                            version: Some(f.version.clone()),
+                            file: f.filename.clone(),
+                            url: f.url.clone(),
+                            sha512: Some(hash.clone()),
+                            sha256: None,
+                            inside: None,
+                            private: false,
+                        },
+                    );
+                    pinned.push(format!("{pname} {}", f.version));
+                }
+                None => {
+                    let dest = folder.join("jars").join(file);
+                    std::fs::create_dir_all(folder.join("jars"))
+                        .map_err(Error::io("create folder", folder.join("jars")))?;
+                    std::fs::copy(path, &dest).map_err(Error::io("copy", path))?;
+                    let _ = writeln!(
+                        plugin_defs,
+                        "\n[plugins.{pname}]\npath = {}",
+                        save::quote(&format!("jars/{file}"))
+                    );
+                    copied.push(file.clone());
+                }
+            }
+            plugin_names.push(pname);
+        }
+
+        // The blueprint.
+        let mut text = String::new();
+        let _ = writeln!(
+            text,
+            "# A blueprint of {}, made by Raptr. See https://raptr.dev/docs/blueprints",
+            config.name
+        );
+        let _ = writeln!(text, "format = 1\nname = {}\n", save::quote(&config.name));
+        let _ = writeln!(text, "[servers.{name}]\n{egg_line}");
+        if !config.version.is_empty() {
+            let _ = writeln!(text, "version = {}", save::quote(&config.version));
+        }
+        if let Some(memory) = config
+            .values
+            .get("MEMORY")
+            .and_then(|m| m.parse::<u64>().ok())
+        {
+            let _ = writeln!(text, "memory = {memory}");
+        }
+        if !kept.is_empty() {
+            text.push_str("files = { copy = \"server/files\" }\n");
+        }
+        if !plugin_names.is_empty() {
+            let list: Vec<String> = plugin_names.iter().map(|n| save::quote(n)).collect();
+            let _ = writeln!(text, "plugins = [{}]", list.join(", "));
+        }
+        if !taken.is_empty() {
+            let list: Vec<String> = taken.keys().map(|n| save::quote(n)).collect();
+            let _ = writeln!(text, "secrets = [{}]", list.join(", "));
+        }
+        if !variables.is_empty() {
+            text.push_str(&format!("\n[servers.{name}.variables]\n"));
+            for (k, v) in &variables {
+                let _ = writeln!(text, "{k} = {}", save::quote(v));
+            }
+        }
+        text.push_str(&plugin_defs);
+        if !taken.is_empty() {
+            text.push_str("\n[secrets]\n");
+            for secret in taken.keys() {
+                let ask = asks.get(secret).cloned().unwrap_or_else(|| secret.clone());
+                let _ = writeln!(text, "{secret} = {{ ask = {} }}", save::quote(&ask));
+            }
+        }
+        let file = folder.join(crate::blueprint::FILE);
+        std::fs::write(&file, &text).map_err(Error::io("write", &file))?;
+        if !locked.plugins.is_empty() {
+            let mut lock = Lock {
+                format: 1,
+                ..Default::default()
+            };
+            lock.servers.insert(name.clone(), locked);
+            let path = folder.join(crate::blueprint::LOCK_FILE);
+            std::fs::write(&path, lock.to_text()).map_err(Error::io("write", &path))?;
+        }
+        // It has to read back as a working blueprint.
+        crate::blueprint::Loaded::read_in(&file, folder.clone())?;
+
+        if link {
+            write_secrets(&inner.paths, id, &Secrets(taken.clone()))?;
+            let repo = folder.display().to_string();
+            inner.modify_config(id, |c| {
+                c.blueprint = Some(BlueprintLink {
+                    repo: repo.clone(),
+                    r#ref: None,
+                    path: None,
+                    server: name.clone(),
+                    sync_before_start: false,
+                    sync_at_next_start: false,
+                    synced: None,
+                });
+                Ok(())
+            })?;
+            let _ = std::fs::remove_file(state_path(&inner.paths, id));
+        }
+        inner.log(
+            id,
+            Activity::new(
+                Kind::Settings,
+                format!("Saved as a blueprint in {}", folder.display()),
+            )
+            .event("blueprint_saved"),
+        );
+        Ok(Saved {
+            file: file.display().to_string(),
+            server: name,
+            files: kept,
+            plugins: pinned,
+            jars: copied,
+            secrets: secret_notes,
+            linked: link,
+        })
+    }
+}

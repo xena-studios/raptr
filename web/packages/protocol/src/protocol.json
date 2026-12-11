@@ -11449,6 +11449,93 @@
         "type": "object"
       }
     },
+    "blueprint_save": {
+      "description": "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "folder"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "A new (or empty) folder on this computer to write the blueprint in.",
+            "type": "string"
+          },
+          "link": {
+            "description": "Have the server follow the new blueprint, with its secrets kept in Raptr.",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "file",
+          "server",
+          "files",
+          "plugins",
+          "jars",
+          "secrets",
+          "linked"
+        ],
+        "properties": {
+          "file": {
+            "description": "The blueprint file written.",
+            "type": "string"
+          },
+          "server": {
+            "description": "The server's name in the blueprint.",
+            "type": "string"
+          },
+          "files": {
+            "description": "Config files kept (\".tmpl\" when secrets were taken out).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plugins": {
+            "description": "Plugins found on Modrinth and pinned in the lock (\"viaversion 5.12.3\").",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "jars": {
+            "description": "Jars nobody publishes, copied into the blueprint's jars/ folder.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "secrets": {
+            "description": "Secrets taken out, by name and where they were.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "linked": {
+            "description": "The server now follows it.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
     "blueprint_settings": {
       "description": "Turn syncing before every start on or off for a linked server.",
       "readOnly": false,

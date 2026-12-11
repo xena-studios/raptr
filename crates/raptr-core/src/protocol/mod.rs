@@ -645,6 +645,11 @@ pub static METHODS: &[Method] = &[
     )
     .ask_first(),
     method::<BlueprintSecretSet, Done>("blueprint_secret_set", "Set one of a linked server's secrets (kept out of Git and out of the server's settings file).").not_a_tool(),
+    method::<BlueprintSave, BlueprintSaved>(
+        "blueprint_save",
+        "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<BlueprintSettings, BlueprintStatus>("blueprint_settings", "Turn syncing before every start on or off for a linked server."),
 ];
 
