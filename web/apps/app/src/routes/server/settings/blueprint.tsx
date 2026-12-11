@@ -1,24 +1,31 @@
 // The server's blueprint: link one (find its servers, pick this one, see what a first
 // sync does), and once linked, where it comes from, whether it follows its branch or is
 // pinned, its last sync, what happens on new changes, its secrets, its history (and
-// rolling back), taking what another server runs, and unlinking.
+// rolling back), taking what another server runs, its network (the other servers on the
+// same blueprint, started and stopped together), dev mode for a folder, and unlinking.
 import type { BlueprintReleasesResult, BlueprintStatusResult } from "@raptr/protocol";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowDownToLine,
   Bell,
   ChevronRight,
+  Code,
   GitBranch,
   GitCommitHorizontal,
   KeyRound,
   Layers,
   Pin,
+  Play,
   RefreshCw,
+  RotateCw,
+  Square,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Field, Select } from "@/components/form";
+import { StateDot } from "@/components/state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -61,6 +68,11 @@ const UNLINKED: BlueprintStatusResult = {
 export function repoName(repo: string): string {
   const m = repo.match(/^(?:https?:\/\/)?github\.com\/([^/]+\/[^/]+?)(?:\.git)?\/?$/i);
   return m?.[1] ?? repo;
+}
+
+/** A blueprint in a folder on this computer (not a Git link): only these have dev mode. */
+export function isFolder(repo: string | null): boolean {
+  return !!repo && (repo.startsWith("/") || repo.startsWith("~"));
 }
 
 export function BlueprintPart({ server }: { server: ServerDetails }) {
@@ -166,6 +178,15 @@ function Linked({
       queryClient.setQueryData(q.blueprint(id).queryKey, r);
       void queryClient.invalidateQueries({ queryKey: ["blueprint", id] });
       onSync();
+    },
+  });
+  const dev = useAction({
+    run: (on: boolean) => raptr.call("blueprint_dev", { id, on }),
+    done: (_, on) => (on ? "Dev mode is on" : "Dev mode is off"),
+    failed: "Couldn't change it",
+    onDone: (r) => {
+      queryClient.setQueryData(q.blueprint(id).queryKey, r);
+      void queryClient.invalidateQueries({ queryKey: ["blueprint", id] });
     },
   });
   const unlink = useAction({
@@ -299,8 +320,23 @@ function Linked({
             aria-label="Sync before every start"
           />
         </Row>
+        {isFolder(b.repo) && (
+          <Row
+            icon={<Code className="size-4" />}
+            label="Dev mode"
+            help="Use your own plugin builds, and sync when they or the blueprint change."
+          >
+            <Switch
+              checked={b.dev}
+              disabled={dev.isPending}
+              onCheckedChange={(v) => dev.mutate(v)}
+              aria-label="Dev mode"
+            />
+          </Row>
+        )}
         <Promote id={id} b={b} onSync={onSync} />
       </div>
+      <Network id={id} />
       {secrets.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <Heading>Secrets</Heading>
@@ -364,6 +400,120 @@ function Heading({ children }: { children: ReactNode }) {
     <h3 className="mt-2 font-mono text-[0.65rem] tracking-wider text-muted-foreground uppercase">
       {children}
     </h3>
+  );
+}
+
+type Power = "start" | "stop" | "restart" | "sync";
+
+const POWER: { action: Power; label: string; icon: ReactNode; busy: string }[] = [
+  {
+    action: "start",
+    label: "Start all",
+    icon: <Play data-icon="inline-start" />,
+    busy: "Starting…",
+  },
+  {
+    action: "stop",
+    label: "Stop all",
+    icon: <Square data-icon="inline-start" />,
+    busy: "Stopping…",
+  },
+  {
+    action: "restart",
+    label: "Restart all",
+    icon: <RotateCw data-icon="inline-start" />,
+    busy: "Restarting…",
+  },
+  {
+    action: "sync",
+    label: "Sync all",
+    icon: <RefreshCw data-icon="inline-start" />,
+    busy: "Syncing…",
+  },
+];
+
+/** The servers here on the same blueprint, in start order, and starting, stopping,
+ *  restarting or syncing them together (one at a time). Shown when there's more than
+ *  this one. States come from the live servers list when it has them. */
+function Network({ id }: { id: string }) {
+  const { confirm } = useConfirm();
+  const network = useQuery(q.blueprintNetwork(id, true));
+  const servers = useQuery(q.servers());
+  const power = useAction({
+    run: (action: Power) => raptr.call("blueprint_network_power", { id, action, confirm: true }),
+    done: (r) => r.message,
+    failed: "Couldn't do it",
+    refresh: [["servers"]],
+    onDone: () => {
+      for (const n of network.data ?? [])
+        void queryClient.invalidateQueries({ queryKey: ["blueprint", n.id] });
+    },
+  });
+  const list = network.data ?? [];
+  if (list.length < 2) return null;
+  const live = new Map((servers.data ?? []).map((s) => [s.id, s.state]));
+
+  const run = async (action: Power) => {
+    if (action === "restart" || action === "sync") {
+      const ok = await confirm({
+        title:
+          action === "sync"
+            ? `Sync all ${list.length} servers?`
+            : `Restart all ${list.length} servers?`,
+        description: `${
+          action === "sync"
+            ? "Each one gets the blueprint's newest changes, and the running ones restart."
+            : "Each one restarts."
+        } They go one at a time in start order, and players wait on the fallback server meanwhile.`,
+        confirm: action === "sync" ? "Sync all" : "Restart all",
+      });
+      if (!ok) return;
+    }
+    power.mutate(action);
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Heading>Network</Heading>
+      <p className="text-xs text-muted-foreground">
+        The servers here on this blueprint, in the order they start.
+      </p>
+      <ul className="divide-y rounded-lg border bg-card" aria-label="Network">
+        {list.map((n) => (
+          <li key={n.id} className="flex items-center gap-3 px-4 py-2.5">
+            <StateDot state={live.get(n.id) ?? n.state} />
+            {n.id === id ? (
+              <span className="min-w-0 flex-1 truncate text-sm">
+                {n.name} <span className="text-xs text-muted-foreground">(this one)</span>
+              </span>
+            ) : (
+              <Link
+                to="/servers/$id/$tab"
+                params={{ id: n.id, tab: "settings" }}
+                className="min-w-0 flex-1 truncate text-sm underline-offset-4 hover:underline"
+              >
+                {n.name}
+              </Link>
+            )}
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">{n.server}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        {POWER.map((p) => (
+          <Button
+            key={p.action}
+            variant="outline"
+            size="sm"
+            disabled={power.isPending}
+            onClick={() => void run(p.action)}
+          >
+            {p.icon}
+            {power.isPending && power.variables === p.action ? p.busy : p.label}
+          </Button>
+        ))}
+      </div>
+    </div>
   );
 }
 

@@ -777,3 +777,69 @@ test("blueprints: use what another server on the same blueprint runs", async ({ 
   await expect(part.getByTestId("blueprint-version")).toHaveText("Pinned to a1b2c3d");
   expect(errors).toEqual([]);
 });
+
+test("blueprints: make servers from one, then start and stop the network", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/new");
+  await page.getByRole("button", { name: "From a blueprint…" }).click();
+  const dialog = page.getByRole("dialog", { name: "New servers from a blueprint" });
+  await dialog.getByLabel("Blueprint").fill("acme/servers");
+  await dialog.getByRole("button", { name: "Find servers" }).click();
+  await expect(dialog.getByText("Make servers only from blueprints you trust")).toBeVisible();
+
+  // Both are picked; the EULA comes first.
+  const make = dialog.getByRole("button", { name: "Make 2 servers" });
+  await expect(make).toBeDisabled();
+  await dialog.getByText("I accept Minecraft's EULA").click();
+  await make.click();
+  await expect(page.getByText("Made 2 servers from acme/servers")).toBeVisible();
+  await expect(page).toHaveURL(/#\/servers\/servers-game\/console/);
+
+  // Its network: both, in start order, started and stopped together.
+  await page.goto("/#/servers/servers-game/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  const network = part.getByRole("list", { name: "Network" });
+  await expect(network.getByRole("listitem")).toHaveCount(2);
+  await expect(network.getByRole("listitem").nth(0)).toContainText("game");
+  await expect(network.getByRole("link", { name: "servers proxy" })).toBeVisible();
+  await part.getByRole("button", { name: "Start all", exact: true }).click();
+  await expect(page.getByText("Started 2 server(s).")).toBeVisible();
+  await part.getByRole("button", { name: "Stop all", exact: true }).click();
+  await expect(page.getByText("Stopped 2 server(s).")).toBeVisible();
+
+  // Restarting asks first.
+  await part.getByRole("button", { name: "Restart all" }).click();
+  const ask = page.getByRole("dialog", { name: "Restart all 2 servers?" });
+  await expect(ask).toContainText("one at a time");
+  await ask.getByRole("button", { name: "Restart all" }).click();
+  await expect(page.getByText("Restarted 2 server(s).")).toBeVisible();
+
+  // A GitHub blueprint has no dev mode.
+  await expect(part.getByRole("switch", { name: "Dev mode" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("blueprints: dev mode for a blueprint in a folder", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/new");
+  await page.getByRole("button", { name: "From a blueprint…" }).click();
+  const dialog = page.getByRole("dialog", { name: "New servers from a blueprint" });
+  await dialog.getByLabel("Blueprint").fill("~/Projects/acme-net");
+  await dialog.getByRole("button", { name: "Find servers" }).click();
+  // Only one of its servers.
+  await dialog.getByText("proxy", { exact: true }).click();
+  await dialog.getByText("I accept Minecraft's EULA").click();
+  await dialog.getByRole("button", { name: "Make 1 server" }).click();
+  await expect(page).toHaveURL(/#\/servers\/acme-net-game\/console/);
+
+  await page.goto("/#/servers/acme-net-game/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  // Alone on its blueprint: no network.
+  await expect(part.getByText("Last sync")).toBeVisible();
+  await expect(part.getByRole("list", { name: "Network" })).toHaveCount(0);
+  await expect(page.locator("header").getByText("Dev", { exact: true })).toHaveCount(0);
+  await part.getByRole("switch", { name: "Dev mode" }).click();
+  await expect(page.getByText("Dev mode is on")).toBeVisible();
+  await expect(page.locator("header").getByText("Dev", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});

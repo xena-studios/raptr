@@ -4,7 +4,7 @@
 import type { EggsSearchResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { FolderInput, Search, Sparkles } from "lucide-react";
+import { FolderInput, Layers, Search, Sparkles } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { ScreenHeader } from "@/components/page";
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { q } from "@/lib/queries";
+import { FromBlueprintDialog } from "./new/blueprint";
 import { Configure } from "./new/configure";
 import { ImportPanel } from "./new/import";
 
@@ -33,6 +34,7 @@ export function NewServer() {
   const { mode } = useSearch({ from: "/new" });
   const navigate = useNavigate();
   const [picked, setPicked] = useState<{ entry: Entry; preset?: Preset } | null>(null);
+  const [fromBlueprint, setFromBlueprint] = useState(false);
 
   const importing = mode === "import";
   const header = (
@@ -40,22 +42,27 @@ export function NewServer() {
       title={picked ? "New server" : importing ? "Bring a server you have" : "New server"}
       actions={
         !picked && (
-          <Button
-            variant="outline"
-            onClick={() =>
-              void navigate({ to: "/new", search: importing ? {} : { mode: "import" } })
-            }
-          >
-            {importing ? (
-              <>
-                <Sparkles data-icon="inline-start" /> Make a new one
-              </>
-            ) : (
-              <>
-                <FolderInput data-icon="inline-start" /> Import
-              </>
-            )}
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={() => setFromBlueprint(true)}>
+              <Layers data-icon="inline-start" /> From a blueprint…
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() =>
+                void navigate({ to: "/new", search: importing ? {} : { mode: "import" } })
+              }
+            >
+              {importing ? (
+                <>
+                  <Sparkles data-icon="inline-start" /> Make a new one
+                </>
+              ) : (
+                <>
+                  <FolderInput data-icon="inline-start" /> Import
+                </>
+              )}
+            </Button>
+          </div>
         )
       }
     >
@@ -71,6 +78,7 @@ export function NewServer() {
   return (
     <div className="flex h-full flex-col">
       {header}
+      {fromBlueprint && <FromBlueprintDialog onClose={() => setFromBlueprint(false)} />}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 pt-6 pb-12">
           {picked ? (

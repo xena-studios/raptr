@@ -77,6 +77,11 @@ interface FakeServer {
 
 /** The fake blueprint's branch: its newest commit and the ones before it. */
 const BLUEPRINT_HEAD = "a1b2c3d4e5f6";
+
+/** "owner/repo", as opposed to a full Git link or a folder (/… or ~/…). */
+function isGitHubShorthand(repo: string): boolean {
+  return !(repo.includes("://") || repo.startsWith("/") || repo.startsWith("~"));
+}
 const BLUEPRINT_COMMITS: Record<string, string> = {
   a1b2c3d4e5f6: "Lower the view distance",
   f00dfeedbeef: "Try a bigger view distance",
@@ -2323,7 +2328,7 @@ export class FakeEngine implements Transport {
         );
       s.blueprint = {
         linked: true,
-        repo: repo.includes("://") || repo.startsWith("/") ? repo : `https://github.com/${repo}`,
+        repo: isGitHubShorthand(repo) ? `https://github.com/${repo}` : repo,
         ref: ref ?? null,
         path: path ?? null,
         server,
@@ -2457,7 +2462,7 @@ export class FakeEngine implements Transport {
         s.state = "installing";
         s.blueprint = {
           linked: true,
-          repo: repo.includes("://") || repo.startsWith("/") ? repo : `https://github.com/${repo}`,
+          repo: isGitHubShorthand(repo) ? `https://github.com/${repo}` : repo,
           ref: ref ?? null,
           path: path ?? null,
           server: name,
