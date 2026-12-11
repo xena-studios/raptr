@@ -26,6 +26,10 @@ pub const METHODS: &[&str] = &[
     "blueprint_releases",
     "blueprint_pin",
     "blueprint_promote",
+    "blueprint_create",
+    "blueprint_network",
+    "blueprint_network_power",
+    "blueprint_dev",
 ];
 
 pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
@@ -59,6 +63,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                         pinned: None,
                         auto: Default::default(),
                         latest: None,
+                        dev: false,
                     },
                 )
                 .await?;
@@ -163,6 +168,68 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             core.blueprint_promote(&q.id, &q.from)?;
             reply(status(core, &q.id)?)
         }
+        "blueprint_create" => {
+            let q: p::BlueprintCreate = parse(params)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This makes the servers in the blueprint in {} and puts its files and plugins (code) in them.",
+                    q.repo
+                ),
+            )?;
+            let ids = core
+                .blueprint_create(
+                    &q.repo,
+                    q.r#ref.filter(|r| !r.trim().is_empty()),
+                    q.path.filter(|r| !r.trim().is_empty()),
+                    q.servers,
+                    q.accept_eula,
+                )
+                .await?;
+            reply(p::BlueprintCreated { ids })
+        }
+        "blueprint_network" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            let peers = core.blueprint_network(&q.id).await?;
+            reply(
+                peers
+                    .into_iter()
+                    .filter_map(|(id, name)| {
+                        let info = core.server(&id)?;
+                        Some(p::BlueprintPeer {
+                            id,
+                            server: name,
+                            name: info.config.name,
+                            state: info.state.into(),
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "blueprint_network_power" => {
+            let q: p::BlueprintNetworkPower = parse(params)?;
+            server(core, &q.id)?;
+            confirm_if_ai(
+                q.confirm,
+                "This starts, stops, restarts or syncs every server of the network.",
+            )?;
+            use crate::server::blueprint::NetworkAction as A;
+            let action = match q.action {
+                p::NetworkPower::Start => A::Start,
+                p::NetworkPower::Stop => A::Stop,
+                p::NetworkPower::Restart => A::Restart,
+                p::NetworkPower::Sync => A::Sync,
+            };
+            let message = core.blueprint_network_power(&q.id, action).await?;
+            reply(p::Done { message })
+        }
+        "blueprint_dev" => {
+            let q: p::BlueprintDev = parse(params)?;
+            server(core, &q.id)?;
+            core.blueprint_dev(&q.id, q.on)?;
+            reply(status(core, &q.id)?)
+        }
         "blueprint_settings" => {
             let q: p::BlueprintSettings = parse(params)?;
             server(core, &q.id)?;
@@ -191,6 +258,7 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
             pinned: None,
             auto: p::BlueprintAuto::Notify,
             latest: None,
+            dev: false,
             behind: false,
         },
         Some(l) => p::BlueprintStatus {
@@ -206,6 +274,7 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
                 (Some(_), None, None) => true,
                 _ => false,
             },
+            dev: l.dev,
             pinned: l.pinned,
             auto: l.auto.into(),
             latest: l.latest,

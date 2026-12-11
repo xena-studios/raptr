@@ -1015,6 +1015,7 @@ export class FakeEngine implements Transport {
       auto: "notify",
       latest: null,
       behind: false,
+      dev: false,
     };
   }
 
@@ -2333,6 +2334,7 @@ export class FakeEngine implements Transport {
         auto: "notify",
         latest: null,
         behind: false,
+        dev: false,
       };
       return this.blueprintPreview(s);
     },
@@ -2405,6 +2407,7 @@ export class FakeEngine implements Transport {
           auto: "notify",
           latest: null,
           behind: false,
+          dev: false,
         };
       if (link) s.blueprintSecrets = { ...s.blueprintSecrets, DB_PASSWORD: "kept" };
       return {
@@ -2427,6 +2430,97 @@ export class FakeEngine implements Transport {
       const link = s.blueprint as NonNullable<FakeServer["blueprint"]>;
       if (sync_before_start != null) link.sync_before_start = sync_before_start;
       if (auto) link.auto = auto;
+      return this.blueprintStatus(s);
+    },
+    blueprint_create: ({ repo, ref, path, servers, accept_eula }) => {
+      if (repo.includes("missing"))
+        throw new RpcError(ErrorCode.Failed, "Git: repository not found");
+      if (!accept_eula)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "game has a EULA to accept first (Minecraft's: https://aka.ms/MinecraftEULA).",
+        );
+      const names = ["game", "proxy"].filter((n) => !servers?.length || servers.includes(n));
+      const title = repo.split("/").pop() ?? "Blueprint";
+      const ids = names.map((name, i) => {
+        let id = `${title}-${name}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        while (this.servers.has(id)) id += "-2";
+        const s = this.add(
+          id,
+          `${title} ${name}`,
+          name === "proxy" ? "minecraft/velocity" : "minecraft/paper",
+          name === "proxy" ? "Velocity" : "Paper",
+          "1.21.4",
+          25570 + i,
+        );
+        s.settings.group = title;
+        s.state = "installing";
+        s.blueprint = {
+          linked: true,
+          repo: repo.includes("://") || repo.startsWith("/") ? repo : `https://github.com/${repo}`,
+          ref: ref ?? null,
+          path: path ?? null,
+          server: name,
+          sync_before_start: false,
+          sync_at_next_start: true,
+          synced: null,
+          pinned: null,
+          auto: "notify",
+          latest: null,
+          behind: false,
+          dev: false,
+        };
+        this.later(1200, () => this.setState(id, "stopped"));
+        return id;
+      });
+      this.emit({ type: "servers_changed" });
+      return { ids };
+    },
+    blueprint_network: ({ id }) => {
+      const me = this.linked(id).blueprint;
+      const order = ["game", "limbo", "proxy"];
+      return [...this.servers.values()]
+        .filter((s) => s.blueprint?.repo === me?.repo && s.blueprint?.path === me?.path)
+        .sort(
+          (a, b) =>
+            order.indexOf(a.blueprint?.server ?? "") - order.indexOf(b.blueprint?.server ?? ""),
+        )
+        .map((s) => ({
+          id: s.id,
+          server: s.blueprint?.server ?? "",
+          name: s.name,
+          state: s.state,
+        }));
+    },
+    blueprint_network_power: ({ id, action }) => {
+      const me = this.linked(id).blueprint;
+      const peers = [...this.servers.values()].filter(
+        (s) => s.blueprint?.repo === me?.repo && s.blueprint?.path === me?.path,
+      );
+      for (const s of peers) {
+        if (action === "stop") this.setState(s.id, "stopped");
+        else if (action === "start" || action === "restart") this.setState(s.id, "running");
+        else if (action === "sync" && s.blueprint)
+          s.blueprint.synced = {
+            commit: "a1b2c3d4e5f6",
+            subject: "Lower the view distance",
+            at: new Date().toISOString(),
+          };
+      }
+      const word = { start: "Started", stop: "Stopped", restart: "Restarted", sync: "Synced" }[
+        action
+      ];
+      return { message: `${word} ${peers.length} server(s).` };
+    },
+    blueprint_dev: ({ id, on }) => {
+      const s = this.linked(id);
+      const link = s.blueprint as NonNullable<FakeServer["blueprint"]>;
+      if (on && !(link.repo?.startsWith("/") || link.repo?.startsWith("~")))
+        throw new RpcError(
+          ErrorCode.Failed,
+          "Dev mode is for a blueprint in a folder on this computer (your checkout).",
+        );
+      link.dev = on;
       return this.blueprintStatus(s);
     },
     blueprint_releases: ({ id }) => this.linked(id).blueprintReleases ?? [],

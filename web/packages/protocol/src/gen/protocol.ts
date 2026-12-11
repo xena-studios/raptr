@@ -4830,6 +4830,10 @@ export interface BlueprintStatusResult {
    * Its branch has a commit it hasn't synced.
    */
   behind: boolean;
+  /**
+   * Dev mode: plugins come from your own builds, and changes sync by themselves.
+   */
+  dev: boolean;
 }
 
 /** What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, and secrets still to fill in. Changes nothing. */
@@ -5098,6 +5102,10 @@ export interface BlueprintPinResult {
    * Its branch has a commit it hasn't synced.
    */
   behind: boolean;
+  /**
+   * Dev mode: plugins come from your own builds, and changes sync by themselves.
+   */
+  dev: boolean;
 }
 
 /** Pin a linked server to exactly what another server following the same blueprint last synced and started with (promote dev to production). Nothing changes until the next blueprint_sync. */
@@ -5156,6 +5164,158 @@ export interface BlueprintPromoteResult {
    * Its branch has a commit it hasn't synced.
    */
   behind: boolean;
+  /**
+   * Dev mode: plugins come from your own builds, and changes sync by themselves.
+   */
+  dev: boolean;
+}
+
+/** Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Eggs from the repo run in containers. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm. */
+export interface BlueprintCreateParams {
+  /**
+   * A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on
+   * this computer.
+   */
+  repo: string;
+  /**
+   * The branch, tag or commit; empty: the repo's default branch.
+   */
+  ref?: string | null;
+  /**
+   * Where raptr-blueprint.toml is in the repo, when it isn't found by itself.
+   */
+  path?: string | null;
+  /**
+   * Which of its servers to make (from blueprint_servers); empty: all of them.
+   */
+  servers?: string[];
+  /**
+   * The user read and accepted the servers' EULAs (Minecraft's).
+   */
+  accept_eula?: boolean;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface BlueprintCreateResult {
+  /**
+   * The new servers' ids, in start order.
+   */
+  ids: string[];
+}
+
+/** The servers here following the same blueprint as this one (its network), in start order, with their state. */
+export interface BlueprintNetworkParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+/**
+ * Items: One server of a network.
+ */
+export type BlueprintNetworkResult = {
+  id: string;
+  /**
+   * Its name in the blueprint.
+   */
+  server: string;
+  /**
+   * Its name in Raptr.
+   */
+  name: string;
+  /**
+   * A server's state.
+   */
+  state: ("installing" | "install_failed" | "starting" | "running" | "stopping" | "crashed") | "stopped";
+}[];
+
+/** Start, stop, restart or sync every server of a blueprint's network, one at a time in start order (stop in reverse), each waiting for the one before; a restarting server's players wait on the network's fallback server. Ask the user first and pass confirm. */
+export interface BlueprintNetworkPowerParams {
+  /**
+   * Any server of the network.
+   */
+  id: string;
+  /**
+   * start, stop, restart, or sync (each from the blueprint, restarting the running ones).
+   */
+  action: "start" | "stop" | "restart" | "sync";
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface BlueprintNetworkPowerResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Dev mode for a server linked to a blueprint in a folder on this computer: its plugins come from your own builds (their dev paths), and a change to them or the blueprint's files syncs by itself (restarting it when it runs). */
+export interface BlueprintDevParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Dev mode on (a blueprint in a folder on this computer only).
+   */
+  on: boolean;
+}
+
+/**
+ * A server's link to its blueprint.
+ */
+export interface BlueprintDevResult {
+  /**
+   * Not linked: everything else is empty.
+   */
+  linked: boolean;
+  repo: string | null;
+  ref: string | null;
+  path: string | null;
+  server: string | null;
+  sync_before_start: boolean;
+  /**
+   * A sync asked for while it ran, done at its next start.
+   */
+  sync_at_next_start: boolean;
+  /**
+   * The last sync's commit, its first line and when.
+   */
+  synced: {
+    commit: string;
+    subject: string;
+    /**
+     * RFC 3339.
+     */
+    at: string;
+  } | null;
+  /**
+   * Pinned to this commit; otherwise it follows its branch.
+   */
+  pinned: string | null;
+  /**
+   * What happens when its branch gets new commits.
+   */
+  auto: "off" | "notify" | "next_start";
+  /**
+   * The newest commit on its branch when Raptr last looked (every 10 minutes).
+   */
+  latest: string | null;
+  /**
+   * Its branch has a commit it hasn't synced.
+   */
+  behind: boolean;
+  /**
+   * Dev mode: plugins come from your own builds, and changes sync by themselves.
+   */
+  dev: boolean;
 }
 
 /** Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start). */
@@ -5218,6 +5378,10 @@ export interface BlueprintSettingsResult {
    * Its branch has a commit it hasn't synced.
    */
   behind: boolean;
+  /**
+   * Dev mode: plugins come from your own builds, and changes sync by themselves.
+   */
+  dev: boolean;
 }
 
 /** Something that happened in the engine, pushed to subscribers. */
@@ -5484,9 +5648,13 @@ export interface Methods {
   blueprint_releases: { params: BlueprintReleasesParams; result: BlueprintReleasesResult; readOnly: true; destructive: false };
   blueprint_pin: { params: BlueprintPinParams; result: BlueprintPinResult; readOnly: false; destructive: false };
   blueprint_promote: { params: BlueprintPromoteParams; result: BlueprintPromoteResult; readOnly: false; destructive: false };
+  blueprint_create: { params: BlueprintCreateParams; result: BlueprintCreateResult; readOnly: false; destructive: false };
+  blueprint_network: { params: BlueprintNetworkParams; result: BlueprintNetworkResult; readOnly: true; destructive: false };
+  blueprint_network_power: { params: BlueprintNetworkPowerParams; result: BlueprintNetworkPowerResult; readOnly: false; destructive: false };
+  blueprint_dev: { params: BlueprintDevParams; result: BlueprintDevResult; readOnly: false; destructive: false };
   blueprint_settings: { params: BlueprintSettingsParams; result: BlueprintSettingsResult; readOnly: false; destructive: false };
 }
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];

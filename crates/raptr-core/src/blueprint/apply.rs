@@ -58,6 +58,8 @@ pub struct Options<'a> {
     pub commit: Option<lock::Commit>,
     /// Refuse plugins the lock doesn't have (CI); otherwise they're looked up now.
     pub locked: bool,
+    /// Dev mode: plugins with a `dev` build that exists come from it.
+    pub dev: bool,
     /// Files changed on the server to replace anyway; the rest are kept.
     pub take: BTreeSet<String>,
     /// The values `.tmpl` files are filled in with; `None` leaves them for later.
@@ -388,7 +390,22 @@ pub async fn plan(
             Some(d) => d.trim_matches('/').to_string(),
             None => target.plugin_dir.clone(),
         };
+        let dev_build = plugin
+            .dev
+            .as_ref()
+            .filter(|_| opts.dev)
+            .map(|d| root.join(d))
+            .filter(|p| p.is_file());
         let (content, own_name, version) = match plugin.source().map_err(Error::InvalidState)? {
+            _ if dev_build.is_some() => {
+                let path = dev_build.expect("checked");
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                (Content::File(path), name, Some("your build".to_string()))
+            }
             Source::Path(path) => (Content::File(root.join(path)), file_name(path), None),
             _ => {
                 let wants = lock::wants(plugin, &target.fit);

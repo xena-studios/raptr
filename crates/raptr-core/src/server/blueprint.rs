@@ -343,6 +343,21 @@ impl Inner {
             .ok_or_else(|| Error::InvalidState("This server isn't linked to a blueprint.".into()))
     }
 
+    /// The servers here following the same blueprint (repo, path and branch) as this
+    /// one, itself included: `(id, its name in the blueprint)`.
+    pub(crate) fn network(&self, id: &str) -> Vec<(String, String)> {
+        let Ok(Some(me)) = self.config(id).map(|c| c.blueprint) else {
+            return Vec::new();
+        };
+        self.server_ids()
+            .into_iter()
+            .filter_map(|other| {
+                let link = self.config(&other).ok()?.blueprint?;
+                same_blueprint(&me, &link).then_some((other, link.server))
+            })
+            .collect()
+    }
+
     /// The values `.tmpl` files and the egg's variables get: the server's variables,
     /// its secrets (generated ones made now), and its port.
     fn values(&self, id: &str, loaded: &Loaded, server: &str) -> Result<BTreeMap<String, String>> {
@@ -359,7 +374,17 @@ impl Inner {
                     .cloned()
                     .unwrap_or_default();
                 if def.generate && !secrets.0.contains_key(name) {
-                    secrets.0.insert(name.clone(), generated());
+                    // The same on every server of the network: a peer's, or a new one.
+                    let shared = self
+                        .network(id)
+                        .into_iter()
+                        .filter(|(peer, _)| peer != id)
+                        .find_map(|(peer, _)| {
+                            read_secrets(&self.paths, &peer).0.get(name).cloned()
+                        });
+                    secrets
+                        .0
+                        .insert(name.clone(), shared.unwrap_or_else(generated));
                     made = true;
                 }
                 if let Some(v) = secrets.0.get(name) {
@@ -379,6 +404,21 @@ impl Inner {
             values.entry("SERVER_PORT".into()).or_insert(port);
         }
         values.insert("SERVER_NAME".into(), config.name.clone());
+        // Where the network's servers are: `${servers.survival.port}`.
+        for (peer, name) in self.network(id) {
+            if let Some(port) = self.config(&peer).ok().and_then(|c| {
+                c.values
+                    .get("PORT")
+                    .or_else(|| c.values.get("SERVER_PORT"))
+                    .cloned()
+            }) {
+                values.insert(format!("servers.{name}.port"), port.clone());
+                values.insert(
+                    format!("servers.{name}.address"),
+                    format!("127.0.0.1:{port}"),
+                );
+            }
+        }
         if let Some(m) = values.get("MEMORY").cloned() {
             values.entry("SERVER_MEMORY".into()).or_insert(m);
         }
@@ -546,6 +586,7 @@ impl Inner {
                     }
                 }),
                 locked: false,
+                dev: link.dev && local_folder(&link.repo).is_some(),
                 take,
                 values: (fill && !missing).then_some(&lookup as apply::Values),
             },
@@ -668,6 +709,13 @@ fn record_release(paths: &crate::storage::paths::Paths, id: &str, release: Relea
     }
 }
 
+/// Two links to the same blueprint: the same repo, path and branch.
+fn same_blueprint(a: &BlueprintLink, b: &BlueprintLink) -> bool {
+    normalize_repo(&a.repo) == normalize_repo(&b.repo)
+        && a.path.as_deref().unwrap_or("") == b.path.as_deref().unwrap_or("")
+        && a.r#ref.as_deref().unwrap_or("") == b.r#ref.as_deref().unwrap_or("")
+}
+
 /// Keeps the newest five undo copies.
 fn prune_undo(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -750,6 +798,7 @@ impl Core {
             pinned: None,
             auto: Default::default(),
             latest: None,
+            dev: false,
         };
         let fetched = blocking(move || fetch(&paths, &link)).await?;
         Ok(fetched.loaded.blueprint.servers.keys().cloned().collect())
@@ -758,9 +807,20 @@ impl Core {
     /// What a sync would do now. Nothing changes.
     pub async fn blueprint_preview(&self, id: &str) -> Result<Preview> {
         let inner = self.inner.clone();
-        let (fetched, plan, secrets) = inner.plan_sync(id, BTreeSet::new(), true).await?;
+        // Values a template needs that aren't there yet (a server of the network not
+        // linked yet) don't stop the preview: they're a note, and the sync waits.
+        let (fetched, plan, secrets, waiting) =
+            match inner.plan_sync(id, BTreeSet::new(), true).await {
+                Ok((f, p, s)) => (f, p, s, None),
+                Err(Error::InvalidState(why)) if why.starts_with("These values are needed") => {
+                    let (f, p, s) = inner.plan_sync(id, BTreeSet::new(), false).await?;
+                    (f, p, s, Some(why))
+                }
+                Err(e) => return Err(e),
+            };
         let link = inner.link(id)?;
         let mut notes = plan.notes.clone();
+        notes.extend(waiting);
         if secrets.iter().any(|s| !s.set && !s.optional) {
             notes.push("Fill in the secrets it needs; files that use them are made then.".into());
         }
@@ -967,6 +1027,7 @@ async fn sync_claimed(
     let config_before = inner.config(id)?;
     let state_before = read_state(&inner.paths, id);
     if running {
+        send_to_fallback(inner, id, &fetched.loaded).await;
         inner.say(id, "Stopping to sync its blueprint…".into());
         stop_and_wait(inner, id).await?;
     }
@@ -1483,6 +1544,7 @@ impl Core {
                     pinned: None,
                     auto: Default::default(),
                     latest: None,
+                    dev: false,
                 });
                 Ok(())
             })?;
@@ -1719,4 +1781,403 @@ fn boot_once(
     core.stop(&id)?;
     wait(&[ServerState::Offline, ServerState::Crashed], 3)?;
     Ok(core.paths().server(&id))
+}
+
+// ---- Networks ----------------------------------------------------------------------
+
+/// Before a network's server restarts: its players go to the fallback server, through
+/// the proxy (Velocity's `send <server> <fallback>`), when both run here.
+async fn send_to_fallback(inner: &Arc<Inner>, id: &str, loaded: &Loaded) {
+    let Some(network) = &loaded.blueprint.network else {
+        return;
+    };
+    let (Some(proxy), Some(fallback)) = (&network.proxy, &network.fallback) else {
+        return;
+    };
+    let Ok(me) = inner.link(id) else {
+        return;
+    };
+    if me.server == *proxy || me.server == *fallback {
+        return;
+    }
+    let peers = inner.network(id);
+    let running = |name: &str| {
+        peers
+            .iter()
+            .find(|(_, n)| n == name)
+            .map(|(peer, _)| peer.clone())
+            .filter(|peer| inner.state(peer).is_ok_and(|s| s == ServerState::Running))
+    };
+    let (Some(proxy_id), Some(_)) = (running(proxy), running(fallback)) else {
+        return;
+    };
+    if inner
+        .send_command(&proxy_id, &format!("send {} {fallback}", me.server))
+        .is_ok()
+    {
+        inner.say(
+            id,
+            format!("Sent its players to {fallback} while it restarts."),
+        );
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+
+/// A network-wide action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkAction {
+    Start,
+    Stop,
+    Restart,
+    Sync,
+}
+
+/// Waits until a server is in one of `states` (or has failed).
+async fn wait_state(
+    inner: &Inner,
+    id: &str,
+    states: &[ServerState],
+    limit: Duration,
+) -> Result<()> {
+    let began = Instant::now();
+    loop {
+        let state = inner.state(id)?;
+        if states.contains(&state) {
+            return Ok(());
+        }
+        if matches!(state, ServerState::Crashed | ServerState::InstallFailed) {
+            return Err(Error::InvalidState(format!(
+                "{id} {}",
+                state.label().to_lowercase()
+            )));
+        }
+        if began.elapsed() > limit {
+            return Err(Error::InvalidState(format!("{id} took too long")));
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+impl Core {
+    /// The servers here following the same blueprint as this one, in start order:
+    /// `(id, its name in the blueprint)`.
+    pub async fn blueprint_network(&self, id: &str) -> Result<Vec<(String, String)>> {
+        let inner = self.inner.clone();
+        let link = inner.link(id)?;
+        let paths = inner.paths.clone();
+        let order = match blocking(move || fetch(&paths, &link)).await {
+            Ok(f) => f.loaded.blueprint.start_order(),
+            Err(_) => Vec::new(),
+        };
+        let mut peers = inner.network(id);
+        peers.sort_by_key(|(_, name)| order.iter().position(|n| n == name).unwrap_or(usize::MAX));
+        Ok(peers)
+    }
+
+    /// Starts, stops, restarts or syncs a whole network, one server at a time in
+    /// `after` order (stopping in reverse), each waiting for the one before.
+    pub fn blueprint_network_power(
+        &self,
+        id: &str,
+        action: NetworkAction,
+    ) -> impl std::future::Future<Output = Result<String>> + 'static {
+        let core = self.clone();
+        let id = id.to_string();
+        self.spawn(async move {
+            let mut peers = core.blueprint_network(&id).await?;
+            if action == NetworkAction::Stop {
+                peers.reverse();
+            }
+            let inner = core.inner.clone();
+            let mut done = 0;
+            for (peer, name) in &peers {
+                let state = inner.state(peer)?;
+                match action {
+                    NetworkAction::Start => {
+                        if state.can_stop() {
+                            continue;
+                        }
+                        core.start(peer)?;
+                        wait_state(&inner, peer, &[ServerState::Running], START_TIMEOUT)
+                            .await
+                            .map_err(|e| {
+                                Error::InvalidState(format!("{name} didn't start: {e}"))
+                            })?;
+                    }
+                    NetworkAction::Stop => {
+                        if !state.can_stop() {
+                            continue;
+                        }
+                        stop_and_wait(&inner, peer).await?;
+                    }
+                    NetworkAction::Restart => {
+                        if state.can_stop() {
+                            stop_and_wait(&inner, peer).await?;
+                        }
+                        core.start(peer)?;
+                        wait_state(&inner, peer, &[ServerState::Running], START_TIMEOUT)
+                            .await
+                            .map_err(|e| {
+                                Error::InvalidState(format!("{name} didn't start: {e}"))
+                            })?;
+                    }
+                    NetworkAction::Sync => {
+                        let restart = state.can_stop();
+                        sync(&inner, peer, BTreeSet::new(), restart)
+                            .await
+                            .map_err(|e| Error::InvalidState(format!("{name}: {e}")))?;
+                    }
+                }
+                done += 1;
+            }
+            Ok(match action {
+                NetworkAction::Start => format!("Started {done} server(s)."),
+                NetworkAction::Stop => format!("Stopped {done} server(s)."),
+                NetworkAction::Restart => format!("Restarted {done} server(s)."),
+                NetworkAction::Sync => format!("Synced {done} server(s)."),
+            })
+        })
+    }
+
+    /// Makes the blueprint's servers here (all, or the ones named), each linked to it,
+    /// grouped under its name, with free ports, and synced once installed. Returns their
+    /// ids. Eggs from the repo run in containers.
+    pub async fn blueprint_create(
+        &self,
+        repo: &str,
+        r#ref: Option<String>,
+        path: Option<String>,
+        only: Vec<String>,
+        accept_eula: bool,
+    ) -> Result<Vec<String>> {
+        let inner = self.inner.clone();
+        let link = BlueprintLink {
+            repo: normalize_repo(repo),
+            r#ref,
+            path,
+            server: String::new(),
+            sync_before_start: false,
+            sync_at_next_start: false,
+            synced: None,
+            pinned: None,
+            auto: Default::default(),
+            latest: None,
+            dev: false,
+        };
+        let paths = inner.paths.clone();
+        let probe = link.clone();
+        let fetched = blocking(move || fetch(&paths, &probe)).await?;
+        let b = &fetched.loaded.blueprint;
+        let names: Vec<String> = b
+            .start_order()
+            .into_iter()
+            .filter(|n| only.is_empty() || only.contains(n))
+            .collect();
+        if let Some(missing) = only.iter().find(|n| !b.servers.contains_key(*n)) {
+            return Err(Error::InvalidState(format!(
+                "The blueprint has no server {missing:?}."
+            )));
+        }
+        let title = b.name.clone().unwrap_or_else(|| "Blueprint".into());
+        let mut taken_ports: Vec<u16> = Vec::new();
+        let mut ids = Vec::new();
+        for name in &names {
+            let s = &b.servers[name];
+            let recipe = match &s.egg {
+                bp::EggRef::Library(egg) => self.egg_recipe(egg, None)?,
+                bp::EggRef::Repo { path } => {
+                    let (recipe, _) = self.import_egg(&fetched.loaded.root.join(path))?;
+                    let egg = recipe.id.trim_end_matches("-native").to_string();
+                    // A repo's egg runs in a container, never on this computer.
+                    self.egg_recipe(&egg, Some(crate::model::BackendKind::Docker))
+                        .map_err(|_| {
+                            Error::InvalidState(format!(
+                                "{name}'s egg runs only on this computer, not in a container. Import it yourself if you trust it."
+                            ))
+                        })?
+                }
+            };
+            if recipe.eula.is_some() && !accept_eula {
+                return Err(Error::InvalidState(format!(
+                    "{name} has a EULA to accept first (Minecraft's: https://aka.ms/MinecraftEULA)."
+                )));
+            }
+            let port = pick_port(s.port, &taken_ports);
+            taken_ports.push(port);
+            let mut values = BTreeMap::new();
+            values.insert("PORT".to_string(), port.to_string());
+            if let Some(m) = s.memory {
+                values.insert("MEMORY".to_string(), m.to_string());
+            }
+            let id = self.create(crate::NewServer {
+                name: format!("{title} {name}"),
+                recipe: recipe.id.clone(),
+                version: s.version.clone().unwrap_or_default(),
+                values,
+                eula_accepted: accept_eula,
+                backend: matches!(s.egg, bp::EggRef::Repo { .. })
+                    .then_some(crate::model::BackendKind::Docker),
+                modpack: None,
+                loader_version: None,
+            })?;
+            let mut linked = link.clone();
+            linked.server = name.clone();
+            linked.sync_at_next_start = true;
+            let group = title.clone();
+            inner.modify_config(&id, |c| {
+                c.blueprint = Some(linked.clone());
+                c.group = Some(group.clone());
+                Ok(())
+            })?;
+            // Synced as soon as it's installed (or at its first start, if it needs
+            // secrets filled in first).
+            let (inner2, id2) = (inner.clone(), id.clone());
+            inner.rt.spawn(async move {
+                if wait_state(
+                    &inner2,
+                    &id2,
+                    &[ServerState::Offline],
+                    Duration::from_secs(30 * 60),
+                )
+                .await
+                .is_ok()
+                {
+                    let _ = sync_claimed(&inner2, &id2, BTreeSet::new(), false).await;
+                }
+            });
+            ids.push(id);
+        }
+        inner.emit(crate::Event::ServersChanged);
+        Ok(ids)
+    }
+
+    /// Turns dev mode on or off for a server linked to a folder on this computer.
+    pub fn blueprint_dev(&self, id: &str, on: bool) -> Result<()> {
+        let link = self.inner.link(id)?;
+        if on && local_folder(&link.repo).is_none() {
+            return Err(Error::InvalidState(
+                "Dev mode is for a blueprint in a folder on this computer (your checkout).".into(),
+            ));
+        }
+        self.inner.modify_config(id, |c| {
+            if let Some(l) = &mut c.blueprint {
+                l.dev = on;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// The port a new server gets: the one it asks for when it's free, else a free one.
+fn pick_port(wanted: Option<u16>, taken: &[u16]) -> u16 {
+    let free = |p: u16| !taken.contains(&p) && std::net::TcpListener::bind(("0.0.0.0", p)).is_ok();
+    if let Some(p) = wanted.filter(|p| free(*p)) {
+        return p;
+    }
+    (25565..26000).find(|p| free(*p)).unwrap_or_else(|| {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .map(|a| a.port())
+            .unwrap_or(25565)
+    })
+}
+
+// ---- Dev mode ------------------------------------------------------------------------
+
+/// What dev mode watches for a server: its plugins' `dev` builds and the blueprint's
+/// files, with when each last changed.
+fn dev_fingerprint(loaded: &Loaded, server: &str) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+    let mut paths: Vec<PathBuf> = vec![loaded.file.clone()];
+    if let Some(s) = loaded.blueprint.servers.get(server) {
+        for p in &s.plugins {
+            if let Some(dev) = loaded.blueprint.plugins.get(p).and_then(|p| p.dev.as_ref()) {
+                paths.push(loaded.root.join(dev));
+            }
+        }
+        let mut files: Vec<&bp::format::Files> = s
+            .layers
+            .iter()
+            .filter_map(|l| loaded.blueprint.layers.get(l))
+            .collect();
+        if let Some(f) = &s.files {
+            files.push(f);
+        }
+        for f in files {
+            for e in f.copy.list().into_iter().chain(f.seed.list()) {
+                let src = loaded.root.join(&e.file);
+                if src.is_dir() {
+                    for item in walkdir::WalkDir::new(&src)
+                        .max_depth(6)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if item.file_type().is_file() {
+                            paths.push(item.path().to_path_buf());
+                        }
+                    }
+                } else {
+                    paths.push(src);
+                }
+            }
+            for m in &f.merge {
+                paths.push(loaded.root.join(&m.file));
+            }
+        }
+    }
+    paths
+        .into_iter()
+        .map(|p| {
+            let t = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+            (p, t)
+        })
+        .collect()
+}
+
+/// Dev mode: every few seconds, a dev server's watched files are compared with before;
+/// a change (once it has settled) syncs it, restarting it when it runs.
+pub(crate) async fn dev_watcher(inner: Arc<Inner>) {
+    let mut seen: BTreeMap<String, Vec<(PathBuf, Option<std::time::SystemTime>)>> = BTreeMap::new();
+    let mut pending: BTreeMap<String, Instant> = BTreeMap::new();
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let dev: Vec<(String, BlueprintLink)> = inner
+            .server_ids()
+            .into_iter()
+            .filter_map(|id| inner.config(&id).ok())
+            .filter_map(|c| c.blueprint.map(|l| (c.id, l)))
+            .filter(|(_, l)| l.dev && local_folder(&l.repo).is_some())
+            .collect();
+        seen.retain(|id, _| dev.iter().any(|(d, _)| d == id));
+        for (id, link) in dev {
+            let paths = inner.paths.clone();
+            let probe = link.clone();
+            let Ok(Ok(fetched)) = tokio::task::spawn_blocking(move || fetch(&paths, &probe)).await
+            else {
+                continue;
+            };
+            let now = dev_fingerprint(&fetched.loaded, &link.server);
+            match seen.get(&id) {
+                None => {
+                    seen.insert(id, now);
+                }
+                Some(before) if *before != now => {
+                    seen.insert(id.clone(), now);
+                    pending.insert(id, Instant::now());
+                }
+                _ => {
+                    // Settled for a moment since the last change: sync.
+                    if pending
+                        .get(&id)
+                        .is_some_and(|t| t.elapsed() >= Duration::from_secs(2))
+                        && inner.check_not_busy(&id).is_ok()
+                    {
+                        pending.remove(&id);
+                        let running = inner.state(&id).is_ok_and(|s| s.can_stop());
+                        inner.say(&id, "Dev mode: your build changed, syncing…".into());
+                        let _ = sync(&inner, &id, BTreeSet::new(), running).await;
+                    }
+                }
+            }
+        }
+    }
 }

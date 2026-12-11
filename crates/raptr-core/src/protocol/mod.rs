@@ -663,6 +663,25 @@ pub static METHODS: &[Method] = &[
         "blueprint_promote",
         "Pin a linked server to exactly what another server following the same blueprint last synced and started with (promote dev to production). Nothing changes until the next blueprint_sync.",
     ),
+    method::<BlueprintCreate, BlueprintCreated>(
+        "blueprint_create",
+        "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Eggs from the repo run in containers. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<ServerId, Vec<BlueprintPeer>>(
+        "blueprint_network",
+        "The servers here following the same blueprint as this one (its network), in start order, with their state.",
+    )
+    .read_only(),
+    method::<BlueprintNetworkPower, Done>(
+        "blueprint_network_power",
+        "Start, stop, restart or sync every server of a blueprint's network, one at a time in start order (stop in reverse), each waiting for the one before; a restarting server's players wait on the network's fallback server. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<BlueprintDev, BlueprintStatus>(
+        "blueprint_dev",
+        "Dev mode for a server linked to a blueprint in a folder on this computer: its plugins come from your own builds (their dev paths), and a change to them or the blueprint's files syncs by itself (restarting it when it runs).",
+    ),
     method::<BlueprintSettings, BlueprintStatus>("blueprint_settings", "Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start)."),
 ];
 
