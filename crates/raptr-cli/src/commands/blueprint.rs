@@ -18,9 +18,15 @@ raptr blueprint apply <server> <folder> [path] [--locked] [--dry-run] [--take <f
                                    Put one of its servers into a folder: copies, merges,
                                    plugins and filled-in templates (values from the
                                    environment, or the folder's .env)
-raptr blueprint init <server-id> <folder> [--link]
+raptr blueprint init <server-id> <folder> [--link] [--only-changes]
                                    Save one of your servers as a blueprint in a new folder:
-                                   its egg, plugins (pinned), configs and secrets taken out
+                                   its egg, plugins (pinned), configs and secrets taken out;
+                                   --only-changes keeps only settings changed from the
+                                   defaults (starts a throwaway copy once to compare)
+raptr blueprint test [server] [path] [--accept-eula] [--dummy-secrets] [--timeout <minutes>]
+                                   Boot a throwaway copy of each server (or one) with the
+                                   blueprint applied, and check it starts (its `check` lines);
+                                   secrets from the environment or .env
 raptr blueprint schema             The JSON Schema, for editors
 
 [path] is the repo or the blueprint file; default: here. The blueprint is looked for at
@@ -69,6 +75,35 @@ pub(crate) fn blueprint(args: &[String]) -> Result<()> {
                 id,
                 Path::new(folder.as_str()),
                 args.iter().any(|a| a == "--link"),
+                args.iter().any(|a| a == "--only-changes"),
+            )
+        }
+        Some("test") => {
+            let timeout = args
+                .windows(2)
+                .find(|w| w[0] == "--timeout")
+                .and_then(|w| w[1].parse::<u64>().ok())
+                .unwrap_or(10);
+            let rest: Vec<&String> = args
+                .iter()
+                .skip(1)
+                .enumerate()
+                .filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && args[*i] == "--timeout"))
+                .map(|(_, a)| a)
+                .collect();
+            // `test <server>`, `test <path>` or `test <server> <path>`.
+            let (server, path) = match rest.as_slice() {
+                [] => (None, None),
+                [one] if Path::new(one.as_str()).exists() => (None, Some(one.as_str())),
+                [one] => (Some(one.as_str()), None),
+                [one, two, ..] => (Some(one.as_str()), Some(two.as_str())),
+            };
+            test(
+                server,
+                path,
+                args.iter().any(|a| a == "--accept-eula"),
+                args.iter().any(|a| a == "--dummy-secrets"),
+                std::time::Duration::from_secs(timeout * 60),
             )
         }
         Some("schema") => {
@@ -298,14 +333,14 @@ fn read_env(path: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-fn init(id: &str, folder: &Path, link: bool) -> Result<()> {
+fn init(id: &str, folder: &Path, link: bool, overlays: bool) -> Result<()> {
     let paths = raptr_core::storage::paths::Paths::default_location()?;
     if crate::commands::remote::try_connect(&paths)?.is_some() {
         bail!(crate::APP_IS_OPEN);
     }
     let core = raptr_core::Core::new(paths)?;
     let folder = std::path::absolute(folder)?;
-    let saved = core.block_on(core.blueprint_save(id, folder, link))?;
+    let saved = core.block_on(core.blueprint_save(id, folder, link, overlays))?;
     println!("Wrote {}", saved.file);
     println!("  {} config file(s)", saved.files.len());
     for p in &saved.plugins {
@@ -340,4 +375,257 @@ fn checkout_commit(root: &Path) -> Option<lock::Commit> {
         .ok()
         .or_else(|| lock::github_repo_of(&git(&["remote", "get-url", "origin"])?))?;
     Some(lock::Commit { repo, sha })
+}
+
+/// Boots a throwaway copy of each server with the blueprint applied, and checks it
+/// starts. Nothing of yours is touched: it all happens in a temporary data folder.
+fn test(
+    only: Option<&str>,
+    path: Option<&str>,
+    accept_eula: bool,
+    dummy_secrets: bool,
+    timeout: std::time::Duration,
+) -> Result<()> {
+    use raptr_core::{Event, NewServer, ServerState};
+    let loaded = load(path)?;
+    let names: Vec<String> = match only {
+        Some(name) => {
+            if !loaded.blueprint.servers.contains_key(name) {
+                bail!("the blueprint has no server {name:?}");
+            }
+            vec![name.to_string()]
+        }
+        None => loaded.blueprint.servers.keys().cloned().collect(),
+    };
+    let data = tempfile_dir()?;
+    let core = raptr_core::Core::new(raptr_core::storage::paths::Paths::at(data.clone()))?;
+    let events = core.events();
+    let env_file = read_env(&loaded.root.join(".env"));
+    let mut failed = Vec::new();
+    for name in &names {
+        println!("== {name}");
+        let result = (|| -> Result<()> {
+            let server = &loaded.blueprint.servers[name];
+            // Its egg: the library's, or the repo's imported here.
+            let egg = match &server.egg {
+                blueprint::EggRef::Library(id) => id.clone(),
+                blueprint::EggRef::Repo { path } => {
+                    let (recipe, _) = core.import_egg(&loaded.root.join(path))?;
+                    recipe.id.trim_end_matches("-native").to_string()
+                }
+            };
+            let recipe = core.egg_recipe(&egg, None)?;
+            if recipe.eula.is_some() && !accept_eula {
+                bail!(
+                    "{name} has a EULA (Minecraft's: https://aka.ms/MinecraftEULA). Pass --accept-eula if you accept it for this test."
+                );
+            }
+            let port = free_port()?;
+            let mut values = std::collections::BTreeMap::new();
+            values.insert("PORT".to_string(), port.to_string());
+            if let Some(memory) = server.memory {
+                values.insert("MEMORY".to_string(), memory.to_string());
+            }
+            let id = core.create(NewServer {
+                name: name.clone(),
+                recipe: recipe.id.clone(),
+                version: server.version.clone().unwrap_or_default(),
+                values,
+                eula_accepted: accept_eula,
+                backend: None,
+                modpack: None,
+                loader_version: None,
+            })?;
+            print!("Installing… ");
+            wait(
+                &core,
+                &events,
+                &id,
+                &[ServerState::Offline],
+                timeout,
+                &mut Vec::new(),
+            )
+            .context("installing")?;
+            println!("done.");
+
+            // The blueprint, with secrets from the environment (or made up).
+            let values = |key: &str| {
+                std::env::var(key)
+                    .ok()
+                    .filter(|v| !v.is_empty())
+                    .or_else(|| {
+                        env_file
+                            .iter()
+                            .find(|(k, _)| k == key)
+                            .map(|(_, v)| v.clone())
+                    })
+                    .or_else(|| dummy_secrets.then(|| "test".to_string()))
+            };
+            let folder = core.paths().server(&id);
+            let (plugin_dir, fit) = loaded.fit(name);
+            let plan = core.block_on(apply::plan(
+                &http()?,
+                &loaded.root,
+                &loaded.blueprint,
+                &loaded.lock,
+                &Target {
+                    name,
+                    folder: &folder,
+                    plugin_dir,
+                    fit,
+                },
+                &State::default(),
+                &Options {
+                    cache: std::env::temp_dir().join("raptr-blueprint-cache"),
+                    github_token: lock::github_token(),
+                    commit: checkout_commit(&loaded.root),
+                    locked: false,
+                    take: BTreeSet::new(),
+                    values: Some(&values),
+                },
+            ))?;
+            apply::apply(&plan, &folder, None)?;
+            println!("Applied {} change(s).", plan.changes.len());
+
+            core.start(&id)?;
+            let mut console = Vec::new();
+            let started = wait(
+                &core,
+                &events,
+                &id,
+                &[ServerState::Running],
+                timeout,
+                &mut console,
+            );
+            let checks = &server.check;
+            let mut missing: Vec<&String> = checks
+                .iter()
+                .filter(|c| !console.iter().any(|l| l.contains(c.as_str())))
+                .collect();
+            let began = std::time::Instant::now();
+            while started.is_ok() && !missing.is_empty() && began.elapsed() < timeout {
+                while let Ok(event) = events.try_recv() {
+                    if let Event::Console { id: e, line } = event
+                        && e == id
+                    {
+                        console.push(line.text);
+                    }
+                }
+                missing.retain(|c| !console.iter().any(|l| l.contains(c.as_str())));
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            let _ = core.stop(&id);
+            let _ = wait(
+                &core,
+                &events,
+                &id,
+                &[ServerState::Offline, ServerState::Crashed],
+                std::time::Duration::from_secs(90),
+                &mut Vec::new(),
+            );
+            let outcome = match (started, missing.is_empty()) {
+                (Ok(()), true) => Ok(()),
+                (Ok(()), false) => Err(anyhow::anyhow!(
+                    "it started but never said {}",
+                    missing
+                        .iter()
+                        .map(|m| format!("{m:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+                (Err(e), _) => Err(e),
+            };
+            if outcome.is_err() {
+                println!("--- the last lines it wrote:");
+                for line in console
+                    .iter()
+                    .rev()
+                    .take(40)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                {
+                    println!("  {line}");
+                }
+            }
+            outcome
+        })();
+        match result {
+            Ok(()) => println!("{name}: started and passed its checks."),
+            Err(e) => {
+                println!("{name}: FAILED: {e:#}");
+                failed.push(name.clone());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&data);
+    if !failed.is_empty() {
+        bail!(
+            "{} of {} failed: {}",
+            failed.len(),
+            names.len(),
+            failed.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// Waits for one of `states`, keeping its console lines; a crash or install failure
+/// ends it early.
+fn wait(
+    core: &raptr_core::Core,
+    events: &async_channel::Receiver<raptr_core::Event>,
+    id: &str,
+    states: &[raptr_core::ServerState],
+    timeout: std::time::Duration,
+    console: &mut Vec<String>,
+) -> Result<()> {
+    use raptr_core::{Event, ServerState};
+    let began = std::time::Instant::now();
+    loop {
+        let state = core.server(id).map(|s| s.state);
+        if let Some(s) = state {
+            if states.contains(&s) {
+                return Ok(());
+            }
+            if matches!(s, ServerState::InstallFailed | ServerState::Crashed) {
+                let why = core
+                    .server(id)
+                    .and_then(|s| s.last_error)
+                    .unwrap_or_default();
+                bail!(
+                    "it {}: {why}",
+                    if s == ServerState::Crashed {
+                        "crashed"
+                    } else {
+                        "didn't install"
+                    }
+                );
+            }
+        }
+        if began.elapsed() > timeout {
+            bail!("timed out after {} minutes", timeout.as_secs() / 60);
+        }
+        match core.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_millis(500), events.recv()).await
+        }) {
+            Ok(Ok(Event::Console { id: e, line })) if e == id => {
+                console.push(line.text);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn free_port() -> Result<u16> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port())
+}
+
+fn tempfile_dir() -> Result<PathBuf> {
+    let dir = std::env::temp_dir().join(format!("raptr-blueprint-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
 }

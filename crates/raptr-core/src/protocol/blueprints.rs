@@ -250,6 +250,10 @@ pub struct BlueprintSave {
     /// Have the server follow the new blueprint, with its secrets kept in Raptr.
     #[serde(default)]
     pub link: bool,
+    /// Keep only the settings changed from the defaults (slower: Raptr starts a
+    /// throwaway copy of the same server type once to compare with).
+    #[serde(default)]
+    pub overlays: bool,
     /// Must be true when an AI tool calls this. Ask the user first.
     #[serde(default)]
     pub confirm: bool,

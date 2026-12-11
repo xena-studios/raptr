@@ -4971,6 +4971,11 @@ export interface BlueprintSaveParams {
    */
   link?: boolean;
   /**
+   * Keep only the settings changed from the defaults (slower: Raptr starts a
+   * throwaway copy of the same server type once to compare with).
+   */
+  overlays?: boolean;
+  /**
    * Must be true when an AI tool calls this. Ask the user first.
    */
   confirm?: boolean;

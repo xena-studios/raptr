@@ -116,7 +116,12 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 &format!("This writes a blueprint of the server into {}.", q.folder),
             )?;
             let s = core
-                .blueprint_save(&q.id, std::path::PathBuf::from(&q.folder), q.link)
+                .blueprint_save(
+                    &q.id,
+                    std::path::PathBuf::from(&q.folder),
+                    q.link,
+                    q.overlays,
+                )
                 .await?;
             reply(p::BlueprintSaved {
                 file: s.file,

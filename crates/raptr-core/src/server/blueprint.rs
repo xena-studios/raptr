@@ -1151,7 +1151,13 @@ impl Core {
     /// plugins (pinned when Modrinth knows them, otherwise copied), its config files
     /// with secrets taken out, and the lock. With `link`, the server then follows it,
     /// with the secrets kept in Raptr.
-    pub async fn blueprint_save(&self, id: &str, folder: PathBuf, link: bool) -> Result<Saved> {
+    pub async fn blueprint_save(
+        &self,
+        id: &str,
+        folder: PathBuf,
+        link: bool,
+        overlays: bool,
+    ) -> Result<Saved> {
         use crate::blueprint::lock::{Lock, LockedServer, Pin};
         use crate::blueprint::save;
         use std::fmt::Write as _;
@@ -1218,11 +1224,54 @@ impl Core {
         let mut secret_notes = Vec::new();
         let mut asks: BTreeMap<String, String> = BTreeMap::new();
         let mut kept = Vec::new();
+        // The defaults to compare with, from a throwaway copy of the same server type.
+        let defaults = if overlays {
+            if recipe.as_ref().is_some_and(|r| r.eula.is_some()) && !config.eula_accepted {
+                return Err(Error::InvalidState(
+                    "Accept its EULA first: comparing needs a throwaway copy started once.".into(),
+                ));
+            }
+            inner.say(
+                id,
+                "Starting a throwaway copy to see what's changed from the defaults…".into(),
+            );
+            Some(
+                fresh_defaults(
+                    &inner.paths,
+                    &config,
+                    server_dir.join(&plugin_dir),
+                    &plugin_dir,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let mut merges: Vec<String> = Vec::new();
         for rel in save::pick_files(&server_dir, &plugin_dir) {
             let Ok(text) = std::fs::read_to_string(server_dir.join(&rel)) else {
                 continue;
             };
             let (text, found) = save::scrub(&rel, &text, &mut taken);
+            // Only what changed, when there's a default to compare with (and nothing
+            // secret in it: templates are whole files).
+            if found.is_empty()
+                && let Some((_, dir)) = &defaults
+                && let Some(format) = crate::blueprint::format::Format::of(&rel)
+                && let Ok(default) = std::fs::read_to_string(dir.join(&rel))
+                && let Some(only) = save::overlay(format, &text, &default)
+            {
+                if only.is_empty() {
+                    continue;
+                }
+                let dest = folder.join("server/overlays").join(&rel);
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
+                }
+                std::fs::write(&dest, only).map_err(Error::io("write", &dest))?;
+                merges.push(rel);
+                continue;
+            }
             let out = if found.is_empty() {
                 rel.clone()
             } else {
@@ -1342,9 +1391,10 @@ impl Core {
 
         // The blueprint.
         let mut text = String::new();
+        let _ = writeln!(text, "#:schema {}", crate::blueprint::SCHEMA_URL);
         let _ = writeln!(
             text,
-            "# A blueprint of {}, made by Raptr. See https://raptr.dev/docs/blueprints",
+            "# A blueprint of {}, made by Raptr. See https://raptr.dev/docs/blueprints/",
             config.name
         );
         let _ = writeln!(text, "format = 1\nname = {}\n", save::quote(&config.name));
@@ -1359,7 +1409,7 @@ impl Core {
         {
             let _ = writeln!(text, "memory = {memory}");
         }
-        if !kept.is_empty() {
+        if !kept.is_empty() && merges.is_empty() {
             text.push_str("files = { copy = \"server/files\" }\n");
         }
         if !plugin_names.is_empty() {
@@ -1375,6 +1425,22 @@ impl Core {
             for (k, v) in &variables {
                 let _ = writeln!(text, "{k} = {}", save::quote(v));
             }
+        }
+        if !merges.is_empty() {
+            let _ = writeln!(text, "\n[servers.{name}.files]");
+            if !kept.is_empty() {
+                text.push_str("copy = \"server/files\"\n");
+            }
+            text.push_str("merge = [\n");
+            for rel in &merges {
+                let _ = writeln!(
+                    text,
+                    "  {{ file = {}, into = {} }},",
+                    save::quote(&format!("server/overlays/{rel}")),
+                    save::quote(rel)
+                );
+            }
+            text.push_str("]\n");
         }
         text.push_str(&plugin_defs);
         if !taken.is_empty() {
@@ -1397,6 +1463,11 @@ impl Core {
         }
         // It has to read back as a working blueprint.
         crate::blueprint::Loaded::read_in(&file, folder.clone())?;
+        if let Some((tmp, _)) = defaults {
+            let _ = std::fs::remove_dir_all(tmp);
+        }
+        let mut kept = kept;
+        kept.extend(merges.iter().map(|m| format!("{m} (only what changed)")));
 
         if link {
             write_secrets(&inner.paths, id, &Secrets(taken.clone()))?;
@@ -1537,4 +1608,116 @@ pub(crate) fn check_latest(inner: &Inner, id: &str, latest: &str) {
         );
         inner.emit(crate::Event::ServersChanged);
     }
+}
+
+/// A fresh copy of a server's type and version, started once so it writes its default
+/// config files, in a temporary data folder (borrowing this one's Java). Returns the
+/// temporary folder (to remove) and the copy's server folder.
+async fn fresh_defaults(
+    paths: &crate::storage::paths::Paths,
+    config: &crate::ServerConfig,
+    plugins_from: PathBuf,
+    plugin_dir: &str,
+) -> Result<(PathBuf, PathBuf)> {
+    let tmp = paths
+        .temp()
+        .join(format!("defaults-{}-{}", std::process::id(), generated()));
+    std::fs::create_dir_all(&tmp).map_err(Error::io("create folder", &tmp))?;
+    #[cfg(unix)]
+    {
+        let _ = std::os::unix::fs::symlink(paths.root().join("runtimes"), tmp.join("runtimes"));
+    }
+    // An imported egg comes along.
+    let egg_id = config
+        .recipe
+        .strip_suffix("-native")
+        .unwrap_or(&config.recipe)
+        .to_string();
+    let egg = paths.eggs().join(&egg_id);
+    if egg.join("egg.yaml").is_file() {
+        crate::storage::files::copy_recursive(&egg, &tmp.join("eggs").join(&egg_id))?;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (root, config, plugin_dir) = (tmp.clone(), config.clone(), plugin_dir.to_string());
+    // Its own engine, on its own thread (not inside this one's runtime).
+    std::thread::spawn(move || {
+        let _ = tx.send(boot_once(&root, &config, &plugins_from, &plugin_dir));
+    });
+    let result = rx
+        .await
+        .map_err(|_| Error::Other("the throwaway copy stopped unexpectedly".into()))?;
+    match result {
+        Ok(folder) => Ok((tmp, folder)),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&tmp);
+            Err(Error::InvalidState(format!(
+                "The throwaway copy didn't start: {e}"
+            )))
+        }
+    }
+}
+
+fn boot_once(
+    root: &Path,
+    config: &crate::ServerConfig,
+    plugins_from: &Path,
+    plugin_dir: &str,
+) -> Result<PathBuf> {
+    let core = Core::new(crate::storage::paths::Paths::at(root.to_path_buf()))?;
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .map_err(|e| Error::Other(e.to_string()))?;
+    let mut values = BTreeMap::new();
+    values.insert("PORT".to_string(), port.to_string());
+    if let Some(m) = config.values.get("MEMORY") {
+        values.insert("MEMORY".to_string(), m.clone());
+    }
+    let id = core.create(crate::NewServer {
+        name: "defaults".into(),
+        recipe: config.recipe.clone(),
+        version: config.version.clone(),
+        values,
+        eula_accepted: config.eula_accepted,
+        backend: Some(config.backend),
+        modpack: None,
+        loader_version: config.loader_version.clone(),
+    })?;
+    let wait = |want: &[ServerState], minutes: u64| -> Result<()> {
+        let began = Instant::now();
+        loop {
+            let state = core.server(&id).map(|s| s.state);
+            match state {
+                Some(s) if want.contains(&s) => return Ok(()),
+                Some(ServerState::InstallFailed) => {
+                    return Err(Error::InvalidState("it didn't install".into()));
+                }
+                Some(ServerState::Crashed) => return Err(Error::InvalidState("it crashed".into())),
+                _ => {}
+            }
+            if began.elapsed() > Duration::from_secs(minutes * 60) {
+                return Err(Error::InvalidState("it took too long".into()));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    };
+    wait(&[ServerState::Offline], 15)?;
+    // The same plugins, so they write their own defaults too.
+    if let Ok(entries) = std::fs::read_dir(plugins_from) {
+        let to = core.paths().server(&id).join(plugin_dir);
+        let _ = std::fs::create_dir_all(&to);
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if e.path().is_file() && name.ends_with(".jar") {
+                let _ = std::fs::copy(e.path(), to.join(e.file_name()));
+            }
+        }
+    }
+    core.start(&id)?;
+    wait(&[ServerState::Running], 10)?;
+    // Plugins finish writing their files just after "Done".
+    std::thread::sleep(Duration::from_secs(5));
+    core.stop(&id)?;
+    wait(&[ServerState::Offline, ServerState::Crashed], 3)?;
+    Ok(core.paths().server(&id))
 }
