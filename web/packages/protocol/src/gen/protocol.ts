@@ -4814,6 +4814,22 @@ export interface BlueprintStatusResult {
      */
     at: string;
   } | null;
+  /**
+   * Pinned to this commit; otherwise it follows its branch.
+   */
+  pinned: string | null;
+  /**
+   * What happens when its branch gets new commits.
+   */
+  auto: "off" | "notify" | "next_start";
+  /**
+   * The newest commit on its branch when Raptr last looked (every 10 minutes).
+   */
+  latest: string | null;
+  /**
+   * Its branch has a commit it hasn't synced.
+   */
+  behind: boolean;
 }
 
 /** What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, and secrets still to fill in. Changes nothing. */
@@ -4991,7 +5007,153 @@ export interface BlueprintSaveResult {
   linked: boolean;
 }
 
-/** Turn syncing before every start on or off for a linked server. */
+/** A linked server's syncs, newest first: commit, when, what changed and whether it worked (a failed one was undone). */
+export interface BlueprintReleasesParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+/**
+ * Items: One sync of a linked server.
+ */
+export type BlueprintReleasesResult = {
+  commit: string;
+  subject: string;
+  /**
+   * RFC 3339.
+   */
+  at: string;
+  /**
+   * Files written or removed.
+   */
+  changed: number;
+  /**
+   * It synced (and, when restarted, started). A failed one was undone.
+   */
+  ok: boolean;
+  message: string;
+}[];
+
+/** Pin a linked server to a commit (to roll back, or hold it at a release), or with no commit, have it follow its branch again. Nothing changes until the next blueprint_sync. */
+export interface BlueprintPinParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The commit to pin it to (from blueprint_releases); empty or missing: follow its
+   * branch again.
+   */
+  commit?: string | null;
+}
+
+/**
+ * A server's link to its blueprint.
+ */
+export interface BlueprintPinResult {
+  /**
+   * Not linked: everything else is empty.
+   */
+  linked: boolean;
+  repo: string | null;
+  ref: string | null;
+  path: string | null;
+  server: string | null;
+  sync_before_start: boolean;
+  /**
+   * A sync asked for while it ran, done at its next start.
+   */
+  sync_at_next_start: boolean;
+  /**
+   * The last sync's commit, its first line and when.
+   */
+  synced: {
+    commit: string;
+    subject: string;
+    /**
+     * RFC 3339.
+     */
+    at: string;
+  } | null;
+  /**
+   * Pinned to this commit; otherwise it follows its branch.
+   */
+  pinned: string | null;
+  /**
+   * What happens when its branch gets new commits.
+   */
+  auto: "off" | "notify" | "next_start";
+  /**
+   * The newest commit on its branch when Raptr last looked (every 10 minutes).
+   */
+  latest: string | null;
+  /**
+   * Its branch has a commit it hasn't synced.
+   */
+  behind: boolean;
+}
+
+/** Pin a linked server to exactly what another server following the same blueprint last synced and started with (promote dev to production). Nothing changes until the next blueprint_sync. */
+export interface BlueprintPromoteParams {
+  /**
+   * The server to pin.
+   */
+  id: string;
+  /**
+   * The server (following the same blueprint) whose last good sync it gets.
+   */
+  from: string;
+}
+
+/**
+ * A server's link to its blueprint.
+ */
+export interface BlueprintPromoteResult {
+  /**
+   * Not linked: everything else is empty.
+   */
+  linked: boolean;
+  repo: string | null;
+  ref: string | null;
+  path: string | null;
+  server: string | null;
+  sync_before_start: boolean;
+  /**
+   * A sync asked for while it ran, done at its next start.
+   */
+  sync_at_next_start: boolean;
+  /**
+   * The last sync's commit, its first line and when.
+   */
+  synced: {
+    commit: string;
+    subject: string;
+    /**
+     * RFC 3339.
+     */
+    at: string;
+  } | null;
+  /**
+   * Pinned to this commit; otherwise it follows its branch.
+   */
+  pinned: string | null;
+  /**
+   * What happens when its branch gets new commits.
+   */
+  auto: "off" | "notify" | "next_start";
+  /**
+   * The newest commit on its branch when Raptr last looked (every 10 minutes).
+   */
+  latest: string | null;
+  /**
+   * Its branch has a commit it hasn't synced.
+   */
+  behind: boolean;
+}
+
+/** Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start). */
 export interface BlueprintSettingsParams {
   /**
    * The server's id, from list_servers.
@@ -5000,7 +5162,11 @@ export interface BlueprintSettingsParams {
   /**
    * Sync before every start.
    */
-  sync_before_start: boolean;
+  sync_before_start?: boolean | null;
+  /**
+   * What happens when its branch gets new commits.
+   */
+  auto?: ("off" | "notify" | "next_start") | null;
 }
 
 /**
@@ -5031,6 +5197,22 @@ export interface BlueprintSettingsResult {
      */
     at: string;
   } | null;
+  /**
+   * Pinned to this commit; otherwise it follows its branch.
+   */
+  pinned: string | null;
+  /**
+   * What happens when its branch gets new commits.
+   */
+  auto: "off" | "notify" | "next_start";
+  /**
+   * The newest commit on its branch when Raptr last looked (every 10 minutes).
+   */
+  latest: string | null;
+  /**
+   * Its branch has a commit it hasn't synced.
+   */
+  behind: boolean;
 }
 
 /** Something that happened in the engine, pushed to subscribers. */
@@ -5294,9 +5476,12 @@ export interface Methods {
   blueprint_sync: { params: BlueprintSyncParams; result: BlueprintSyncResult; readOnly: false; destructive: false };
   blueprint_secret_set: { params: BlueprintSecretSetParams; result: BlueprintSecretSetResult; readOnly: false; destructive: false };
   blueprint_save: { params: BlueprintSaveParams; result: BlueprintSaveResult; readOnly: false; destructive: false };
+  blueprint_releases: { params: BlueprintReleasesParams; result: BlueprintReleasesResult; readOnly: true; destructive: false };
+  blueprint_pin: { params: BlueprintPinParams; result: BlueprintPinResult; readOnly: false; destructive: false };
+  blueprint_promote: { params: BlueprintPromoteParams; result: BlueprintPromoteResult; readOnly: false; destructive: false };
   blueprint_settings: { params: BlueprintSettingsParams; result: BlueprintSettingsResult; readOnly: false; destructive: false };
 }
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_settings"] as const satisfies readonly MethodName[];

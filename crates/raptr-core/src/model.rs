@@ -66,6 +66,20 @@ pub struct ServerConfig {
     /// The blueprint it follows, when it's linked to one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blueprint: Option<BlueprintLink>,
+    /// Java's heap and extra flags, when they're set (a blueprint sets them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java: Option<JavaTuning>,
+}
+
+/// Java's heap and extra flags for a server.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct JavaTuning {
+    /// The heap in MiB; otherwise the server's memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heap_mb: Option<u64>,
+    /// Extra JVM flags, after the ones the server type recommends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
 }
 
 /// Where a linked server's blueprint is and how it syncs. Its secrets aren't here:
@@ -92,6 +106,28 @@ pub struct BlueprintLink {
     /// The last sync.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub synced: Option<Synced>,
+    /// Pinned to this commit (a release); otherwise it follows `ref`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<String>,
+    /// What happens when its branch gets new commits.
+    #[serde(default)]
+    pub auto: AutoSync,
+    /// The newest commit on its branch, when it was last looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+}
+
+/// What a linked server does about new commits on its branch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoSync {
+    /// Nothing: syncs only when asked.
+    Off,
+    /// Say there are changes.
+    #[default]
+    Notify,
+    /// Sync at its next start.
+    NextStart,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

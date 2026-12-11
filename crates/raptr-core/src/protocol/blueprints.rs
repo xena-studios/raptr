@@ -63,6 +63,80 @@ pub struct BlueprintStatus {
     pub sync_at_next_start: bool,
     /// The last sync's commit, its first line and when.
     pub synced: Option<BlueprintSynced>,
+    /// Pinned to this commit; otherwise it follows its branch.
+    pub pinned: Option<String>,
+    /// What happens when its branch gets new commits.
+    pub auto: BlueprintAuto,
+    /// The newest commit on its branch when Raptr last looked (every 10 minutes).
+    pub latest: Option<String>,
+    /// Its branch has a commit it hasn't synced.
+    pub behind: bool,
+}
+
+/// What a linked server does when its branch gets new commits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BlueprintAuto {
+    /// Nothing: it syncs only when asked.
+    Off,
+    /// Say there are changes.
+    Notify,
+    /// Sync at its next start.
+    NextStart,
+}
+
+impl From<crate::model::AutoSync> for BlueprintAuto {
+    fn from(a: crate::model::AutoSync) -> Self {
+        match a {
+            crate::model::AutoSync::Off => BlueprintAuto::Off,
+            crate::model::AutoSync::Notify => BlueprintAuto::Notify,
+            crate::model::AutoSync::NextStart => BlueprintAuto::NextStart,
+        }
+    }
+}
+
+impl From<BlueprintAuto> for crate::model::AutoSync {
+    fn from(a: BlueprintAuto) -> Self {
+        match a {
+            BlueprintAuto::Off => crate::model::AutoSync::Off,
+            BlueprintAuto::Notify => crate::model::AutoSync::Notify,
+            BlueprintAuto::NextStart => crate::model::AutoSync::NextStart,
+        }
+    }
+}
+
+/// One sync of a linked server.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct BlueprintRelease {
+    pub commit: String,
+    pub subject: String,
+    /// RFC 3339.
+    pub at: String,
+    /// Files written or removed.
+    pub changed: u32,
+    /// It synced (and, when restarted, started). A failed one was undone.
+    pub ok: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintPin {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The commit to pin it to (from blueprint_releases); empty or missing: follow its
+    /// branch again.
+    #[serde(default)]
+    pub commit: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintPromote {
+    /// The server to pin.
+    pub id: String,
+    /// The server (following the same blueprint) whose last good sync it gets.
+    pub from: String,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -159,7 +233,11 @@ pub struct BlueprintSettings {
     /// The server's id, from list_servers.
     pub id: String,
     /// Sync before every start.
-    pub sync_before_start: bool,
+    #[serde(default)]
+    pub sync_before_start: Option<bool>,
+    /// What happens when its branch gets new commits.
+    #[serde(default)]
+    pub auto: Option<BlueprintAuto>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

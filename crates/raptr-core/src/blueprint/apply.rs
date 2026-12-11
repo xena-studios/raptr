@@ -54,6 +54,8 @@ pub struct Options<'a> {
     pub cache: PathBuf,
     /// For private GitHub repos.
     pub github_token: Option<String>,
+    /// The blueprint's commit, for plugins built in the same GitHub repo.
+    pub commit: Option<lock::Commit>,
     /// Refuse plugins the lock doesn't have (CI); otherwise they're looked up now.
     pub locked: bool,
     /// Files changed on the server to replace anyway; the rest are kept.
@@ -399,9 +401,15 @@ pub async fn plan(
                             lock::LOCK_FILE
                         )));
                     }
-                    None => lock::resolve(http, plugin, &target.fit, opts.github_token.as_deref())
-                        .await
-                        .map_err(|e| Error::InvalidState(format!("{name}: {e}")))?,
+                    None => lock::resolve(
+                        http,
+                        plugin,
+                        &target.fit,
+                        opts.github_token.as_deref(),
+                        opts.commit.as_ref(),
+                    )
+                    .await
+                    .map_err(|e| Error::InvalidState(format!("{name}: {e}")))?,
                 };
                 let path = lock::fetch(http, &pin, opts.github_token.as_deref(), &opts.cache)
                     .await

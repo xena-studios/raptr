@@ -81,6 +81,9 @@ fn a_server_links_previews_and_syncs_from_git() {
         sync_before_start: false,
         sync_at_next_start: false,
         synced: None,
+        pinned: None,
+        auto: Default::default(),
+        latest: None,
     };
     assert!(
         core.block_on(core.blueprint_link(&id, link("nope")))
@@ -151,7 +154,7 @@ fn a_server_links_previews_and_syncs_from_git() {
     // Sync before every start: the start syncs first.
     write(&repo, "server/files/motd.txt", "hello again\n");
     git(&repo, &["commit", "--quiet", "-am", "motd"]);
-    core.blueprint_settings(&id, true).unwrap();
+    core.blueprint_settings(&id, Some(true), None).unwrap();
     core.start(&id).unwrap();
     let mut console = Vec::new();
     wait_for(&core, raptr_core::ServerState::Running, &mut console);
@@ -186,6 +189,9 @@ fn a_folder_on_this_computer_syncs_as_it_is() {
         sync_before_start: false,
         sync_at_next_start: false,
         synced: None,
+        pinned: None,
+        auto: Default::default(),
+        latest: None,
     };
     let preview = core.block_on(core.blueprint_link(&id, link)).unwrap();
     assert_eq!(preview.commit, "folder");
@@ -215,6 +221,9 @@ fn a_sync_that_breaks_the_server_is_undone() {
         sync_before_start: false,
         sync_at_next_start: false,
         synced: None,
+        pinned: None,
+        auto: Default::default(),
+        latest: None,
     };
     core.block_on(core.blueprint_link(&id, link)).unwrap();
     core.block_on(core.blueprint_sync(&id, vec![], false))
@@ -295,5 +304,125 @@ fn a_server_saves_as_a_blueprint_and_follows_it() {
         preview.changes.iter().all(|c| c.path.ends_with(".tmpl")),
         "{:?}",
         preview.changes
+    );
+}
+
+#[test]
+fn releases_pins_promotion_and_new_commits() {
+    if Command::new("git").arg("--version").output().is_err() {
+        return;
+    }
+    let (dir, core, dev) = setup();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet", "-b", "main"]);
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nmemory = 3000\njava = { heap = \"50%\", flags = \"-XX:+UseZGC\" }\nfiles = { copy = \"files\" }\n",
+    );
+    write(&repo, "files/v.txt", "1\n");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "--quiet", "-m", "one"]);
+    let url = format!("file://{}", repo.display());
+    let link = BlueprintLink {
+        repo: url.clone(),
+        r#ref: Some("main".into()),
+        path: None,
+        server: "game".into(),
+        sync_before_start: false,
+        sync_at_next_start: false,
+        synced: None,
+        pinned: None,
+        auto: Default::default(),
+        latest: None,
+    };
+    let preview = core
+        .block_on(core.blueprint_link(&dev, link.clone()))
+        .unwrap();
+    assert!(
+        preview.settings.iter().any(|s| s.contains("1500 MB heap")),
+        "{:?}",
+        preview.settings
+    );
+    core.block_on(core.blueprint_sync(&dev, vec![], false))
+        .unwrap();
+    let java = core.server(&dev).unwrap().config.java.unwrap();
+    assert_eq!(
+        (java.heap_mb, java.flags),
+        (Some(1500), vec!["-XX:+UseZGC".to_string()])
+    );
+    let first = core
+        .server(&dev)
+        .unwrap()
+        .config
+        .blueprint
+        .unwrap()
+        .synced
+        .unwrap()
+        .commit;
+
+    // A new commit: the check sees it; the sync makes a second release.
+    write(&repo, "files/v.txt", "2\n");
+    git(&repo, &["commit", "--quiet", "-am", "two"]);
+    let latest = core.block_on(core.blueprint_check(&dev)).unwrap();
+    assert_ne!(latest, first);
+    assert_eq!(
+        core.server(&dev)
+            .unwrap()
+            .config
+            .blueprint
+            .unwrap()
+            .latest
+            .as_deref(),
+        Some(latest.as_str())
+    );
+    core.block_on(core.blueprint_sync(&dev, vec![], false))
+        .unwrap();
+    let releases = core.blueprint_releases(&dev).unwrap();
+    assert_eq!(
+        releases
+            .iter()
+            .map(|r| r.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["two", "one"]
+    );
+
+    // Rolling back: pinned to the first release, it syncs that.
+    core.blueprint_pin(&dev, Some(first.clone())).unwrap();
+    core.block_on(core.blueprint_sync(&dev, vec![], false))
+        .unwrap();
+    let folder = core.paths().server(&dev);
+    assert_eq!(
+        std::fs::read_to_string(folder.join("v.txt")).unwrap(),
+        "1\n"
+    );
+    core.blueprint_pin(&dev, None).unwrap();
+    core.block_on(core.blueprint_sync(&dev, vec![], false))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(folder.join("v.txt")).unwrap(),
+        "2\n"
+    );
+
+    // Promoting: a second server gets exactly what dev last synced.
+    let prod = core
+        .create(raptr_core::NewServer {
+            name: "Prod".into(),
+            recipe: "fake-native".into(),
+            version: String::new(),
+            values: [("PORT".to_string(), free_port().to_string())].into(),
+            eula_accepted: true,
+            backend: None,
+            modpack: None,
+            loader_version: None,
+        })
+        .unwrap();
+    core.block_on(core.blueprint_link(&prod, link)).unwrap();
+    let promoted = core.blueprint_promote(&prod, &dev).unwrap();
+    assert_eq!(promoted, releases[0].commit);
+    assert_eq!(
+        core.server(&prod).unwrap().config.blueprint.unwrap().pinned,
+        Some(promoted)
     );
 }
