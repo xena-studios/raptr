@@ -49,6 +49,9 @@ Usage:
                                   and which one Raptr uses
   raptr egg [import <file|folder> | export <id|folder> [--plain] [--out <file>] | check <path>]
                                   Import, export (as Pterodactyl JSON) or check an egg
+  raptr blueprint [check [path] | lock [path] [--update] | apply <server> <folder> [path]
+                | schema]       Servers described in Git (raptr-blueprint.toml): check one,
+                                  lock its plugins, or put one of its servers into a folder
   raptr library [words]           Search the server library (every game and app Raptr can make)
   raptr library create <entry> <name> [--set KEY=VALUE]... [--accept-eula]
                                   Make a server from the library (e.g. minecraft/quilt)
@@ -145,6 +148,8 @@ fn main() -> Result<()> {
         // Players and worlds go through the owner when one runs.
         Some("players") => return commands::game::players(&paths, &args[1..], json_out),
         Some("worlds") => return commands::game::worlds(&paths, &args[1..], json_out),
+        // Blueprints work on folders, not the app's servers.
+        Some("blueprint") => return commands::blueprint::blueprint(&args[1..]),
         // Editors, terminals and AI tools need no servers loaded.
         Some("tools") => return commands::tools::list(&paths, json_out),
         Some("open") => return commands::tools::open(&paths, &args[1..]),

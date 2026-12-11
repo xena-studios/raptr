@@ -1,6 +1,7 @@
 //! One module per group of commands. `main.rs` parses the arguments and calls these.
 
 pub mod addons;
+pub mod blueprint;
 pub mod create;
 pub mod egg;
 pub mod game;
