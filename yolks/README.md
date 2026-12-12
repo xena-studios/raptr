@@ -64,3 +64,12 @@ nothing), and publishes on `main`, weekly, and on demand. Eggs refer to
 the tags (`ghcr.io/xena-studios/raptr-yolks:java_21`). Once the images are published,
 pin them by digest (`…:java_21@sha256:…`) so a rebuild reaches servers only when an egg
 changes; the engine pulls pinned images by digest.
+
+## Database images
+
+Database hosts (decision 0010) run the official MariaDB, PostgreSQL and Valkey images,
+not yolks: each version's tested patch releases are pinned by their multi-arch index
+digest in [`versions.json`](../crates/raptr-core/src/databases/versions.json). The
+**Database images** workflow (`.github/workflows/db-images.yml`) runs with the weekly
+rebuild and fails when a pinned digest is gone, and flags a newer patch release to test
+(`scripts/check-db-images.sh`). Add one only once it's been out two weeks.
