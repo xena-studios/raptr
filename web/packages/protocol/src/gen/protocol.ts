@@ -158,6 +158,10 @@ export interface ServerStatusResult {
    */
   addon_kinds: ("plugin" | "mod" | "datapack")[];
   /**
+   * Its game's console takes commands (some, like Valheim's, take none).
+   */
+  takes_commands: boolean;
+  /**
    * The Java version it needs, when it's missing.
    */
   java_needed: number | null;
@@ -3201,6 +3205,10 @@ export type SchedulesListResult = {
         text: string;
       }
     | {
+        type: "say";
+        text: string;
+      }
+    | {
         type: "wait";
         seconds: number;
       }
@@ -3375,6 +3383,10 @@ export interface ScheduleTemplatesResult {
       steps: (
         | {
             type: "command";
+            text: string;
+          }
+        | {
+            type: "say";
             text: string;
           }
         | {
@@ -3596,6 +3608,10 @@ export interface ScheduleSaveParams {
           text: string;
         }
       | {
+          type: "say";
+          text: string;
+        }
+      | {
           type: "wait";
           seconds: number;
         }
@@ -3714,6 +3730,10 @@ export interface ScheduleSaveResult {
   steps: (
     | {
         type: "command";
+        text: string;
+      }
+    | {
+        type: "say";
         text: string;
       }
     | {

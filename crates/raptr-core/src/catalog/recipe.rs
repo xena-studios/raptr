@@ -64,6 +64,14 @@ pub struct Recipe {
     /// CPU types the server runs on (`amd64`, `arm64`); empty means any.
     #[serde(default)]
     pub arch: Vec<String>,
+    /// `false` when the game's console takes no commands (it has none, or it reads
+    /// none from its input): Raptr says so instead of typing into nothing.
+    #[serde(default)]
+    pub commands: Option<bool>,
+    /// The command that tells every player something, with `{text}` for the message:
+    /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
+    #[serde(default)]
+    pub announce: Option<String>,
     /// Set for recipes imported from Pterodactyl eggs.
     #[serde(skip)]
     pub egg: Option<EggParts>,
@@ -602,6 +610,44 @@ impl Recipe {
             .trim()
             .parse()
             .ok()
+    }
+
+    /// Whether the game's console takes commands.
+    pub fn takes_commands(&self) -> bool {
+        self.commands.unwrap_or(true)
+    }
+
+    /// The console line that tells every player `text`, when the game has one:
+    /// the recipe's `announce`, or `say` on Minecraft.
+    pub fn announce_line(&self, text: &str) -> Option<String> {
+        if !self.takes_commands() {
+            return None;
+        }
+        let template = match &self.announce {
+            Some(t) => t.clone(),
+            None if self.game.starts_with("Minecraft") && !self.is_proxy() => {
+                "say {text}".to_string()
+            }
+            None => return None,
+        };
+        Some(template.replace("{text}", text))
+    }
+
+    /// A Minecraft proxy (Velocity, BungeeCord, …): it has no `say`.
+    fn is_proxy(&self) -> bool {
+        let id = self.id.to_lowercase();
+        [
+            "velocity",
+            "bungeecord",
+            "waterfall",
+            "travertine",
+            "gate",
+            "viaproxy",
+            "viaaas",
+            "waterdog",
+        ]
+        .iter()
+        .any(|p| id.contains(p))
     }
 
     /// How long a stop may take before the server is killed.

@@ -90,6 +90,8 @@ raptr:
     default: 7777
     protocol: udp
   stop_timeout: 3m
+  console:
+    announce: ServerChat {text}
   players:
     query: source
     port: QUERY_PORT

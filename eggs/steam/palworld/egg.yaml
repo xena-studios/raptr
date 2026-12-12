@@ -143,3 +143,4 @@ native:
   executables:
   - PalServer.sh
   - Pal/Binaries/Linux/PalServer-Linux-Shipping
+  commands: false

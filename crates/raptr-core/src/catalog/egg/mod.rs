@@ -208,6 +208,9 @@ pub struct Settings {
     /// when left out). Games that save a big world on the way out need longer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_timeout: Option<Value>,
+    /// What the game's console takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub console: Option<ConsoleSettings>,
     /// How to count players.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub players: Option<PlayerQuery>,
@@ -247,6 +250,16 @@ impl Settings {
     pub fn is_empty(&self) -> bool {
         *self == Settings::default()
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ConsoleSettings {
+    /// `false` when the game takes no console commands (Valheim, Satisfactory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<bool>,
+    /// The command that tells every player something, with `{text}`: `say {text}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announce: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

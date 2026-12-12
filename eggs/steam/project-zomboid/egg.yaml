@@ -68,6 +68,8 @@ raptr:
     default: 16261
     protocol: udp
   stop_timeout: 2m
+  console:
+    announce: servermsg "{text}"
   backup:
     pre:
     - save

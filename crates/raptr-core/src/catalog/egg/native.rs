@@ -64,6 +64,14 @@ pub struct Native {
     /// CPU types it runs on; empty means any.
     #[serde(default)]
     pub arch: Vec<String>,
+    /// `false` when the game's console takes no commands (it has none, or it reads
+    /// none from its input): Raptr says so instead of typing into nothing.
+    #[serde(default)]
+    pub commands: Option<bool>,
+    /// The command that tells every player something, with `{text}` for the message:
+    /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
+    #[serde(default)]
+    pub announce: Option<String>,
 }
 
 /// The id of the server type an egg's `native:` makes: its library id with a dash
@@ -109,6 +117,11 @@ pub fn compile(egg: &Egg, id: &str) -> Option<Result<Recipe, String>> {
         serde_json::from_value::<Recipe>(Value::Object(fields))
             .map_err(|e| format!("native: {e}"))
             .and_then(|mut recipe| {
+                // `raptr.console` holds for both ways of running, unless `native:` says.
+                if let Some(console) = &egg.raptr.console {
+                    recipe.commands = recipe.commands.or(console.commands);
+                    recipe.announce = recipe.announce.take().or(console.announce.clone());
+                }
                 if recipe.startup.stop_timeout.is_none() {
                     recipe.startup.stop_timeout = egg
                         .raptr
@@ -142,6 +155,8 @@ pub fn canonical(value: &mut Value) {
         "executables",
         "keep_files",
         "folders",
+        "commands",
+        "announce",
     ];
     const STARTUP: &[&str] = &["command", "done", "done_any", "stop"];
     const VARIABLE: &[&str] = &[

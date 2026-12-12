@@ -637,6 +637,37 @@ mod tests {
     }
 
     #[test]
+    fn consoles_follow_the_game() {
+        let native = |id: &str| natives().iter().find(|r| r.id == id).unwrap().clone();
+        // Valheim has no console, in a container or not.
+        assert!(!recipe("steam/valheim").unwrap().takes_commands());
+        assert!(!native("steam-valheim").takes_commands());
+        assert_eq!(recipe("steam/valheim").unwrap().announce_line("hi"), None);
+        // Palworld's container talks RCON for it; on this computer it has no console.
+        assert!(recipe("steam/palworld").unwrap().takes_commands());
+        assert!(!native("steam-palworld").takes_commands());
+        // Each game's own way to tell players.
+        assert_eq!(
+            recipe("steam/ark").unwrap().announce_line("Restarting"),
+            Some("ServerChat Restarting".into())
+        );
+        assert_eq!(
+            native("standalone-terraria").announce_line("Hi"),
+            Some("say Hi".into())
+        );
+        assert_eq!(
+            native("minecraft-paper").announce_line("Hi"),
+            Some("say Hi".into())
+        );
+        // Proxies and games Raptr doesn't know can't.
+        assert_eq!(native("minecraft-velocity").announce_line("Hi"), None);
+        assert_eq!(
+            recipe("steam/conan-exiles").unwrap().announce_line("Hi"),
+            None
+        );
+    }
+
+    #[test]
     fn steam_eggs_are_refused_on_apple_silicon() {
         // From the eggs' own install scripts and images, not a list of games.
         assert!(uses_steamcmd(

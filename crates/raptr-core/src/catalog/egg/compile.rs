@@ -659,6 +659,8 @@ pub fn compile(
         keep_files: Vec::new(),
         folders: Vec::new(),
         arch: settings.arch.iter().map(|a| normal_arch(a)).collect(),
+        commands: settings.console.as_ref().and_then(|c| c.commands),
+        announce: settings.console.as_ref().and_then(|c| c.announce.clone()),
         egg: Some(EggParts {
             install,
             skipped,
