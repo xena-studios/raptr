@@ -88,9 +88,8 @@ fn settled(answers: &[Ipv4Addr]) -> Option<Ipv4Addr> {
 /// computer has no network to ask over (offline), and `None` when no answer can be
 /// trusted.
 pub async fn internet_address() -> Option<Ipv4Addr> {
-    if lan_ip().is_none() {
-        return None;
-    }
+    // Offline: nothing to ask over.
+    lan_ip()?;
     let client = reqwest::Client::builder()
         // IPv4 only: the services that do IPv6 would answer with another address.
         .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))

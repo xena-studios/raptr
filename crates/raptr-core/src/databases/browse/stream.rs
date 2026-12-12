@@ -194,6 +194,9 @@ fn find(hay: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
 
 // MariaDB ---------------------------------------------------------------------------
 
+/// A row's values (`None`: NULL).
+type Row = Vec<Option<Vec<u8>>>;
+
 /// `mariadb --xml` read as it comes. Raptr's run prints the connection's id first, then
 /// after each statement a mark (`SELECT '<mark>' AS raptr_mark, ROW_COUNT()`).
 pub(crate) struct MariadbReader {
@@ -202,7 +205,7 @@ pub(crate) struct MariadbReader {
     /// Where to look on from for what's awaited (so a long value isn't searched again).
     from: usize,
     sets: usize,
-    row: Option<(Vec<String>, Vec<Option<Vec<u8>>>)>,
+    row: Option<(Vec<String>, Row)>,
     /// In a result with no row yet; in a mark's result.
     fresh: bool,
     in_mark: bool,
