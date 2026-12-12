@@ -73,6 +73,9 @@ pub struct Recipe {
     /// are. Steam games also leave out `steamcmd` and `steamapps`.
     #[serde(default)]
     pub backup_skip: Vec<String>,
+    /// Players counted from console lines, for games with no query to ask.
+    #[serde(default)]
+    pub console_players: Option<ConsolePlayers>,
     /// The command that tells every player something, with `{text}` for the message:
     /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
     #[serde(default)]
@@ -369,6 +372,42 @@ pub struct Startup {
     pub stop_timeout: Option<u64>,
 }
 
+/// A game whose players are counted from its console: the lines that mean someone
+/// joined or left, as patterns whose `name` group (or first group) is the player.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConsolePlayers {
+    pub join: String,
+    pub leave: String,
+    /// The variable holding the most players it takes (`MAX_PLAYERS`).
+    #[serde(default)]
+    pub max: Option<String>,
+}
+
+impl ConsolePlayers {
+    /// The join and leave patterns, compiled; `None` when one doesn't compile.
+    pub fn patterns(&self) -> Option<(regex::Regex, regex::Regex)> {
+        Some((
+            regex::Regex::new(&self.join).ok()?,
+            regex::Regex::new(&self.leave).ok()?,
+        ))
+    }
+
+    /// `Some((true, name))` for a join, `Some((false, name))` for a leave.
+    pub fn read(patterns: &(regex::Regex, regex::Regex), line: &str) -> Option<(bool, String)> {
+        let name = |c: regex::Captures| {
+            c.name("name")
+                .or_else(|| c.get(1))
+                .map(|m| m.as_str().trim().to_string())
+                .filter(|n| !n.is_empty())
+        };
+        if let Some(c) = patterns.0.captures(line) {
+            return name(c).map(|n| (true, n));
+        }
+        patterns.1.captures(line).and_then(name).map(|n| (false, n))
+    }
+}
+
 /// How long a stop may take when the recipe doesn't say.
 pub const DEFAULT_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -559,6 +598,11 @@ impl Recipe {
                 "startup.command has nothing for {}",
                 std::env::consts::OS
             ));
+        }
+        if let Some(players) = &self.console_players
+            && players.patterns().is_none()
+        {
+            return Err("console_players: join and leave must be valid patterns".into());
         }
         if self.provider == ProviderKind::Steamcmd && self.steam.is_none() {
             return Err("provider = \"steamcmd\" needs [steam] app_id".into());

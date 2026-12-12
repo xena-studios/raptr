@@ -53,6 +53,10 @@ raptr:
     protocol: both
   console:
     announce: say {text}
+  players:
+    query: console
+    join: \[I\] (?P<name>\S.*?) has connected\.
+    leave: \[I\] (?P<name>\S.*?) has disconnected\.
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/mindustry

@@ -9,9 +9,9 @@ use serde_json::Value;
 
 use super::{Egg, ptdl};
 use crate::catalog::recipe::{
-    AddonKind, Addons, BackupCommands, ConfigFile, ConfigFormat, DockerSpec, EggParts,
-    IMAGE_VARIABLE, ImageChoice, InstallScript, Protocol, ProviderKind, Recipe, RuntimeKind,
-    Startup, Variable, VariableKind,
+    AddonKind, Addons, BackupCommands, ConfigFile, ConfigFormat, ConsolePlayers, DockerSpec,
+    EggParts, IMAGE_VARIABLE, ImageChoice, InstallScript, Protocol, ProviderKind, Recipe,
+    RuntimeKind, Startup, Variable, VariableKind,
 };
 use crate::model::BackendKind;
 
@@ -372,6 +372,16 @@ fn is_remote_port(key: &str) -> bool {
         || key.starts_with("TS3_")
 }
 
+/// `players: {query: console, join, leave}` as a recipe's console player count.
+pub(crate) fn console_players(p: &super::PlayerQuery) -> Option<ConsolePlayers> {
+    (p.query == "console").then_some(())?;
+    Some(ConsolePlayers {
+        join: p.join.clone()?,
+        leave: p.leave.clone()?,
+        max: p.max.clone(),
+    })
+}
+
 /// `+1`, `-1`: a port next to the game's.
 pub(crate) fn is_offset(key: &str) -> bool {
     key.starts_with(['+', '-']) && key[1..].parse::<u8>().is_ok_and(|n| n > 0)
@@ -669,6 +679,7 @@ pub fn compile(
         folders: Vec::new(),
         arch: settings.arch.iter().map(|a| normal_arch(a)).collect(),
         commands: settings.console.as_ref().and_then(|c| c.commands),
+        console_players: settings.players.as_ref().and_then(console_players),
         backup_skip: settings
             .backup
             .as_ref()

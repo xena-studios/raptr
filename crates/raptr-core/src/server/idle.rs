@@ -12,10 +12,11 @@ use super::{Core, Inner, lock};
 /// The choices the app offers, in minutes.
 pub const STOP_WHEN_EMPTY_CHOICES: [u32; 5] = [5, 10, 15, 30, 60];
 
-/// Whether Raptr can count a server's players: Minecraft Java servers and Steam games
-/// that answer Valve's query.
+/// Whether Raptr can count a server's players: Minecraft Java servers, Steam games
+/// that answer Valve's query, and games counted from their console.
 pub(crate) fn reports_players(recipe: &Recipe) -> bool {
     recipe.game.starts_with("Minecraft: Java")
+        || recipe.console_players.is_some()
         || recipe
             .egg
             .as_ref()

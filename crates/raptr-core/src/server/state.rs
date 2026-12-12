@@ -487,6 +487,51 @@ impl Inner {
         }
     }
 
+    /// Someone joined or left a game counted from its console.
+    pub(crate) fn console_player(&self, id: &str, name: &str, joined: bool) {
+        let mut players = lock(&self.servers)
+            .get(id)
+            .and_then(|e| e.players.clone())
+            .unwrap_or_else(|| Players {
+                online: 0,
+                max: self.console_players_max(id),
+                names: Vec::new(),
+            });
+        players.names.retain(|n| n != name);
+        if joined {
+            players.names.push(name.to_string());
+        }
+        players.online = u32::try_from(players.names.len()).unwrap_or(u32::MAX);
+        crate::storage::activity::note_players(&self.paths, id, players.online);
+        self.set_players(id, Some(players));
+    }
+
+    /// The most players a console-counted game takes: its `max` variable, or one with
+    /// a usual name (`MAX_PLAYERS`, `PLAYERS`, `MAX_SLOTS`); 0 when there's none.
+    pub(crate) fn console_players_max(&self, id: &str) -> u32 {
+        let Ok(config) = self.config(id) else {
+            return 0;
+        };
+        let Some(recipe) = self.recipe(&config.recipe) else {
+            return 0;
+        };
+        let named = recipe.console_players.as_ref().and_then(|c| c.max.clone());
+        named
+            .into_iter()
+            .chain(["MAX_PLAYERS", "PLAYERS", "MAX_SLOTS", "MAXPLAYERS"].map(String::from))
+            .find_map(|key| {
+                let v = recipe.variables.iter().find(|v| v.key == key)?;
+                config
+                    .values
+                    .get(&key)
+                    .unwrap_or(&v.default)
+                    .trim()
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or(0)
+    }
+
     pub fn set_java_hint(&self, id: &str, major: Option<u32>) {
         if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry.java_hint = major;

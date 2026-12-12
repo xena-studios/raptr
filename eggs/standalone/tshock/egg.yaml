@@ -48,6 +48,10 @@ raptr:
     protocol: tcp
   console:
     announce: say {text}
+  players:
+    query: console
+    join: '^(?:: )?(?P<name>[^()<>]+?)(?: \([^)]*\))? has joined\.$'
+    leave: '^(?:: )?(?P<name>[^()<>]+?)(?: \([^)]*\))? has left\.$'
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/tshock

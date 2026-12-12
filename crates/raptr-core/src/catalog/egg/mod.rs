@@ -277,8 +277,19 @@ pub struct GamePort {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PlayerQuery {
-    /// `minecraft` (the server-list ping) or `source` (Steam's A2S query).
+    /// `minecraft` (the server-list ping), `source` (Steam's A2S query) or `console`
+    /// (counted from `join` and `leave` lines).
     pub query: String,
+    /// `console`: the pattern of a line that means someone joined; its `name` group (or
+    /// first group) is the player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<String>,
+    /// `console`: the same, for leaving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave: Option<String>,
+    /// `console`: the variable holding the most players it takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<String>,
     /// The variable holding the port that answers, or `+1` / `-1` for the one next to
     /// the game's port; the game's port otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]

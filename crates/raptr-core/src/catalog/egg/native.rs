@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::Egg;
 use crate::catalog::recipe::{
-    Addons, BackupCommands, ConfigFile, Eula, Feature, ProviderKind, Recipe, RuntimeKind, Startup,
-    SteamApp, Variable,
+    Addons, BackupCommands, ConfigFile, ConsolePlayers, Eula, Feature, ProviderKind, Recipe,
+    RuntimeKind, Startup, SteamApp, Variable,
 };
 
 /// The shape of `native:`, for the JSON Schema. The engine reads it as a [`Recipe`].
@@ -73,6 +73,9 @@ pub struct Native {
     /// are. Steam games also leave out `steamcmd` and `steamapps`.
     #[serde(default)]
     pub backup_skip: Vec<String>,
+    /// Players counted from console lines, for games with no query to ask.
+    #[serde(default)]
+    pub console_players: Option<ConsolePlayers>,
     /// The command that tells every player something, with `{text}` for the message:
     /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
     #[serde(default)]
@@ -129,6 +132,13 @@ pub fn compile(egg: &Egg, id: &str) -> Option<Result<Recipe, String>> {
                 if recipe.provider == crate::catalog::recipe::ProviderKind::Steamcmd {
                     recipe.skip_steam_files();
                 }
+                if recipe.console_players.is_none() {
+                    recipe.console_players = egg
+                        .raptr
+                        .players
+                        .as_ref()
+                        .and_then(super::compile::console_players);
+                }
                 if let Some(console) = &egg.raptr.console {
                     recipe.commands = recipe.commands.or(console.commands);
                     recipe.announce = recipe.announce.take().or(console.announce.clone());
@@ -169,6 +179,7 @@ pub fn canonical(value: &mut Value) {
         "folders",
         "commands",
         "backup_skip",
+        "console_players",
         "announce",
     ];
     const STARTUP: &[&str] = &["command", "done", "done_any", "stop"];
