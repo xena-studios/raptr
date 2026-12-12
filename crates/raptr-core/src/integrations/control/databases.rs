@@ -289,6 +289,11 @@ fn host_exists(core: &Core, id: &str) -> Result<(), RpcError> {
 
 /// Calls a database method in this process (the CLI, when the app isn't open).
 pub async fn call(core: &Core, method: &str, params: Value) -> Result<Value, String> {
+    if super::database_browser::METHODS.contains(&method) {
+        return super::database_browser::dispatch(core, method, &params)
+            .await
+            .map_err(|e| e.message);
+    }
     dispatch(core, method, &params).await.map_err(|e| e.message)
 }
 

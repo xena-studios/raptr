@@ -22,10 +22,12 @@
 //! - `reach`: opening a host to other computers (off by default), with an allowlist
 //!   (`allow`) checked by Raptr's own forwarder, and TLS with a CA per host (`tls`).
 //! - `api`: the [`crate::Core`] methods the app, CLI and AI tools call.
+//! - `browse`: the browser (tables, rows, SQL, keys) and read-only users.
 
 pub mod alerts;
 pub mod allow;
 pub mod api;
+pub mod browse;
 pub mod doctor;
 pub mod dumps;
 pub mod engines;

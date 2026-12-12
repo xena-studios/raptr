@@ -230,12 +230,26 @@ pub fn secret_files(engine: DbEngine, password: &str, init: bool) -> Vec<(&'stat
 
 /// The files Raptr puts in [`CONFIG_DIR`] (0644) at every start: PostgreSQL's
 /// `pg_hba.conf`, Valkey's users. `users` are the host's database users and their
-/// passwords (Valkey's only).
-pub fn config_files(engine: DbEngine, users: &[(String, String)]) -> Vec<(&'static str, String)> {
+/// passwords, `readers` its read-only users' (Valkey's only).
+pub fn config_files(
+    engine: DbEngine,
+    users: &[(String, String)],
+    readers: &[(String, String)],
+) -> Vec<(&'static str, String)> {
     match engine {
         DbEngine::Mariadb => Vec::new(),
         DbEngine::Postgres => vec![(PG_HBA_FILE, PG_HBA.to_string())],
-        DbEngine::Valkey => vec![(VALKEY_ACL_FILE, valkey_acl(users))],
+        DbEngine::Valkey => {
+            let mut acl = valkey_acl(users);
+            for (user, password) in readers {
+                let hash = hex::encode(Sha256::digest(password.as_bytes()));
+                acl.push_str(&format!(
+                    "user {user} reset on #{hash} {}\n",
+                    super::browse::readers::VALKEY_READER_RIGHTS
+                ));
+            }
+            vec![(VALKEY_ACL_FILE, acl)]
+        }
     }
 }
 
@@ -1098,7 +1112,7 @@ mod tests {
         // Nothing the engine reads holds a password in plain.
         for engine in ALL {
             let users = [("app".to_string(), "secret-pw".to_string())];
-            for (_, content) in config_files(engine, &users) {
+            for (_, content) in config_files(engine, &users, &[]) {
                 assert!(!content.contains("secret-pw"), "{content}");
             }
             for cmd in [admin_command(engine), restore_command(engine, "app")] {
@@ -1131,7 +1145,7 @@ mod tests {
 
     #[test]
     fn postgres_admin_is_refused_from_the_network() {
-        let hba = &config_files(DbEngine::Postgres, &[])[0].1;
+        let hba = &config_files(DbEngine::Postgres, &[], &[])[0].1;
         let rules: Vec<Vec<&str>> = hba
             .lines()
             .filter(|l| !l.starts_with('#'))

@@ -707,6 +707,116 @@ test("databases: make a PostgreSQL one and a Valkey one from a server", async ({
   expect(errors).toEqual([]);
 });
 
+test("databases: browse a table and edit a row by its primary key", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/databases");
+  await page.getByRole("button", { name: "Browse smp_luckperms" }).click();
+  await expect(page.getByRole("heading", { name: /smp_luckperms/ })).toBeVisible();
+  const tables = page.getByRole("list", { name: "Tables" });
+  await tables.getByRole("button", { name: /luckperms_players/ }).click();
+  const grid = page.getByRole("table", { name: "Rows of luckperms_players" });
+  await expect(grid.getByText("Notch", { exact: true })).toBeVisible();
+  // NULL is set apart from the text "NULL".
+  await expect(grid.getByText("NULL", { exact: true })).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Edit row 1" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit row" });
+  await dialog.getByLabel("username").fill("Notch_2");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(grid.getByText("Notch_2", { exact: true })).toBeVisible();
+
+  // Filtered.
+  await page.getByRole("combobox", { name: "Filter column" }).selectOption("primary_group");
+  await page.getByRole("combobox", { name: "How to compare" }).selectOption("is_null");
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await expect(grid.getByText("Dinnerbone", { exact: true })).toBeVisible();
+  await expect(grid.getByText("jeb_", { exact: true })).toHaveCount(0);
+
+  // Its structure; a table without a primary key isn't edited here.
+  await page.getByRole("tab", { name: "Structure" }).click();
+  await expect(page.getByRole("table", { name: "Indexes" })).toContainText(
+    "luckperms_players_username",
+  );
+  await tables.getByRole("button", { name: /luckperms_actions/ }).click();
+  await expect(page.getByText(/No primary key, so rows can't be edited here/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit row 1" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("databases: a read-only query refuses a write until changes are allowed", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb/smp_luckperms");
+  await page.getByRole("tab", { name: "SQL" }).click();
+  const sql = page.getByRole("textbox", { name: "SQL" });
+  await sql.fill("SELECT * FROM luckperms_players");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Result of statement 1" })).toContainText("jeb_");
+
+  await sql.fill("DELETE FROM luckperms_players");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "the query is read-only" })).toBeVisible();
+
+  await page.getByRole("switch", { name: "Allow changes" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Run" }).click();
+  await expect(page.getByText(/Statement 1 · 1 row changed/)).toBeVisible();
+
+  // The running queries, one stopped.
+  await page.getByRole("tab", { name: "Running queries" }).click();
+  await page.getByRole("button", { name: "Kill query 41" }).click();
+  await expect(page.getByRole("button", { name: "Kill query 41" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("databases: a read-only user, and browsing as it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb/smp_luckperms");
+  await page.getByRole("button", { name: "Add read-only user" }).click();
+  await expect(page.getByRole("button", { name: "Copy the user" }).first()).toBeVisible();
+  await expect(page.getByText("smp_luckperms_ro", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Show password" }).click();
+  await expect(page.locator("code")).toHaveText(/^[A-Za-z0-9]{32}$/);
+
+  await page.getByText("As the read-only user").click();
+  await page.getByRole("tab", { name: "SQL" }).click();
+  await page.getByRole("textbox", { name: "SQL" }).fill("SELECT * FROM luckperms_players");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText(/as smp_luckperms_ro/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("databases: a Valkey database's keys", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/databases");
+  await page.getByRole("combobox", { name: "Engine" }).selectOption("valkey");
+  await page.getByRole("textbox", { name: "New database's name" }).fill("cache");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  await page.getByRole("button", { name: "Browse smp_cache" }).click();
+
+  const keys = page.getByRole("list", { name: "Keys" });
+  await expect(keys.getByRole("button", { name: /player:Notch/ })).toBeVisible();
+  await keys.getByRole("button", { name: /leaderboard/ }).click();
+  await expect(page.getByRole("table", { name: "Items of leaderboard" })).toContainText("5400");
+
+  // By pattern.
+  await page.getByRole("textbox", { name: "Key pattern" }).fill("player:*");
+  await page.getByRole("button", { name: "Find" }).click();
+  await expect(keys.getByRole("button", { name: /leaderboard/ })).toHaveCount(0);
+
+  // A new string key, then deleted.
+  await page.getByRole("button", { name: "New key" }).click();
+  const dialog = page.getByRole("dialog", { name: "New key" });
+  await dialog.getByLabel("Key", { exact: true }).fill("player:Alex");
+  await dialog.getByLabel("Value").fill('{"coins":1}');
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("pre").getByText('{"coins":1}')).toBeVisible();
+  await page.getByRole("button", { name: "Delete player:Alex" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(keys.getByRole("button", { name: /player:Alex/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("databases: a new host picks its engine", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/databases");

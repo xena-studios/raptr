@@ -25,6 +25,7 @@ mod backups;
 mod blueprints;
 mod client;
 mod console;
+mod database_browser;
 mod databases;
 mod db_health;
 mod eggs;

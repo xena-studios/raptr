@@ -49,7 +49,8 @@ Usage:
                 | update <host> [--to <version>] [--yes] | go-back <host> --yes
                 | reach <host> [off | lan | internet] [--allow <address|network>[=<note>]]...
                   [--port <n>] [--no-tls] [--upnp] [--name <dns name>]... [--everyone]
-                | ca <host> [--out <file>]]
+                | ca <host> [--out <file>]
+                | query <database> <sql> [--write] [--reader] [--timeout <s>]]
                                   Databases for your servers (MariaDB, PostgreSQL or Valkey,
                                   in a container); reach opens one to other computers
   raptr containers [use <engine|auto>]

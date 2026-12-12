@@ -6622,6 +6622,1401 @@
         "type": "array"
       }
     },
+    "database_tables": {
+      "description": "The tables and views in a MariaDB or PostgreSQL database, with the engine's estimate of their rows and their size.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user (database_reader_add) instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A table or view in a database.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "schema": {
+              "description": "Its schema (PostgreSQL), when not `public`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "table",
+                "view"
+              ]
+            },
+            "rows_estimate": {
+              "description": "The engine's estimate of its rows (not an exact count).",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "size_bytes": {
+              "description": "Bytes on disk, with its indexes.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "name",
+            "schema",
+            "kind",
+            "rows_estimate",
+            "size_bytes"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_table": {
+      "description": "A table's structure: its columns (type, null or not, default), primary key and indexes.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "table"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table's name, from database_tables.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Its schema, from database_tables (PostgreSQL; empty: `public`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "name",
+          "schema",
+          "kind",
+          "columns",
+          "primary_key",
+          "indexes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "view"
+            ]
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "description": "A column of a table.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "data_type": {
+                  "description": "Its type as the engine says it: `varchar(36)`, `bigint`.",
+                  "type": "string"
+                },
+                "nullable": {
+                  "type": "boolean"
+                },
+                "default": {
+                  "description": "Its default, as SQL.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "auto": {
+                  "description": "Filled in by the engine (auto increment, identity, generated).",
+                  "type": "boolean"
+                },
+                "binary": {
+                  "description": "Holds bytes, not text: shown as hex (`0x…` for MariaDB, `\\x…` for PostgreSQL).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "data_type",
+                "nullable",
+                "default",
+                "auto",
+                "binary"
+              ]
+            }
+          },
+          "primary_key": {
+            "description": "Its primary key's columns; empty when it has none (then its rows can't be edited\nhere).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "indexes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "unique": {
+                  "type": "boolean"
+                },
+                "primary": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "columns",
+                "unique",
+                "primary"
+              ]
+            }
+          }
+        },
+        "description": "A table's structure.",
+        "type": "object"
+      }
+    },
+    "database_rows": {
+      "description": "A page of a table's rows (100 by default), sorted and filtered, read-only. NULL comes back as null; bytes as hex.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "table"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table's name, from database_tables.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Its schema (PostgreSQL; empty: `public`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "offset": {
+            "description": "Rows to skip (default 0).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "limit": {
+            "description": "How many rows (default 100, at most 500).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "sort": {
+            "description": "Sort by this column (default: the primary key).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "descending": {
+            "description": "Sort from the largest down.",
+            "type": "boolean",
+            "default": false
+          },
+          "filter": {
+            "description": "Only the rows that match.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "column": {
+                "description": "The column to filter on.",
+                "type": "string"
+              },
+              "op": {
+                "description": "equals, not_equals, contains, starts_with, greater, less, is_null or not_null.",
+                "type": "string",
+                "enum": [
+                  "equals",
+                  "not_equals",
+                  "contains",
+                  "starts_with",
+                  "greater",
+                  "less",
+                  "is_null",
+                  "not_null"
+                ]
+              },
+              "value": {
+                "description": "What to compare with (not for is_null and not_null).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "column",
+              "op"
+            ]
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "columns",
+          "rows",
+          "cells",
+          "primary_key",
+          "offset",
+          "more"
+        ],
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "description": "Each row's values, in `columns`' order; null is SQL NULL.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "cells": {
+            "description": "Cells that are bytes or cut short.",
+            "type": "array",
+            "items": {
+              "description": "A cell that isn't plain text, or was cut short.",
+              "type": "object",
+              "properties": {
+                "row": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "column": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "binary": {
+                  "description": "Bytes, not text (shown as hex, or as text with the bytes that aren't replaced).",
+                  "type": "boolean"
+                },
+                "cut": {
+                  "description": "Cut short: too long to show whole (and so not editable here).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "row",
+                "column",
+                "binary",
+                "cut"
+              ]
+            }
+          },
+          "primary_key": {
+            "description": "Its primary key's columns; empty when it has none (then rows can't be edited).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "more": {
+            "description": "There are more rows after these.",
+            "type": "boolean"
+          }
+        },
+        "description": "A page of a table's rows.",
+        "type": "object"
+      }
+    },
+    "database_row_save": {
+      "description": "Change one row of a table by its primary key, or add a row (without key). Tables without a primary key can't be changed here. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "table",
+          "values"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table's name, from database_tables. It needs a primary key.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Its schema (PostgreSQL; empty: `public`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "key": {
+            "description": "The row to change, by its primary key's values (every primary key column); empty\nto add a new row.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": null
+          },
+          "values": {
+            "description": "The columns to set and their values (null for SQL NULL). Columns left out keep\ntheir value (or get their default, for a new row).",
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this: it changes data. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_row_delete": {
+      "description": "Delete one row of a table by its primary key. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "table",
+          "key"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table's name, from database_tables. It needs a primary key.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Its schema (PostgreSQL; empty: `public`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "key": {
+            "description": "The row, by its primary key's values (every primary key column).",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_query": {
+      "description": "Run SQL in a MariaDB or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "sql"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (MariaDB or PostgreSQL).",
+            "type": "string"
+          },
+          "sql": {
+            "description": "SQL: one or more statements, separated by `;`.",
+            "type": "string"
+          },
+          "write": {
+            "description": "Allow changes. Without it the SQL runs in a read-only transaction and anything\nthat would change data is refused.",
+            "type": "boolean",
+            "default": false
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user (database_reader_add) instead of its own user.",
+            "type": "boolean",
+            "default": false
+          },
+          "timeout_secs": {
+            "description": "Stop it after this many seconds (default 30, at most 300).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "max_rows": {
+            "description": "The most rows to return from each statement (default 500, at most 5000).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool runs it with write: it can change data. Ask the user\nfirst.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "results",
+          "statements",
+          "user",
+          "read_only",
+          "elapsed_ms"
+        ],
+        "properties": {
+          "results": {
+            "description": "One per result, in order: a statement that changed rows has affected, one that\nreturned rows has them.",
+            "type": "array",
+            "items": {
+              "description": "What one statement returned.",
+              "type": "object",
+              "properties": {
+                "statement": {
+                  "description": "Which statement it is, from 1.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "columns": {
+                  "description": "Its columns; empty when it returned no rows (or none came back to name them).",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "rows": {
+                  "description": "Each row's values; null is SQL NULL.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "cells": {
+                  "description": "Cells that are bytes or cut short.",
+                  "type": "array",
+                  "items": {
+                    "description": "A cell that isn't plain text, or was cut short.",
+                    "type": "object",
+                    "properties": {
+                      "row": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "column": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "binary": {
+                        "description": "Bytes, not text (shown as hex, or as text with the bytes that aren't replaced).",
+                        "type": "boolean"
+                      },
+                      "cut": {
+                        "description": "Cut short: too long to show whole (and so not editable here).",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "row",
+                      "column",
+                      "binary",
+                      "cut"
+                    ]
+                  }
+                },
+                "affected": {
+                  "description": "Rows it changed, for statements that change rows.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "more": {
+                  "description": "It returned more rows than max_rows (the rest were left out).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "statement",
+                "columns",
+                "rows",
+                "cells",
+                "affected",
+                "more"
+              ]
+            }
+          },
+          "statements": {
+            "description": "How many statements ran.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "user": {
+            "description": "The user it ran as.",
+            "type": "string"
+          },
+          "read_only": {
+            "description": "It ran read-only (without write).",
+            "type": "boolean"
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_queries": {
+      "description": "The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (MariaDB or PostgreSQL).",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A connection of the database's users, and what it's running.",
+          "type": "object",
+          "properties": {
+            "process": {
+              "description": "Pass it to database_query_kill.",
+              "type": "string"
+            },
+            "user": {
+              "type": "string"
+            },
+            "state": {
+              "description": "What it's doing: \"Query\", \"Sleep\", \"active\", \"idle\".",
+              "type": "string"
+            },
+            "seconds": {
+              "description": "For how long, in seconds.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "query": {
+              "description": "The SQL it's running (the first 1000 characters).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "process",
+            "user",
+            "state",
+            "seconds",
+            "query"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_query_kill": {
+      "description": "Stop a running query from database_queries (the connection stays). Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "process"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "process": {
+            "description": "The connection, from database_queries.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this: a server's plugin may be waiting on it.\nAsk the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_keys": {
+      "description": "A page of a Valkey database's keys matching a pattern, with each one's type and time to live. Pass cursor back for the next page.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (Valkey).",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "Only keys matching this pattern (`*` any characters, `?` one; default `*`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "cursor": {
+            "description": "Where to go on from: the cursor of the previous page (default: the start).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "count": {
+            "description": "About how many keys (default 100, at most 1000).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "keys",
+          "cursor",
+          "done"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "string",
+                        "hash",
+                        "list",
+                        "set",
+                        "zset",
+                        "stream"
+                      ]
+                    },
+                    {
+                      "description": "Another type (a module's), or gone meanwhile.",
+                      "type": "string",
+                      "const": "other"
+                    }
+                  ]
+                },
+                "ttl_ms": {
+                  "description": "Milliseconds until it expires; empty when it doesn't.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "binary": {
+                  "description": "Its name has bytes that aren't text (shown replaced; it can't be changed here).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "type",
+                "ttl_ms",
+                "binary"
+              ]
+            }
+          },
+          "cursor": {
+            "description": "Pass it back as cursor for the next page.",
+            "type": "string"
+          },
+          "done": {
+            "description": "Every key has been seen.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_key": {
+      "description": "A Valkey key's value: a string, or a page of a hash's, list's, set's, sorted set's or stream's items.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "key"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (Valkey).",
+            "type": "string"
+          },
+          "key": {
+            "description": "The key, from database_keys.",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Where to go on from, for hashes, lists, sets, sorted sets and streams: the next\nof the previous page (default: the start).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "count": {
+            "description": "About how many items (default 100, at most 1000).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "key",
+          "type",
+          "ttl_ms",
+          "length",
+          "text",
+          "items",
+          "next",
+          "cut",
+          "binary"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "type": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "hash",
+                  "list",
+                  "set",
+                  "zset",
+                  "stream"
+                ]
+              },
+              {
+                "description": "Another type (a module's), or gone meanwhile.",
+                "type": "string",
+                "const": "other"
+              }
+            ]
+          },
+          "ttl_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "length": {
+            "description": "Its length: bytes of a string, items of the others.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "text": {
+            "description": "A string's value.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "description": "A page of the other types' items.",
+            "type": "array",
+            "items": {
+              "description": "An item of a hash (field and value), list or set (value), sorted set (value and\nscore) or stream (entry id as field, its fields as value).",
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "value": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "field",
+                "value",
+                "score"
+              ]
+            }
+          },
+          "next": {
+            "description": "Pass it back as cursor for the next page; empty at the end.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cut": {
+            "description": "The string was cut short (it's longer than shown).",
+            "type": "boolean"
+          },
+          "binary": {
+            "description": "The value has bytes that aren't text (shown replaced).",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_key_set": {
+      "description": "Set a Valkey key to a string, optionally expiring. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "key",
+          "value"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (Valkey).",
+            "type": "string"
+          },
+          "key": {
+            "description": "The key: new, or one holding a string.",
+            "type": "string"
+          },
+          "value": {
+            "description": "Its new value (a string).",
+            "type": "string"
+          },
+          "ttl_secs": {
+            "description": "Expire it after this many seconds; empty: never.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this: it changes data. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_key_delete": {
+      "description": "Delete a Valkey key. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "key"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (Valkey).",
+            "type": "string"
+          },
+          "key": {
+            "description": "The key, from database_keys.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_reader": {
+      "description": "A database's read-only user (for a dashboard or a report) and how to reach the database as it from this computer, if it has one. Without its password.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "user",
+          "host",
+          "port",
+          "database",
+          "url",
+          "created"
+        ],
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "database": {
+            "type": "string"
+          },
+          "url": {
+            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),\nwithout the password.",
+            "type": "string"
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          }
+        },
+        "description": "A database's read-only user and how to reach the database as it from this computer,\nwithout its password (database_reader_password has it).",
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "database_reader_add": {
+      "description": "Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "user",
+          "host",
+          "port",
+          "database",
+          "url",
+          "created"
+        ],
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "database": {
+            "type": "string"
+          },
+          "url": {
+            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),\nwithout the password.",
+            "type": "string"
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          }
+        },
+        "description": "A database's read-only user and how to reach the database as it from this computer,\nwithout its password (database_reader_password has it).",
+        "type": "object"
+      }
+    },
+    "database_reader_password": {
+      "description": "The password of a database's read-only user. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_reader_rotate": {
+      "description": "Give a database's read-only user a new password.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_reader_remove": {
+      "description": "Remove a database's read-only user; whatever signs in as it stops working. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first: whatever signs in as it stops working.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
     "backups_list": {
       "description": "A server's backups, newest first.",
       "readOnly": true,

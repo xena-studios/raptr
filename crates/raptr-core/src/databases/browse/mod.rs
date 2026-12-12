@@ -1,0 +1,298 @@
+//! The database browser (decision 0010, stage 3): a database's tables, rows and
+//! structure, the SQL editor and running queries (MariaDB, PostgreSQL), its keys
+//! (Valkey), and its read-only user.
+//!
+//! Everything runs as the database's own user or its read-only user, never the admin
+//! (except listing and stopping the queries of those two users): see `run`.
+//!
+//! - `sql`: statements split and checked, values and names quoted.
+//! - `output`: the clients' output read exactly (NULL, bytes, line breaks).
+//! - `run`: signing in and running, with a time limit and an output cap.
+//! - `tables`: tables, rows, row changes by primary key, the SQL editor, running queries.
+//! - `keys`: Valkey's keys.
+//! - `readers`: read-only users.
+
+pub mod keys;
+pub mod output;
+pub mod readers;
+pub mod run;
+pub mod sql;
+pub mod tables;
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::time::Duration;
+
+use crate::protocol::{
+    DatabaseReader, DbKeyValue, DbKeys, DbQueryOutcome, DbRowFilter, DbRows, DbRunningQuery,
+    DbTable, DbTableStructure,
+};
+use crate::{Core, Result};
+
+/// The SQL editor's time limit, by default and at most, in seconds.
+pub const QUERY_TIMEOUT: u32 = 30;
+pub const QUERY_TIMEOUT_MAX: u32 = 300;
+/// Rows per statement, by default and at most.
+pub const QUERY_ROWS: u32 = 500;
+pub const QUERY_ROWS_MAX: u32 = 5000;
+
+/// What the browser needs to say where to look in a database.
+#[derive(Debug, Clone, Default)]
+pub struct Page {
+    pub offset: u64,
+    pub limit: Option<u32>,
+    pub sort: Option<String>,
+    pub descending: bool,
+    pub filter: Option<DbRowFilter>,
+}
+
+/// How a query runs.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct QueryOptions {
+    pub write: bool,
+    pub as_reader: bool,
+    pub timeout_secs: Option<u32>,
+    pub max_rows: Option<u32>,
+}
+
+impl Core {
+    /// Runs `work` on the database `id` (its host started if it isn't running), as its
+    /// user or its read-only user, then lets the host go.
+    fn browse<T: Send + 'static, F>(
+        &self,
+        id: &str,
+        as_reader: bool,
+        work: impl FnOnce(std::sync::Arc<crate::server::Inner>, run::Target) -> F + Send + 'static,
+    ) -> impl Future<Output = Result<T>> + 'static
+    where
+        F: Future<Output = Result<T>> + Send,
+    {
+        let (inner, id) = (self.inner.clone(), id.to_string());
+        self.spawn(async move {
+            let t = run::target(&inner, &id, as_reader).await?;
+            let host = t.host.id.clone();
+            let result = work(inner.clone(), t).await;
+            crate::databases::host::release(&inner, &host);
+            result
+        })
+    }
+
+    /// The tables and views of a MariaDB or PostgreSQL database.
+    pub fn database_tables(
+        &self,
+        id: &str,
+        as_reader: bool,
+    ) -> impl Future<Output = Result<Vec<DbTable>>> + 'static {
+        self.browse(id, as_reader, |inner, t| async move {
+            tables::tables(&inner, &t).await
+        })
+    }
+
+    /// A table's columns, primary key and indexes.
+    pub fn database_table(
+        &self,
+        id: &str,
+        schema: Option<String>,
+        table: &str,
+        as_reader: bool,
+    ) -> impl Future<Output = Result<DbTableStructure>> + 'static {
+        let table = table.to_string();
+        self.browse(id, as_reader, move |inner, t| async move {
+            tables::structure(&inner, &t, schema.as_deref(), &table).await
+        })
+    }
+
+    /// A page of a table's rows, read-only.
+    pub fn database_rows(
+        &self,
+        id: &str,
+        schema: Option<String>,
+        table: &str,
+        page: Page,
+        as_reader: bool,
+    ) -> impl Future<Output = Result<DbRows>> + 'static {
+        let table = table.to_string();
+        self.browse(id, as_reader, move |inner, t| async move {
+            let limit = page
+                .limit
+                .unwrap_or(tables::PAGE)
+                .clamp(1, tables::PAGE_MAX);
+            tables::rows(
+                &inner,
+                &t,
+                schema.as_deref(),
+                &table,
+                page.offset,
+                limit,
+                page.sort.as_deref(),
+                page.descending,
+                page.filter.as_ref(),
+            )
+            .await
+        })
+    }
+
+    /// Changes one row by its primary key (`key`), or adds one (no key).
+    pub fn save_database_row(
+        &self,
+        id: &str,
+        schema: Option<String>,
+        table: &str,
+        key: Option<BTreeMap<String, String>>,
+        values: BTreeMap<String, Option<String>>,
+    ) -> impl Future<Output = Result<()>> + 'static {
+        let table = table.to_string();
+        self.browse(id, false, move |inner, t| async move {
+            tables::save(&inner, &t, schema.as_deref(), &table, key.as_ref(), &values).await
+        })
+    }
+
+    /// Deletes one row by its primary key.
+    pub fn delete_database_row(
+        &self,
+        id: &str,
+        schema: Option<String>,
+        table: &str,
+        key: BTreeMap<String, String>,
+    ) -> impl Future<Output = Result<()>> + 'static {
+        let table = table.to_string();
+        self.browse(id, false, move |inner, t| async move {
+            tables::delete(&inner, &t, schema.as_deref(), &table, &key).await
+        })
+    }
+
+    /// Runs SQL as the database's user (or its read-only user), read-only unless
+    /// `write`, with a time limit and a cap on the rows of each statement.
+    pub fn query_database(
+        &self,
+        id: &str,
+        sql: &str,
+        options: QueryOptions,
+    ) -> impl Future<Output = Result<DbQueryOutcome>> + 'static {
+        let text = sql.to_string();
+        self.browse(id, options.as_reader, move |inner, t| async move {
+            let timeout = options
+                .timeout_secs
+                .unwrap_or(QUERY_TIMEOUT)
+                .clamp(1, QUERY_TIMEOUT_MAX);
+            let max_rows = options
+                .max_rows
+                .unwrap_or(QUERY_ROWS)
+                .clamp(1, QUERY_ROWS_MAX);
+            tables::query(
+                &inner,
+                &t,
+                &text,
+                options.write,
+                Duration::from_secs(u64::from(timeout)),
+                max_rows as usize,
+            )
+            .await
+        })
+    }
+
+    /// The connections of the database's users (its own and its read-only one).
+    pub fn database_queries(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<Vec<DbRunningQuery>>> + 'static {
+        self.browse(id, false, |inner, t| async move {
+            tables::running(&inner, &t).await
+        })
+    }
+
+    /// Stops a query of the database's users.
+    pub fn kill_database_query(
+        &self,
+        id: &str,
+        process: &str,
+    ) -> impl Future<Output = Result<()>> + 'static {
+        let process = process.to_string();
+        self.browse(id, false, move |inner, t| async move {
+            tables::kill(&inner, &t, &process).await
+        })
+    }
+
+    /// A page of a Valkey database's keys.
+    pub fn database_keys(
+        &self,
+        id: &str,
+        pattern: Option<String>,
+        cursor: Option<String>,
+        count: Option<u32>,
+        as_reader: bool,
+    ) -> impl Future<Output = Result<DbKeys>> + 'static {
+        self.browse(id, as_reader, move |_, t| async move {
+            let count = count.unwrap_or(keys::COUNT).clamp(1, keys::COUNT_MAX);
+            keys::keys(&t, pattern.as_deref(), cursor.as_deref(), count).await
+        })
+    }
+
+    /// A Valkey key's value, a page at a time.
+    pub fn database_key(
+        &self,
+        id: &str,
+        key: &str,
+        cursor: Option<String>,
+        count: Option<u32>,
+        as_reader: bool,
+    ) -> impl Future<Output = Result<DbKeyValue>> + 'static {
+        let key = key.to_string();
+        self.browse(id, as_reader, move |_, t| async move {
+            let count = count.unwrap_or(keys::COUNT).clamp(1, keys::COUNT_MAX);
+            keys::key(&t, &key, cursor.as_deref(), count).await
+        })
+    }
+
+    pub fn set_database_key(
+        &self,
+        id: &str,
+        key: &str,
+        value: &str,
+        ttl_secs: Option<u64>,
+    ) -> impl Future<Output = Result<()>> + 'static {
+        let (key, value) = (key.to_string(), value.to_string());
+        self.browse(id, false, move |_, t| async move {
+            keys::set(&t, &key, &value, ttl_secs).await
+        })
+    }
+
+    pub fn delete_database_key(
+        &self,
+        id: &str,
+        key: &str,
+    ) -> impl Future<Output = Result<()>> + 'static {
+        let key = key.to_string();
+        self.browse(id, false, move |_, t| async move {
+            keys::delete(&t, &key).await
+        })
+    }
+
+    /// The database's read-only user, if it has one.
+    pub fn database_reader(&self, id: &str) -> Result<Option<DatabaseReader>> {
+        readers::view(&self.inner, id)
+    }
+
+    pub fn database_reader_password(&self, id: &str) -> Result<String> {
+        readers::password(&self.inner, id)
+    }
+
+    /// Gives the database a read-only user.
+    pub fn add_database_reader(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<DatabaseReader>> + 'static {
+        let (inner, id) = (self.inner.clone(), id.to_string());
+        self.spawn(async move { readers::add(&inner, &id).await })
+    }
+
+    pub fn rotate_database_reader(&self, id: &str) -> impl Future<Output = Result<()>> + 'static {
+        let (inner, id) = (self.inner.clone(), id.to_string());
+        self.spawn(async move { readers::rotate(&inner, &id).await })
+    }
+
+    pub fn remove_database_reader(&self, id: &str) -> impl Future<Output = Result<()>> + 'static {
+        let (inner, id) = (self.inner.clone(), id.to_string());
+        self.spawn(async move { readers::remove(&inner, &id).await })
+    }
+}

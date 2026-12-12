@@ -7,6 +7,7 @@ import type { Event, MethodName, Methods, SubscribeParams } from "../gen/protoco
 import { ErrorCode, RpcError, type Transport, type Unsubscribe } from "../transport";
 import { FakeAddons } from "./addons";
 import { CATALOG } from "./catalog";
+import { FakeBrowser } from "./database-browser";
 import { FakeDatabases } from "./databases";
 import {
   type EntryIn,
@@ -473,6 +474,9 @@ export class FakeEngine implements Transport {
             label: b.label,
           })),
       ),
+  });
+  private readonly browser = new FakeBrowser({
+    info: (id) => this.databases.browseInfo(id),
   });
 
   constructor(options: FakeOptions = {}) {
@@ -1667,6 +1671,23 @@ export class FakeEngine implements Transport {
     database_job_cancel: (p) => this.databases.jobCancel(p),
     db_host_metrics: (p) => this.databases.metrics(p),
     db_host_activity: (p) => this.databases.hostActivity(p),
+    database_tables: (p) => this.browser.tablesList(p),
+    database_table: (p) => this.browser.structure(p),
+    database_rows: (p) => this.browser.rows(p),
+    database_row_save: (p) => this.browser.rowSave(p),
+    database_row_delete: (p) => this.browser.rowDelete(p),
+    database_query: (p) => this.browser.query(p),
+    database_queries: (p) => this.browser.queries(p),
+    database_query_kill: (p) => this.browser.kill(p),
+    database_keys: (p) => this.browser.keysList(p),
+    database_key: (p) => this.browser.key(p),
+    database_key_set: (p) => this.browser.keySet(p),
+    database_key_delete: (p) => this.browser.keyDelete(p),
+    database_reader: (p) => this.browser.readerView(p),
+    database_reader_add: (p) => this.browser.readerAdd(p),
+    database_reader_password: (p) => this.browser.readerPassword(p),
+    database_reader_rotate: (p) => this.browser.readerRotate(p),
+    database_reader_remove: (p) => this.browser.readerRemove(p),
     backups_list: ({ id }) => this.server(id).backups,
     backup_create: ({ id, label }) => {
       const s = this.server(id);

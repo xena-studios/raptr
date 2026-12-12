@@ -651,6 +651,13 @@ export class FakeDatabases {
     });
   }
 
+  /** What the browser needs to know of a database. */
+  browseInfo(id: string): { engine: Engine; name: string; user: string; port: number } {
+    const d = this.db(id);
+    const h = this.host(d.host);
+    return { engine: h.engine, name: d.name, user: d.user, port: h.port };
+  }
+
   // Methods ------------------------------------------------------------------------
 
   hostsList(): Result<"db_hosts_list"> {

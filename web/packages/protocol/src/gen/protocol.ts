@@ -2924,6 +2924,684 @@ export type DbHostActivityResult = {
   tab: string | null;
 }[];
 
+/** The tables and views in a MariaDB or PostgreSQL database, with the engine's estimate of their rows and their size. */
+export interface DatabaseTablesParams {
+  /**
+   * The database's id (`<host>/<name>`), from databases_list.
+   */
+  id: string;
+  /**
+   * Run as the database's read-only user (database_reader_add) instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+/**
+ * Items: A table or view in a database.
+ */
+export type DatabaseTablesResult = {
+  name: string;
+  /**
+   * Its schema (PostgreSQL), when not `public`.
+   */
+  schema: string | null;
+  kind: "table" | "view";
+  /**
+   * The engine's estimate of its rows (not an exact count).
+   */
+  rows_estimate: number | null;
+  /**
+   * Bytes on disk, with its indexes.
+   */
+  size_bytes: number | null;
+}[];
+
+/** A table's structure: its columns (type, null or not, default), primary key and indexes. */
+export interface DatabaseTableParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The table's name, from database_tables.
+   */
+  table: string;
+  /**
+   * Its schema, from database_tables (PostgreSQL; empty: `public`).
+   */
+  schema?: string | null;
+  /**
+   * Run as the database's read-only user instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+/**
+ * A table's structure.
+ */
+export interface DatabaseTableResult {
+  name: string;
+  schema: string | null;
+  kind: "table" | "view";
+  /**
+   * Items: A column of a table.
+   */
+  columns: {
+    name: string;
+    /**
+     * Its type as the engine says it: `varchar(36)`, `bigint`.
+     */
+    data_type: string;
+    nullable: boolean;
+    /**
+     * Its default, as SQL.
+     */
+    default: string | null;
+    /**
+     * Filled in by the engine (auto increment, identity, generated).
+     */
+    auto: boolean;
+    /**
+     * Holds bytes, not text: shown as hex (`0x…` for MariaDB, `\x…` for PostgreSQL).
+     */
+    binary: boolean;
+  }[];
+  /**
+   * Its primary key's columns; empty when it has none (then its rows can't be edited
+   * here).
+   */
+  primary_key: string[];
+  indexes: {
+    name: string;
+    columns: string[];
+    unique: boolean;
+    primary: boolean;
+  }[];
+}
+
+/** A page of a table's rows (100 by default), sorted and filtered, read-only. NULL comes back as null; bytes as hex. */
+export interface DatabaseRowsParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The table's name, from database_tables.
+   */
+  table: string;
+  /**
+   * Its schema (PostgreSQL; empty: `public`).
+   */
+  schema?: string | null;
+  /**
+   * Rows to skip (default 0).
+   */
+  offset?: number | null;
+  /**
+   * How many rows (default 100, at most 500).
+   */
+  limit?: number | null;
+  /**
+   * Sort by this column (default: the primary key).
+   */
+  sort?: string | null;
+  /**
+   * Sort from the largest down.
+   */
+  descending?: boolean;
+  /**
+   * Only the rows that match.
+   */
+  filter?: {
+    /**
+     * The column to filter on.
+     */
+    column: string;
+    /**
+     * equals, not_equals, contains, starts_with, greater, less, is_null or not_null.
+     */
+    op: "equals" | "not_equals" | "contains" | "starts_with" | "greater" | "less" | "is_null" | "not_null";
+    /**
+     * What to compare with (not for is_null and not_null).
+     */
+    value?: string | null;
+  } | null;
+  /**
+   * Run as the database's read-only user instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+/**
+ * A page of a table's rows.
+ */
+export interface DatabaseRowsResult {
+  columns: string[];
+  /**
+   * Each row's values, in `columns`' order; null is SQL NULL.
+   */
+  rows: (string | null)[][];
+  /**
+   * Cells that are bytes or cut short.
+   *
+   * Items: A cell that isn't plain text, or was cut short.
+   */
+  cells: {
+    row: number;
+    column: number;
+    /**
+     * Bytes, not text (shown as hex, or as text with the bytes that aren't replaced).
+     */
+    binary: boolean;
+    /**
+     * Cut short: too long to show whole (and so not editable here).
+     */
+    cut: boolean;
+  }[];
+  /**
+   * Its primary key's columns; empty when it has none (then rows can't be edited).
+   */
+  primary_key: string[];
+  offset: number;
+  /**
+   * There are more rows after these.
+   */
+  more: boolean;
+}
+
+/** Change one row of a table by its primary key, or add a row (without key). Tables without a primary key can't be changed here. Ask the user first and pass confirm. */
+export interface DatabaseRowSaveParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The table's name, from database_tables. It needs a primary key.
+   */
+  table: string;
+  /**
+   * Its schema (PostgreSQL; empty: `public`).
+   */
+  schema?: string | null;
+  /**
+   * The row to change, by its primary key's values (every primary key column); empty
+   * to add a new row.
+   */
+  key?: {
+    [k: string]: string | undefined;
+  } | null;
+  /**
+   * The columns to set and their values (null for SQL NULL). Columns left out keep
+   * their value (or get their default, for a new row).
+   */
+  values: {
+    [k: string]: string | null | undefined;
+  };
+  /**
+   * Must be true when an AI tool calls this: it changes data. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseRowSaveResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Delete one row of a table by its primary key. Destructive: ask the user first. */
+export interface DatabaseRowDeleteParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The table's name, from database_tables. It needs a primary key.
+   */
+  table: string;
+  /**
+   * Its schema (PostgreSQL; empty: `public`).
+   */
+  schema?: string | null;
+  /**
+   * The row, by its primary key's values (every primary key column).
+   */
+  key: {
+    [k: string]: string | undefined;
+  };
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseRowDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Run SQL in a MariaDB or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm. */
+export interface DatabaseQueryParams {
+  /**
+   * The database's id, from databases_list (MariaDB or PostgreSQL).
+   */
+  id: string;
+  /**
+   * SQL: one or more statements, separated by `;`.
+   */
+  sql: string;
+  /**
+   * Allow changes. Without it the SQL runs in a read-only transaction and anything
+   * that would change data is refused.
+   */
+  write?: boolean;
+  /**
+   * Run as the database's read-only user (database_reader_add) instead of its own user.
+   */
+  as_reader?: boolean;
+  /**
+   * Stop it after this many seconds (default 30, at most 300).
+   */
+  timeout_secs?: number | null;
+  /**
+   * The most rows to return from each statement (default 500, at most 5000).
+   */
+  max_rows?: number | null;
+  /**
+   * Must be true when an AI tool runs it with write: it can change data. Ask the user
+   * first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseQueryResult {
+  /**
+   * One per result, in order: a statement that changed rows has affected, one that
+   * returned rows has them.
+   *
+   * Items: What one statement returned.
+   */
+  results: {
+    /**
+     * Which statement it is, from 1.
+     */
+    statement: number;
+    /**
+     * Its columns; empty when it returned no rows (or none came back to name them).
+     */
+    columns: string[];
+    /**
+     * Each row's values; null is SQL NULL.
+     */
+    rows: (string | null)[][];
+    /**
+     * Cells that are bytes or cut short.
+     *
+     * Items: A cell that isn't plain text, or was cut short.
+     */
+    cells: {
+      row: number;
+      column: number;
+      /**
+       * Bytes, not text (shown as hex, or as text with the bytes that aren't replaced).
+       */
+      binary: boolean;
+      /**
+       * Cut short: too long to show whole (and so not editable here).
+       */
+      cut: boolean;
+    }[];
+    /**
+     * Rows it changed, for statements that change rows.
+     */
+    affected: number | null;
+    /**
+     * It returned more rows than max_rows (the rest were left out).
+     */
+    more: boolean;
+  }[];
+  /**
+   * How many statements ran.
+   */
+  statements: number;
+  /**
+   * The user it ran as.
+   */
+  user: string;
+  /**
+   * It ran read-only (without write).
+   */
+  read_only: boolean;
+  elapsed_ms: number;
+}
+
+/** The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL). */
+export interface DatabaseQueriesParams {
+  /**
+   * The database's id, from databases_list (MariaDB or PostgreSQL).
+   */
+  id: string;
+}
+
+/**
+ * Items: A connection of the database's users, and what it's running.
+ */
+export type DatabaseQueriesResult = {
+  /**
+   * Pass it to database_query_kill.
+   */
+  process: string;
+  user: string;
+  /**
+   * What it's doing: "Query", "Sleep", "active", "idle".
+   */
+  state: string;
+  /**
+   * For how long, in seconds.
+   */
+  seconds: number;
+  /**
+   * The SQL it's running (the first 1000 characters).
+   */
+  query: string | null;
+}[];
+
+/** Stop a running query from database_queries (the connection stays). Ask the user first and pass confirm. */
+export interface DatabaseQueryKillParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The connection, from database_queries.
+   */
+  process: string;
+  /**
+   * Must be true when an AI tool calls this: a server's plugin may be waiting on it.
+   * Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseQueryKillResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A page of a Valkey database's keys matching a pattern, with each one's type and time to live. Pass cursor back for the next page. */
+export interface DatabaseKeysParams {
+  /**
+   * The database's id, from databases_list (Valkey).
+   */
+  id: string;
+  /**
+   * Only keys matching this pattern (`*` any characters, `?` one; default `*`).
+   */
+  pattern?: string | null;
+  /**
+   * Where to go on from: the cursor of the previous page (default: the start).
+   */
+  cursor?: string | null;
+  /**
+   * About how many keys (default 100, at most 1000).
+   */
+  count?: number | null;
+  /**
+   * Run as the database's read-only user instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+export interface DatabaseKeysResult {
+  keys: {
+    key: string;
+    type: ("string" | "hash" | "list" | "set" | "zset" | "stream") | "other";
+    /**
+     * Milliseconds until it expires; empty when it doesn't.
+     */
+    ttl_ms: number | null;
+    /**
+     * Its name has bytes that aren't text (shown replaced; it can't be changed here).
+     */
+    binary: boolean;
+  }[];
+  /**
+   * Pass it back as cursor for the next page.
+   */
+  cursor: string;
+  /**
+   * Every key has been seen.
+   */
+  done: boolean;
+}
+
+/** A Valkey key's value: a string, or a page of a hash's, list's, set's, sorted set's or stream's items. */
+export interface DatabaseKeyParams {
+  /**
+   * The database's id, from databases_list (Valkey).
+   */
+  id: string;
+  /**
+   * The key, from database_keys.
+   */
+  key: string;
+  /**
+   * Where to go on from, for hashes, lists, sets, sorted sets and streams: the next
+   * of the previous page (default: the start).
+   */
+  cursor?: string | null;
+  /**
+   * About how many items (default 100, at most 1000).
+   */
+  count?: number | null;
+  /**
+   * Run as the database's read-only user instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+export interface DatabaseKeyResult {
+  key: string;
+  type: ("string" | "hash" | "list" | "set" | "zset" | "stream") | "other";
+  ttl_ms: number | null;
+  /**
+   * Its length: bytes of a string, items of the others.
+   */
+  length: number | null;
+  /**
+   * A string's value.
+   */
+  text: string | null;
+  /**
+   * A page of the other types' items.
+   *
+   * Items: An item of a hash (field and value), list or set (value), sorted set (value and
+   * score) or stream (entry id as field, its fields as value).
+   */
+  items: {
+    field: string | null;
+    value: string;
+    score: string | null;
+  }[];
+  /**
+   * Pass it back as cursor for the next page; empty at the end.
+   */
+  next: string | null;
+  /**
+   * The string was cut short (it's longer than shown).
+   */
+  cut: boolean;
+  /**
+   * The value has bytes that aren't text (shown replaced).
+   */
+  binary: boolean;
+}
+
+/** Set a Valkey key to a string, optionally expiring. Ask the user first and pass confirm. */
+export interface DatabaseKeySetParams {
+  /**
+   * The database's id, from databases_list (Valkey).
+   */
+  id: string;
+  /**
+   * The key: new, or one holding a string.
+   */
+  key: string;
+  /**
+   * Its new value (a string).
+   */
+  value: string;
+  /**
+   * Expire it after this many seconds; empty: never.
+   */
+  ttl_secs?: number | null;
+  /**
+   * Must be true when an AI tool calls this: it changes data. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseKeySetResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Delete a Valkey key. Destructive: ask the user first. */
+export interface DatabaseKeyDeleteParams {
+  /**
+   * The database's id, from databases_list (Valkey).
+   */
+  id: string;
+  /**
+   * The key, from database_keys.
+   */
+  key: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseKeyDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A database's read-only user (for a dashboard or a report) and how to reach the database as it from this computer, if it has one. Without its password. */
+export interface DatabaseReaderParams {
+  /**
+   * The database's id (`<host>/<name>`), from databases_list.
+   */
+  id: string;
+}
+
+/**
+ * A database's read-only user and how to reach the database as it from this computer,
+ * without its password (database_reader_password has it).
+ */
+export type DatabaseReaderResult = {
+  user: string;
+  host: string;
+  port: number;
+  database: string;
+  /**
+   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
+   * without the password.
+   */
+  url: string;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+} | null;
+
+/** Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped). */
+export interface DatabaseReaderAddParams {
+  /**
+   * The database's id (`<host>/<name>`), from databases_list.
+   */
+  id: string;
+}
+
+/**
+ * A database's read-only user and how to reach the database as it from this computer,
+ * without its password (database_reader_password has it).
+ */
+export interface DatabaseReaderAddResult {
+  user: string;
+  host: string;
+  port: number;
+  database: string;
+  /**
+   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
+   * without the password.
+   */
+  url: string;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+}
+
+/** The password of a database's read-only user. Ask the user first and pass confirm. */
+export interface DatabaseReaderPasswordParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseReaderPasswordResult {
+  password: string;
+}
+
+/** Give a database's read-only user a new password. */
+export interface DatabaseReaderRotateParams {
+  /**
+   * The database's id (`<host>/<name>`), from databases_list.
+   */
+  id: string;
+}
+
+export interface DatabaseReaderRotateResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Remove a database's read-only user; whatever signs in as it stops working. Destructive: ask the user first. */
+export interface DatabaseReaderRemoveParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * Must be true. Ask the user first: whatever signs in as it stops working.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseReaderRemoveResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
 /** A server's backups, newest first. */
 export interface BackupsListParams {
   /**
@@ -7761,6 +8439,23 @@ export interface Methods {
   database_job_cancel: { params: DatabaseJobCancelParams; result: DatabaseJobCancelResult; readOnly: false; destructive: false };
   db_host_metrics: { params: DbHostMetricsParams; result: DbHostMetricsResult; readOnly: true; destructive: false };
   db_host_activity: { params: DbHostActivityParams; result: DbHostActivityResult; readOnly: true; destructive: false };
+  database_tables: { params: DatabaseTablesParams; result: DatabaseTablesResult; readOnly: true; destructive: false };
+  database_table: { params: DatabaseTableParams; result: DatabaseTableResult; readOnly: true; destructive: false };
+  database_rows: { params: DatabaseRowsParams; result: DatabaseRowsResult; readOnly: true; destructive: false };
+  database_row_save: { params: DatabaseRowSaveParams; result: DatabaseRowSaveResult; readOnly: false; destructive: false };
+  database_row_delete: { params: DatabaseRowDeleteParams; result: DatabaseRowDeleteResult; readOnly: false; destructive: true };
+  database_query: { params: DatabaseQueryParams; result: DatabaseQueryResult; readOnly: false; destructive: false };
+  database_queries: { params: DatabaseQueriesParams; result: DatabaseQueriesResult; readOnly: true; destructive: false };
+  database_query_kill: { params: DatabaseQueryKillParams; result: DatabaseQueryKillResult; readOnly: false; destructive: false };
+  database_keys: { params: DatabaseKeysParams; result: DatabaseKeysResult; readOnly: true; destructive: false };
+  database_key: { params: DatabaseKeyParams; result: DatabaseKeyResult; readOnly: true; destructive: false };
+  database_key_set: { params: DatabaseKeySetParams; result: DatabaseKeySetResult; readOnly: false; destructive: false };
+  database_key_delete: { params: DatabaseKeyDeleteParams; result: DatabaseKeyDeleteResult; readOnly: false; destructive: true };
+  database_reader: { params: DatabaseReaderParams; result: DatabaseReaderResult; readOnly: true; destructive: false };
+  database_reader_add: { params: DatabaseReaderAddParams; result: DatabaseReaderAddResult; readOnly: false; destructive: false };
+  database_reader_password: { params: DatabaseReaderPasswordParams; result: DatabaseReaderPasswordResult; readOnly: false; destructive: false };
+  database_reader_rotate: { params: DatabaseReaderRotateParams; result: DatabaseReaderRotateResult; readOnly: false; destructive: false };
+  database_reader_remove: { params: DatabaseReaderRemoveParams; result: DatabaseReaderRemoveResult; readOnly: false; destructive: true };
   backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
   backup_create: { params: BackupCreateParams; result: BackupCreateResult; readOnly: false; destructive: false };
   backup_restore: { params: BackupRestoreParams; result: BackupRestoreResult; readOnly: false; destructive: true };
@@ -7866,4 +8561,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];

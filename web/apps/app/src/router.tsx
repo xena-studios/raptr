@@ -73,7 +73,7 @@ const addonPage = createRoute({
       : {},
 });
 
-// The database hosts, and one host's page.
+// The database hosts, one host's page, and one database's (its browser).
 const databases = createRoute({
   getParentRoute: () => root,
   path: "/databases",
@@ -84,6 +84,12 @@ const databaseHost = createRoute({
   getParentRoute: () => root,
   path: "/databases/$host",
   component: lazyRouteComponent(() => import("@/routes/databases/host"), "HostPage"),
+});
+
+const databasePage = createRoute({
+  getParentRoute: () => root,
+  path: "/databases/$host/$database",
+  component: lazyRouteComponent(() => import("@/routes/databases/database"), "DatabasePage"),
 });
 
 // The settings used to be a screen; their old addresses open the popup over Home.
@@ -109,6 +115,7 @@ const tree = root.addChildren([
   server.addChildren([serverIndex, addonPage, serverTab]),
   databases,
   databaseHost,
+  databasePage,
   settings,
   settingsSection,
 ]);

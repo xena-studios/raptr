@@ -331,13 +331,13 @@ async fn put_one(
             return host::restart_with(inner, h, &users, &[(data_file, &bytes)]).await;
         }
     }
-    // Its user, with its saved password (dumps leave users out).
+    // Its user, with its saved password (dumps leave users out), and its read-only user.
     if let Some(password) = password
         && let Some(sql) = engines::create_sql(h.engine, &d.name, &d.user, &password)
     {
         host::admin_sql(inner, h, &sql, &[&password]).await?;
     }
-    Ok(())
+    super::browse::readers::restore(inner, h, Some(&d.id)).await
 }
 
 /// Runs `cmd` in the container with a dump on its stdin.
@@ -378,7 +378,8 @@ async fn restore_users(inner: &Arc<Inner>, host: &DbHost) -> Result<()> {
         };
         host::admin_sql(inner, host, &sql, &[&password]).await?;
     }
-    Ok(())
+    // And their read-only users.
+    super::browse::readers::restore(inner, host, None).await
 }
 
 // One database ---------------------------------------------------------------------

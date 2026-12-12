@@ -359,7 +359,7 @@ mod tests {
 
     #[test]
     fn only_loopback_is_allowed_for_now() {
-        let h = DbHost { ..DbHost::test() };
+        let h = DbHost::test();
         assert!(binding_allowed(&h, "127.0.0.1"));
         assert!(binding_allowed(&h, "::1"));
         assert!(!binding_allowed(&h, "0.0.0.0"));

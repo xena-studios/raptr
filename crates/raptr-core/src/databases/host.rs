@@ -701,7 +701,8 @@ async fn start_container(
             .map(|(f, content)| (*f, content.as_bytes(), 0o600))
             .collect();
         let users = file_users(inner, host)?;
-        let config_files = engines::config_files(host.engine, &users);
+        let readers = super::browse::readers::file_readers(inner, host)?;
+        let config_files = engines::config_files(host.engine, &users, &readers);
         let secrets_dir = engines::SECRETS_DIR.trim_start_matches('/');
         let (parent, sub) = secrets_dir.rsplit_once('/').unwrap_or(("", secrets_dir));
         let mut tried = Vec::new();
@@ -805,7 +806,13 @@ pub(crate) async fn restart_with(
     let name = docker_name(&inner.paths, &host.id);
     let spec = engines::spec(host.engine);
     db::stop(&docker, &name, spec.stop_timeout_secs).await?;
-    put_config(&docker, &name, &engines::config_files(host.engine, users)).await?;
+    let readers = super::browse::readers::file_readers(inner, host)?;
+    put_config(
+        &docker,
+        &name,
+        &engines::config_files(host.engine, users, &readers),
+    )
+    .await?;
     if !data.is_empty() {
         let files: Vec<(&str, &[u8], u32)> = data.iter().map(|(f, b)| (*f, *b, 0o644)).collect();
         db::put_files(&docker, &name, spec.data_dir, None, &files).await?;
