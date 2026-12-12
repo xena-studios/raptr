@@ -578,9 +578,11 @@ pub fn uptime_per_day<Tz: TimeZone>(
                 .map(|(from, to)| {
                     let a = from.clone().max(start.clone());
                     let b = to.clone().min(end.clone());
-                    (b - a).num_seconds().max(0)
+                    (b - a).num_milliseconds().max(0)
                 })
                 .sum();
+            // Rounded, not cut: a run split at midnight keeps its last second.
+            let secs = (secs + 500) / 1000;
             u32::try_from(secs).unwrap_or(u32::MAX)
         })
         .collect()

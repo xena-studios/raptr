@@ -1,0 +1,190 @@
+//! Databases (decision 0010): database hosts Raptr runs in containers (MariaDB first),
+//! the databases in them (each with its own user), and their links to the servers that
+//! use them.
+//!
+//! - `store`: what's saved, `<data>/databases/state.json`.
+//! - `secrets`: passwords, sealed in `<data>/databases/secrets.json`.
+//! - `engines`: what each engine needs (image, setup, SQL, dump and restore).
+//! - `host`: a host's container, volume, network and port; start, stop, wait.
+//! - `dumps`: backups of a host, in Raptr's backup store.
+//! - `servers`: what a linked server gets (environment, `{{db.*}}`, start order).
+//! - `plugins`: "Use for LuckPerms": writing a plugin's settings, moving its data.
+//! - `api`: the [`crate::Core`] methods the app, CLI and AI tools call.
+
+pub mod api;
+pub mod dumps;
+pub mod engines;
+pub mod host;
+pub mod plugins;
+pub mod secrets;
+pub mod servers;
+pub mod store;
+
+use serde::{Deserialize, Serialize};
+
+/// The database engines Raptr runs. MariaDB first (decision 0010, stage 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DbEngine {
+    Mariadb,
+}
+
+impl DbEngine {
+    pub fn name(self) -> &'static str {
+        match self {
+            DbEngine::Mariadb => "MariaDB",
+        }
+    }
+}
+
+/// A database host: one container running one engine, with its own volume and network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbHost {
+    /// Short, stable, `[a-z0-9-]`: `mariadb`, `mariadb-2`. Names the container
+    /// (`raptr-db-<id>`), volume (`raptr-db-<id>`) and network (`raptr-db-<id>`).
+    pub id: String,
+    /// What people call it: "MariaDB".
+    pub name: String,
+    pub engine: DbEngine,
+    /// The version line: "11.4". The exact image is in `engines`' versions table.
+    pub version: String,
+    /// Published on 127.0.0.1 only, from Raptr's range (13306+ for MariaDB).
+    pub port: u16,
+    pub memory_mb: u32,
+    /// Don't stop it after its last linked server stops.
+    #[serde(default)]
+    pub keep_running: bool,
+    /// The volume's identity when it was made (a label Raptr writes into it), to notice
+    /// when the container engine lost it.
+    #[serde(default)]
+    pub volume_mark: Option<String>,
+    /// The mark of a volume a setup made but didn't finish (Raptr closed during it): that
+    /// volume is Raptr's own and holds nothing, so the next setup may replace it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_mark: Option<String>,
+    /// Its volume was found gone or replaced: it won't start until a backup is restored
+    /// or the volume it had is kept. Saved, so a relaunch still knows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub data_gone: bool,
+    /// RFC 3339.
+    pub created: String,
+}
+
+/// A database in a host, with its own user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Database {
+    /// Stable id: `<host>/<name>`.
+    pub id: String,
+    pub host: String,
+    /// The database's name in the engine: `survival_luckperms`, `[a-z0-9_]`, ≤ 64.
+    pub name: String,
+    /// Its user in the engine: same as `name` (≤ 32 for MariaDB: cut, made unique).
+    pub user: String,
+    /// RFC 3339.
+    pub created: String,
+}
+
+/// A server that uses a database, and the label it knows it by (`luckperms`): its
+/// environment's prefix (`LUCKPERMS_DB_HOST`) and its templates' name
+/// (`{{db.luckperms.host}}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    pub database: String,
+    pub server: String,
+    /// `[a-z0-9_]`, unique per server.
+    pub label: String,
+    /// Plugins whose settings Raptr writes for this link (`luckperms`), kept in step
+    /// when the password or port changes.
+    #[serde(default)]
+    pub plugins: Vec<String>,
+}
+
+/// What a host is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostState {
+    Stopped,
+    Starting,
+    Running,
+    Stopping,
+    /// It didn't start or stopped by itself (see its last error).
+    Failed,
+    /// Its volume is gone (the container engine was reset or switched): restore a dump.
+    DataGone,
+    /// No container engine is running.
+    NoEngine,
+}
+
+/// How to reach a database, for one server or for this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connection {
+    /// `127.0.0.1` for native servers and this computer; `db-<host>` for container
+    /// servers on the host's network.
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: String,
+}
+
+impl Connection {
+    /// `mysql://user:password@host:port/database` (MariaDB).
+    pub fn url(&self, engine: DbEngine) -> String {
+        let scheme = match engine {
+            DbEngine::Mariadb => "mysql",
+        };
+        format!(
+            "{scheme}://{}:{}@{}:{}/{}",
+            self.user, self.password, self.host, self.port, self.database
+        )
+    }
+}
+
+/// Labels, database and user names: lowercase letters, digits and `_`, starting with a
+/// letter, at most `max` long.
+pub fn checked_name(text: &str, max: usize) -> crate::Result<String> {
+    let name = text.trim().to_lowercase().replace(['-', ' '], "_");
+    let ok = !name.is_empty()
+        && name.len() <= max
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if ok {
+        Ok(name)
+    } else {
+        Err(crate::Error::InvalidState(format!(
+            "\"{}\" won't do: use letters, digits and _, starting with a letter (at most {max}).",
+            text.trim()
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_plain() {
+        assert_eq!(checked_name("LuckPerms", 32).unwrap(), "luckperms");
+        assert_eq!(checked_name("my-db 2", 32).unwrap(), "my_db_2");
+        assert!(checked_name("2fast", 32).is_err());
+        assert!(checked_name("x;drop", 32).is_err());
+        assert!(checked_name(&"a".repeat(33), 32).is_err());
+    }
+
+    #[test]
+    fn connection_urls() {
+        let c = Connection {
+            host: "127.0.0.1".into(),
+            port: 13306,
+            database: "survival_luckperms".into(),
+            user: "survival_luckperms".into(),
+            password: "pw".into(),
+        };
+        assert_eq!(
+            c.url(DbEngine::Mariadb),
+            "mysql://survival_luckperms:pw@127.0.0.1:13306/survival_luckperms"
+        );
+    }
+}

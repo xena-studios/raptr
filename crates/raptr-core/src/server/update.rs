@@ -16,12 +16,13 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::catalog::providers;
+use crate::runtime::steam;
 use crate::schedules::{self, Schedule};
 use crate::storage::activity::Kind;
 use crate::storage::backup;
 use crate::{Error, Event, PendingInstall, Result, ServerConfig, ServerState};
 
-use super::{Core, Inner, STOP_TIMEOUT, blocking, install::install, lock};
+use super::{Core, Inner, blocking, install::install, lock};
 
 /// How long a check's answer is kept before the providers are asked again.
 pub const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
@@ -74,6 +75,11 @@ pub enum UpdateOutcome {
     },
     /// Stopped or killed during the update: the old build was put back.
     Cancelled,
+    /// Raptr has no builds to compare for this kind of server (Steam games, most eggs):
+    /// what it said instead of "up to date".
+    CantCheck {
+        why: String,
+    },
 }
 
 impl UpdateOutcome {
@@ -85,6 +91,7 @@ impl UpdateOutcome {
                 format!("Update failed, rolled back. {reason}")
             }
             UpdateOutcome::Cancelled => "Update cancelled; the old build was put back.".into(),
+            UpdateOutcome::CantCheck { why } => why.clone(),
         }
     }
 }
@@ -150,6 +157,27 @@ async fn check(inner: &Arc<Inner>, id: &str, force: bool) -> Result<ServerUpdate
         build: build.clone(),
         ..Default::default()
     };
+    // Steam games: the installed build against Steam's newest on the same branch.
+    if let Some(app) = recipe.steam_app(&config.values)
+        && config.installed.is_some()
+    {
+        let folder = inner.paths.server(id);
+        let Some(installed) = steam::installed_build(&folder, app.app_id) else {
+            return Ok(update);
+        };
+        update.build = Some(format!("build {installed}"));
+        match steam::latest_build(&inner.http, app.app_id, app.beta.as_deref()).await {
+            Ok(latest) => {
+                update.new_build = (latest > installed).then(|| format!("build {latest}"));
+            }
+            Err(e) => {
+                tracing::debug!("update check for {id}: {e}");
+                return previous.map(|(_, u)| u).ok_or(e);
+            }
+        }
+        remember(inner, id, key, &update);
+        return Ok(update);
+    }
     if !recipe.provider.has_versions() || config.installed.is_none() {
         return Ok(update);
     }
@@ -183,6 +211,12 @@ async fn check(inner: &Arc<Inner>, id: &str, force: bool) -> Result<ServerUpdate
         update.new_build = providers::newer_build(installed, &latest).then_some(latest);
     }
     update.new_version = providers::newer_version(&config.version, &versions);
+    remember(inner, id, key, &update);
+    Ok(update)
+}
+
+/// Keeps a check's answer for [`CHECK_EVERY`].
+fn remember(inner: &Arc<Inner>, id: &str, key: String, update: &ServerUpdate) {
     CACHE
         .lock()
         .unwrap()
@@ -195,7 +229,6 @@ async fn check(inner: &Arc<Inner>, id: &str, force: bool) -> Result<ServerUpdate
                 update: update.clone(),
             },
         );
-    Ok(update)
 }
 
 // The update job --------------------------------------------------------------------
@@ -203,6 +236,10 @@ async fn check(inner: &Arc<Inner>, id: &str, force: bool) -> Result<ServerUpdate
 /// Finds the newest build and installs it safely. For the "Update server (safe)"
 /// schedule step and [`Core::safe_update`].
 pub(crate) async fn run(inner: &Arc<Inner>, id: &str, watch: Duration) -> Result<UpdateOutcome> {
+    if let Some(why) = cant_check(inner, id) {
+        inner.say(id, why.clone());
+        return Ok(UpdateOutcome::CantCheck { why });
+    }
     let update = check(inner, id, true).await?;
     let Some(to) = update.new_build else {
         let mut text = "No newer build is out; it's up to date.".to_string();
@@ -215,6 +252,30 @@ pub(crate) async fn run(inner: &Arc<Inner>, id: &str, watch: Duration) -> Result
         return Ok(UpdateOutcome::UpToDate);
     };
     safe_update(inner, id, to, Installer::Download, watch).await
+}
+
+/// Why Raptr can't tell whether this server is up to date, when it can't: it has no
+/// builds to compare (Steam games, most eggs). Never claim "up to date" for those.
+fn cant_check(inner: &Arc<Inner>, id: &str) -> Option<String> {
+    let config = inner.config(id).ok()?;
+    let recipe = inner.recipe(&config.recipe)?;
+    if recipe.provider.has_versions() || recipe.steam_app(&config.values).is_some() {
+        return None;
+    }
+    let steam = recipe.steam.is_some() || recipe.uses_steamcmd();
+    Some(if steam {
+        format!(
+            "Raptr can't check {} for updates yet. Steam games download their updates \
+             when they start, if their auto update setting is on, or when reinstalled.",
+            recipe.name
+        )
+    } else {
+        format!(
+            "Raptr can't check {} for updates: it has no versions to compare. \
+             Reinstall it to get the newest.",
+            recipe.name
+        )
+    })
 }
 
 async fn safe_update(
@@ -282,9 +343,9 @@ async fn update_claimed(
     if was_running {
         let announce = inner
             .recipe(&before.recipe)
-            .is_some_and(|r| super::tools::is_minecraft(&r));
+            .is_some_and(|r| r.announce_line("").is_some());
         if announce && inner.state(id)? == ServerState::Running {
-            let _ = inner.send_command(id, "say The server restarts in 10 seconds to update.");
+            let _ = inner.announce(id, "The server restarts in 10 seconds to update.");
             tokio::time::sleep(Duration::from_secs(10)).await;
         }
         stop_and_wait(inner, id).await?;
@@ -494,7 +555,8 @@ async fn rollback(
     {
         let (paths, id, name) = (inner.paths.clone(), id.to_string(), backup_name.to_string());
         let folder = inner.paths.server(&id);
-        blocking(move || backup::restore_all(&paths, &id, &name, &folder))
+        let skip = inner.backup_skip(&id);
+        blocking(move || backup::restore_all(&paths, &id, &name, &folder, &skip))
             .await
             .map_err(|e| {
                 Error::Other(format!(
@@ -503,11 +565,23 @@ async fn rollback(
                 ))
             })?;
     }
+    // Steam can't install an older build: the game stays new, its saves go back.
+    let steam_build = inner.recipe(&before.recipe).and_then(|r| {
+        let app = r.steam_app(&before.values)?;
+        steam::installed_build(&inner.paths.server(id), app.app_id)
+    });
     inner.modify_config(id, |config| {
         config.installed = before.installed.clone();
+        if let (Some(build), Some(installed)) = (steam_build, config.installed.as_mut()) {
+            installed.build = Some(format!("build {build}"));
+        }
         config.install_pending = None;
         Ok(())
     })?;
+    let reason_note = steam_build.map(|_| {
+        " Steam can't put the older build back, so the game stays updated; its saves and \
+         settings were put back."
+    });
     if inner.state(id)? != ServerState::Offline {
         inner.set_state(id, ServerState::Offline, None);
     }
@@ -525,6 +599,7 @@ async fn rollback(
             UpdateOutcome::Cancelled
         }
         Fail::Broken(reason) => {
+            let reason = format!("{reason}{}", reason_note.unwrap_or_default());
             inner.log(
                 id,
                 crate::storage::activity::Event::new(
@@ -563,6 +638,7 @@ pub(super) async fn stop_and_wait(inner: &Arc<Inner>, id: &str) -> Result<()> {
         inner.stop(id)?;
     }
     let began = Instant::now();
+    let timeout = inner.stop_of(id).1;
     let mut killed = false;
     loop {
         if !matches!(
@@ -571,7 +647,7 @@ pub(super) async fn stop_and_wait(inner: &Arc<Inner>, id: &str) -> Result<()> {
         ) {
             return Ok(());
         }
-        if began.elapsed() > STOP_TIMEOUT + Duration::from_secs(10) {
+        if began.elapsed() > timeout + Duration::from_secs(10) {
             if killed {
                 return Err(Error::InvalidState("The server didn't stop.".into()));
             }

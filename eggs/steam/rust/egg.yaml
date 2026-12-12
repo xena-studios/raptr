@@ -145,6 +145,12 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 28015
+    protocol: udp
+  stop_timeout: 2m
+  console:
+    announce: say {text}
   players:
     query: source
     port: QUERY_PORT
@@ -153,6 +159,15 @@ raptr:
     - server.save
     wait_for: regex:Saved [0-9,]+ ents
     timeout: 5m
+    skip:
+    - RustDedicated_Data
+  mods:
+    source: umod
+    community: rust
+    variable: FRAMEWORK
+    dirs:
+      carbon: carbon/plugins
+      oxide: oxide/plugins
   source:
     repo: xena-studios/raptr
     path: eggs/steam/rust

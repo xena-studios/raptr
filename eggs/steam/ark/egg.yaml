@@ -86,6 +86,12 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 7777
+    protocol: udp
+  stop_timeout: 3m
+  console:
+    announce: ServerChat {text}
   players:
     query: source
     port: QUERY_PORT
@@ -94,6 +100,10 @@ raptr:
     - saveworld
     wait_for: regex:World Saved|Server received, But no response
     timeout: 5m
+    skip:
+    - Engine
+    - ShooterGame/Binaries
+    - ShooterGame/Content
   install:
     timeout: 4h
   workshop:

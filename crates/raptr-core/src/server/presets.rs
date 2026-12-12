@@ -7,13 +7,15 @@ use crate::{Error, NewServer, Result};
 use super::Core;
 
 impl Core {
-    /// The presets whose server type runs on this computer.
+    /// The presets whose server type can run here (on this computer or in a container).
     pub fn presets(&self) -> Vec<Preset> {
         presets::all()
             .into_iter()
             .filter(|p| {
                 self.recipe(&p.recipe())
                     .is_some_and(|r| r.supports_this_os())
+                    || crate::catalog::library::entry(&p.egg)
+                        .is_some_and(|e| e.container && e.arch_fit().can_run())
             })
             .collect()
     }
@@ -21,11 +23,10 @@ impl Core {
     /// Makes a server from a preset. `new` holds the form's name, version and values
     /// (missing values come from the preset); its recipe is the preset's. Returns the
     /// new id at once, like [`Core::create`]; the add-ons are added during the install.
-    pub fn create_from_preset(&self, preset: &str, mut new: NewServer) -> Result<String> {
+    pub fn create_from_preset(&self, preset: &str, new: NewServer) -> Result<String> {
         let preset = presets::get(preset)
             .ok_or_else(|| Error::InvalidState(format!("There's no preset called {preset}.")))?;
-        new.recipe = preset.recipe();
-        new.backend = Some(crate::model::BackendKind::Native);
+        let mut new = self.library_new(&preset.egg, new)?;
         for (key, value) in &preset.values {
             new.values
                 .entry(key.clone())
@@ -55,7 +56,7 @@ impl Core {
         Ok(id)
     }
 
-    /// The preset's `server.properties` lines and automatic backup.
+    /// The preset's `server.properties` lines, automatic backup and daily restart.
     fn apply_preset(&self, id: &str, preset: &Preset) -> Result<()> {
         if !preset.properties.is_empty() {
             let folder = self.inner.paths.server(id);
@@ -72,6 +73,9 @@ impl Core {
                 schedule.name = "Daily backup".into();
             }
             self.add_schedule(id, schedule)?;
+        }
+        if let Some(time) = &preset.restart_daily_at {
+            self.add_schedule(id, self.daily_restart_schedule(id, time))?;
         }
         Ok(())
     }
@@ -122,5 +126,36 @@ mod tests {
         let after =
             std::fs::read_to_string(core.paths().server(&id).join("server.properties")).unwrap();
         assert_eq!(after, properties);
+    }
+
+    /// A game's preset: its egg (here, on this computer), its values for either way of
+    /// running, and its daily backup.
+    #[test]
+    fn a_game_preset_sets_its_values_and_schedules() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap())
+            .build()
+            .unwrap();
+        let core = Core::with_http(Paths::at(dir.path().to_path_buf()), http).unwrap();
+        let new = NewServer {
+            name: "Big world".into(),
+            recipe: String::new(),
+            version: "1449".into(),
+            values: Default::default(),
+            eula_accepted: false,
+            backend: Some(crate::BackendKind::Native),
+            modpack: None,
+            loader_version: None,
+        };
+        let id = core
+            .create_from_preset("terraria-large-world", new)
+            .unwrap();
+        let config = core.server(&id).unwrap().config;
+        assert_eq!(config.recipe, "standalone-terraria");
+        assert_eq!(config.values["SIZE"], "3");
+        assert_eq!(config.values["PLAYERS"], "16");
+        assert_eq!(config.schedules.len(), 1);
+        assert_eq!(config.schedules[0].name, "Daily backup");
     }
 }

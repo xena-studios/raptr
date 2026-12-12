@@ -66,6 +66,21 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 7777
+    protocol: tcp
+  console:
+    announce: say {text}
+  players:
+    query: console
+    join: '^(?:: )?(?P<name>[^()<>]+?)(?: \([^)]*\))? has joined\.$'
+    leave: '^(?:: )?(?P<name>[^()<>]+?)(?: \([^)]*\))? has left\.$'
+  worlds:
+    dirs:
+    - saves/Worlds
+    files: '*.wld'
+    variables:
+    - WORLD_NAME
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/tmodloader

@@ -62,7 +62,11 @@ pub(super) fn hardened(memory_mb: u64, binds: Vec<String>) -> HostConfig {
     let label = super::engine::selinux_enforcing();
     let binds = binds
         .into_iter()
-        .map(|b| if label { format!("{b}:z") } else { b })
+        .map(|b| match (label, b.ends_with(":ro")) {
+            (false, _) => b,
+            (true, true) => format!("{b},z"),
+            (true, false) => format!("{b}:z"),
+        })
         .collect();
     let keep_id = super::engine::current().is_some_and(|e| e.rootless_podman);
     HostConfig {
@@ -102,9 +106,10 @@ pub(super) fn install_memory_mb(env: &[(String, String)]) -> u64 {
 }
 
 /// Publishes the server's own ports, and only those, on every interface (so friends on
-/// the LAN can join).
+/// the LAN can join); admin ports (`local`, RCON) on this computer only.
 pub(super) fn port_config(
     ports: &[(u16, Protocol)],
+    local: &[u16],
 ) -> (Vec<String>, HashMap<String, Option<Vec<PortBinding>>>) {
     let mut keys = BTreeMap::new();
     for (port, protocol) in ports {
@@ -121,8 +126,13 @@ pub(super) fn port_config(
     let bindings = keys
         .into_iter()
         .map(|(key, port)| {
+            let host = if local.contains(&port) {
+                "127.0.0.1"
+            } else {
+                "0.0.0.0"
+            };
             let binding = PortBinding {
-                host_ip: Some("0.0.0.0".into()),
+                host_ip: Some(host.into()),
                 host_port: Some(port.to_string()),
             };
             (key, Some(vec![binding]))
@@ -142,17 +152,16 @@ pub(super) fn server_container(image: &str, name: &str, launch: &Launch) -> Cont
         ),
     ];
     env.extend(launch.env.iter().map(|(k, v)| format!("{k}={v}")));
-    let (exposed, bindings) = port_config(&launch.ports);
+    let (exposed, bindings) = port_config(&launch.ports, &launch.local_ports);
 
     // With an argv we run it directly; otherwise the image's entrypoint runs `STARTUP`.
     let (entrypoint, cmd) = match launch.argv.split_first() {
         Some((program, args)) => (Some(vec![program.clone()]), Some(args.to_vec())),
         None => (None, None),
     };
-    let mut host_config = hardened(
-        runtime_memory_mb(launch.memory_mb),
-        vec![format!("{}:{CONTAINER_HOME}", host_path(&launch.cwd))],
-    );
+    let mut binds = vec![format!("{}:{CONTAINER_HOME}", host_path(&launch.cwd))];
+    binds.extend(settings_read_only(&launch.cwd, CONTAINER_HOME));
+    let mut host_config = hardened(runtime_memory_mb(launch.memory_mb), binds);
     host_config.port_bindings = Some(bindings);
     host_config.publish_all_ports = Some(false);
     host_config.init = Some(true);
@@ -176,6 +185,23 @@ pub(super) fn server_container(image: &str, name: &str, launch: &Launch) -> Cont
     }
 }
 
+/// Raptr's settings for the server (`raptr.toml`), mounted read-only over the
+/// folder's copy: what runs in the container can read them, but can't change, replace
+/// or delete them, so it can't change how Raptr runs it (say, outside the container).
+/// Nothing when there's no file (a mount of a missing file would make a folder).
+fn settings_read_only(folder: &Path, at: &str) -> Option<String> {
+    let settings = folder.join(crate::storage::store::CONFIG_FILE);
+    std::fs::symlink_metadata(&settings)
+        .is_ok_and(|m| m.is_file())
+        .then(|| {
+            format!(
+                "{}:{at}/{}:ro",
+                host_path(&settings),
+                crate::storage::store::CONFIG_FILE
+            )
+        })
+}
+
 /// The install container: the egg's script runs as root (eggs expect it) with the
 /// server's folder at `/mnt/server`, as Pterodactyl does it.
 pub(super) fn install_container(
@@ -193,10 +219,13 @@ pub(super) fn install_container(
         labels: Some(HashMap::from([(LABEL.to_string(), name.to_string())])),
         host_config: Some(hardened(
             install_memory_mb(env),
-            vec![
+            [
                 format!("{}:/mnt/server", host_path(folder)),
                 format!("{}:/mnt/install", host_path(scratch)),
-            ],
+            ]
+            .into_iter()
+            .chain(settings_read_only(folder, "/mnt/server"))
+            .collect(),
         )),
         ..Default::default()
     }
@@ -332,6 +361,19 @@ pub(crate) async fn spawn(
         .create_container(Some(options), body)
         .await
         .map_err(|e| Error::Other(format!("couldn't create the container: {e}")))?;
+    // Its databases' networks, on top of the default one its ports are published from.
+    for network in &launch.networks {
+        let request = bollard::models::NetworkConnectRequest {
+            container: name.to_string(),
+            endpoint_config: None,
+        };
+        if let Err(e) = docker.connect_network(network, request).await {
+            remove_if_exists(&docker, name).await;
+            return Err(Error::Other(format!(
+                "couldn't join the database network {network}: {e}"
+            )));
+        }
+    }
 
     // Attach before starting so no output is missed.
     let attach = AttachContainerOptionsBuilder::default()

@@ -62,6 +62,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 2350
+    protocol: both
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/trackmania
