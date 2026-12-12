@@ -178,7 +178,8 @@ pub struct Merge {
     pub file: String,
     /// The server's file it's merged into.
     pub into: String,
-    /// `properties`, `yaml`, `json`, `toml` or `ini`; from the name when not given.
+    /// `properties`, `yaml`, `json`, `toml`, `ini` or `cfg` (`key value` lines, like a
+    /// Source or Rust `server.cfg`); from the name when not given.
     #[serde(default)]
     pub format: Option<Format>,
     /// Make the file when it's missing (otherwise it waits until the server makes it).
@@ -194,6 +195,9 @@ pub enum Format {
     Json,
     Toml,
     Ini,
+    /// One setting per line, the key first: `hostname "My server"`, `maxplayers 32`,
+    /// `key=value`. A line with the same key is replaced.
+    Cfg,
 }
 
 impl Format {
@@ -206,7 +210,8 @@ impl Format {
             "yml" | "yaml" => Format::Yaml,
             "json" => Format::Json,
             "toml" => Format::Toml,
-            "ini" | "cfg" => Format::Ini,
+            "ini" => Format::Ini,
+            "cfg" => Format::Cfg,
             _ => return None,
         })
     }
@@ -640,7 +645,7 @@ fn check_files(at: &str, files: &Files, root: &Path, problem: &mut impl FnMut(St
             problem(
                 at,
                 format!(
-                    "can't tell {:?}'s format from its name; add format = \"properties\", \"yaml\", \"json\", \"toml\" or \"ini\"",
+                    "can't tell {:?}'s format from its name; add format = \"properties\", \"yaml\", \"json\", \"toml\", \"ini\" or \"cfg\"",
                     merge.into
                 ),
             );

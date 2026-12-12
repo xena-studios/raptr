@@ -339,7 +339,7 @@
           "type": "string"
         },
         "format": {
-          "description": "`properties`, `yaml`, `json`, `toml` or `ini`; from the name when not given.",
+          "description": "`properties`, `yaml`, `json`, `toml`, `ini` or `cfg` (`key value` lines, like a\nSource or Rust `server.cfg`); from the name when not given.",
           "anyOf": [
             {
               "$ref": "#/$defs/Format"
@@ -363,13 +363,22 @@
       ]
     },
     "Format": {
-      "type": "string",
-      "enum": [
-        "properties",
-        "yaml",
-        "json",
-        "toml",
-        "ini"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "properties",
+            "yaml",
+            "json",
+            "toml",
+            "ini"
+          ]
+        },
+        {
+          "description": "One setting per line, the key first: `hostname \"My server\"`, `maxplayers 32`,\n`key=value`. A line with the same key is replaced.",
+          "type": "string",
+          "const": "cfg"
+        }
       ]
     },
     "Plugin": {

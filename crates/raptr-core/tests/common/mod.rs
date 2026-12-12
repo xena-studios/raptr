@@ -42,6 +42,9 @@ native:
     format: properties
     set:
       server-port: '{{{{PORT}}}}'
+  addons:
+  - kind: plugin
+    loaders: [paper]
   backup:
     pause: [save-off, save-all flush]
     wait_for: Saved the game

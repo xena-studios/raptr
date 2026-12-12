@@ -613,3 +613,113 @@ fn dev_mode_picks_up_a_new_build() {
     // Dev mode is for folders on this computer only.
     assert!(core.blueprint_dev(&id, false).is_ok());
 }
+
+#[test]
+fn other_games_get_their_settings_mods_and_one_time_commands() {
+    let (dir, core, id) = setup();
+    let repo = dir.path().join("valheim");
+    // A Minecraft add-on site, and a mod with nowhere to go: both refused.
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        "format = 1\n[servers.world]\negg = \"steam/valheim\"\nplugins = [\"via\", \"plus\"]\n[plugins.via]\nmodrinth = \"viaversion\"\n[plugins.plus]\npath = \"mods/ValheimPlus.dll\"\n",
+    );
+    write(&repo, "mods/ValheimPlus.dll", "dll");
+    let err = core
+        .block_on(core.blueprint_link(&id, link_to(&repo, "world")))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("doesn't take Minecraft add-ons"), "{err}");
+    assert!(err.contains("say where it goes with dir"), "{err}");
+
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        r#"format = 1
+[servers.world]
+egg = "steam/valheim"
+variables = { WORLD = "Midgard", PUBLIC_SERVER = "0" }
+secrets = ["PASSWORD"]
+plugins = ["plus"]
+once = "setup.txt"
+files = { merge = [{ file = "cfg/server.cfg", into = "server.cfg", create = true }] }
+
+[plugins.plus]
+path = "mods/ValheimPlus.dll"
+dir = "BepInEx/plugins"
+
+[secrets]
+PASSWORD = { ask = "The server's password" }
+"#,
+    );
+    write(
+        &repo,
+        "cfg/server.cfg",
+        "hostname \"Vikings\"\nsv_maxplayers 10\n",
+    );
+    write(&repo, "setup.txt", "# run once\nsay hello\n/say again\n");
+    write(
+        &core.paths().server(&id),
+        "server.cfg",
+        "// game's\nhostname \"Old\"\nsv_lan 0\n",
+    );
+    core.block_on(core.blueprint_link(&id, link_to(&repo, "world")))
+        .unwrap();
+    core.blueprint_set_secret(&id, "PASSWORD", "odin").unwrap();
+    let preview = core.block_on(core.blueprint_preview(&id)).unwrap();
+    // The password is set, never shown.
+    assert!(
+        preview
+            .settings
+            .iter()
+            .any(|s| s == "PASSWORD: set from its secret"),
+        "{:?}",
+        preview.settings
+    );
+    assert!(!preview.settings.iter().any(|s| s.contains("odin")));
+
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, raptr_core::ServerState::Running, &mut console);
+    core.block_on(core.blueprint_sync(&id, vec![], true))
+        .unwrap();
+    let folder = core.paths().server(&id);
+    let config = core.server(&id).unwrap().config;
+    assert_eq!(config.values["PASSWORD"], "odin");
+    assert_eq!(config.values["WORLD"], "Midgard");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("BepInEx/plugins/ValheimPlus.dll")).unwrap(),
+        "dll"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("server.cfg")).unwrap(),
+        "// game's\nhostname \"Vikings\"\nsv_lan 0\nsv_maxplayers 10\n"
+    );
+
+    // The one-time commands ran once, right after the restart.
+    let activity = std::fs::read_to_string(
+        core.paths()
+            .root()
+            .join("activity")
+            .join(format!("{id}.jsonl")),
+    )
+    .unwrap_or_default();
+    assert!(activity.contains("one-time command"), "{activity}");
+    // Synced again: they don't run again.
+    core.block_on(core.blueprint_sync(&id, vec![], true))
+        .unwrap();
+    let activity = std::fs::read_to_string(
+        core.paths()
+            .root()
+            .join("activity")
+            .join(format!("{id}.jsonl")),
+    )
+    .unwrap_or_default();
+    assert_eq!(
+        activity.matches("one-time command").count(),
+        1,
+        "{activity}"
+    );
+    core.stop(&id).unwrap();
+    wait_for(&core, raptr_core::ServerState::Offline, &mut console);
+}
