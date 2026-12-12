@@ -2,7 +2,8 @@
 // sync does), and once linked, where it comes from, whether it follows its branch or is
 // pinned, its last sync, what happens on new changes, its secrets, its history (and
 // rolling back), taking what another server runs, its network (the other servers on the
-// same blueprint, started and stopped together), dev mode for a folder, and unlinking.
+// same blueprint, started and stopped together), the databases it shares, dev mode for a
+// folder, and unlinking.
 import type { BlueprintReleasesResult, BlueprintStatusResult } from "@raptr/protocol";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -12,6 +13,7 @@ import {
   Bell,
   ChevronRight,
   Code,
+  Database,
   GitBranch,
   GitCommitHorizontal,
   KeyRound,
@@ -62,6 +64,7 @@ const UNLINKED: BlueprintStatusResult = {
   latest: null,
   behind: false,
   dev: false,
+  databases: [],
 };
 
 /** "owner/repo" for a GitHub link; anything else as it is. */
@@ -337,6 +340,7 @@ function Linked({
         <Promote id={id} b={b} onSync={onSync} />
       </div>
       <Network id={id} />
+      <Databases id={id} b={b} />
       {secrets.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <Heading>Secrets</Heading>
@@ -513,6 +517,48 @@ function Network({ id }: { id: string }) {
           </Button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** The blueprint's databases this server uses: made once for the blueprint and shared
+ *  by its servers. Their details are on the server's Databases tab. */
+function Databases({ id, b }: { id: string; b: BlueprintStatusResult }) {
+  if (b.databases.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Heading>Databases</Heading>
+      <p className="text-xs text-muted-foreground">
+        From the blueprint, shared by its servers. Their passwords stay on this computer.
+      </p>
+      <ul className="divide-y rounded-lg border bg-card" aria-label="Blueprint databases">
+        {b.databases.map((d) => (
+          <li key={d.label} className="flex items-start gap-4 px-4 py-3.5">
+            <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+              <Database className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{d.label}</div>
+              <div className="text-xs text-muted-foreground">
+                <span className="font-mono">{d.name}</span> · {d.engine}
+                {d.plugins.length > 0 && <> · used by {d.plugins.join(", ")}</>}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {d.shared_with.length > 0
+                  ? `Shared with ${d.shared_with.join(", ")}`
+                  : "Only this server so far"}
+              </div>
+            </div>
+            <Link
+              to="/servers/$id/$tab"
+              params={{ id, tab: "databases" }}
+              className="mt-0.5 shrink-0 text-xs underline-offset-4 hover:underline"
+            >
+              Details
+            </Link>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

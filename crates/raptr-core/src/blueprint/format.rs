@@ -36,6 +36,35 @@ pub struct Blueprint {
     /// Values that never go in Git, by name.
     #[serde(default)]
     pub secrets: BTreeMap<String, Secret>,
+    /// Databases the servers share, by label (`luckperms`). Raptr makes each one once
+    /// for the blueprint and links it to the servers that list it.
+    #[serde(default)]
+    pub databases: BTreeMap<String, Database>,
+}
+
+/// A database the blueprint's servers use. Its password never goes in Git: servers
+/// get it as variables (`LUCKPERMS_DB_PASSWORD`) and templates
+/// (`{{db.luckperms.password}}`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Database {
+    /// The engine: `mariadb` (the default), `postgres` or `valkey`, as far as this
+    /// Raptr runs them.
+    #[serde(default)]
+    #[schemars(extend("enum" = ["mariadb", "postgres", "valkey"]))]
+    pub engine: Option<String>,
+    /// Plugins Raptr sets up to use it on the servers that list it (`luckperms`), as
+    /// "Use for LuckPerms" does.
+    #[serde(default)]
+    pub plugins: Vec<String>,
+}
+
+impl Database {
+    /// Its engine, when this Raptr runs it.
+    pub fn engine(&self) -> Option<crate::databases::DbEngine> {
+        let name = self.engine.as_deref().unwrap_or("mariadb");
+        serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    }
 }
 
 /// A network's proxy, and where its players wait while a server restarts.
@@ -93,6 +122,9 @@ pub struct Server {
     /// The port it wants.
     #[serde(default)]
     pub port: Option<u16>,
+    /// Databases it uses, by label (from `[databases]`).
+    #[serde(default)]
+    pub databases: Vec<String>,
 }
 
 /// Where a server's egg comes from.
@@ -412,6 +444,42 @@ impl Blueprint {
         for (name, plugin) in &self.plugins {
             check_plugin(&format!("plugins.{name}"), plugin, root, &mut problem);
         }
+        for (label, database) in &self.databases {
+            let at = format!("databases.{label}");
+            if !is_label(label) {
+                problem(
+                    at.clone(),
+                    "database names are like luckperms: lowercase letters, digits and _, starting with a letter (at most 32)".into(),
+                );
+            }
+            if database.engine().is_none() {
+                problem(
+                    format!("{at}.engine"),
+                    format!(
+                        "{:?} isn't an engine this Raptr runs (mariadb)",
+                        database.engine.as_deref().unwrap_or_default()
+                    ),
+                );
+            }
+            let mut seen = BTreeSet::new();
+            for plugin in &database.plugins {
+                if !crate::databases::plugins::known(plugin) {
+                    problem(
+                        format!("{at}.plugins"),
+                        format!(
+                            "Raptr can't set up {plugin:?} for a database (it knows {})",
+                            crate::databases::plugins::known_ids().join(", ")
+                        ),
+                    );
+                }
+                if !seen.insert(plugin) {
+                    problem(
+                        format!("{at}.plugins"),
+                        format!("{plugin:?} is listed twice"),
+                    );
+                }
+            }
+        }
         for (name, secret) in &self.secrets {
             if secret.generate && secret.ask.is_some() {
                 problem(
@@ -472,6 +540,27 @@ impl Blueprint {
                     );
                 }
             }
+            let mut seen = BTreeSet::new();
+            for database in &server.databases {
+                if !self.databases.contains_key(database) {
+                    problem(
+                        format!("{at}.databases"),
+                        format!("{database:?} isn't one of the [databases]"),
+                    );
+                }
+                if !seen.insert(database) {
+                    problem(
+                        format!("{at}.databases"),
+                        format!("{database:?} is listed twice"),
+                    );
+                }
+            }
+            if server.databases.len() > MAX_DATABASES {
+                problem(
+                    format!("{at}.databases"),
+                    format!("a server can use at most {MAX_DATABASES} databases"),
+                );
+            }
             for secret in &server.secrets {
                 if !self.secrets.contains_key(secret) {
                     problem(
@@ -528,6 +617,19 @@ impl Blueprint {
         }
         out
     }
+}
+
+/// The most databases one server uses (decision 0010).
+pub const MAX_DATABASES: usize = 10;
+
+/// A database's label: `luckperms`, `coreprotect_2`. It names the server's variables
+/// (`LUCKPERMS_DB_HOST`) and templates (`{{db.luckperms.host}}`).
+pub fn is_label(name: &str) -> bool {
+    name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// `survival`, `anchored-survival`, `viaversion`.

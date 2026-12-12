@@ -38,6 +38,14 @@ pub struct State {
     /// `once` commands waiting for the server to run: their SHA-256 and the commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub once_pending: Option<(String, Vec<String>)>,
+    /// The blueprint's databases this server uses: label → database id
+    /// (`luckperms` → `mariadb/anchoredsmp_luckperms`). Its network's servers share them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub databases: BTreeMap<String, String>,
+    /// Files filled in with a database's password (`{{db.luckperms.password}}`): never
+    /// saved back into a blueprint.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub secret_files: BTreeSet<String>,
 }
 
 /// Where a blueprint server is going.
@@ -472,6 +480,7 @@ pub async fn plan(
     }
 
     // Templates: filled in now when the values are known.
+    let mut secret_files = BTreeSet::new();
     if let Some(values) = opts.values {
         let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let templates: Vec<(String, Content)> = desired
@@ -482,6 +491,13 @@ pub async fn plan(
         for (rel, content) in templates {
             let text = String::from_utf8(content.read()?)
                 .map_err(|_| Error::InvalidState(format!("{rel} isn't a text file.")))?;
+            let filled_name = rel.trim_end_matches(".tmpl").to_string();
+            if template::names(&text)
+                .iter()
+                .any(|n| n.starts_with("db.") && (n.ends_with(".password") || n.ends_with(".url")))
+            {
+                secret_files.insert(filled_name);
+            }
             match template::render(&text, values) {
                 Ok(filled) => put(
                     &mut desired,
@@ -516,6 +532,12 @@ pub async fn plan(
         removed,
         once_done: old.once_done.clone(),
         once_pending: old.once_pending.clone(),
+        databases: old.databases.clone(),
+        secret_files: if opts.values.is_some() {
+            secret_files
+        } else {
+            old.secret_files.clone()
+        },
     };
     for (rel, d) in &desired {
         let now = match std::fs::symlink_metadata(folder.join(rel)) {

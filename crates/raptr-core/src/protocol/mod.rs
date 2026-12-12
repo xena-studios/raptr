@@ -805,7 +805,7 @@ pub static METHODS: &[Method] = &[
     method::<ServerId, BlueprintStatus>("blueprint_status", "Whether a server is linked to a blueprint, where, and its last sync.").read_only(),
     method::<ServerId, BlueprintPreview>(
         "blueprint_preview",
-        "What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, and secrets still to fill in. Changes nothing.",
+        "What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, databases it makes, links or unlinks (never deletes), and secrets still to fill in. Changes nothing.",
     )
     .read_only(),
     method::<BlueprintSync, BlueprintSyncResult>(
@@ -816,7 +816,7 @@ pub static METHODS: &[Method] = &[
     method::<BlueprintSecretSet, Done>("blueprint_secret_set", "Set one of a linked server's secrets (kept out of Git and out of the server's settings file).").not_a_tool(),
     method::<BlueprintSave, BlueprintSaved>(
         "blueprint_save",
-        "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
+        "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<ServerId, Vec<BlueprintRelease>>(

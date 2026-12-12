@@ -1306,5 +1306,99 @@ fn links_recorder(
     }
 }
 
+// ---- For blueprints ----
+
+/// Whether Raptr can set up this plugin (`luckperms`) for a database.
+pub fn known(id: &str) -> bool {
+    Plugin::find(id).is_some()
+}
+
+/// The plugins Raptr can set up, by id.
+pub fn known_ids() -> Vec<String> {
+    catalog().iter().map(|p| p.id.clone()).collect()
+}
+
+/// Every settings file a plugin may keep its database password in, relative to the
+/// server's folder (one per platform).
+pub(crate) fn settings_files(id: &str) -> Vec<String> {
+    Plugin::find(id)
+        .map(|p| p.installs.iter().map(|i| i.file.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// Whether a plugin can be set up on a server without asking: only writing its
+/// settings, no data of its own to move (which needs the server running).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ready {
+    /// Its settings can be written now.
+    Write,
+    NotInstalled,
+    /// Its settings are in a format Raptr doesn't write yet.
+    CantWrite,
+    /// It has data in its own files: "Use for …" on the Databases tab moves it.
+    HasData,
+}
+
+pub(crate) fn ready(folder: &Path, id: &str) -> Ready {
+    let Some(plugin) = Plugin::find(id) else {
+        return Ready::NotInstalled;
+    };
+    match installed(plugin, folder) {
+        None => Ready::NotInstalled,
+        Some(i) if i.format != Format::Yaml => Ready::CantWrite,
+        Some(i) if has_local_data(plugin, &folder.join(&i.file)) => Ready::HasData,
+        Some(_) => Ready::Write,
+    }
+}
+
+/// The plugin's name ("LuckPerms").
+pub(crate) fn name_of(id: &str) -> String {
+    Plugin::find(id)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Sets a plugin up to use a linked database by writing its settings, when that's
+/// all it takes ([`ready`] says [`Ready::Write`]); noted in the link like "Use for …".
+pub(crate) fn connect(inner: &Arc<Inner>, server: &str, database: &str, id: &str) -> Result<()> {
+    let folder = inner.paths.server(server);
+    let plugin = Plugin::find(id)
+        .ok_or_else(|| Error::InvalidState(format!("Raptr can't set up \"{id}\".")))?;
+    let install = installed(plugin, &folder)
+        .filter(|i| i.format == Format::Yaml)
+        .ok_or_else(|| Error::InvalidState(format!("{} isn't installed.", plugin.name)))?;
+    let connection = super::api::connection(inner, database, Some(server))?;
+    let file = folder.join(&install.file);
+    let before = read_settings(&file)?;
+    write_settings(plugin, &file, &connection)?;
+    if let Err(e) = links_recorder(inner, server, database, id)(true) {
+        let _ = restore_settings(&file, before.as_deref());
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// A plugin's settings file with Raptr's values as blueprint templates
+/// (`{{db.luckperms.password}}`), for Save as blueprint: what's in the file stays,
+/// the database's details don't. `None` when `rel` isn't a settings file Raptr writes.
+pub(crate) fn templated(id: &str, rel: &str, text: &str, label: &str) -> Option<String> {
+    let plugin = Plugin::find(id)?;
+    plugin
+        .installs
+        .iter()
+        .find(|i| i.file == rel && i.format == Format::Yaml)?;
+    let mut out = text.to_string();
+    for (key, template) in plugin.set() {
+        let value = template
+            .replace("{host}", &format!("{{{{db.{label}.host}}}}"))
+            .replace("{port}", &format!("{{{{db.{label}.port}}}}"))
+            .replace("{database}", &format!("{{{{db.{label}.name}}}}"))
+            .replace("{user}", &format!("{{{{db.{label}.user}}}}"))
+            .replace("{password}", &format!("{{{{db.{label}.password}}}}"));
+        out = set_yaml(&out, key, &value);
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 pub(crate) mod tests;

@@ -244,6 +244,7 @@ pub(crate) fn connection_changed(inner: &Arc<Inner>, host: &str) {
             tracing::warn!("couldn't update plugin settings for the database {db}: {e}");
         }
     }
+    crate::server::blueprint_databases::refill(inner, host);
 }
 
 /// Pending stops per host (by container name, so per data folder): a start or a newer

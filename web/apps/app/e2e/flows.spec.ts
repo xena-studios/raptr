@@ -1049,6 +1049,73 @@ test("blueprints: make servers from one, then start and stop the network", async
   expect(errors).toEqual([]);
 });
 
+test("blueprints: a network's servers share its LuckPerms database", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/new");
+  await page.getByRole("button", { name: "From a blueprint…" }).click();
+  const dialog = page.getByRole("dialog", { name: "New servers from a blueprint" });
+  await dialog.getByLabel("Blueprint").fill("acme/network");
+  await dialog.getByRole("button", { name: "Find servers" }).click();
+  await dialog.getByRole("checkbox", { name: "I accept Minecraft's EULA" }).check();
+  await dialog.getByRole("button", { name: "Make 2 servers" }).click();
+  await expect(page.getByText("Made 2 servers from acme/network")).toBeVisible();
+
+  // Installed and synced: one database, made for the blueprint, used by both.
+  await page.goto("/#/servers/network-game/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  const dbs = part.getByRole("list", { name: "Blueprint databases" });
+  await expect(dbs.getByRole("listitem")).toHaveCount(1);
+  await expect(dbs).toContainText("luckperms");
+  await expect(dbs).toContainText("network_luckperms");
+  await expect(dbs).toContainText("used by luckperms");
+  await expect(dbs).toContainText("Shared with network proxy");
+
+  // The Databases page has the one database, linked to both servers.
+  await page.goto("/#/servers/network-proxy/databases");
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink network_luckperms" }) });
+  await expect(card.getByRole("button", { name: "Copy LUCKPERMS_DB_HOST" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("blueprints: a server keeps its own database when its blueprint has one", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  await part.getByRole("button", { name: "Link a blueprint" }).click();
+  const link = page.getByRole("dialog", { name: "Link a blueprint" });
+  await link.getByLabel("Blueprint").fill("acme/network");
+  await link.getByRole("button", { name: "Find servers" }).click();
+  await link.getByLabel("Which server is this?").selectOption("game");
+  await link.getByRole("button", { name: "Link", exact: true }).click();
+
+  // The preview lists it with the other changes.
+  let preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
+  await expect(preview.getByRole("heading", { name: "Databases" })).toBeVisible();
+  await expect(
+    preview.getByRole("listitem").filter({
+      hasText:
+        "Use smp_luckperms (already linked as luckperms) as the blueprint's luckperms database",
+    }),
+  ).toContainText("Kept");
+  await expect(preview).toContainText("a database is never deleted by a sync");
+  await preview.getByRole("button", { name: "Cancel" }).click();
+
+  await part.getByLabel(/DB_PASSWORD/).fill("hunter2");
+  await part.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved DB_PASSWORD")).toBeVisible();
+  await part.getByRole("button", { name: "Check for changes" }).click();
+  preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
+  // It's running.
+  await preview.getByRole("button", { name: "Sync and restart" }).click();
+  await expect(part.getByTestId("last-sync")).toContainText("a1b2c3d");
+  const dbs = part.getByRole("list", { name: "Blueprint databases" });
+  await expect(dbs).toContainText("smp_luckperms");
+  await expect(dbs).toContainText("Only this server so far");
+  expect(errors).toEqual([]);
+});
+
 test("blueprints: dev mode for a blueprint in a folder", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/new");
