@@ -18,6 +18,11 @@
 //! automatic ones are pruned, by [`retention`]. Older versions of Raptr made `.zip`
 //! backups; those are still listed, browsed and restored. `raptr.toml` and `raptr.pid`
 //! are never included, so restoring never changes the server's settings.
+//!
+//! A server's backup also holds dumps of its linked databases (decision 0010), as
+//! files under [`DATABASES_DIR`] in the same manifest, so they're pruned, copied to
+//! destinations and deleted with it. The manifest lists them (and any that were skipped,
+//! with why). Browsing and restoring files never sees them.
 
 pub(crate) mod api;
 mod chunks;
@@ -44,7 +49,7 @@ pub(crate) use create::{
 #[cfg(feature = "fuzzing")]
 pub(crate) use restore::clean_entry_path;
 pub use restore::{BackupEntry, entries};
-pub(crate) use restore::{restore, restore_all};
+pub(crate) use restore::{read_database_dump, restore, restore_all};
 
 /// rustls's crypto for TLS that doesn't pick its own (S3 destinations, and anything
 /// else on reqwest 0.13 in this process): ring, as the rest of Raptr uses, so no C
@@ -59,6 +64,45 @@ pub(crate) fn install_tls_provider() {
 /// Never backed up or restored: the server's own settings and PID file (and Raptr
 /// Desktop's names for them, in servers imported from it).
 pub(crate) const SKIP: &[&str] = &["raptr.toml", "raptr.pid"];
+
+/// Where a server's backup keeps its databases' dumps: `.raptr-databases/<host>/<name>.sql`
+/// (plain SQL, so unchanged parts are stored once across backups). Never one of the
+/// server's own files: a folder of that name in the server is left out.
+pub(crate) const DATABASES_DIR: &str = ".raptr-databases";
+
+/// Whether a manifest path is one of the databases' dumps.
+pub(crate) fn is_database_dump(path: &str) -> bool {
+    path == DATABASES_DIR
+        || path
+            .strip_prefix(DATABASES_DIR)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// A linked database in a server's backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupDatabase {
+    /// The database's id: `<host>/<name>`.
+    pub id: String,
+    /// Its name in the engine.
+    pub name: String,
+    /// How the server knew it ("luckperms").
+    pub label: String,
+    pub engine: crate::databases::DbEngine,
+    /// Its dump in the backup (under [`DATABASES_DIR`]), unless it was skipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Why it isn't in the backup ("its host didn't start: …").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
+}
+
+/// The dumps to put in a server's backup with its files.
+#[derive(Debug, Default)]
+pub(crate) struct DatabaseDumps {
+    /// (path in the backup, file on disk).
+    pub files: Vec<(String, PathBuf)>,
+    pub databases: Vec<BackupDatabase>,
+}
 
 /// Whether `rel` (`a/b/c`, from the server's folder) is one of the game's own files a
 /// recipe's `backup_skip` leaves out, or inside one. `*` matches within a name.
@@ -133,6 +177,8 @@ pub struct BackupInfo {
     pub legacy: bool,
     /// Why Raptr made it, when it says: "Before update to build 130".
     pub label: Option<String>,
+    /// The server's linked databases in it (and those skipped).
+    pub databases: Vec<BackupDatabase>,
 }
 
 // Manifests -------------------------------------------------------------------------
@@ -148,6 +194,8 @@ pub(crate) struct Manifest {
     new_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     label: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    databases: Vec<BackupDatabase>,
     entries: Vec<ManifestEntry>,
 }
 
@@ -199,6 +247,7 @@ impl Manifest {
             size: self.size,
             new_bytes: self.new_bytes,
             label: self.label.clone(),
+            databases: self.databases.clone(),
         }
     }
 }
@@ -212,6 +261,8 @@ pub(crate) struct ManifestHeader {
     new_bytes: u64,
     #[serde(default)]
     label: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    databases: Vec<BackupDatabase>,
 }
 
 impl ManifestHeader {
@@ -224,6 +275,7 @@ impl ManifestHeader {
             automatic: self.automatic,
             legacy: false,
             label: self.label.clone(),
+            databases: self.databases.clone(),
         }
     }
 }
@@ -321,6 +373,7 @@ pub fn list(paths: &Paths, id: &str) -> Vec<BackupInfo> {
                 new_bytes: meta.len(),
                 legacy: true,
                 label: None,
+                databases: Vec::new(),
             });
         }
     }

@@ -16,7 +16,7 @@ use crate::storage::paths::Paths;
 use crate::{Error, Event, Result};
 
 use super::{
-    BackupInfo, MANIFEST_VERSION, Manifest, ManifestEntry, SKIP, chunks, chunks_dir,
+    BackupInfo, DatabaseDumps, MANIFEST_VERSION, Manifest, ManifestEntry, SKIP, chunks, chunks_dir,
     collect_garbage, delete, human_size, list, manifest_path, mode_of, mtime_nanos, object_path,
     read_manifest, snapshots_dir, store_lock, write_manifest,
 };
@@ -106,6 +106,29 @@ async fn create_inner(
         .and_then(|r| r.backup.clone())
         .filter(|_| process.is_some());
 
+    // The linked databases first (each consistent by itself), then the files.
+    let dumps_dir = inner
+        .paths
+        .temp()
+        .join(format!("backup-{id}-{}", random_suffix()));
+    let dumps = if config.backups.include_databases {
+        crate::databases::dumps::dump_for_server(inner, id, &dumps_dir).await
+    } else {
+        DatabaseDumps::default()
+    };
+    for d in &dumps.databases {
+        if let Some(why) = &d.skipped {
+            let text = format!("The database {} isn't in this backup: {why}", d.name);
+            inner.say(id, text.clone());
+            inner.log(
+                id,
+                crate::storage::activity::Event::new(crate::storage::activity::Kind::Backup, text)
+                    .event("backup_database_skipped")
+                    .subject(d.name.as_str()),
+            );
+        }
+    }
+
     if let (Some(process), Some(pause)) = (&process, &pause) {
         let mut lines = process.lines.subscribe();
         for command in &pause.pause {
@@ -136,12 +159,13 @@ async fn create_inner(
         let source = inner.paths.server(&id);
         let skip = recipe.map(|r| r.backup_skip).unwrap_or_default();
         tokio::task::spawn_blocking(move || {
-            snapshot_labeled(&paths, &id, &source, &skip, automatic, label)
+            snapshot_labeled(&paths, &id, &source, &skip, automatic, label, dumps)
         })
         .await
         .map_err(|e| Error::Other(format!("backup task failed: {e}")))
         .and_then(|r| r)
     };
+    let _ = std::fs::remove_dir_all(&dumps_dir);
 
     if let (Some(process), Some(pause)) = (&process, &pause) {
         for command in &pause.resume {
@@ -172,7 +196,15 @@ pub(crate) fn snapshot(
     source: &Path,
     automatic: bool,
 ) -> Result<BackupInfo> {
-    snapshot_labeled(paths, id, source, &[], automatic, None)
+    snapshot_labeled(
+        paths,
+        id,
+        source,
+        &[],
+        automatic,
+        None,
+        DatabaseDumps::default(),
+    )
 }
 
 /// [`snapshot`], leaving out the game's own files (`skip`, from its recipe).
@@ -183,7 +215,26 @@ pub(crate) fn snapshot_skipping(
     source: &Path,
     skip: &[String],
 ) -> Result<BackupInfo> {
-    snapshot_labeled(paths, id, source, skip, false, None)
+    snapshot_labeled(
+        paths,
+        id,
+        source,
+        skip,
+        false,
+        None,
+        DatabaseDumps::default(),
+    )
+}
+
+/// [`snapshot`], with databases' dumps.
+#[cfg(test)]
+pub(crate) fn snapshot_with_dumps(
+    paths: &Paths,
+    id: &str,
+    source: &Path,
+    dumps: DatabaseDumps,
+) -> Result<BackupInfo> {
+    snapshot_labeled(paths, id, source, &[], false, None, dumps)
 }
 
 /// Copies any folder into the store under `id` as a new snapshot (a database host's
@@ -195,7 +246,22 @@ pub(crate) fn snapshot_folder(
     automatic: bool,
     label: Option<String>,
 ) -> Result<BackupInfo> {
-    snapshot_labeled(paths, id, source, &[], automatic, label)
+    snapshot_labeled(
+        paths,
+        id,
+        source,
+        &[],
+        automatic,
+        label,
+        DatabaseDumps::default(),
+    )
+}
+
+/// A short random suffix for temporary folders.
+fn random_suffix() -> String {
+    let mut bytes = [0u8; 6];
+    getrandom::fill(&mut bytes).expect("the system has a random number source");
+    hex::encode(bytes)
 }
 
 fn snapshot_labeled(
@@ -205,6 +271,7 @@ fn snapshot_labeled(
     skip: &[String],
     automatic: bool,
     label: Option<String>,
+    dumps: DatabaseDumps,
 ) -> Result<BackupInfo> {
     let snapshots = snapshots_dir(paths, id);
     let chunk_dir = chunks_dir(paths, id);
@@ -223,7 +290,7 @@ fn snapshot_labeled(
 
     let lock = store_lock(id);
     let _lock = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let (entries, size, new_bytes) = walk(source, skip, |rel_name, path, meta| {
+    let (mut entries, mut size, mut new_bytes) = walk(source, skip, |rel_name, path, meta| {
         let mtime = mtime_nanos(meta);
         let reused = previous.get(rel_name).and_then(|prev| {
             let names = prev.chunks.as_ref()?;
@@ -243,11 +310,46 @@ fn snapshot_labeled(
             }
         })
     })?;
+    // The databases' dumps, with the folders above them.
+    let mut folders: Vec<String> = Vec::new();
+    for (rel, file) in &dumps.files {
+        let mut up = rel.as_str();
+        while let Some((parent, _)) = up.rsplit_once('/') {
+            if !folders.iter().any(|f| f == parent) {
+                folders.push(parent.to_string());
+            }
+            up = parent;
+        }
+        let (names, file_size, added) = chunks::store_file(file, &chunk_dir)?;
+        let meta = std::fs::metadata(file).map_err(Error::io("read", file))?;
+        size += file_size;
+        new_bytes += added;
+        entries.push(ManifestEntry {
+            path: rel.clone(),
+            is_dir: false,
+            size: file_size,
+            mtime: mtime_nanos(&meta),
+            mode: None,
+            sha256: None,
+            chunks: Some(names),
+        });
+    }
+    folders.sort();
+    entries.extend(folders.into_iter().map(|path| ManifestEntry {
+        path,
+        is_dir: true,
+        size: 0,
+        mtime: None,
+        mode: None,
+        sha256: None,
+        chunks: None,
+    }));
     finish(
         paths,
         id,
         automatic,
         label,
+        dumps.databases,
         entries,
         size,
         new_bytes,
@@ -292,6 +394,10 @@ fn walk(
             .expect("walkdir stays under source");
         let rel_name = rel.to_string_lossy().replace('\\', "/");
         if rel.components().count() == 1 && SKIP.contains(&rel_name.as_str()) {
+            continue;
+        }
+        // Where the databases' dumps go in the backup: never the server's own.
+        if super::is_database_dump(&rel_name) {
             continue;
         }
         // Minecraft holds this lock while running; copying it isn't needed or allowed on Windows.
@@ -345,6 +451,7 @@ fn finish(
     id: &str,
     automatic: bool,
     label: Option<String>,
+    databases: Vec<super::BackupDatabase>,
     entries: Vec<ManifestEntry>,
     size: u64,
     new_bytes: u64,
@@ -374,6 +481,7 @@ fn finish(
         size,
         new_bytes,
         label: label.clone(),
+        databases: databases.clone(),
         entries,
     };
     write_manifest(&snapshots.join(format!("{name}.json")), &manifest)?;
@@ -385,6 +493,7 @@ fn finish(
         automatic,
         legacy: false,
         label,
+        databases,
     })
 }
 
@@ -414,7 +523,17 @@ pub(crate) fn snapshot_v1(
             compressed.len() as u64,
         ))
     })?;
-    finish(paths, id, automatic, None, entries, size, new_bytes, 1)
+    finish(
+        paths,
+        id,
+        automatic,
+        None,
+        Vec::new(),
+        entries,
+        size,
+        new_bytes,
+        1,
+    )
 }
 
 /// Deletes the automatic backups `keep` doesn't keep. Manual backups always stay.

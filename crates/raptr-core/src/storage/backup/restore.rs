@@ -168,8 +168,33 @@ impl Source {
                 }
             }
         }
-        items.retain(|i| !is_skipped(&i.path));
+        items.retain(|i| !is_skipped(&i.path) && !super::is_database_dump(&i.path));
         items
+    }
+
+    /// A database's dump in a snapshot, by its path in the backup.
+    fn database_item(&self, path: &str) -> Option<Item> {
+        let Source::Snapshot { manifest, .. } = self else {
+            return None;
+        };
+        let (key, entry) = manifest
+            .entries
+            .iter()
+            .enumerate()
+            .find(|(_, e)| !e.is_dir && e.path == path && super::is_database_dump(&e.path))?;
+        entry
+            .chunks
+            .as_ref()?
+            .iter()
+            .all(|n| is_hash(n))
+            .then(|| Item {
+                key,
+                path: entry.path.clone(),
+                is_dir: false,
+                size: entry.size,
+                mode: None,
+                mtime: None,
+            })
     }
 
     /// Checks every piece the items' files are stored in is still there, so a restore
@@ -426,6 +451,31 @@ pub(crate) fn restore_all(
     write_items(&mut source, &items, folder)
 }
 
+/// Writes the dump of `database` (its id) in one of a server's backups to `out`. An
+/// error says when the backup doesn't hold it.
+pub(crate) fn read_database_dump(
+    paths: &Paths,
+    id: &str,
+    name: &str,
+    database: &str,
+    out: &mut impl Write,
+) -> Result<()> {
+    let mut source = Source::open(paths, id, name)?;
+    let not_in = || Error::InvalidState(format!("The backup {name} doesn't hold {database}."));
+    let file = match &source {
+        Source::Snapshot { manifest, .. } => manifest
+            .databases
+            .iter()
+            .find(|d| d.id == database)
+            .and_then(|d| d.file.clone())
+            .ok_or_else(not_in)?,
+        Source::Zip(_) => return Err(not_in()),
+    };
+    let item = source.database_item(&file).ok_or_else(not_in)?;
+    source.check_complete(std::slice::from_ref(&item))?;
+    source.copy(&item, out)
+}
+
 /// Removes what's in `dir` (`rel` from the server's folder), keeping the server's own
 /// settings and what `skip` leaves out; folders holding some of that are gone into.
 fn clear(dir: &Path, rel: &str, skip: &[String]) -> Result<()> {
@@ -461,9 +511,64 @@ fn clear(dir: &Path, rel: &str, skip: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Replaces the server's files with a backup's, after backing up the current ones.
-pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()> {
+/// Replaces the server's files with a backup's, after backing up the current ones, and
+/// puts back the linked databases it holds: `databases` (ids), or all of them when
+/// `None`. Returns the databases put back.
+pub(crate) async fn restore(
+    inner: &Arc<Inner>,
+    id: &str,
+    name: &str,
+    databases: Option<Vec<String>>,
+) -> Result<Vec<String>> {
     let name = checked_name(name)?.to_string();
+    // The databases to put back, checked before anything changes: in the backup, and
+    // not in use by a running server.
+    let chosen = {
+        let (paths, server, name) = (inner.paths.clone(), id.to_string(), name.clone());
+        let held: Vec<super::BackupDatabase> = tokio::task::spawn_blocking(move || {
+            list(&paths, &server)
+                .into_iter()
+                .find(|b| b.name == name)
+                .map(|b| b.databases)
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default();
+        let held: Vec<super::BackupDatabase> =
+            held.into_iter().filter(|d| d.file.is_some()).collect();
+        let chosen: Vec<super::BackupDatabase> = match &databases {
+            None => held,
+            Some(want) => {
+                if let Some(missing) = want.iter().find(|w| !held.iter().any(|d| &d.id == *w)) {
+                    return Err(Error::InvalidState(format!(
+                        "The backup doesn't hold the database {missing}."
+                    )));
+                }
+                held.into_iter().filter(|d| want.contains(&d.id)).collect()
+            }
+        };
+        let state = inner.dbs.snapshot();
+        for d in &chosen {
+            if state.database(&d.id).is_none() {
+                return Err(Error::InvalidState(format!(
+                    "The database {} isn't in Raptr any more, so it can't be put back. \
+                     Restore without it.",
+                    d.name
+                )));
+            }
+            let users: Vec<String> = state
+                .servers_of(&d.id)
+                .iter()
+                .map(|l| l.server.clone())
+                .filter(|s| s.as_str() != id)
+                .collect();
+            crate::databases::host::require_stopped(
+                &crate::databases::host::running_of(inner, &users),
+                &format!("restore the backup with {}", d.name),
+            )?;
+        }
+        chosen
+    };
     // One busy state for the whole job (the pre-restore backup too), claimed together
     // with the check that the server is stopped, so nothing can start in between.
     inner.claim_stopped(
@@ -472,9 +577,47 @@ pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, name: &str) -> Result<
         "Stop the server before restoring a backup.",
     )?;
     let result = restore_claimed(inner, id, &name).await;
+    // Then each database, while the server is still held stopped.
+    let mut restored = Vec::new();
+    let mut failed = Vec::new();
+    if result.is_ok() {
+        let from = crate::databases::dumps::DumpSource::Server {
+            server: id.to_string(),
+            backup: name.clone(),
+        };
+        for d in &chosen {
+            inner.say(id, format!("Restoring the database {}…", d.name));
+            match crate::databases::dumps::restore_database(inner, &d.id, &from).await {
+                Ok(()) => {
+                    inner.say(id, format!("Restored the database {}.", d.name));
+                    inner.log(
+                        id,
+                        crate::storage::activity::Event::new(
+                            crate::storage::activity::Kind::Backup,
+                            format!("Restored the database {} from the backup", d.name),
+                        )
+                        .event("restore_database")
+                        .subject(d.name.as_str()),
+                    );
+                    restored.push(d.id.clone());
+                }
+                Err(e) => {
+                    inner.say(id, format!("{e}"));
+                    failed.push(e.to_string());
+                }
+            }
+        }
+    }
     let _ = inner.set_busy(id, None);
     inner.emit(Event::BackupsChanged { id: id.into() });
-    result
+    result?;
+    if !failed.is_empty() {
+        return Err(Error::Other(format!(
+            "The files were restored, but not every database: {}",
+            failed.join(" ")
+        )));
+    }
+    Ok(restored)
 }
 
 impl Inner {

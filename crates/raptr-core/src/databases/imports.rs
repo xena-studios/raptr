@@ -1,0 +1,541 @@
+//! Import and export: a `.sql` / `.sql.gz` file run into a database, or a database saved
+//! to a `.sql.gz` file, as background jobs with progress and cancel ([`super::jobs`]).
+//!
+//! An import runs as the database's own user (never the admin), the file streamed over
+//! the client's stdin; the user's password goes in a file Raptr puts in the container for
+//! the job and removes after. The host is dumped first, the servers using the database
+//! must be stopped, and if the file fails or the job is cancelled the database is put
+//! back from that dump. An export holds that database alone: no other database, no
+//! users or passwords.
+
+use std::io::{BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+
+use super::dumps::{self, DumpSource, password_key};
+use super::jobs::Job;
+use super::{Database, DbHost, engines, host, secrets};
+use crate::protocol::{DatabaseJobKind, DatabaseJobState};
+use crate::runtime::docker;
+use crate::runtime::docker::db::{self, Input, Output};
+use crate::server::Inner;
+use crate::storage::activity::{self, Kind};
+use crate::{Error, Event, Result};
+
+/// How often a running job looks whether it was cancelled.
+const LOOK_EVERY: Duration = Duration::from_millis(200);
+
+fn quiet(line: String) {
+    tracing::debug!("{line}");
+}
+
+fn database(inner: &Inner, id: &str) -> Result<Database> {
+    inner
+        .dbs
+        .snapshot()
+        .database(id)
+        .cloned()
+        .ok_or_else(|| Error::InvalidState(format!("There's no database {id}.")))
+}
+
+fn users_of(inner: &Inner, id: &str) -> Vec<String> {
+    inner
+        .dbs
+        .snapshot()
+        .servers_of(id)
+        .iter()
+        .map(|l| l.server.clone())
+        .collect()
+}
+
+fn log_linked(inner: &Inner, id: &str, event: &str, subject: &str, text: &str) {
+    for l in inner.dbs.snapshot().servers_of(id) {
+        inner.log(
+            &l.server,
+            activity::Event::new(Kind::Settings, text.to_string())
+                .event(event)
+                .subject(subject),
+        );
+    }
+}
+
+/// A file to import: absolute, there, and `.sql`, `.sql.gz` or `.gz`. Whether it's
+/// gzipped is told by its first bytes.
+pub(crate) fn checked_import_file(file: &str) -> Result<(PathBuf, u64, bool)> {
+    let path = PathBuf::from(file.trim());
+    if !path.is_absolute() {
+        return Err(Error::InvalidState(
+            "Give the file's full path (starting at the top of the disk).".into(),
+        ));
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ![".sql", ".sql.gz", ".gz"].iter().any(|e| name.ends_with(e)) {
+        return Err(Error::InvalidState(
+            "Choose a .sql or .sql.gz file to import.".into(),
+        ));
+    }
+    let meta = std::fs::metadata(&path)
+        .map_err(|_| Error::InvalidState(format!("There's no file at {}.", path.display())))?;
+    if !meta.is_file() {
+        return Err(Error::InvalidState(format!(
+            "{} isn't a file.",
+            path.display()
+        )));
+    }
+    let mut magic = [0u8; 2];
+    let gzipped = std::fs::File::open(&path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok()
+        && magic == [0x1f, 0x8b];
+    Ok((path, meta.len(), gzipped))
+}
+
+/// Where an export goes: `<name>-<date>.sql.gz` in a folder (with " (2)" when that's
+/// taken), or a new file ending in `.sql.gz`. Never over something that's there.
+pub(crate) fn export_target(database: &str, to: &str, stamp: &str) -> Result<PathBuf> {
+    let to = PathBuf::from(to.trim());
+    if !to.is_absolute() {
+        return Err(Error::InvalidState(
+            "Give a full path (starting at the top of the disk) to save it to.".into(),
+        ));
+    }
+    if to.is_dir() {
+        let pick = |n: u32| {
+            if n == 1 {
+                to.join(format!("{database}-{stamp}.sql.gz"))
+            } else {
+                to.join(format!("{database}-{stamp} ({n}).sql.gz"))
+            }
+        };
+        return Ok((1..)
+            .map(pick)
+            .find(|p| std::fs::symlink_metadata(p).is_err())
+            .expect("some name is free"));
+    }
+    if std::fs::symlink_metadata(&to).is_ok() {
+        return Err(Error::InvalidState(format!(
+            "There's already a file at {}. Choose another name.",
+            to.display()
+        )));
+    }
+    if !to.to_string_lossy().to_lowercase().ends_with(".sql.gz") {
+        return Err(Error::InvalidState(
+            "An export is a .sql.gz file: end its name with .sql.gz.".into(),
+        ));
+    }
+    if !to.parent().is_some_and(Path::is_dir) {
+        return Err(Error::InvalidState(format!(
+            "There's no folder {}.",
+            to.parent().unwrap_or(&to).display()
+        )));
+    }
+    Ok(to)
+}
+
+/// Counts the bytes read from a file into the job's progress, and stops when it's
+/// cancelled.
+struct Counted<R> {
+    inner: R,
+    job: Job,
+    done: u64,
+    shown: u64,
+}
+
+impl<R: Read> Read for Counted<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.job.cancelled() {
+            return Err(std::io::Error::other("cancelled"));
+        }
+        let n = self.inner.read(buf)?;
+        self.done += n as u64;
+        if self.done - self.shown >= 256 * 1024 || n == 0 {
+            self.shown = self.done;
+            let done = self.done;
+            self.job.update(|j| j.done = done);
+        }
+        Ok(n)
+    }
+}
+
+/// Counts the bytes written to the export's file into the job's progress.
+struct CountedWriter<W> {
+    inner: W,
+    job: Job,
+    done: u64,
+    shown: u64,
+}
+
+impl<W: Write> Write for CountedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.done += n as u64;
+        if self.done - self.shown >= 256 * 1024 {
+            self.shown = self.done;
+            let done = self.done;
+            self.job.update(|j| j.done = done);
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Runs `cmd` in the host until it ends, or until the job is cancelled (`None`).
+async fn run_until_cancelled(
+    job: &Job,
+    run: impl std::future::Future<Output = Result<db::ExecOutput>>,
+) -> Option<Result<db::ExecOutput>> {
+    tokio::pin!(run);
+    loop {
+        tokio::select! {
+            out = &mut run => return Some(out),
+            _ = tokio::time::sleep(LOOK_EVERY) => {
+                if job.cancelled() {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+// Import --------------------------------------------------------------------------------
+
+/// Starts importing `file` into the database `id`. Its job's number.
+pub(crate) fn start_import(inner: &Arc<Inner>, id: &str, file: &str) -> Result<u64> {
+    let d = database(inner, id)?;
+    let (path, total, gzipped) = checked_import_file(file)?;
+    host::require_stopped(
+        &host::running_of(inner, &users_of(inner, id)),
+        "import into it",
+    )?;
+    let job = Job::start(id, DatabaseJobKind::Import, &path.to_string_lossy())?;
+    job.update(|j| j.total = Some(total));
+    let (task_inner, number) = (inner.clone(), job.job);
+    inner.rt.spawn(async move {
+        let inner = task_inner;
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (state, note) = import(&inner, &d, &path, gzipped, &job).await;
+        let text = match state {
+            DatabaseJobState::Done => format!("Imported {file_name} into the database {}", d.name),
+            DatabaseJobState::Cancelled => {
+                format!(
+                    "Import of {file_name} into the database {} cancelled",
+                    d.name
+                )
+            }
+            _ => format!("Import of {file_name} into the database {} failed", d.name),
+        };
+        log_linked(&inner, &d.id, "database_import", &d.name, &text);
+        job.finish(state, note);
+        inner.emit(Event::DatabasesChanged);
+    });
+    inner.emit(Event::DatabasesChanged);
+    Ok(number)
+}
+
+/// The import, start to end: how it ended, and what to say about it.
+async fn import(
+    inner: &Arc<Inner>,
+    d: &Database,
+    path: &Path,
+    gzipped: bool,
+    job: &Job,
+) -> (DatabaseJobState, Option<String>) {
+    let lock = inner.dbs.host_lock(&d.host);
+    let guard = lock.lock().await;
+    let ended = import_locked(inner, d, path, gzipped, job).await;
+    let _ = host::refresh_sizes(inner, &d.host).await;
+    drop(guard);
+    host::release(inner, &d.host);
+    ended
+}
+
+async fn import_locked(
+    inner: &Arc<Inner>,
+    d: &Database,
+    path: &Path,
+    gzipped: bool,
+    job: &Job,
+) -> (DatabaseJobState, Option<String>) {
+    let failed = |e: Error| (DatabaseJobState::Failed, Some(e.to_string()));
+    // Again, now no server can start in between.
+    if let Err(e) = host::require_stopped(
+        &host::running_of(inner, &users_of(inner, &d.id)),
+        "import into it",
+    ) {
+        return failed(e);
+    }
+    job.step("Starting its host…");
+    if let Err(e) = host::start_locked(inner, &d.host, &quiet).await {
+        return failed(e);
+    }
+    let h = match host::host(inner, &d.host) {
+        Ok(h) => h,
+        Err(e) => return failed(e),
+    };
+    job.step("Backing up first…");
+    let safety = match dumps::dump(
+        inner,
+        &h,
+        false,
+        Some(format!("Before importing into {}", d.name)),
+    )
+    .await
+    {
+        Ok(b) => b,
+        Err(e) => return failed(e),
+    };
+    if job.cancelled() {
+        return (DatabaseJobState::Cancelled, None);
+    }
+    job.step("Importing…");
+    let ran = run_import(inner, &h, d, path, gzipped, job).await;
+    let (state, why) = match ran {
+        Ok(()) => return (DatabaseJobState::Done, None),
+        Err(_) if job.cancelled() => (DatabaseJobState::Cancelled, None),
+        Err(e) => (DatabaseJobState::Failed, Some(e.to_string())),
+    };
+    // Anything the file did is undone.
+    job.step("Putting it back as it was…");
+    let from = DumpSource::Host {
+        backup: safety.name.clone(),
+    };
+    let back = dumps::put_back(inner, &h, d, &from).await;
+    let note = match (why, back) {
+        (None, Ok(())) => "The database is as it was before.".to_string(),
+        (Some(why), Ok(())) => format!(
+            "{}. The database is as it was before.",
+            why.trim_end_matches('.')
+        ),
+        (why, Err(e)) => format!(
+            "{}Putting the database back as it was failed too ({}). Restore the backup \
+             \"Before importing into {}\" from its host's backups.",
+            why.map(|w| format!("{}. ", w.trim_end_matches('.')))
+                .unwrap_or_default(),
+            e.to_string().trim_end_matches('.'),
+            d.name
+        ),
+    };
+    (state, Some(note))
+}
+
+/// Streams the file into the database as its user. An error when it failed or was
+/// cancelled (then every connection of the user is ended).
+async fn run_import(
+    inner: &Arc<Inner>,
+    h: &DbHost,
+    d: &Database,
+    path: &Path,
+    gzipped: bool,
+    job: &Job,
+) -> Result<()> {
+    let password = secrets::require(&inner.paths, &password_key(&d.id))?;
+    let docker = docker::connect().await?;
+    let name = host::docker_name(&inner.paths, &h.id);
+    let options = engines::user_options(h.engine, &d.user, &password);
+    let options_file = engines::user_options_file(&d.user);
+    db::put_files(
+        &docker,
+        &name,
+        engines::SECRETS_DIR,
+        None,
+        &[(&options_file, options.as_bytes(), 0o600)],
+    )
+    .await?;
+    let result = async {
+        let file = std::fs::File::open(path).map_err(Error::io("open", path))?;
+        let counted = Counted {
+            inner: file,
+            job: job.clone(),
+            done: 0,
+            shown: 0,
+        };
+        let input: Box<dyn Read + Send> = if gzipped {
+            Box::new(BufReader::new(GzDecoder::new(BufReader::new(counted))))
+        } else {
+            Box::new(BufReader::new(counted))
+        };
+        let cmd = engines::import_command(h.engine, &d.name, &d.user);
+        let mut sink = std::io::sink();
+        let run = db::exec(
+            &docker,
+            &name,
+            &cmd,
+            Input::Reader(input),
+            Output::Writer(&mut sink),
+        );
+        match run_until_cancelled(job, run).await {
+            Some(Ok(out)) if out.ok() => Ok(()),
+            Some(Ok(out)) => Err(Error::Other(host::hidden(&out.stderr, &[&password]))),
+            Some(Err(e)) => Err(e),
+            None => {
+                // Whatever it was running stops now.
+                let kill = engines::kill_user_sql(h.engine, &d.user);
+                let _ = host::admin_sql(inner, h, &kill, &[]).await;
+                Err(Error::Other("cancelled".into()))
+            }
+        }
+    }
+    .await;
+    let rm = vec![
+        "rm".to_string(),
+        "-f".to_string(),
+        format!("{}/{options_file}", engines::SECRETS_DIR),
+    ];
+    let _ = db::exec(&docker, &name, &rm, Input::None, Output::Keep).await;
+    result
+}
+
+// Export --------------------------------------------------------------------------------
+
+/// Starts exporting the database `id` to `to` (a folder or a new `.sql.gz` file). Its
+/// job's number.
+pub(crate) fn start_export(inner: &Arc<Inner>, id: &str, to: &str) -> Result<u64> {
+    let d = database(inner, id)?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    let dest = export_target(&d.name, to, &stamp)?;
+    let job = Job::start(id, DatabaseJobKind::Export, &dest.to_string_lossy())?;
+    let (task_inner, number) = (inner.clone(), job.job);
+    inner.rt.spawn(async move {
+        let inner = task_inner;
+        let lock = inner.dbs.host_lock(&d.host);
+        let guard = lock.lock().await;
+        let ended = export(&inner, &d, &dest, &job).await;
+        drop(guard);
+        host::release(&inner, &d.host);
+        let (state, note) = match ended {
+            Ok(()) => (DatabaseJobState::Done, None),
+            Err(_) if job.cancelled() => (DatabaseJobState::Cancelled, None),
+            Err(e) => (DatabaseJobState::Failed, Some(e.to_string())),
+        };
+        job.finish(state, note);
+        inner.emit(Event::DatabasesChanged);
+    });
+    inner.emit(Event::DatabasesChanged);
+    Ok(number)
+}
+
+/// Writes `<dest>.part`, then moves it to `dest`; nothing is left behind otherwise.
+async fn export(inner: &Arc<Inner>, d: &Database, dest: &Path, job: &Job) -> Result<()> {
+    job.step("Starting its host…");
+    host::start_locked(inner, &d.host, &quiet).await?;
+    let h = host::host(inner, &d.host)?;
+    job.step("Exporting…");
+    let part = PathBuf::from(format!("{}.part", dest.display()));
+    let result = export_to(inner, &h, d, &part, job).await;
+    match result {
+        Ok(()) => std::fs::rename(&part, dest).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            Error::io("move", dest)(e)
+        }),
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            Err(e)
+        }
+    }
+}
+
+async fn export_to(
+    inner: &Arc<Inner>,
+    h: &DbHost,
+    d: &Database,
+    part: &Path,
+    job: &Job,
+) -> Result<()> {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(part)
+        .map_err(Error::io("create", part))?;
+    let counted = CountedWriter {
+        inner: std::io::BufWriter::new(file),
+        job: job.clone(),
+        done: 0,
+        shown: 0,
+    };
+    let mut gz = GzEncoder::new(counted, Compression::default());
+    let docker = docker::connect().await?;
+    let name = host::docker_name(&inner.paths, &h.id);
+    let cmd = engines::export_command(h.engine, &d.name);
+    let ran = {
+        let run = db::exec(&docker, &name, &cmd, Input::None, Output::Writer(&mut gz));
+        run_until_cancelled(job, run).await
+    };
+    match ran {
+        Some(Ok(out)) if out.ok() => {}
+        Some(Ok(out)) => return Err(Error::Other(out.stderr)),
+        Some(Err(e)) => return Err(e),
+        None => return Err(Error::Other("cancelled".into())),
+    }
+    let counted = gz.finish().map_err(Error::io("write", part))?;
+    let done = counted.done;
+    job.update(|j| j.done = done);
+    counted
+        .inner
+        .into_inner()
+        .map_err(|e| e.into_error())
+        .and_then(|f| f.sync_all())
+        .map_err(Error::io("write", part))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_files_are_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("a.sql");
+        std::fs::write(&plain, "SELECT 1;").unwrap();
+        let gz = dir.path().join("b.sql.gz");
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(b"SELECT 1;").unwrap();
+        std::fs::write(&gz, enc.finish().unwrap()).unwrap();
+        let other = dir.path().join("c.zip");
+        std::fs::write(&other, "x").unwrap();
+
+        let (_, size, gzipped) = checked_import_file(&plain.to_string_lossy()).unwrap();
+        assert_eq!((size, gzipped), (9, false));
+        assert!(checked_import_file(&gz.to_string_lossy()).unwrap().2);
+        assert!(checked_import_file(&other.to_string_lossy()).is_err());
+        assert!(checked_import_file("a.sql").is_err());
+        let missing = dir.path().join("missing.sql");
+        assert!(checked_import_file(&missing.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn exports_never_replace_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let first = export_target("lp", &folder, "2026-12-12_10-00-00").unwrap();
+        assert_eq!(first, dir.path().join("lp-2026-12-12_10-00-00.sql.gz"));
+        std::fs::write(&first, "x").unwrap();
+        let second = export_target("lp", &folder, "2026-12-12_10-00-00").unwrap();
+        assert_eq!(second, dir.path().join("lp-2026-12-12_10-00-00 (2).sql.gz"));
+        // A file of its own name: new, and .sql.gz.
+        let named = dir.path().join("mine.sql.gz");
+        assert_eq!(
+            export_target("lp", &named.to_string_lossy(), "x").unwrap(),
+            named
+        );
+        assert!(export_target("lp", &first.to_string_lossy(), "x").is_err());
+        let wrong = dir.path().join("mine.txt");
+        assert!(export_target("lp", &wrong.to_string_lossy(), "x").is_err());
+        assert!(export_target("lp", "relative", "x").is_err());
+        let nowhere = dir.path().join("no/such/dir/x.sql.gz");
+        assert!(export_target("lp", &nowhere.to_string_lossy(), "x").is_err());
+    }
+}

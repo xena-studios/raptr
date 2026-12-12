@@ -386,15 +386,43 @@ pub static METHODS: &[Method] = &[
         "Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Ask the user first and pass confirm.",
     )
     .ask_first(),
+    method::<DatabaseId, Vec<DatabaseBackup>>(
+        "database_backups",
+        "The backups that hold a database: its host's own (dumps of every database in it) and its servers' backups (which include their linked databases), newest first.",
+    )
+    .read_only(),
+    method::<DatabaseRestore, Done>(
+        "database_restore",
+        "Put one database back as it was in a backup from database_backups (its host's or a server's), leaving the server's files and other databases alone. Its host is backed up first; the servers using it must be stopped. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabaseImport, DatabaseJobStarted>(
+        "database_import",
+        "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabaseExport, DatabaseJobStarted>(
+        "database_export",
+        "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs.",
+    ),
+    method::<DatabaseJobsQuery, Vec<DatabaseJob>>(
+        "database_jobs",
+        "Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes).",
+    )
+    .read_only(),
+    method::<DatabaseJobCancel, TransferCancelled>(
+        "database_job_cancel",
+        "Stop a running database import (the database is put back as it was) or export (the unfinished file is removed).",
+    ),
     method::<ServerId, Vec<Backup>>("backups_list", "A server's backups, newest first.")
         .read_only(),
     method::<BackupCreate, Backup>(
         "backup_create",
-        "Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
+        "Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). Its linked databases are dumped into it too unless turned off with backup_settings_set. A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
     ),
     method::<BackupRestore, Restored>(
         "backup_restore",
-        "Replace a stopped server's files with a backup (the current files are backed up first). A backup that's only at a destination is downloaded first. Destructive: ask the user first.",
+        "Replace a stopped server's files with a backup (the current files are backed up first), and put back the linked databases it holds (all by default; choose with databases, [] for none; the servers using them must be stopped). A backup that's only at a destination is downloaded first. Destructive: ask the user first.",
     )
     .destructive(),
     method::<BackupFiles, Vec<BackupFile>>(
@@ -414,7 +442,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<BackupSettingsSet, BackupsOverview>(
         "backup_settings_set",
-        "Change which automatic backups a server keeps here and at its destinations, and which destinations it copies to.",
+        "Change which automatic backups a server keeps here and at its destinations, which destinations it copies to, and whether its backups include its linked databases.",
     ),
     method::<BackupCopy, Done>(
         "backup_copy",

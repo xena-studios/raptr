@@ -135,6 +135,140 @@ pub fn dump_command(engine: DbEngine, databases: &[String]) -> Vec<String> {
     }
 }
 
+// One database: server backups, restoring one alone, import and export --------------
+//
+// Each engine fills in these arms. None of the commands carries a password: the admin
+// signs in with its option file, a database's user with one Raptr puts in the container
+// for the job ([`user_options`]) and removes after.
+
+/// A dump of one database by itself, consistent, that drops and makes it again when
+/// it's put back ([`restore_command`]). No date in it, so unchanged data is stored once
+/// across server backups.
+pub fn dump_one_command(engine: DbEngine, database: &str) -> Vec<String> {
+    match engine {
+        DbEngine::Mariadb => vec![
+            "mariadb-dump".into(),
+            format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
+            "--single-transaction".into(),
+            "--routines".into(),
+            "--triggers".into(),
+            "--events".into(),
+            "--skip-dump-date".into(),
+            "--add-drop-database".into(),
+            "--databases".into(),
+            database.into(),
+        ],
+    }
+}
+
+/// The extension of [`dump_one_command`]'s output, in a server's backup: `sql`.
+pub fn dump_extension(engine: DbEngine) -> &'static str {
+    match engine {
+        DbEngine::Mariadb => "sql",
+    }
+}
+
+/// Puts back one database from [`dump_one_command`]'s output (or the part of a host's
+/// dump [`extract_one`] takes out), read on stdin, as the admin.
+pub fn restore_command(engine: DbEngine, _database: &str) -> Vec<String> {
+    match engine {
+        // The dump says which database it's for.
+        DbEngine::Mariadb => admin_command(engine),
+    }
+}
+
+/// An export of one database to a file people keep: its tables, data, routines,
+/// triggers and events, and nothing else (no other database, no users or passwords,
+/// no `CREATE DATABASE`, so it imports into any database).
+pub fn export_command(engine: DbEngine, database: &str) -> Vec<String> {
+    match engine {
+        DbEngine::Mariadb => vec![
+            "mariadb-dump".into(),
+            format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
+            "--single-transaction".into(),
+            "--routines".into(),
+            "--triggers".into(),
+            "--events".into(),
+            database.into(),
+        ],
+    }
+}
+
+/// The file (in [`SECRETS_DIR`]) a database's user signs in with during an import.
+pub fn user_options_file(user: &str) -> String {
+    format!("user-{user}.cnf")
+}
+
+/// The content of [`user_options_file`].
+pub fn user_options(engine: DbEngine, user: &str, password: &str) -> String {
+    match engine {
+        DbEngine::Mariadb => format!("[client]\nuser={user}\npassword={password}\n"),
+    }
+}
+
+/// Runs SQL from stdin in `database` as its own `user` (never the admin), so a file
+/// can't reach anything that user can't. Stops at the first error.
+pub fn import_command(engine: DbEngine, database: &str, user: &str) -> Vec<String> {
+    match engine {
+        DbEngine::Mariadb => vec![
+            "mariadb".into(),
+            format!(
+                "--defaults-extra-file={SECRETS_DIR}/{}",
+                user_options_file(user)
+            ),
+            // Over TCP, as servers sign in: the user is `'user'@'%'`.
+            "--protocol=tcp".into(),
+            "--host=127.0.0.1".into(),
+            "--batch".into(),
+            format!("--database={database}"),
+        ],
+    }
+}
+
+/// Ends every connection of `user` (an import that was cancelled).
+pub fn kill_user_sql(engine: DbEngine, user: &str) -> String {
+    match engine {
+        DbEngine::Mariadb => format!("KILL HARD USER {};\n", quote_str(user)),
+    }
+}
+
+/// Copies the part of a host's dump ([`dump_command`]) that's `database` to `out`, so
+/// it can be put back alone with [`restore_command`]. False when the dump doesn't hold
+/// it.
+pub fn extract_one(
+    engine: DbEngine,
+    database: &str,
+    input: &mut dyn std::io::BufRead,
+    out: &mut dyn std::io::Write,
+) -> std::io::Result<bool> {
+    match engine {
+        DbEngine::Mariadb => {
+            // mariadb-dump starts each database with this comment; what comes before the
+            // first is the settings every part needs.
+            const MARK: &str = "-- Current Database: ";
+            let wanted = format!("{MARK}{}", quote_ident(database));
+            let (mut header, mut inside, mut found) = (true, false, false);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                if input.read_until(b'\n', &mut line)? == 0 {
+                    break;
+                }
+                if line.starts_with(MARK.as_bytes()) {
+                    header = false;
+                    let text = String::from_utf8_lossy(&line);
+                    inside = text.trim_end() == wanted;
+                    found |= inside;
+                }
+                if header || inside {
+                    out.write_all(&line)?;
+                }
+            }
+            Ok(found)
+        }
+    }
+}
+
 /// `name` as an SQL identifier: `` `name` ``.
 pub fn quote_ident(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
@@ -286,6 +420,57 @@ mod tests {
         assert_eq!(cmd.first().map(String::as_str), Some("mariadb-dump"));
         assert!(cmd.ends_with(&["--databases".into(), "a".into(), "b".into()]));
         assert!(cmd.iter().all(|a| !a.contains("password")));
+    }
+
+    #[test]
+    fn one_database_commands_carry_no_secrets() {
+        let e = DbEngine::Mariadb;
+        let one = dump_one_command(e, "a");
+        assert!(one.ends_with(&["--databases".into(), "a".into()]));
+        assert!(one.contains(&"--skip-dump-date".to_string()));
+        let export = export_command(e, "a");
+        assert_eq!(export.last().map(String::as_str), Some("a"));
+        assert!(!export.contains(&"--databases".to_string()));
+        assert!(!export.iter().any(|a| a.contains("all-databases")));
+        let import = import_command(e, "a", "a_user");
+        assert_eq!(import[0], "mariadb");
+        assert!(import.contains(&"--defaults-extra-file=/etc/raptr/user-a_user.cnf".into()));
+        assert!(import.contains(&"--database=a".into()));
+        // The admin never runs an import.
+        assert!(!import.iter().any(|a| a.contains(ROOT_OPTIONS_FILE)));
+        for cmd in [one, export, import, restore_command(e, "a")] {
+            assert!(cmd.iter().all(|a| !a.contains("password")), "{cmd:?}");
+        }
+        assert_eq!(
+            user_options(e, "u", "p'w"),
+            "[client]\nuser=u\npassword=p'w\n"
+        );
+        assert_eq!(kill_user_sql(e, "u"), "KILL HARD USER 'u';\n");
+    }
+
+    #[test]
+    fn one_database_comes_out_of_a_host_dump() {
+        let dump = "-- MariaDB dump\n/*!40101 SET NAMES utf8mb4 */;\n\n--\n\
+                    -- Current Database: `a`\n--\n\nCREATE DATABASE `a`;\nUSE `a`;\n\
+                    INSERT INTO t VALUES ('-- Current Database: `b`');\n--\n\
+                    -- Current Database: `ab`\n--\nUSE `ab`;\n--\n\
+                    -- Current Database: `b`\n--\nUSE `b`;\nINSERT INTO u VALUES (2);\n";
+        let take = |name: &str| {
+            let mut out = Vec::new();
+            let found =
+                extract_one(DbEngine::Mariadb, name, &mut dump.as_bytes(), &mut out).unwrap();
+            (found, String::from_utf8(out).unwrap())
+        };
+        let (found, a) = take("a");
+        assert!(found);
+        assert!(a.starts_with("-- MariaDB dump\n/*!40101 SET NAMES utf8mb4 */;"));
+        assert!(a.contains("USE `a`;") && a.contains("VALUES ('-- Current"));
+        assert!(!a.contains("USE `ab`;") && !a.contains("USE `b`;"));
+        let (found, b) = take("b");
+        assert!(found);
+        assert!(b.contains("USE `b`;\nINSERT INTO u VALUES (2);"));
+        assert!(!b.contains("USE `a`;"));
+        assert!(!take("c").0);
     }
 
     #[test]

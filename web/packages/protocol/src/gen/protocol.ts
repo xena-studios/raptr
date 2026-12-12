@@ -1777,6 +1777,34 @@ export type DbHostBackupsResult = {
    * A .zip from an older version of Raptr: kept on this computer only.
    */
   legacy: boolean;
+  /**
+   * The server's linked databases in it (backup_restore puts them back too), and any
+   * that were skipped, with why.
+   *
+   * Items: A linked database in a server's backup.
+   */
+  databases?: {
+    /**
+     * The database's id (`<host>/<name>`), from databases_list.
+     */
+    id: string;
+    /**
+     * Its name in the engine.
+     */
+    name: string;
+    /**
+     * How the server knew it ("luckperms").
+     */
+    label: string;
+    /**
+     * A database engine. MariaDB for now.
+     */
+    engine: "mariadb";
+    /**
+     * Why it isn't in the backup ("its host didn't start: …"); empty when it is.
+     */
+    skipped: string | null;
+  }[];
 }[];
 
 /** Back up a database host's databases now. */
@@ -1818,6 +1846,34 @@ export interface DbHostBackupResult {
    * A .zip from an older version of Raptr: kept on this computer only.
    */
   legacy: boolean;
+  /**
+   * The server's linked databases in it (backup_restore puts them back too), and any
+   * that were skipped, with why.
+   *
+   * Items: A linked database in a server's backup.
+   */
+  databases?: {
+    /**
+     * The database's id (`<host>/<name>`), from databases_list.
+     */
+    id: string;
+    /**
+     * Its name in the engine.
+     */
+    name: string;
+    /**
+     * How the server knew it ("luckperms").
+     */
+    label: string;
+    /**
+     * A database engine. MariaDB for now.
+     */
+    engine: "mariadb";
+    /**
+     * Why it isn't in the backup ("its host didn't start: …"); empty when it is.
+     */
+    skipped: string | null;
+  }[];
 }
 
 /** Put a database host's databases back as they were in one of its backups (what's there now is backed up first). Destructive: ask the user first. */
@@ -2134,6 +2190,171 @@ export interface DatabaseUsePluginResult {
   message: string;
 }
 
+/** The backups that hold a database: its host's own (dumps of every database in it) and its servers' backups (which include their linked databases), newest first. */
+export interface DatabaseBackupsParams {
+  /**
+   * The database's id (`<host>/<name>`), from databases_list.
+   */
+  id: string;
+}
+
+/**
+ * Items: A backup that holds a database: one of its host's own, or a server's.
+ */
+export type DatabaseBackupsResult = {
+  /**
+   * Pass it to database_restore as backup.
+   */
+  name: string;
+  /**
+   * The server whose backup it is; empty for the host's own backups.
+   */
+  server: string | null;
+  /**
+   * The server's or the host's name.
+   */
+  source_name: string;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+  automatic: boolean;
+  /**
+   * Its note ("Before restore").
+   */
+  label: string | null;
+}[];
+
+/** Put one database back as it was in a backup from database_backups (its host's or a server's), leaving the server's files and other databases alone. Its host is backed up first; the servers using it must be stopped. Destructive: ask the user first. */
+export interface DatabaseRestoreParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The backup's name, from database_backups.
+   */
+  backup: string;
+  /**
+   * The server whose backup it is (from database_backups); empty: one of its host's
+   * own backups.
+   */
+  server?: string | null;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseRestoreResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first. */
+export interface DatabaseImportParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * A .sql or .sql.gz file on this computer (absolute path).
+   */
+  file: string;
+  /**
+   * Must be true: the file's SQL runs in the database. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseImportResult {
+  /**
+   * Follow it with database_jobs; stop it with database_job_cancel.
+   */
+  job: number;
+}
+
+/** Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. */
+export interface DatabaseExportParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a
+   * new file's path ending in .sql.gz. Nothing there is replaced.
+   */
+  to: string;
+}
+
+export interface DatabaseExportResult {
+  /**
+   * Follow it with database_jobs; stop it with database_job_cancel.
+   */
+  job: number;
+}
+
+/** Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). */
+export interface DatabaseJobsParams {
+  /**
+   * Only this database's jobs (its id); empty: every database's.
+   */
+  id?: string | null;
+}
+
+/**
+ * Items: An import or export, and how far it's got.
+ */
+export type DatabaseJobsResult = {
+  /**
+   * Pass it to database_job_cancel.
+   */
+  job: number;
+  /**
+   * The database's id.
+   */
+  database: string;
+  kind: "import" | "export";
+  /**
+   * The file it reads (import) or writes (export).
+   */
+  file: string;
+  /**
+   * What it's doing now: "Backing up first…", "Importing…".
+   */
+  step: string;
+  /**
+   * Bytes of the file read (import) or written (export) so far.
+   */
+  done: number;
+  /**
+   * The file's size, for an import.
+   */
+  total: number | null;
+  state: "running" | "done" | "failed" | "cancelled";
+  /**
+   * Why it failed, or what happened after a cancel or failure.
+   */
+  error: string | null;
+}[];
+
+/** Stop a running database import (the database is put back as it was) or export (the unfinished file is removed). */
+export interface DatabaseJobCancelParams {
+  /**
+   * The job, from database_jobs.
+   */
+  job: number;
+}
+
+export interface DatabaseJobCancelResult {
+  /**
+   * False if it wasn't running.
+   */
+  cancelled: boolean;
+}
+
 /** A server's backups, newest first. */
 export interface BackupsListParams {
   /**
@@ -2173,9 +2394,37 @@ export type BackupsListResult = {
    * A .zip from an older version of Raptr: kept on this computer only.
    */
   legacy: boolean;
+  /**
+   * The server's linked databases in it (backup_restore puts them back too), and any
+   * that were skipped, with why.
+   *
+   * Items: A linked database in a server's backup.
+   */
+  databases?: {
+    /**
+     * The database's id (`<host>/<name>`), from databases_list.
+     */
+    id: string;
+    /**
+     * Its name in the engine.
+     */
+    name: string;
+    /**
+     * How the server knew it ("luckperms").
+     */
+    label: string;
+    /**
+     * A database engine. MariaDB for now.
+     */
+    engine: "mariadb";
+    /**
+     * Why it isn't in the backup ("its host didn't start: …"); empty when it is.
+     */
+    skipped: string | null;
+  }[];
 }[];
 
-/** Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background. */
+/** Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). Its linked databases are dumped into it too unless turned off with backup_settings_set. A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background. */
 export interface BackupCreateParams {
   /**
    * The server's id, from list_servers.
@@ -2218,9 +2467,37 @@ export interface BackupCreateResult {
    * A .zip from an older version of Raptr: kept on this computer only.
    */
   legacy: boolean;
+  /**
+   * The server's linked databases in it (backup_restore puts them back too), and any
+   * that were skipped, with why.
+   *
+   * Items: A linked database in a server's backup.
+   */
+  databases?: {
+    /**
+     * The database's id (`<host>/<name>`), from databases_list.
+     */
+    id: string;
+    /**
+     * Its name in the engine.
+     */
+    name: string;
+    /**
+     * How the server knew it ("luckperms").
+     */
+    label: string;
+    /**
+     * A database engine. MariaDB for now.
+     */
+    engine: "mariadb";
+    /**
+     * Why it isn't in the backup ("its host didn't start: …"); empty when it is.
+     */
+    skipped: string | null;
+  }[];
 }
 
-/** Replace a stopped server's files with a backup (the current files are backed up first). A backup that's only at a destination is downloaded first. Destructive: ask the user first. */
+/** Replace a stopped server's files with a backup (the current files are backed up first), and put back the linked databases it holds (all by default; choose with databases, [] for none; the servers using them must be stopped). A backup that's only at a destination is downloaded first. Destructive: ask the user first. */
 export interface BackupRestoreParams {
   /**
    * The server's id, from list_servers.
@@ -2236,6 +2513,11 @@ export interface BackupRestoreParams {
    */
   from?: string | null;
   /**
+   * The databases in it (ids, from backups_list) to put back too; all of them when
+   * left out, [] for none. The servers using them must be stopped.
+   */
+  databases?: string[] | null;
+  /**
    * Must be true. Ask the user first.
    */
   confirm?: true;
@@ -2243,6 +2525,10 @@ export interface BackupRestoreParams {
 
 export interface BackupRestoreResult {
   restored: string;
+  /**
+   * The databases put back too (ids).
+   */
+  databases?: string[];
 }
 
 /** What's in a backup: the files and folders in one of its folders, with sizes, and whether the server's copy has changed since. */
@@ -2391,9 +2677,13 @@ export interface BackupsOverviewResult {
    * When the next automatic backup is due (RFC 3339).
    */
   next: string | null;
+  /**
+   * Backups hold dumps of the server's linked databases.
+   */
+  include_databases: boolean;
 }
 
-/** Change which automatic backups a server keeps here and at its destinations, and which destinations it copies to. */
+/** Change which automatic backups a server keeps here and at its destinations, which destinations it copies to, and whether its backups include its linked databases. */
 export interface BackupSettingsSetParams {
   /**
    * The server's id, from list_servers.
@@ -2431,6 +2721,10 @@ export interface BackupSettingsSetParams {
         }
       | undefined;
   } | null;
+  /**
+   * Whether backups hold dumps of the server's linked databases (on by default).
+   */
+  include_databases?: boolean | null;
 }
 
 /**
@@ -2504,6 +2798,10 @@ export interface BackupSettingsSetResult {
    * When the next automatic backup is due (RFC 3339).
    */
   next: string | null;
+  /**
+   * Backups hold dumps of the server's linked databases.
+   */
+  include_databases: boolean;
 }
 
 /** Copy one backup to a destination now, in the background (backups_overview shows progress). */
@@ -6546,6 +6844,12 @@ export interface Methods {
   database_password_rotate: { params: DatabasePasswordRotateParams; result: DatabasePasswordRotateResult; readOnly: false; destructive: false };
   database_plugins: { params: DatabasePluginsParams; result: DatabasePluginsResult; readOnly: true; destructive: false };
   database_use_plugin: { params: DatabaseUsePluginParams; result: DatabaseUsePluginResult; readOnly: false; destructive: false };
+  database_backups: { params: DatabaseBackupsParams; result: DatabaseBackupsResult; readOnly: true; destructive: false };
+  database_restore: { params: DatabaseRestoreParams; result: DatabaseRestoreResult; readOnly: false; destructive: true };
+  database_import: { params: DatabaseImportParams; result: DatabaseImportResult; readOnly: false; destructive: true };
+  database_export: { params: DatabaseExportParams; result: DatabaseExportResult; readOnly: false; destructive: false };
+  database_jobs: { params: DatabaseJobsParams; result: DatabaseJobsResult; readOnly: true; destructive: false };
+  database_job_cancel: { params: DatabaseJobCancelParams; result: DatabaseJobCancelResult; readOnly: false; destructive: false };
   backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
   backup_create: { params: BackupCreateParams; result: BackupCreateResult; readOnly: false; destructive: false };
   backup_restore: { params: BackupRestoreParams; result: BackupRestoreResult; readOnly: false; destructive: true };
@@ -6651,4 +6955,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_backups","db_host_backup","db_host_restore","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_backups","db_host_backup","db_host_restore","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];

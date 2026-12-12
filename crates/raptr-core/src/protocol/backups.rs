@@ -30,6 +30,10 @@ pub struct Backup {
     /// A .zip from an older version of Raptr: kept on this computer only.
     #[serde(default)]
     pub legacy: bool,
+    /// The server's linked databases in it (backup_restore puts them back too), and any
+    /// that were skipped, with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub databases: Vec<super::BackupDatabase>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -53,6 +57,10 @@ pub struct BackupRestore {
     /// if it's here, otherwise the first destination that has it.
     #[serde(default)]
     pub from: Option<Location>,
+    /// The databases in it (ids, from backups_list) to put back too; all of them when
+    /// left out, [] for none. The servers using them must be stopped.
+    #[serde(default)]
+    pub databases: Option<Vec<String>>,
     /// Must be true. Ask the user first.
     #[serde(default)]
     #[schemars(extend("const" = true))]
@@ -62,6 +70,9 @@ pub struct BackupRestore {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Restored {
     pub restored: String,
+    /// The databases put back too (ids).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub databases: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -167,6 +178,8 @@ pub struct BackupsOverview {
     pub every_hours: Option<u32>,
     /// When the next automatic backup is due (RFC 3339).
     pub next: Option<String>,
+    /// Backups hold dumps of the server's linked databases.
+    pub include_databases: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -227,6 +240,9 @@ pub struct BackupSettingsSet {
     /// rules).
     #[serde(default)]
     pub copy_keep: Option<std::collections::BTreeMap<String, Retention>>,
+    /// Whether backups hold dumps of the server's linked databases (on by default).
+    #[serde(default)]
+    pub include_databases: Option<bool>,
 }
 
 // Destinations -----------------------------------------------------------------------
