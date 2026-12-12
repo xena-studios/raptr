@@ -57,6 +57,8 @@ interface FakeServer {
   copyTo: string[];
   copyKeep: Record<string, Retention>;
   copies: Map<string, FakeCopy>;
+  /** Backups hold dumps of its linked databases. */
+  includeDatabases: boolean;
   online: string[];
   people: { whitelist: string[]; ops: string[]; banned: [string, string][]; whitelistOn: boolean };
   error: string | null;
@@ -80,6 +82,21 @@ interface FakeServer {
 
 /** The fake blueprint's branch: its newest commit and the ones before it. */
 const BLUEPRINT_HEAD = "a1b2c3d4e5f6";
+
+/** A blueprint whose repo is called …network shares a LuckPerms database between its
+ *  servers: `[databases.luckperms]` with `plugins = ["luckperms"]`, listed by each. */
+function blueprintDatabases(
+  repo: string | null | undefined,
+): { label: string; plugins: string[] }[] {
+  return repo?.toLowerCase().endsWith("network")
+    ? [{ label: "luckperms", plugins: ["luckperms"] }]
+    : [];
+}
+
+/** The blueprint's name, from its repo: `xena-studios/network` → `network`. */
+function blueprintTitle(repo: string): string {
+  return repo.split("/").pop() ?? "Blueprint";
+}
 
 /** "owner/repo", as opposed to a full Git link or a folder (/… or ~/…). */
 function isGitHubShorthand(repo: string): boolean {
@@ -439,6 +456,19 @@ export class FakeEngine implements Transport {
     server: (id) => this.server(id),
     emit: (e) => this.emit(e),
     later: (ms, run) => this.later(ms, run),
+    serverBackups: (db) =>
+      [...this.servers.values()].flatMap((s) =>
+        s.backups
+          .filter((b) => b.databases?.some((x) => x.id === db && !x.skipped))
+          .map((b) => ({
+            name: b.name,
+            server: s.id,
+            source_name: s.name,
+            created: b.created,
+            automatic: b.automatic,
+            label: b.label,
+          })),
+      ),
   });
 
   constructor(options: FakeOptions = {}) {
@@ -460,6 +490,23 @@ export class FakeEngine implements Transport {
     smp.activity = fakeHistory(smp.game, smp.version);
     smp.domain = "play.example.com";
     smp.backups = fakeBackups();
+    // Its LuckPerms database is in the backups made since it was set up, bar one when
+    // its host couldn't start.
+    for (const [i, b] of smp.backups.entries()) {
+      if (b.legacy || Date.now() - Date.parse(b.created) > 9 * 24 * 3_600_000) continue;
+      b.databases = [
+        {
+          id: "mariadb/smp_luckperms",
+          name: "smp_luckperms",
+          label: "luckperms",
+          engine: "mariadb",
+          skipped:
+            i === 2
+              ? "its host didn't start: no container engine was running (start Docker, or pick one in Settings)"
+              : null,
+        },
+      ];
+    }
     smp.copyTo = ["b2"];
     smp.copyKeep = { b2: { ...REMOTE_KEEP } };
     smp.copies.set("b2", {
@@ -558,6 +605,7 @@ export class FakeEngine implements Transport {
       copyTo: [],
       copyKeep: {},
       copies: new Map(),
+      includeDatabases: true,
       online: [],
       people: {
         whitelist: ["Steve", "Alex", "Notch"],
@@ -804,6 +852,7 @@ export class FakeEngine implements Transport {
         };
         return [{ ...c, name: d.name, kind: d.kind, keep: s.copyKeep[to] ?? REMOTE_KEEP }];
       }),
+      include_databases: s.includeDatabases,
     };
   }
 
@@ -1025,6 +1074,7 @@ export class FakeEngine implements Transport {
         ...s.blueprint,
         latest: BLUEPRINT_HEAD,
         behind: !!synced && synced !== BLUEPRINT_HEAD,
+        databases: this.databases.blueprintDatabases(s.id),
       };
     }
     return {
@@ -1041,7 +1091,16 @@ export class FakeEngine implements Transport {
       latest: null,
       behind: false,
       dev: false,
+      databases: [],
     };
+  }
+
+  /** A sync's databases: the blueprint's made once and linked to this server. */
+  private syncDatabases(s: FakeServer): void {
+    const repo = s.blueprint?.repo;
+    if (!repo) return;
+    for (const d of blueprintDatabases(repo))
+      this.databases.blueprintSync(blueprintTitle(repo), d.label, s.id, d.plugins);
   }
 
   private linked(id: string): FakeServer {
@@ -1111,6 +1170,14 @@ export class FakeEngine implements Transport {
         { name: "FORWARDING_SECRET", ask: null, optional: false, generate: true, set: true },
       ],
       settings: synced === commit ? [] : ["Memory: 4096 → 6144 MB"],
+      databases: blueprintDatabases(s.blueprint?.repo).flatMap((d) =>
+        this.databases.blueprintPreview(
+          blueprintTitle(s.blueprint?.repo ?? ""),
+          d.label,
+          s.id,
+          d.plugins,
+        ),
+      ),
     };
   }
   private server(id: string): FakeServer {
@@ -1580,6 +1647,12 @@ export class FakeEngine implements Transport {
     database_password_rotate: (p) => this.databases.rotate(p),
     database_plugins: (p) => this.databases.plugins(p),
     database_use_plugin: (p) => this.databases.usePlugin(p),
+    database_backups: (p) => this.databases.backups(p),
+    database_restore: (p) => this.databases.restore(p),
+    database_import: (p) => this.databases.import(p),
+    database_export: (p) => this.databases.export(p),
+    database_jobs: (p) => this.databases.jobsList(p),
+    database_job_cancel: (p) => this.databases.jobCancel(p),
     backups_list: ({ id }) => this.server(id).backups,
     backup_create: ({ id, label }) => {
       const s = this.server(id);
@@ -1593,6 +1666,15 @@ export class FakeEngine implements Transport {
         label: label?.trim() || null,
         locations: ["local"],
         legacy: false,
+        databases: s.includeDatabases
+          ? this.databases.list({ server: id }).map((d) => ({
+              id: d.id,
+              name: d.name,
+              label: d.links.find((l) => l.server === id)?.label ?? d.name,
+              engine: d.engine,
+              skipped: null,
+            }))
+          : [],
       };
       s.backups.unshift(backup);
       this.record(id, "backup", "Manual backup made (460 MB, 6 MB new)");
@@ -1600,13 +1682,16 @@ export class FakeEngine implements Transport {
       for (const to of s.copyTo) this.copyBackup(s, backup.name, to);
       return backup;
     },
-    backup_restore: ({ id, name, confirm }) => {
+    backup_restore: ({ id, name, databases, confirm }) => {
       if (!confirm)
         throw new RpcError(ErrorCode.NeedsConfirm, `This replaces the files with ${name}.`);
       const backup = this.server(id).backups.find((b) => b.name === name);
       if (backup && !backup.locations.includes("local")) backup.locations.unshift("local");
+      const held = (backup?.databases ?? []).filter((d) => !d.skipped).map((d) => d.id);
+      const back = databases == null ? held : held.filter((d) => databases.includes(d));
       this.emit({ type: "backups_changed", id });
-      return { restored: name };
+      if (back.length) this.emit({ type: "databases_changed" });
+      return { restored: name, databases: back };
     },
     backup_files: ({ id, name, path }) => {
       const s = this.server(id);
@@ -1627,9 +1712,10 @@ export class FakeEngine implements Transport {
       };
     },
     backups_overview: ({ id }) => this.overview(this.server(id)),
-    backup_settings_set: ({ id, keep, copy_to, copy_keep }) => {
+    backup_settings_set: ({ id, keep, copy_to, copy_keep, include_databases }) => {
       const s = this.server(id);
       if (keep) s.backupKeep = retention(keep);
+      if (include_databases != null) s.includeDatabases = include_databases;
       if (copy_to) {
         for (const to of copy_to) this.destination(to);
         const added = copy_to.filter((to) => !s.copyTo.includes(to));
@@ -2465,6 +2551,7 @@ export class FakeEngine implements Transport {
         latest: null,
         behind: false,
         dev: false,
+        databases: [],
       };
       return this.blueprintPreview(s);
     },
@@ -2510,6 +2597,7 @@ export class FakeEngine implements Transport {
         },
       ];
       s.blueprintReleases.unshift({ commit, subject, at, changed: 4, ok: true, message });
+      this.syncDatabases(s);
       link.synced = { commit, subject, at };
       link.sync_at_next_start = false;
       return { commit, changed: 4, checked: s.state === "running", message };
@@ -2538,6 +2626,7 @@ export class FakeEngine implements Transport {
           latest: null,
           behind: false,
           dev: false,
+          databases: [],
         };
       if (link) s.blueprintSecrets = { ...s.blueprintSecrets, DB_PASSWORD: "kept" };
       return {
@@ -2571,7 +2660,7 @@ export class FakeEngine implements Transport {
           "game has a EULA to accept first (Minecraft's: https://aka.ms/MinecraftEULA).",
         );
       const names = ["game", "proxy"].filter((n) => !servers?.length || servers.includes(n));
-      const title = repo.split("/").pop() ?? "Blueprint";
+      const title = blueprintTitle(repo);
       const ids = names.map((name, i) => {
         let id = `${title}-${name}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
         while (this.servers.has(id)) id += "-2";
@@ -2599,8 +2688,14 @@ export class FakeEngine implements Transport {
           latest: null,
           behind: false,
           dev: false,
+          databases: [],
         };
-        this.later(1200, () => this.setState(id, "stopped"));
+        // Installed, then synced: the blueprint's databases are made and linked.
+        this.later(1200, () => {
+          this.setState(id, "stopped");
+          this.syncDatabases(s);
+          this.emit({ type: "servers_changed" });
+        });
         return id;
       });
       this.emit({ type: "servers_changed" });

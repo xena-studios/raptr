@@ -260,6 +260,7 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
             latest: None,
             dev: false,
             behind: false,
+            databases: Vec::new(),
         },
         Some(l) => p::BlueprintStatus {
             linked: true,
@@ -283,6 +284,18 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
                 subject: s.subject,
                 at: s.at.to_rfc3339(),
             }),
+            databases: core
+                .blueprint_databases(id)
+                .into_iter()
+                .map(|d| p::BlueprintDatabase {
+                    label: d.label,
+                    database: d.database,
+                    name: d.name,
+                    engine: d.engine.name().into(),
+                    plugins: d.plugins,
+                    shared_with: d.shared_with,
+                })
+                .collect(),
         },
     })
 }
@@ -332,5 +345,14 @@ fn preview_view(p: Preview) -> p::BlueprintPreview {
             })
             .collect(),
         settings: p.settings,
+        databases: p
+            .databases
+            .into_iter()
+            .map(|d| p::BlueprintDbChange {
+                label: d.label,
+                kind: d.kind,
+                text: d.text,
+            })
+            .collect(),
     }
 }

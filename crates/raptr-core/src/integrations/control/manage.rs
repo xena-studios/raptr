@@ -162,6 +162,9 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             if q.names.is_empty() {
                 return Err(RpcError::params("pick something to pack"));
             }
+            if super::methods::is_ai() {
+                core.refuse_packing_database_passwords(&q.id, &q.dir, &q.names)?;
+            }
             let format = match q.format {
                 p::Archive::Zip => ArchiveFormat::Zip,
                 p::Archive::TarGz => ArchiveFormat::TarGz,

@@ -4,12 +4,15 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A database engine. MariaDB for now.
+/// A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
+/// host).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DbEngine {
     #[default]
     Mariadb,
+    Postgres,
+    Valkey,
 }
 
 /// What a database host is doing.
@@ -33,7 +36,7 @@ pub struct DbHostView {
     pub id: String,
     pub name: String,
     pub engine: DbEngine,
-    /// The version line: "11.4".
+    /// The version line: "11.4", "17", "8.1".
     pub version: String,
     /// Its port on this computer (127.0.0.1 only).
     pub port: u16,
@@ -92,10 +95,10 @@ pub struct DbHostCreate {
     /// A name; defaults to the engine's ("MariaDB").
     #[serde(default)]
     pub name: Option<String>,
-    /// mariadb (the only one so far).
+    /// mariadb (the default), postgres or valkey. A Valkey host holds one database.
     #[serde(default)]
     pub engine: DbEngine,
-    /// Defaults to the engine's (512 for MariaDB).
+    /// Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).
     #[serde(default)]
     pub memory_mb: Option<u32>,
 }
@@ -161,9 +164,13 @@ pub struct DbHostLogs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseCreate {
-    /// The host to make it in; empty: the MariaDB host, made the first time.
+    /// The host to make it in; empty: the engine's first host, made the first time (for
+    /// valkey, a host of its own).
     #[serde(default)]
     pub host: Option<String>,
+    /// Which engine when no host is given: mariadb (the default), postgres or valkey.
+    #[serde(default)]
+    pub engine: Option<DbEngine>,
     /// What it's for: "luckperms". Letters, digits and _.
     pub label: String,
     /// Link it to this server (its name becomes `<server>_<label>`).
@@ -227,7 +234,8 @@ pub struct DatabaseConnection {
     pub port: u16,
     pub database: String,
     pub user: String,
-    /// `mysql://user@host:port/database`, without the password.
+    /// `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
+    /// without the password.
     pub url: String,
     /// The environment variables the server gets (when asked for a server).
     pub variables: Vec<String>,
@@ -268,6 +276,9 @@ pub struct DatabasePlugin {
     pub has_local_data: bool,
     /// Raptr can move its data across.
     pub can_move_data: bool,
+    /// Where the plugin explains moving its data itself (a web page), for plugins
+    /// Raptr can't move.
+    pub notes: Option<String>,
     /// The database it uses now, when Raptr set it up.
     pub database: Option<String>,
 }
@@ -281,6 +292,11 @@ pub struct DatabaseUsePlugin {
     pub server: String,
     /// The plugin's id, from database_plugins.
     pub plugin: String,
+    /// Switch even though the plugin has data in its own files that Raptr can't move
+    /// (has_local_data without can_move_data): it starts empty in the database and the
+    /// old files stay. Ask the user first.
+    #[serde(default)]
+    pub start_empty: bool,
     /// Must be true when an AI tool calls this. Ask the user first.
     #[serde(default)]
     pub confirm: bool,
@@ -297,4 +313,136 @@ pub struct DbHostRestore {
     #[serde(default)]
     #[schemars(extend("const" = true))]
     pub confirm: bool,
+}
+
+/// A linked database in a server's backup.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct BackupDatabase {
+    /// The database's id (`<host>/<name>`), from databases_list.
+    pub id: String,
+    /// Its name in the engine.
+    pub name: String,
+    /// How the server knew it ("luckperms").
+    pub label: String,
+    pub engine: DbEngine,
+    /// Why it isn't in the backup ("its host didn't start: …"); empty when it is.
+    pub skipped: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseRestore {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// The backup's name, from database_backups.
+    pub backup: String,
+    /// The server whose backup it is (from database_backups); empty: one of its host's
+    /// own backups.
+    #[serde(default)]
+    pub server: Option<String>,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+/// A backup that holds a database: one of its host's own, or a server's.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DatabaseBackup {
+    /// Pass it to database_restore as backup.
+    pub name: String,
+    /// The server whose backup it is; empty for the host's own backups.
+    pub server: Option<String>,
+    /// The server's or the host's name.
+    pub source_name: String,
+    /// RFC 3339.
+    pub created: String,
+    pub automatic: bool,
+    /// Its note ("Before restore").
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseImport {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// A .sql or .sql.gz file on this computer (absolute path).
+    pub file: String,
+    /// Must be true: the file's SQL runs in the database. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseExport {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a
+    /// new file's path ending in .sql.gz. Nothing there is replaced.
+    pub to: String,
+    /// AI tools: must be true (the database's data is written to a file on this
+    /// computer, which could be a server's folder). Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseJobKind {
+    Import,
+    Export,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseJobState {
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// An import or export, and how far it's got.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DatabaseJob {
+    /// Pass it to database_job_cancel.
+    pub job: u64,
+    /// The database's id.
+    pub database: String,
+    pub kind: DatabaseJobKind,
+    /// The file it reads (import) or writes (export).
+    pub file: String,
+    /// What it's doing now: "Backing up first…", "Importing…".
+    pub step: String,
+    /// Bytes of the file read (import) or written (export) so far.
+    pub done: u64,
+    /// The file's size, for an import.
+    pub total: Option<u64>,
+    pub state: DatabaseJobState,
+    /// Why it failed, or what happened after a cancel or failure.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DatabaseJobStarted {
+    /// Follow it with database_jobs; stop it with database_job_cancel.
+    pub job: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseJobsQuery {
+    /// Only this database's jobs (its id); empty: every database's.
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseJobCancel {
+    /// The job, from database_jobs.
+    pub job: u64,
 }

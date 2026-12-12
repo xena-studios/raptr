@@ -227,7 +227,7 @@ fn apply_cmd(
         Err(_) => State::default(),
     };
     let env_file = read_env(&folder.join(".env"));
-    let values = |name: &str| {
+    let from_env = |name: &str| {
         std::env::var(name)
             .ok()
             .filter(|v| !v.is_empty())
@@ -237,6 +237,12 @@ fn apply_cmd(
                     .find(|(k, _)| k == name)
                     .map(|(_, v)| v.clone())
             })
+    };
+    // `{{db.luckperms.password}}` from LUCKPERMS_DB_PASSWORD, as a linked server gets it.
+    let values = |name: &str| {
+        let engine = blueprint::databases::engine_of(&loaded.blueprint, name);
+        from_env(name)
+            .or_else(|| blueprint::databases::env_name(name, engine).and_then(|n| from_env(&n)))
     };
     let (plugin_dir, fit) = loaded.fit(server);
     let cache = std::env::temp_dir().join("raptr-blueprint-cache");
@@ -449,8 +455,9 @@ fn test(
             .context("installing")?;
             println!("done.");
 
-            // The blueprint, with secrets from the environment (or made up).
-            let values = |key: &str| {
+            // The blueprint, with secrets from the environment (or made up). No
+            // database is made for a test: `{{db.…}}` gets stand-ins.
+            let from_env = |key: &str| {
                 std::env::var(key)
                     .ok()
                     .filter(|v| !v.is_empty())
@@ -460,7 +467,28 @@ fn test(
                             .find(|(k, _)| k == key)
                             .map(|(_, v)| v.clone())
                     })
-                    .or_else(|| dummy_secrets.then(|| "test".to_string()))
+            };
+            if !server.databases.is_empty() {
+                println!(
+                    "Databases ({}) aren't made for a test: their templates get stand-in values.",
+                    server.databases.join(", ")
+                );
+            }
+            let values = |key: &str| {
+                from_env(key)
+                    .or_else(|| {
+                        let label = key.strip_prefix("db.")?.split('.').next()?;
+                        if !server.databases.iter().any(|d| d == label) {
+                            return None;
+                        }
+                        let engine = blueprint::databases::engine_of(&loaded.blueprint, key);
+                        blueprint::databases::env_name(key, engine)
+                            .and_then(|n| from_env(&n))
+                            .or_else(|| blueprint::databases::placeholder(key, engine))
+                    })
+                    .or_else(|| {
+                        (dummy_secrets && !key.starts_with("db.")).then(|| "test".to_string())
+                    })
             };
             let folder = core.paths().server(&id);
             let (plugin_dir, fit) = loaded.fit(name);

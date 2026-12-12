@@ -60,6 +60,14 @@
         "$ref": "#/$defs/Secret"
       },
       "default": {}
+    },
+    "databases": {
+      "description": "Databases the servers share, by label (`luckperms`). Raptr makes each one once\nfor the blueprint and links it to the servers that list it.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Database"
+      },
+      "default": {}
     }
   },
   "additionalProperties": false,
@@ -207,6 +215,14 @@
           "minimum": 0,
           "maximum": 65535,
           "default": null
+        },
+        "databases": {
+          "description": "Databases it uses, by label (from `[databases]`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       },
       "additionalProperties": false,
@@ -545,6 +561,34 @@
           "description": "May be left empty.",
           "type": "boolean",
           "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Database": {
+      "description": "A database the blueprint's servers use. Its password never goes in Git: servers\nget it as variables (`LUCKPERMS_DB_PASSWORD`) and templates\n(`{{db.luckperms.password}}`).",
+      "type": "object",
+      "properties": {
+        "engine": {
+          "description": "The engine: `mariadb` (the default), `postgres` or `valkey`, as far as this\nRaptr runs them.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "mariadb",
+            "postgres",
+            "valkey"
+          ]
+        },
+        "plugins": {
+          "description": "Plugins Raptr sets up to use it on the servers that list it (`luckperms`), as\n\"Use for LuckPerms\" does.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       },
       "additionalProperties": false

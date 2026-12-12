@@ -33,7 +33,23 @@ fn gone() -> Error {
 
 /// A backup as the protocol shows it.
 pub fn to_protocol(b: &BackupInfo, locations: Vec<String>) -> p::Backup {
+    let databases = b
+        .databases
+        .iter()
+        .map(|d| p::BackupDatabase {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            label: d.label.clone(),
+            engine: match d.engine {
+                crate::databases::DbEngine::Mariadb => p::DbEngine::Mariadb,
+                crate::databases::DbEngine::Postgres => p::DbEngine::Postgres,
+                crate::databases::DbEngine::Valkey => p::DbEngine::Valkey,
+            },
+            skipped: d.skipped.clone(),
+        })
+        .collect();
     p::Backup {
+        databases,
         name: b.name.clone(),
         created: b.created.to_rfc3339(),
         size: b.size,
@@ -97,7 +113,12 @@ fn is_local(inner: &Inner, id: &str, name: &str) -> bool {
 
 /// Makes sure a backup is on this computer (all of it), downloading it from `from` or
 /// the first destination that has it.
-async fn ensure_local(inner: &Arc<Inner>, id: &str, name: &str, from: Option<&str>) -> Result<()> {
+pub(crate) async fn ensure_local(
+    inner: &Arc<Inner>,
+    id: &str,
+    name: &str,
+    from: Option<&str>,
+) -> Result<()> {
     checked_name(name)?;
     let here = is_local(inner, id, name);
     let dest = match from {
@@ -277,6 +298,7 @@ async fn overview(inner: &Arc<Inner>, id: &str) -> Result<p::BackupsOverview> {
         copies,
         every_hours,
         next,
+        include_databases: config.backups.include_databases,
     })
 }
 
@@ -337,6 +359,9 @@ fn set_settings(inner: &Arc<Inner>, q: p::BackupSettingsSet) -> Result<()> {
                 }
                 config.backups.copy_keep.insert(dest, keep);
             }
+        }
+        if let Some(include) = q.include_databases {
+            config.backups.include_databases = include;
         }
         Ok(added)
     })?;
@@ -485,13 +510,16 @@ impl crate::Core {
         self.spawn(async move { super::create_labeled(&inner, &id, false, label).await })
     }
 
-    /// Restores a backup from this computer or a destination (downloading it first).
+    /// Restores a backup from this computer or a destination (downloading it first), with
+    /// the linked databases it holds: `databases` (ids), or all when `None`. Returns the
+    /// databases put back.
     pub fn restore_backup_from(
         &self,
         id: &str,
         name: &str,
         from: Option<String>,
-    ) -> impl Future<Output = Result<()>> + 'static {
+        databases: Option<Vec<String>>,
+    ) -> impl Future<Output = Result<Vec<String>>> + 'static {
         let (inner, id, name) = (self.inner.clone(), id.to_string(), name.to_string());
         self.spawn(async move {
             if inner.state(&id)?.can_kill() {
@@ -500,7 +528,7 @@ impl crate::Core {
                 ));
             }
             ensure_local(&inner, &id, &name, from.as_deref()).await?;
-            restore(&inner, &id, &name).await
+            restore(&inner, &id, &name, databases).await
         })
     }
 

@@ -217,7 +217,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<ReadFile, FileText>(
         "read_file",
-        "Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change.",
+        "Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change. Linked databases' passwords show as ‹password hidden›; leave those where they are and write_file puts the passwords back.",
     )
     .read_only(),
     method::<WriteFile, Written>(
@@ -297,12 +297,12 @@ pub static METHODS: &[Method] = &[
     ),
     method::<NoParams, Vec<DbHostView>>(
         "db_hosts_list",
-        "The database hosts Raptr runs (MariaDB in a container), with their state, port on this computer, memory and how many databases each holds.",
+        "The database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
     )
     .read_only(),
     method::<DbHostCreate, Option<DbHostView>>(
         "db_host_create",
-        "Make a database host (MariaDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+        "Make a database host (MariaDB, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
     ),
     method::<DbHostPower, Done>(
         "db_host_power",
@@ -347,7 +347,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseCreate, Option<DatabaseView>>(
         "database_create",
-        "Make a database with its own user (in a MariaDB host, made the first time), and link it to a server: the server gets its address and password as environment variables and {{db.<label>.*}} in templates from its next start. database_use_plugin puts it in a plugin's settings.",
+        "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
     ),
     method::<DatabaseDelete, Done>(
         "database_delete",
@@ -383,18 +383,47 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseUsePlugin, Done>(
         "database_use_plugin",
-        "Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Ask the user first and pass confirm.",
+        "Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Data is moved only into a database no other server uses and with no tables yet, and its host is backed up first. Ask the user first and pass confirm.",
     )
     .ask_first(),
+    method::<DatabaseId, Vec<DatabaseBackup>>(
+        "database_backups",
+        "The backups that hold a database: its host's own (dumps of every database in it) and its servers' backups (which include their linked databases), newest first.",
+    )
+    .read_only(),
+    method::<DatabaseRestore, Done>(
+        "database_restore",
+        "Put one database back as it was in a backup from database_backups (its host's or a server's), leaving the server's files and other databases alone. Its host is backed up first; the servers using it must be stopped. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabaseImport, DatabaseJobStarted>(
+        "database_import",
+        "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabaseExport, DatabaseJobStarted>(
+        "database_export",
+        "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseJobsQuery, Vec<DatabaseJob>>(
+        "database_jobs",
+        "Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes).",
+    )
+    .read_only(),
+    method::<DatabaseJobCancel, TransferCancelled>(
+        "database_job_cancel",
+        "Stop a running database import (the database is put back as it was) or export (the unfinished file is removed).",
+    ),
     method::<ServerId, Vec<Backup>>("backups_list", "A server's backups, newest first.")
         .read_only(),
     method::<BackupCreate, Backup>(
         "backup_create",
-        "Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
+        "Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). Its linked databases are dumped into it too unless turned off with backup_settings_set. A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
     ),
     method::<BackupRestore, Restored>(
         "backup_restore",
-        "Replace a stopped server's files with a backup (the current files are backed up first). A backup that's only at a destination is downloaded first. Destructive: ask the user first.",
+        "Replace a stopped server's files with a backup (the current files are backed up first), and put back the linked databases it holds (all by default; choose with databases, [] for none; the servers using them must be stopped). A backup that's only at a destination is downloaded first. Destructive: ask the user first.",
     )
     .destructive(),
     method::<BackupFiles, Vec<BackupFile>>(
@@ -414,7 +443,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<BackupSettingsSet, BackupsOverview>(
         "backup_settings_set",
-        "Change which automatic backups a server keeps here and at its destinations, and which destinations it copies to.",
+        "Change which automatic backups a server keeps here and at its destinations, which destinations it copies to, and whether its backups include its linked databases.",
     ),
     method::<BackupCopy, Done>(
         "backup_copy",
@@ -777,7 +806,7 @@ pub static METHODS: &[Method] = &[
     method::<ServerId, BlueprintStatus>("blueprint_status", "Whether a server is linked to a blueprint, where, and its last sync.").read_only(),
     method::<ServerId, BlueprintPreview>(
         "blueprint_preview",
-        "What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, and secrets still to fill in. Changes nothing.",
+        "What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, databases it makes, links or unlinks (never deletes), and secrets still to fill in. Changes nothing.",
     )
     .read_only(),
     method::<BlueprintSync, BlueprintSyncResult>(
@@ -788,7 +817,7 @@ pub static METHODS: &[Method] = &[
     method::<BlueprintSecretSet, Done>("blueprint_secret_set", "Set one of a linked server's secrets (kept out of Git and out of the server's settings file).").not_a_tool(),
     method::<BlueprintSave, BlueprintSaved>(
         "blueprint_save",
-        "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
+        "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<ServerId, Vec<BlueprintRelease>>(

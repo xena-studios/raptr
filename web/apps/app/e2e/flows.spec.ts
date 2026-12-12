@@ -651,8 +651,8 @@ test("databases: a server's linked database, with its variables", async ({ page 
 test("databases: make one from a server, and show its password", async ({ page }) => {
   await page.goto("/#/servers/smp/databases");
   const name = page.getByRole("textbox", { name: "New database's name" });
-  await expect(name).toHaveValue("data");
-  await name.fill("coreprotect");
+  // The first installed plugin without a database of its own.
+  await expect(name).toHaveValue("coreprotect");
   await page.getByRole("button", { name: "New database", exact: true }).click();
   const card = page
     .getByRole("listitem")
@@ -662,6 +662,188 @@ test("databases: make one from a server, and show its password", async ({ page }
   await expect(card.locator("code")).toHaveText(/^[A-Za-z0-9]{32}$/);
   await card.getByRole("button", { name: "Hide" }).click();
   await expect(card.getByRole("button", { name: "Show password" })).toBeVisible();
+});
+
+test("databases: make a PostgreSQL one and a Valkey one from a server", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/databases");
+  const name = page.getByRole("textbox", { name: "New database's name" });
+  const engine = page.getByRole("combobox", { name: "Engine" });
+
+  await engine.selectOption("postgres");
+  await expect(page.getByText("Raptr sets up PostgreSQL the first time.")).toBeVisible();
+  await name.fill("plan");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const pg = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_plan" }) });
+  await expect(pg.getByText("PostgreSQL", { exact: true }).first()).toBeVisible();
+  await expect(pg.getByRole("button", { name: "Copy PLAN_DATABASE_URL" })).toBeVisible();
+  await expect(pg.getByText("15432")).toBeVisible();
+
+  await engine.selectOption("valkey");
+  await expect(page.getByText("Raptr gives it a small Valkey host of its own.")).toBeVisible();
+  await name.fill("cache");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const vk = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_cache" }) });
+  await expect(vk.getByRole("button", { name: "Copy CACHE_REDIS_URL" })).toBeVisible();
+  await expect(vk.getByRole("button", { name: "Copy CACHE_REDIS_USER" })).toBeVisible();
+  await expect(vk.getByText("16379")).toBeVisible();
+  // One keyspace: no database name to copy.
+  await expect(vk.getByRole("button", { name: "Copy the database" })).toHaveCount(0);
+
+  // Each shows on the Databases page, Valkey's on a host of its own.
+  await page.goto("/#/databases");
+  await expect(page.getByText(/PostgreSQL 17 · port 15432 on this computer/)).toBeVisible();
+  await expect(page.getByText(/Valkey 8\.1 · port 16379 on this computer/)).toBeVisible();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^Valkey smp_cache/ })
+    .click();
+  await expect(page.getByRole("heading", { name: "Database", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New database", exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("databases: a new host picks its engine", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases");
+  await page.getByRole("button", { name: "New database host" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Engine").selectOption("valkey");
+  await expect(dialog.getByLabel("Memory")).toHaveValue("128");
+  await dialog.getByLabel("Engine").selectOption("postgres");
+  await expect(dialog.getByLabel("Memory")).toHaveValue("512");
+  await dialog.getByRole("button", { name: "Make it" }).click();
+  await expect(page.getByText(/PostgreSQL 17 · port 15432 on this computer/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("databases: use one for CoreProtect, whose old data stays", async ({ page }) => {
+  await page.goto("/#/servers/smp/databases");
+  const plugins = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Use for a plugin" }) });
+  const row = (name: string) =>
+    plugins.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
+  const plan = row("Plan");
+  await expect(plan.getByText("Raptr moves its data across")).toBeVisible();
+  const cp = row("CoreProtect");
+  await expect(cp.getByText("it starts empty in the database")).toBeVisible();
+  await expect(cp.getByRole("link", { name: /How to move it/ })).toHaveAttribute(
+    "href",
+    /CoreProtect/,
+  );
+  await expect(row("LiteBans")).toBeVisible();
+
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unlink smp_coreprotect" })).toBeVisible();
+  await cp.getByRole("combobox", { name: "Database for CoreProtect" }).selectOption({
+    label: "smp_coreprotect",
+  });
+  await cp.getByRole("button", { name: "Use it" }).click();
+  const dialog = page.getByRole("dialog", { name: "Use smp_coreprotect for CoreProtect?" });
+  await expect(dialog).toContainText("CoreProtect starts empty in the database");
+  await dialog.getByRole("button", { name: "Use for CoreProtect" }).click();
+  await expect(page.getByText(/Its old data stays in its own files/)).toBeVisible();
+  await expect(cp.getByText("Uses smp_coreprotect")).toBeVisible();
+});
+
+test("backups: restore one with its database, or without it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/backups");
+  // Restoring needs the server stopped (asking first if people are playing).
+  const header = page.getByRole("main").locator("header").first();
+  await expect(header.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await header.getByRole("button", { name: "Stop", exact: true }).click();
+  const stopAnyway = page.getByRole("dialog").getByRole("button", { name: "Stop", exact: true });
+  const stopped = header.getByText("Stopped", { exact: true });
+  await expect(stopped.or(stopAnyway)).toBeVisible({ timeout: 10_000 });
+  if (await stopAnyway.isVisible()) await stopAnyway.click();
+  await expect(stopped).toBeVisible({ timeout: 10_000 });
+
+  // Backups say which databases they hold, and which they couldn't.
+  await expect(page.getByText("Without smp_luckperms").first()).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: "Before update to build 130" });
+  await expect(row.getByText("With smp_luckperms")).toBeVisible();
+
+  // Its database is ticked to start with; without it, only the files come back.
+  await row.getByRole("button", { name: "Restore" }).click();
+  let dialog = page.getByRole("dialog", { name: "Restore this backup?" });
+  const box = dialog.getByRole("checkbox", { name: "smp_luckperms" });
+  await expect(box).toBeChecked();
+  await box.click();
+  await expect(box).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(page.getByText("Restored", { exact: true })).toBeVisible();
+
+  // With it.
+  await row.getByRole("button", { name: "Restore" }).click();
+  dialog = page.getByRole("dialog", { name: "Restore this backup?" });
+  await expect(dialog.getByRole("checkbox", { name: "smp_luckperms" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(page.getByText("Restored, with its database")).toBeVisible();
+
+  // Shared with another server: said, and not ticked to start with.
+  await page.goto("/#/servers/valheim/databases");
+  await page.getByRole("button", { name: "Link an existing one" }).click();
+  await page.getByRole("combobox", { name: "Database" }).selectOption("mariadb/smp_luckperms");
+  await page.getByRole("button", { name: "Link", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unlink smp_luckperms" })).toBeVisible();
+  await page.goto("/#/servers/smp/backups");
+  await row.getByRole("button", { name: "Restore" }).click();
+  dialog = page.getByRole("dialog", { name: "Restore this backup?" });
+  await expect(dialog.getByText("Shared with Vikings")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "smp_luckperms" })).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  // And backups can leave the databases out.
+  const include = page.getByRole("switch", { name: "Include its databases" });
+  await expect(include).toBeChecked();
+  await include.click();
+  await expect(page.getByText("Backups hold the server's files only.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("databases: export, import (and stop one), and restore a database", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb");
+  await page.getByRole("textbox", { name: "New database's name" }).fill("scratch");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Delete scratch" }) });
+  await expect(card).toBeVisible();
+
+  // Export: in a browser there's no picker, so the folder is typed.
+  await card.getByRole("button", { name: "Export scratch" }).click();
+  let dialog = page.getByRole("dialog", { name: "Export scratch" });
+  await dialog.getByLabel("Folder or file", { exact: true }).fill("/tmp/exports");
+  await dialog.getByRole("button", { name: "Export", exact: true }).click();
+  const jobs = card.getByRole("list", { name: "Imports and exports" });
+  await expect(jobs.getByText(/\/tmp\/exports\/scratch-.*\.sql\.gz/)).toBeVisible();
+  await expect(page.getByText("Exported scratch")).toBeVisible({ timeout: 10_000 });
+
+  // Import, and stop it partway: the database is put back as it was.
+  await card.getByRole("button", { name: "Import into scratch" }).click();
+  dialog = page.getByRole("dialog", { name: "Import into scratch" });
+  await expect(dialog).toContainText("if the file fails it's put back as it was");
+  await dialog.getByLabel("File", { exact: true }).fill("/tmp/dump.sql.gz");
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(jobs.getByRole("progressbar", { name: "Import progress" })).toBeVisible();
+  await jobs.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("Stopped the import")).toBeVisible({ timeout: 10_000 });
+  await expect(jobs.getByText(/put back as it was/)).toBeVisible();
+
+  // Restore it from one of its host's backups.
+  await card.getByRole("button", { name: "Restore scratch" }).click();
+  dialog = page.getByRole("dialog", { name: "Restore scratch" });
+  await expect(dialog.getByText("MariaDB's own backup").first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(page.getByText(/^Put scratch back as it was/)).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test("change the theme", async ({ page }) => {
@@ -934,6 +1116,79 @@ test("blueprints: make servers from one, then start and stop the network", async
 
   // A GitHub blueprint has no dev mode.
   await expect(part.getByRole("switch", { name: "Dev mode" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("blueprints: a network's servers share its LuckPerms database", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/new");
+  await page.getByRole("button", { name: "From a blueprint…" }).click();
+  const dialog = page.getByRole("dialog", { name: "New servers from a blueprint" });
+  await dialog.getByLabel("Blueprint").fill("acme/network");
+  await dialog.getByRole("button", { name: "Find servers" }).click();
+  await dialog.getByRole("checkbox", { name: "I accept Minecraft's EULA" }).check();
+  await dialog.getByRole("button", { name: "Make 2 servers" }).click();
+  await expect(page.getByText("Made 2 servers from acme/network")).toBeVisible();
+
+  // Installed and synced: one database, made for the blueprint, used by both.
+  await page.goto("/#/servers/network-game/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  const dbs = part.getByRole("list", { name: "Blueprint databases" });
+  await expect(dbs.getByRole("listitem")).toHaveCount(1);
+  await expect(dbs).toContainText("luckperms");
+  await expect(dbs).toContainText("network_luckperms");
+  await expect(dbs).toContainText("used by luckperms");
+  await expect(dbs).toContainText("Shared with network proxy");
+
+  // The Databases page has the one database, linked to both servers.
+  await page.goto("/#/servers/network-proxy/databases");
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink network_luckperms" }) });
+  await expect(card.getByRole("button", { name: "Copy LUCKPERMS_DB_HOST" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("blueprints: a server keeps its own database when its blueprint has one", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  await part.getByRole("button", { name: "Link a blueprint" }).click();
+  const link = page.getByRole("dialog", { name: "Link a blueprint" });
+  await link.getByLabel("Blueprint").fill("acme/network");
+  await link.getByRole("button", { name: "Find servers" }).click();
+  await link.getByLabel("Which server is this?").selectOption("game");
+  await link.getByRole("button", { name: "Link", exact: true }).click();
+
+  // The preview lists it with the other changes.
+  let preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
+  await expect(preview.getByRole("heading", { name: "Databases" })).toBeVisible();
+  await expect(
+    preview.getByRole("listitem").filter({
+      hasText:
+        "Use smp_luckperms (already linked as luckperms) as the blueprint's luckperms database",
+    }),
+  ).toContainText("Kept");
+  await expect(preview).toContainText("a database is never deleted by a sync");
+  await preview.getByRole("button", { name: "Cancel" }).click();
+
+  await part.getByLabel(/DB_PASSWORD/).fill("hunter2");
+  await part.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved DB_PASSWORD")).toBeVisible();
+  await part.getByRole("button", { name: "Check for changes" }).click();
+  preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
+  // It's running (asking first once people are playing).
+  await preview.getByRole("button", { name: "Sync and restart" }).click();
+  const restartAnyway = page
+    .getByRole("dialog", { name: /Restart anyway/ })
+    .getByRole("button", { name: "Restart", exact: true });
+  const synced = part.getByTestId("last-sync");
+  await expect(synced.or(restartAnyway)).toBeVisible({ timeout: 10_000 });
+  if (await restartAnyway.isVisible()) await restartAnyway.click();
+  await expect(synced).toContainText("a1b2c3d");
+  const dbs = part.getByRole("list", { name: "Blueprint databases" });
+  await expect(dbs).toContainText("smp_luckperms");
+  await expect(dbs).toContainText("Only this server so far");
   expect(errors).toEqual([]);
 });
 

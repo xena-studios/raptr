@@ -15,16 +15,18 @@ import { ago, bytes, dateTime, megabytes } from "@/lib/format";
 import { q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import { useAction } from "@/lib/use-action";
-import { MEMORY_CHOICES, useDeleteHost } from "./index";
+import { useDeleteHost } from "./index";
 import {
   Connection,
   type Database,
   type DbHost,
+  engineInfo,
   engineLine,
   HostBadge,
   HostNotice,
   HostPower,
 } from "./shared";
+import { DatabaseTools } from "./tools";
 
 export function HostPage() {
   const { host: id } = useParams({ from: "/databases/$host" });
@@ -103,14 +105,20 @@ function Databases({ host: h }: { host: DbHost }) {
     onDone: () => setLabel(""),
   });
   const mine = (all.data ?? []).filter((d) => d.host === h.id);
+  // A Valkey host holds one database.
+  const full = h.engine === "valkey" && mine.length > 0;
   function submit(e: FormEvent) {
     e.preventDefault();
     if (label.trim()) create.mutate(label.trim());
   }
   return (
     <Section
-      title="Databases"
-      description="Each has its own user that can reach only it. These details are for connecting from this computer; servers get their own in their Databases tab."
+      title={h.engine === "valkey" ? "Database" : "Databases"}
+      description={
+        h.engine === "valkey"
+          ? "Valkey has one keyspace, so this host holds one database, with its own user. These details are for connecting from this computer; servers get their own in their Databases tab."
+          : "Each has its own user that can reach only it. These details are for connecting from this computer; servers get their own in their Databases tab."
+      }
     >
       {all.isPending ? (
         <Loading />
@@ -127,20 +135,22 @@ function Databases({ host: h }: { host: DbHost }) {
           ))}
         </ul>
       )}
-      <form onSubmit={submit} className="flex max-w-md gap-2">
-        <Input
-          aria-label="New database's name"
-          placeholder="Name: letters, digits and _"
-          value={label}
-          pattern="[A-Za-z0-9_]+"
-          maxLength={32}
-          onChange={(e) => setLabel(e.target.value)}
-          className="font-mono"
-        />
-        <Button type="submit" variant="outline" disabled={!label.trim() || create.isPending}>
-          <Plus data-icon="inline-start" /> New database
-        </Button>
-      </form>
+      {!full && (
+        <form onSubmit={submit} className="flex max-w-md gap-2">
+          <Input
+            aria-label="New database's name"
+            placeholder="Name: letters, digits and _"
+            value={label}
+            pattern="[A-Za-z0-9_]+"
+            maxLength={32}
+            onChange={(e) => setLabel(e.target.value)}
+            className="font-mono"
+          />
+          <Button type="submit" variant="outline" disabled={!label.trim() || create.isPending}>
+            <Plus data-icon="inline-start" /> New database
+          </Button>
+        </form>
+      )}
     </Section>
   );
 }
@@ -190,7 +200,7 @@ function DatabaseCard({ db }: { db: Database }) {
             if (
               await confirm({
                 title: `Delete ${db.name}?`,
-                description: `Everything in it goes${db.links.length ? `, and ${db.links.map((l) => l.server_name).join(", ")} lose${db.links.length === 1 ? "s" : ""} it` : ""}. Its host is backed up first.`,
+                description: `Everything in it goes${db.links.length ? `, and ${db.links.map((l) => l.server_name).join(", ")} lose${db.links.length === 1 ? "s" : ""} it` : ""}. ${db.engine === "valkey" ? "Its Valkey host goes with it; a final backup is kept for 30 days." : "Its host is backed up first."}`,
                 confirm: "Delete",
                 destructive: true,
                 typeToConfirm: db.name,
@@ -203,6 +213,7 @@ function DatabaseCard({ db }: { db: Database }) {
         </Button>
       </div>
       <Connection db={db} />
+      <DatabaseTools db={db} />
     </li>
   );
 }
@@ -215,9 +226,10 @@ function Settings({ host: h }: { host: DbHost }) {
     failed: "Couldn't save it",
     refresh: [["db-hosts"]],
   });
-  const choices = MEMORY_CHOICES.includes(h.memory_mb)
-    ? MEMORY_CHOICES
-    : [...MEMORY_CHOICES, h.memory_mb].sort((a, b) => a - b);
+  const info = engineInfo(h.engine);
+  const choices = info.memoryChoices.includes(h.memory_mb)
+    ? info.memoryChoices
+    : [...info.memoryChoices, h.memory_mb].sort((a, b) => a - b);
   return (
     <Section title="Settings">
       <Rows>
@@ -225,7 +237,7 @@ function Settings({ host: h }: { host: DbHost }) {
           <Field
             label="Memory"
             htmlFor="db-memory"
-            help="Used from its next start. 512 MB is plenty for a few servers' plugins."
+            help={`Used from its next start. ${megabytes(info.memory)} is plenty for a few servers' plugins.`}
           >
             <Select
               id="db-memory"
@@ -336,7 +348,7 @@ function Logs({ host: h }: { host: DbHost }) {
   return (
     <Section
       title="Logs"
-      description="What MariaDB said lately, newest last."
+      description={`What ${engineInfo(h.engine).name} said lately, newest last.`}
       actions={
         <Button
           variant="outline"

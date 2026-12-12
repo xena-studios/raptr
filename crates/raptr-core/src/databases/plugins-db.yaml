@@ -6,20 +6,37 @@
 #
 #   id, name     Its id in Raptr ("luckperms") and what people call it.
 #   installs     How to find it, first match wins: a .jar in `folder` (relative to the
-#                server's folder) whose file name contains `jar` (any case). `file` is its
-#                settings file, `format` how Raptr edits it (`yaml`: in place, keeping
-#                comments and other settings; anything else isn't written yet), and
-#                `command` the plugin's console command on that platform.
-#   set          What Raptr writes. A key is `name` at the top level or `section.name` one
-#                level down. Values may use {host} {port} {database} {user} {password}.
-#   local        How to tell it keeps data in its own files: `key` (top level) is unset,
-#                `default`, or one of `values` (any case), and one of `files` (relative to
-#                the settings file's folder) exists.
-#   move         How Raptr moves that data across (leave it out when it can't): `file` is
-#                written by `export` (in the settings file's folder); Raptr waits for a
-#                console line containing `exported`, switches the settings, restarts the
-#                server, sends `import` and waits for `imported`. A line containing one
-#                of `failed` stops the move. Commands may use {command}.
+#                server's folder) whose file name has `jar` in it as a word (any case:
+#                "cmi" finds CMI-9.7.jar, not CMILib.jar). `file` is its settings file
+#                (or a list: the first that's there), found in any case ("plugins/LiteBans"
+#                is also "plugins/litebans"); the plugin must have made it already.
+#                `format` is how Raptr edits it (`yaml`: in place, keeping comments and
+#                other settings; anything else isn't written yet), and `command` the
+#                plugin's console command on that platform.
+#   set          What Raptr writes. A key is a path of names (`data.address`,
+#                `Database.MySQL.Host`). Values may use {host} {port} {database} {user}
+#                {password}; a value that is just {port} is written as a number, and
+#                true/false as they are.
+#   also         Keys under `section` go to `file` (next to the settings file) instead,
+#                when that file is there.
+#   local        How to tell it keeps data in its own files: the first of `keys` that's
+#                set is `default` (when none is) or one of `values` (any case), and one of
+#                `files` (relative to the settings file's folder) is there.
+#   move         How Raptr moves that data across (leave it out when it can't):
+#                - with `connect_first`, Raptr first writes the database's details (all
+#                  but the `local` keys) and restarts the server, for plugins that copy
+#                  straight into the database;
+#                - `export` (a command or a list, in order) is sent while the plugin still
+#                  uses its own files; Raptr waits for a console line containing one of
+#                  `exported` and, with `file`, for that file (in the settings file's
+#                  folder);
+#                - then it switches the settings, restarts the server and, with `import`
+#                  (a command or a list), sends it and waits for one of `imported`.
+#                A line containing one of `failed` stops the move (with `tag`, only lines
+#                that also hold it), and so does one of `refused`. Commands may use
+#                {command}.
+#   notes        Where the plugin explains moving its data, for plugins Raptr can't move:
+#                their old files stay, and people are pointed here.
 
 plugins:
   - id: luckperms
@@ -37,7 +54,7 @@ plugins:
       data.username: "{user}"
       data.password: "{password}"
     local:
-      key: storage-method
+      keys: [storage-method]
       default: h2
       values: [h2, sqlite, yaml, json, hocon, toml, yaml-combined, json-combined, hocon-combined, toml-combined]
       files:
@@ -69,3 +86,140 @@ plugins:
       refused:
         - Unknown command
         - Unknown or incomplete command
+
+  # CoreProtect writes its own config.yml (src/main/java/net/coreprotect/config/Config.java).
+  # 25.0 picks the database with `database-type` (duckdb for new installs, sqlite, mysql,
+  # clickhouse); older versions with `use-mysql`, which 25.0 still reads and keeps in step.
+  - id: coreprotect
+    name: CoreProtect
+    installs:
+      - { folder: plugins, jar: coreprotect, file: plugins/CoreProtect/config.yml, format: yaml, command: co }
+    set:
+      database-type: mysql
+      use-mysql: true
+      mysql-host: "{host}"
+      mysql-port: "{port}"
+      mysql-database: "{database}"
+      mysql-username: "{user}"
+      mysql-password: "{password}"
+    local:
+      keys: [database-type, use-mysql]
+      default: sqlite
+      values: [sqlite, duckdb, "false"]
+      files: [database.db, database.duckdb]
+    # Its own `co migrate-db mysql` is only in its Patreon builds.
+    notes: https://github.com/PlayPro/CoreProtect/blob/master/docs/database-migration.md
+
+  # LiteBans' default config.yml: https://gitlab.com/ruany/LiteBans/-/raw/master/config.yml
+  # One jar for every platform; Velocity's folder is plugins/litebans, Fabric's
+  # config/litebans.
+  - id: litebans
+    name: LiteBans
+    installs:
+      - { folder: plugins, jar: litebans, file: plugins/LiteBans/config.yml, format: yaml, command: litebans }
+      - { folder: mods, jar: litebans, file: config/litebans/config.yml, format: yaml, command: litebans }
+    set:
+      sql.driver: MariaDB
+      sql.address: "{host}:{port}"
+      sql.database: "{database}"
+      sql.username: "{user}"
+      sql.password: "{password}"
+    local:
+      keys: [sql.driver]
+      default: h2
+      values: [h2]
+      files: [litebans.mv.db, litebans.h2.db]
+    # Its `/litebans import start` from H2 needs the import section set up and, at times,
+    # the H2 login from h2.yml, so Raptr leaves it to the wiki.
+    notes: https://gitlab.com/ruany/LiteBans/-/wikis/Importing#litebans
+
+  # Plan's config.yml (Plan/common/src/main/resources/assets/plan/config.yml). One jar for
+  # every platform; on BungeeCord and Velocity it only uses MySQL, so there's no data to
+  # move there.
+  - id: plan
+    name: Plan
+    installs:
+      - { folder: plugins, jar: plan, file: plugins/Plan/config.yml, format: yaml, command: plan }
+    set:
+      Database.Type: MySQL
+      Database.MySQL.Host: "{host}"
+      Database.MySQL.Port: "{port}"
+      Database.MySQL.User: "{user}"
+      Database.MySQL.Password: "{password}"
+      Database.MySQL.Database: "{database}"
+    local:
+      keys: [Database.Type]
+      default: sqlite
+      values: [sqlite, h2]
+      files: [database.db]
+    # Its own move, as its wiki says (Database-management): with the database's details
+    # written but `Database.Type` still SQLite, `plan db move sqlite mysql` and
+    # `plan accept` copy database.db across (the file stays), then switch. Its lines
+    # (CommandLang): "> Success!", "> Something went wrong: …", "Ran into an issue, …".
+    move:
+      connect_first: true
+      export:
+        - "{command} db move sqlite mysql"
+        - "{command} accept"
+      exported: [Success!]
+      failed:
+        - Something went wrong
+        - Ran into an issue
+        - Operation was aborted
+        - could not begin operation
+        - Can not operate on to and from the same database
+        - Confirmation expired
+      refused:
+        - Unknown command
+        - Unknown or incomplete command
+    notes: https://github.com/plan-player-analytics/Plan/wiki/Database-management
+
+  # AdvancedBan's config.yml (core/src/main/resources/config.yml): `UseMySQL` and a
+  # `MySQL` section. Without MySQL it keeps bans in HSQLDB files in data/.
+  - id: advancedban
+    name: AdvancedBan
+    installs:
+      - { folder: plugins, jar: advancedban, file: plugins/AdvancedBan/config.yml, format: yaml, command: advancedban }
+    set:
+      UseMySQL: true
+      MySQL.IP: "{host}"
+      MySQL.DB-Name: "{database}"
+      MySQL.Username: "{user}"
+      MySQL.Password: "{password}"
+      MySQL.Port: "{port}"
+    # Older versions kept the MySQL section in MySQL.yml, which it still reads instead
+    # when it's there.
+    also: { file: MySQL.yml, section: MySQL }
+    local:
+      keys: [UseMySQL]
+      default: "false"
+      values: ["false"]
+      files: [data/storage.script, data/storage.properties]
+    # It has no move of its own; LiteBans can import from it.
+    notes: https://github.com/DevLeoko/AdvancedBan/wiki
+
+  # CMI's Settings/DataBaseInfo.yml (dataBaseInfo.yml in the plugin's folder on older
+  # versions): https://www.zrips.net/cmi/first-run/
+  - id: cmi
+    name: CMI
+    installs:
+      - folder: plugins
+        jar: cmi
+        file: [plugins/CMI/Settings/DataBaseInfo.yml, plugins/CMI/dataBaseInfo.yml]
+        format: yaml
+        command: cmi
+    set:
+      storage.method: MySQL
+      mysql.hostname: "{host}:{port}"
+      mysql.database: "{database}"
+      mysql.username: "{user}"
+      mysql.password: "{password}"
+    local:
+      keys: [storage.method]
+      default: sqlite
+      values: [sqlite]
+      # In the plugin's folder, next to Settings/ (or to the older dataBaseInfo.yml).
+      files: [../cmi.sqlite.db, cmi.sqlite.db]
+    # Its `cmi migratedatabase` switches and copies while running, and says nothing
+    # Raptr can wait for.
+    notes: https://www.zrips.net/cmi/first-run/

@@ -88,6 +88,11 @@ export function onEvent(event: Event) {
       // A host or database came, went or changed (its state, links, password).
       void queryClient.invalidateQueries({ queryKey: ["db-hosts"] });
       void queryClient.invalidateQueries({ queryKey: ["databases"] });
+      // A blueprint's shared databases show on its servers' links (not their previews,
+      // which fetch the repo).
+      void queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey[0] === "blueprint" && q.queryKey.length === 2,
+      });
       break;
     case "activity":
       // Schedule runs are recorded here too.

@@ -90,6 +90,7 @@ fn backups_are_copied_to_a_folder_and_restored_from_it() {
             keep: None,
             copy_to: Some(vec![destination.id.clone()]),
             copy_keep: None,
+            include_databases: None,
         }))
         .unwrap();
     assert_eq!(overview.copies.len(), 1);
@@ -131,7 +132,7 @@ fn backups_are_copied_to_a_folder_and_restored_from_it() {
 
     // Restoring downloads it first.
     std::thread::sleep(Duration::from_millis(1100)); // backups are named by the second
-    core.block_on(core.restore_backup_from(&id, &made.name, None))
+    core.block_on(core.restore_backup_from(&id, &made.name, None, None))
         .unwrap();
     assert_eq!(std::fs::read(&world).unwrap(), b"world");
     wait_for_copies(&core, &id);
@@ -212,6 +213,7 @@ fn backups_are_copied_to_s3_encrypted_and_restored_from_it() {
         keep: None,
         copy_to: Some(vec![destination.id.clone()]),
         copy_keep: None,
+        include_databases: None,
     }))
     .unwrap();
 
@@ -241,7 +243,7 @@ fn backups_are_copied_to_s3_encrypted_and_restored_from_it() {
     core.block_on(core.delete_backup_from(&id, &made.name, Some(vec!["local".into()])))
         .unwrap();
     std::thread::sleep(Duration::from_millis(1100));
-    core.block_on(core.restore_backup_from(&id, &made.name, None))
+    core.block_on(core.restore_backup_from(&id, &made.name, None, None))
         .unwrap();
     assert_eq!(std::fs::read(&world).unwrap(), big);
 

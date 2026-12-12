@@ -1,4 +1,5 @@
-//! Databases (decision 0010): database hosts Raptr runs in containers (MariaDB first),
+//! Databases (decision 0010): database hosts Raptr runs in containers (MariaDB,
+//! PostgreSQL and Valkey),
 //! the databases in them (each with its own user), and their links to the servers that
 //! use them.
 //!
@@ -6,7 +7,10 @@
 //! - `secrets`: passwords, sealed in `<data>/databases/secrets.json`.
 //! - `engines`: what each engine needs (image, setup, SQL, dump and restore).
 //! - `host`: a host's container, volume, network and port; start, stop, wait.
-//! - `dumps`: backups of a host, in Raptr's backup store.
+//! - `dumps`: backups of a host, in Raptr's backup store; databases in servers' backups,
+//!   and putting one database back alone.
+//! - `imports`: importing a `.sql` / `.sql.gz` file, exporting one.
+//! - `jobs`: imports' and exports' progress, and cancelling them.
 //! - `servers`: what a linked server gets (environment, `{{db.*}}`, start order).
 //! - `plugins`: "Use for LuckPerms": writing a plugin's settings, moving its data.
 //! - `api`: the [`crate::Core`] methods the app, CLI and AI tools call.
@@ -15,6 +19,8 @@ pub mod api;
 pub mod dumps;
 pub mod engines;
 pub mod host;
+pub mod imports;
+pub mod jobs;
 pub mod plugins;
 pub mod secrets;
 pub mod servers;
@@ -22,17 +28,41 @@ pub mod store;
 
 use serde::{Deserialize, Serialize};
 
-/// The database engines Raptr runs. MariaDB first (decision 0010, stage 1).
+/// The database engines Raptr runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DbEngine {
     Mariadb,
+    Postgres,
+    /// Redis-compatible: one keyspace, so one database per host.
+    Valkey,
 }
 
 impl DbEngine {
     pub fn name(self) -> &'static str {
         match self {
             DbEngine::Mariadb => "MariaDB",
+            DbEngine::Postgres => "PostgreSQL",
+            DbEngine::Valkey => "Valkey",
+        }
+    }
+
+    /// Its id in Raptr's settings and the start of its hosts' ids: `mariadb`.
+    pub fn id(self) -> &'static str {
+        match self {
+            DbEngine::Mariadb => "mariadb",
+            DbEngine::Postgres => "postgres",
+            DbEngine::Valkey => "valkey",
+        }
+    }
+
+    /// The engine called `id` ([`DbEngine::id`]; `postgresql` and `redis` too).
+    pub fn from_id(id: &str) -> Option<DbEngine> {
+        match id.trim().to_lowercase().as_str() {
+            "mariadb" | "mysql" => Some(DbEngine::Mariadb),
+            "postgres" | "postgresql" => Some(DbEngine::Postgres),
+            "valkey" | "redis" => Some(DbEngine::Valkey),
+            _ => None,
         }
     }
 }
@@ -48,7 +78,8 @@ pub struct DbHost {
     pub engine: DbEngine,
     /// The version line: "11.4". The exact image is in `engines`' versions table.
     pub version: String,
-    /// Published on 127.0.0.1 only, from Raptr's range (13306+ for MariaDB).
+    /// Published on 127.0.0.1 only, from Raptr's range (13306+ for MariaDB, 15432+ for
+    /// PostgreSQL, 16379+ for Valkey).
     pub port: u16,
     pub memory_mb: u32,
     /// Don't stop it after its last linked server stops.
@@ -78,7 +109,8 @@ pub struct Database {
     pub host: String,
     /// The database's name in the engine: `survival_luckperms`, `[a-z0-9_]`, ≤ 64.
     pub name: String,
-    /// Its user in the engine: same as `name` (≤ 32 for MariaDB: cut, made unique).
+    /// Its user in the engine: same as `name` (≤ 32 for MariaDB: cut, made unique). A
+    /// Valkey host's only user.
     pub user: String,
     /// RFC 3339.
     pub created: String,
@@ -128,15 +160,28 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// `mysql://user:password@host:port/database` (MariaDB).
+    /// `mysql://user:password@host:port/database` (MariaDB), `postgres://…` (PostgreSQL),
+    /// `redis://user:password@host:port` (Valkey, which has no database names).
     pub fn url(&self, engine: DbEngine) -> String {
-        let scheme = match engine {
-            DbEngine::Mariadb => "mysql",
+        self.url_with(engine, Some(&self.password))
+    }
+
+    /// [`Connection::url`] without the password.
+    pub fn url_without_password(&self, engine: DbEngine) -> String {
+        self.url_with(engine, None)
+    }
+
+    fn url_with(&self, engine: DbEngine, password: Option<&str>) -> String {
+        let account = match password {
+            Some(p) => format!("{}:{p}", self.user),
+            None => self.user.clone(),
         };
-        format!(
-            "{scheme}://{}:{}@{}:{}/{}",
-            self.user, self.password, self.host, self.port, self.database
-        )
+        let at = format!("{account}@{}:{}", self.host, self.port);
+        match engine {
+            DbEngine::Mariadb => format!("mysql://{at}/{}", self.database),
+            DbEngine::Postgres => format!("postgres://{at}/{}", self.database),
+            DbEngine::Valkey => format!("redis://{at}"),
+        }
     }
 }
 
@@ -160,9 +205,51 @@ pub fn checked_name(text: &str, max: usize) -> crate::Result<String> {
     }
 }
 
+/// Names the engines keep for themselves (their own databases and users, Valkey's
+/// `default` user), never a database's or its user's: `pg_` is PostgreSQL's too.
+const RESERVED: &[&str] = &[
+    "mysql",
+    "sys",
+    "information_schema",
+    "performance_schema",
+    "postgres",
+    "template0",
+    "template1",
+    "public",
+    "none",
+    "root",
+    "healthcheck",
+    "default",
+];
+
+/// Whether `name` (checked, lowercase) is one an engine keeps for itself.
+pub fn reserved_name(name: &str) -> bool {
+    RESERVED.contains(&name) || name.starts_with("pg_")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_names_are_reserved() {
+        for name in [
+            "mysql",
+            "sys",
+            "information_schema",
+            "performance_schema",
+            "postgres",
+            "template0",
+            "template1",
+            "pg_anything",
+            "default",
+        ] {
+            assert!(reserved_name(name), "{name}");
+        }
+        for name in ["luckperms", "mysql_data", "pgdata", "postgres2", "system"] {
+            assert!(!reserved_name(name), "{name}");
+        }
+    }
 
     #[test]
     fn names_are_plain() {
@@ -186,5 +273,26 @@ mod tests {
             c.url(DbEngine::Mariadb),
             "mysql://survival_luckperms:pw@127.0.0.1:13306/survival_luckperms"
         );
+        assert_eq!(
+            c.url(DbEngine::Postgres),
+            "postgres://survival_luckperms:pw@127.0.0.1:13306/survival_luckperms"
+        );
+        assert_eq!(
+            c.url(DbEngine::Valkey),
+            "redis://survival_luckperms:pw@127.0.0.1:13306"
+        );
+        assert_eq!(
+            c.url_without_password(DbEngine::Postgres),
+            "postgres://survival_luckperms@127.0.0.1:13306/survival_luckperms"
+        );
+    }
+
+    #[test]
+    fn engines_by_id() {
+        for e in [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey] {
+            assert_eq!(DbEngine::from_id(e.id()), Some(e));
+        }
+        assert_eq!(DbEngine::from_id("PostgreSQL"), Some(DbEngine::Postgres));
+        assert_eq!(DbEngine::from_id("mongo"), None);
     }
 }

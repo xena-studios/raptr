@@ -1,5 +1,6 @@
-// The fake engine's databases: MariaDB hosts in made-up containers, their databases,
-// links to servers, passwords, logs and backups, all in memory.
+// The fake engine's databases: MariaDB, PostgreSQL and Valkey hosts in made-up
+// containers, their databases, links to servers, passwords, logs and backups, all in
+// memory. Like the real one, each Valkey database gets a host of its own.
 
 import type { Event, MethodName, Methods } from "../gen/protocol";
 import { ErrorCode, RpcError } from "../transport";
@@ -8,7 +9,60 @@ type Result<M extends MethodName> = Methods[M]["result"];
 type Params<M extends MethodName> = Methods[M]["params"];
 type Host = Result<"db_hosts_list">[number];
 type HostState = Host["state"];
+type Engine = Host["engine"];
+
+/** What each engine is like: its name, version, port inside and first port here,
+ *  default memory, URL scheme and variables (the first of its kind also unprefixed). */
+const ENGINES: Record<
+  Engine,
+  {
+    name: string;
+    version: string;
+    port: number;
+    firstPort: number;
+    memory: number;
+    scheme: string;
+    variables: string[];
+    ready: string;
+  }
+> = {
+  mariadb: {
+    name: "MariaDB",
+    version: "11.4",
+    port: 3306,
+    firstPort: 13306,
+    memory: 512,
+    scheme: "mysql",
+    variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
+    ready: "mariadbd: ready for connections.",
+  },
+  postgres: {
+    name: "PostgreSQL",
+    version: "17",
+    port: 5432,
+    firstPort: 15432,
+    memory: 512,
+    scheme: "postgres",
+    variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
+    ready: "database system is ready to accept connections",
+  },
+  valkey: {
+    name: "Valkey",
+    version: "8.1",
+    port: 6379,
+    firstPort: 16379,
+    memory: 128,
+    scheme: "redis",
+    variables: ["REDIS_HOST", "REDIS_PORT", "REDIS_USER", "REDIS_PASSWORD", "REDIS_URL"],
+    ready: "Ready to accept connections tcp",
+  },
+};
 type Backup = Result<"db_host_backups">[number];
+type Job = Result<"database_jobs">[number];
+type HeldIn = Result<"database_backups">[number];
+
+/** How long a finished import or export stays listed, like the engine. */
+const KEEP_JOBS_MS = 10 * 60_000;
 
 interface FakeHost extends Omit<Host, "databases" | "size_bytes"> {
   backups: Backup[];
@@ -34,15 +88,46 @@ interface FakeDatabase {
 /** What the fake engine tells the databases about its servers. */
 export interface DatabaseWorld {
   /** A server's name and how it runs; throws when there's none. */
-  server(id: string): { name: string; egg: string; runtime: "native" | "container" };
+  server(id: string): {
+    name: string;
+    egg: string;
+    runtime: "native" | "container";
+    state: string;
+  };
+  /** The servers' backups that hold a database (not skipped), newest first. */
+  serverBackups(db: string): HeldIn[];
   emit(event: Event): void;
   later(ms: number, run: () => void): void;
 }
 
-/** Plugins whose database settings Raptr knows how to write. */
+/** Plugins whose database settings Raptr knows how to write (plugins-db.yaml). */
 const PLUGINS = [
-  { id: "luckperms", name: "LuckPerms", can_move_data: true },
-  { id: "coreprotect", name: "CoreProtect", can_move_data: false },
+  { id: "luckperms", name: "LuckPerms", can_move_data: true, notes: null },
+  {
+    id: "coreprotect",
+    name: "CoreProtect",
+    can_move_data: false,
+    notes: "https://github.com/PlayPro/CoreProtect/blob/master/docs/database-migration.md",
+  },
+  {
+    id: "litebans",
+    name: "LiteBans",
+    can_move_data: false,
+    notes: "https://gitlab.com/ruany/LiteBans/-/wikis/Importing#litebans",
+  },
+  {
+    id: "plan",
+    name: "Plan",
+    can_move_data: true,
+    notes: "https://github.com/plan-player-analytics/Plan/wiki/Database-management",
+  },
+  {
+    id: "advancedban",
+    name: "AdvancedBan",
+    can_move_data: false,
+    notes: "https://github.com/DevLeoko/AdvancedBan/wiki",
+  },
+  { id: "cmi", name: "CMI", can_move_data: false, notes: "https://www.zrips.net/cmi/first-run/" },
 ];
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -56,6 +141,31 @@ function password(): string {
   return out;
 }
 
+/** Names the engines keep for themselves (as the engine's `reserved_name`). */
+const RESERVED = [
+  "mysql",
+  "sys",
+  "information_schema",
+  "performance_schema",
+  "postgres",
+  "template0",
+  "template1",
+  "public",
+  "none",
+  "root",
+  "healthcheck",
+  "default",
+];
+
+/** A blueprint database's name: `network_luckperms`. */
+function dbName(blueprint: string, label: string): string {
+  const base = blueprint
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+  return `${base}_${label}`.slice(0, 32);
+}
+
 function failed(text: string): RpcError {
   return new RpcError(ErrorCode.Failed, text);
 }
@@ -65,9 +175,11 @@ export class FakeDatabases {
   private readonly dbs = new Map<string, FakeDatabase>();
   /** Plugins installed on each server, and whether they have data of their own. */
   private readonly installed = new Map<string, Map<string, { local: boolean }>>();
+  private readonly jobs: (Job & { finished?: number })[] = [];
+  private nextJob = 1;
 
   constructor(private readonly world: DatabaseWorld) {
-    const host = this.makeHost("MariaDB", 512);
+    const host = this.makeHost("MariaDB", 512, "mariadb");
     host.state = "running";
     host.created = ago(24 * 9);
     host.logs = [
@@ -91,7 +203,106 @@ export class FakeDatabases {
       size_bytes: 3_276_800,
       created: ago(24 * 9),
     });
-    this.installed.set("smp", new Map([["luckperms", { local: false }]]));
+    this.installed.set(
+      "smp",
+      new Map([
+        ["luckperms", { local: false }],
+        ["coreprotect", { local: true }],
+        ["plan", { local: true }],
+        ["litebans", { local: false }],
+      ]),
+    );
+  }
+
+  /** A blueprint's database (`<blueprint>_<label>`), by blueprint and label. */
+  private readonly fromBlueprints = new Map<string, string>();
+
+  /** What a sync would do about one of a blueprint's databases on a server. */
+  blueprintPreview(
+    blueprint: string,
+    label: string,
+    server: string,
+    plugins: string[],
+  ): Result<"blueprint_preview">["databases"] {
+    const id = this.fromBlueprints.get(`${blueprint}/${label}`) ?? this.linkedAs(server, label);
+    const d = id ? this.dbs.get(id) : undefined;
+    const link = d?.links.find((l) => l.server === server);
+    const out: Result<"blueprint_preview">["databases"] = [];
+    if (d && link && !this.fromBlueprints.has(`${blueprint}/${label}`))
+      out.push({
+        label,
+        kind: "keep",
+        text: `Use ${d.name} (already linked as ${label}) as the blueprint's ${label} database`,
+      });
+    else if (!d)
+      out.push({
+        label,
+        kind: "make",
+        text: `Make the ${label} database (MariaDB, called ${dbName(blueprint, label)}), shared by the blueprint's servers`,
+      });
+    else if (!link)
+      out.push({
+        label,
+        kind: "link",
+        text: `Link the blueprint's ${label} database (${d.name})`,
+      });
+    for (const p of plugins)
+      if (!link?.plugins.includes(p))
+        out.push({
+          label,
+          kind: "plugin",
+          text: `Set ${PLUGINS.find((x) => x.id === p)?.name ?? p} up to use the ${label} database`,
+        });
+    return out;
+  }
+
+  /** A sync's databases: made once for the blueprint, then linked with its plugins set up. */
+  blueprintSync(blueprint: string, label: string, server: string, plugins: string[]): void {
+    const key = `${blueprint}/${label}`;
+    let id = this.fromBlueprints.get(key) ?? this.linkedAs(server, label);
+    if (id) this.fromBlueprints.set(key, id);
+    if (!id || !this.dbs.has(id)) {
+      const made = this.create({ label: dbName(blueprint, label) });
+      if (!made) return;
+      id = made.id;
+      this.fromBlueprints.set(key, id);
+    }
+    const d = this.db(id);
+    let link = d.links.find((l) => l.server === server);
+    if (!link) {
+      link = { server, label, plugins: [] };
+      d.links.push(link);
+    }
+    for (const p of plugins) if (!link.plugins.includes(p)) link.plugins.push(p);
+    this.changed();
+  }
+
+  /** The database a server already uses as `label`. */
+  private linkedAs(server: string, label: string): string | undefined {
+    return [...this.dbs].find(([, d]) =>
+      d.links.some((l) => l.server === server && l.label === label),
+    )?.[0];
+  }
+
+  /** The blueprint databases a server uses, for its blueprint status. */
+  blueprintDatabases(server: string): Result<"blueprint_status">["databases"] {
+    return [...this.fromBlueprints.values()].flatMap((id) => {
+      const d = this.dbs.get(id);
+      const link = d?.links.find((l) => l.server === server);
+      if (!d || !link) return [];
+      return [
+        {
+          label: link.label,
+          database: id,
+          name: d.name,
+          engine: "MariaDB",
+          plugins: link.plugins,
+          shared_with: d.links
+            .filter((l) => l.server !== server)
+            .map((l) => this.serverName(l.server)),
+        },
+      ];
+    });
   }
 
   /** Forget a deleted server's links (its databases stay). */
@@ -101,7 +312,12 @@ export class FakeDatabases {
   }
 
   private backup(hours: number, automatic: boolean, added: number, label: string | null = null) {
-    const created = ago(hours);
+    // Named by the second, like the real ones: never two of the same name.
+    const taken = (name: string) =>
+      [...this.hosts.values()].some((h) => h.backups.some((b) => b.name === name));
+    let at = Date.now() - hours * 3_600_000;
+    while (taken(backupName(new Date(at).toISOString(), automatic))) at -= 1000;
+    const created = new Date(at).toISOString();
     return {
       name: backupName(created, automatic),
       created,
@@ -114,20 +330,19 @@ export class FakeDatabases {
     } satisfies Backup;
   }
 
-  private makeHost(name: string, memory: number): FakeHost {
-    const base = name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-    let id = base || "mariadb";
-    for (let n = 2; this.hosts.has(id); n++) id = `${base || "mariadb"}-${n}`;
-    const ports = [...this.hosts.values()].map((h) => h.port);
+  private makeHost(name: string, memory: number, engine: Engine, idBase?: string): FakeHost {
+    const spec = ENGINES[engine];
+    // Like the real one: named after the engine, whatever it's called.
+    const base = idBase ?? engine;
+    let id = base;
+    for (let n = 2; this.hosts.has(id); n++) id = `${base}-${n}`;
+    const ports = [...this.hosts.values()].filter((h) => h.engine === engine).map((h) => h.port);
     const host: FakeHost = {
       id,
       name,
-      engine: "mariadb",
-      version: "11.4",
-      port: ports.length ? Math.max(...ports) + 1 : 13306,
+      engine,
+      version: spec.version,
+      port: ports.length ? Math.max(...ports) + 1 : spec.firstPort,
       memory_mb: memory,
       keep_running: false,
       state: "stopped",
@@ -168,7 +383,7 @@ export class FakeDatabases {
       id,
       host: d.host,
       host_name: host.name,
-      engine: "mariadb",
+      engine: host.engine,
       name: d.name,
       user: d.user,
       links: d.links.map((l) => ({
@@ -194,8 +409,7 @@ export class FakeDatabases {
 
   private setState(h: FakeHost, state: HostState): void {
     h.state = state;
-    const line =
-      state === "running" ? "mariadbd: ready for connections." : `[raptr] state: ${state}`;
+    const line = state === "running" ? ENGINES[h.engine].ready : `[raptr] state: ${state}`;
     h.logs.push(`${new Date().toISOString().slice(0, 19).replace("T", " ")} 0 [Note] ${line}`);
     this.changed();
   }
@@ -231,8 +445,9 @@ export class FakeDatabases {
     return [...this.hosts.values()].map((h) => this.view(h));
   }
 
-  hostCreate({ name, memory_mb }: Params<"db_host_create">): Result<"db_host_create"> {
-    const host = this.makeHost(name?.trim() || "MariaDB", memory_mb ?? 512);
+  hostCreate({ name, engine, memory_mb }: Params<"db_host_create">): Result<"db_host_create"> {
+    const e = engine ?? "mariadb";
+    const host = this.makeHost(name?.trim() || ENGINES[e].name, memory_mb ?? ENGINES[e].memory, e);
     host.backups = [];
     this.changed();
     this.start(host);
@@ -255,7 +470,8 @@ export class FakeDatabases {
   }: Params<"db_host_settings">): Result<"db_host_settings"> {
     const h = this.host(id);
     if (memory_mb != null) {
-      if (memory_mb < 256) throw failed("Give it at least 256 MB.");
+      const least = h.engine === "valkey" ? 64 : 256;
+      if (memory_mb < least) throw failed(`Give it at least ${least} MB.`);
       h.memory_mb = memory_mb;
     }
     if (keep_running != null) h.keep_running = keep_running;
@@ -320,18 +536,33 @@ export class FakeDatabases {
       .map(([id, d]) => this.dbView(id, d));
   }
 
-  create({ host, label, server }: Params<"database_create">): Result<"database_create"> {
+  create({ host, engine, label, server }: Params<"database_create">): Result<"database_create"> {
     if (!/^[A-Za-z0-9_]{1,32}$/.test(label))
       throw new RpcError(ErrorCode.InvalidParams, "Use letters, digits and _ in the name.");
     const lower = label.toLowerCase();
     if (server) this.world.server(server);
-    let h = host ? this.host(host) : [...this.hosts.values()].find((x) => x.engine === "mariadb");
-    if (!h) h = this.makeHost("MariaDB", 512);
     const name = server ? `${server}_${lower}` : lower;
-    const id = `${h.id}/${name}`;
-    if (this.dbs.has(id)) throw failed(`There's already a database called ${name}.`);
+    if (RESERVED.includes(name) || name.startsWith("pg_"))
+      throw failed(`"${name}" is a name the database engines keep for themselves. Choose another.`);
     if (server && this.list({ server }).some((d) => d.links.some((l) => l.label === lower)))
       throw failed(`This server already has a database called ${lower}.`);
+    let h: FakeHost | undefined;
+    if (host) {
+      h = this.host(host);
+      if (engine && engine !== h.engine)
+        throw failed(`${h.name} is a ${ENGINES[h.engine].name} host, not ${ENGINES[engine].name}.`);
+      if (h.engine === "valkey" && [...this.dbs.values()].some((d) => d.host === h?.id))
+        throw failed(`${h.name} already holds a database, and a Valkey host holds one.`);
+    } else {
+      const e = engine ?? "mariadb";
+      h =
+        e === "valkey"
+          ? this.makeHost(`Valkey ${name}`, 128, e, `valkey-${name.replaceAll("_", "-")}`)
+          : ([...this.hosts.values()].find((x) => x.engine === e) ??
+            this.makeHost(ENGINES[e].name, ENGINES[e].memory, e));
+    }
+    const id = `${h.id}/${name}`;
+    if (this.dbs.has(id)) throw failed(`There's already a database called ${name}.`);
     this.dbs.set(id, {
       host: h.id,
       name,
@@ -350,6 +581,8 @@ export class FakeDatabases {
     const d = this.db(id);
     this.needsConfirm(confirm, `Delete ${d.name} and everything in it?`);
     this.dbs.delete(id);
+    // A Valkey host is its one database's.
+    if (this.host(d.host).engine === "valkey") this.hosts.delete(d.host);
     this.changed();
     return { message: `Deleted ${d.name}. Its host was backed up first.` };
   }
@@ -376,28 +609,34 @@ export class FakeDatabases {
   connection({ id, server }: Params<"database_connection">): Result<"database_connection"> {
     const d = this.db(id);
     const h = this.host(d.host);
+    const spec = ENGINES[h.engine];
     const inContainer = server ? this.world.server(server).runtime === "container" : false;
     const address = inContainer ? `db-${h.id}` : "127.0.0.1";
-    const port = inContainer ? 3306 : h.port;
+    const port = inContainer ? spec.port : h.port;
     let variables: string[] = [];
     if (server) {
       const links = this.list({ server }).flatMap((x) =>
-        x.links.filter((l) => l.server === server).map((l) => ({ id: x.id, label: l.label })),
+        x.links
+          .filter((l) => l.server === server)
+          .map((l) => ({ id: x.id, label: l.label, engine: x.engine })),
       );
       const link = links.find((l) => l.id === id);
-      const keys = ["HOST", "PORT", "DATABASE", "USER", "PASSWORD", "URL"];
       if (link) {
         const prefix = link.label.toUpperCase();
-        variables = keys.map((k) => `${prefix}_DB_${k}`);
-        if (links[0]?.id === id) variables.push(...keys.map((k) => `DB_${k}`));
+        variables = spec.variables.map((k) => `${prefix}_${k}`);
+        // The first of its kind (SQL, or Valkey) also gets them unprefixed.
+        const kind = (e: Engine) => ENGINES[e].variables[0];
+        if (links.find((l) => kind(l.engine) === kind(h.engine))?.id === id)
+          variables.push(...spec.variables);
       }
     }
+    const at = `${d.user}@${address}:${port}`;
     return {
       host: address,
       port,
       database: d.name,
       user: d.user,
-      url: `mysql://${d.user}@${address}:${port}/${d.name}`,
+      url: h.engine === "valkey" ? `redis://${at}` : `${spec.scheme}://${at}/${d.name}`,
       variables,
     };
   }
@@ -438,6 +677,7 @@ export class FakeDatabases {
     id,
     server,
     plugin,
+    start_empty,
     confirm,
   }: Params<"database_use_plugin">): Result<"database_use_plugin"> {
     const d = this.db(id);
@@ -445,19 +685,190 @@ export class FakeDatabases {
     if (!p) throw failed(`Raptr doesn't know ${plugin}'s settings.`);
     const link = d.links.find((l) => l.server === server);
     if (!link) throw failed(`${d.name} isn't linked to ${this.serverName(server)}.`);
+    const engine = this.host(d.host).engine;
+    if (engine !== "mariadb")
+      throw failed(
+        `Raptr writes ${p.name}'s settings for MariaDB databases only, and ${d.name} is a ${ENGINES[engine].name} one.`,
+      );
+    const local = this.installed.get(server)?.get(plugin);
+    const leftBehind = local?.local && !p.can_move_data;
+    if (leftBehind && !start_empty)
+      throw failed(
+        `${p.name} has data in its own files, which Raptr can't move across. Move it with its own tools (how: ${p.notes}), or switch anyway: it starts empty in the database and its old files stay.`,
+      );
     this.needsConfirm(confirm, `Switch ${p.name} to ${d.name}?`);
     for (const other of this.dbs.values())
       for (const l of other.links)
         if (l.server === server) l.plugins = l.plugins.filter((x) => x !== plugin);
     link.plugins.push(plugin);
-    const local = this.installed.get(server)?.get(plugin);
     const moved = local?.local && p.can_move_data;
     if (local) local.local = false;
     this.changed();
     return {
       message: moved
         ? `${p.name} uses ${d.name} now, with its data moved across.`
-        : `${p.name} uses ${d.name} from the server's next start.`,
+        : `${p.name} uses ${d.name} from the server's next start.${leftBehind ? " Its old data stays in its own files." : ""}`,
     };
+  }
+
+  /** Restores and imports need the servers using a database stopped. */
+  private needsStopped(d: FakeDatabase, then: string): void {
+    const running = d.links
+      .filter((l) => {
+        try {
+          const state = this.world.server(l.server).state;
+          return state !== "stopped" && state !== "crashed";
+        } catch {
+          return false;
+        }
+      })
+      .map((l) => this.serverName(l.server));
+    if (running.length)
+      throw failed(`Stop ${running.join(" and ")} first (they use this database), then ${then}.`);
+  }
+
+  /** The host's own backups, before something that could lose data. */
+  private backUpFirst(d: FakeDatabase): void {
+    this.host(d.host).backups.unshift(this.backup(0, true, 12_000, `Before changing ${d.name}`));
+  }
+
+  backups({ id }: Params<"database_backups">): Result<"database_backups"> {
+    const d = this.db(id);
+    const h = this.host(d.host);
+    const own: HeldIn[] = h.backups.map((b) => ({
+      name: b.name,
+      server: null,
+      source_name: h.name,
+      created: b.created,
+      automatic: b.automatic,
+      label: b.label,
+    }));
+    return [...own, ...this.world.serverBackups(id)].sort((a, b) =>
+      b.created.localeCompare(a.created),
+    );
+  }
+
+  restore({ id, backup, server, confirm }: Params<"database_restore">): Result<"database_restore"> {
+    const d = this.db(id);
+    const b = this.backups({ id }).find(
+      (x) => x.name === backup && (x.server ?? null) === (server ?? null),
+    );
+    if (!b) throw failed(`no backup "${backup}" holds ${d.name}; call database_backups`);
+    this.needsConfirm(confirm, `Put ${d.name} back as it was in ${b.name}?`);
+    this.needsStopped(d, "restore it");
+    this.backUpFirst(d);
+    this.changed();
+    return {
+      message: `Put ${d.name} back as it was ${new Date(b.created).toLocaleString()}. Its host was backed up first.`,
+    };
+  }
+
+  /** Valkey's data isn't SQL: its host's backups keep it. */
+  private sqlFiles(d: FakeDatabase, done: string): void {
+    if (this.host(d.host).engine === "valkey")
+      throw failed(
+        `A Valkey database can't be ${done} as an SQL file. Its host's backups keep its data.`,
+      );
+  }
+
+  import({ id, file, confirm }: Params<"database_import">): Result<"database_import"> {
+    const d = this.db(id);
+    this.sqlFiles(d, "imported");
+    if (!file.startsWith("/")) throw failed("Give the file's full path, starting with /.");
+    if (!/\.sql(\.gz)?$/i.test(file)) throw failed("Pick a .sql or .sql.gz file.");
+    this.needsConfirm(confirm, `Run ${file} in ${d.name}?`);
+    this.needsStopped(d, "import into it");
+    // A file named like "broken.sql" fails halfway, to show what that looks like.
+    return { job: this.run(id, "import", file, 46_000_000, /broken/i.test(file)) };
+  }
+
+  export({ id, to }: Params<"database_export">): Result<"database_export"> {
+    const d = this.db(id);
+    this.sqlFiles(d, "exported");
+    if (!to.startsWith("/")) throw failed("Give the folder's full path, starting with /.");
+    let file: string;
+    if (/\.sql\.gz$/i.test(to)) file = to;
+    else if (/\.[a-z0-9]+$/i.test(to))
+      throw failed("Give a folder, or a file name ending in .sql.gz.");
+    else
+      file = `${to.replace(/\/+$/, "")}/${d.name}-${new Date().toISOString().slice(0, 10)}.sql.gz`;
+    return { job: this.run(id, "export", file, null, false) };
+  }
+
+  /** An import or export: a few steps over a few seconds. */
+  private run(
+    database: string,
+    kind: Job["kind"],
+    file: string,
+    total: number | null,
+    breaks: boolean,
+  ): number {
+    const job: Job & { finished?: number } = {
+      job: this.nextJob++,
+      database,
+      kind,
+      file,
+      step: kind === "import" ? "Backing up first…" : "Exporting…",
+      done: 0,
+      total,
+      state: "running",
+      error: null,
+    };
+    this.jobs.push(job);
+    const d = this.db(database);
+    if (kind === "import") this.backUpFirst(d);
+    const size = total ?? 1_800_000;
+    const steps = 10;
+    const tick = (n: number) => {
+      if (job.state !== "running") return;
+      if (kind === "import" && n > 0) job.step = "Importing…";
+      job.done = Math.round((size * n) / steps);
+      if (breaks && n === steps / 2) {
+        this.finish(
+          job,
+          "failed",
+          "ERROR 1064 at line 212: You have an error in your SQL syntax. The database was put back as it was.",
+        );
+        return;
+      }
+      if (n >= steps) {
+        if (kind === "import") d.size_bytes = Math.round(size * 0.6);
+        this.finish(job, "done");
+        return;
+      }
+      this.world.later(400, () => tick(n + 1));
+    };
+    this.world.later(400, () => tick(0));
+    return job.job;
+  }
+
+  private finish(job: Job & { finished?: number }, state: Job["state"], error?: string): void {
+    job.state = state;
+    job.error = error ?? null;
+    job.step = { running: job.step, done: "Done", failed: "Failed", cancelled: "Cancelled" }[state];
+    job.finished = Date.now();
+    if (job.kind === "import") this.changed();
+  }
+
+  jobsList({ id }: Params<"database_jobs">): Result<"database_jobs"> {
+    const now = Date.now();
+    return this.jobs
+      .filter((j) => !j.finished || now - j.finished < KEEP_JOBS_MS)
+      .filter((j) => !id || j.database === id)
+      .map(({ finished: _, ...j }) => ({ ...j }))
+      .sort((a, b) => b.job - a.job);
+  }
+
+  jobCancel({ job }: Params<"database_job_cancel">): Result<"database_job_cancel"> {
+    const j = this.jobs.find((x) => x.job === job);
+    if (j?.state !== "running") return { cancelled: false };
+    this.finish(
+      j,
+      "cancelled",
+      j.kind === "import"
+        ? "The database was put back as it was."
+        : "The unfinished file was removed.",
+    );
+    return { cancelled: true };
   }
 }

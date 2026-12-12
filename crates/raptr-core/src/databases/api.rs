@@ -73,9 +73,7 @@ pub(crate) fn connection(inner: &Inner, id: &str, server: Option<&str>) -> Resul
 
 /// A server links at most this many databases.
 const MAX_LINKS: usize = 10;
-/// Longest database name, user name (MariaDB's limits) and label.
-const MAX_NAME: usize = 64;
-const MAX_USER: usize = 32;
+/// Longest label. Names and users are the engine's (`EngineSpec::max_name`).
 const MAX_LABEL: usize = 32;
 
 fn now() -> String {
@@ -92,8 +90,8 @@ fn quiet(line: String) {
 }
 
 /// A database's name: `<server>_<label>` from a server, else the label. Letters, digits
-/// and `_`, starting with a letter, at most 64.
-pub(crate) fn database_name(server: Option<&str>, label: &str) -> Result<String> {
+/// and `_`, starting with a letter, at most `max` (the engine's).
+pub(crate) fn database_name(server: Option<&str>, label: &str, max: usize) -> Result<String> {
     let raw = match server {
         Some(s) => format!("{s}_{label}"),
         None => label.to_string(),
@@ -106,21 +104,27 @@ pub(crate) fn database_name(server: Option<&str>, label: &str) -> Result<String>
     if !name.starts_with(|c: char| c.is_ascii_lowercase()) {
         name.insert_str(0, "db_");
     }
-    name.truncate(MAX_NAME);
-    checked_name(&name, MAX_NAME)
+    name.truncate(max);
+    let name = checked_name(&name, max)?;
+    if super::reserved_name(&name) {
+        return Err(Error::InvalidState(format!(
+            "\"{name}\" is a name the database engines keep for themselves. Choose another."
+        )));
+    }
+    Ok(name)
 }
 
-/// The user for database `name`: the same, cut to 32 and given a number when another
-/// database in the host already has it.
-pub(crate) fn unique_user(name: &str, taken: &[&str]) -> String {
-    let base: String = name.chars().take(MAX_USER).collect();
+/// The user for database `name`: the same, cut to `max` (the engine's) and given a
+/// number when another database in the host already has it.
+pub(crate) fn unique_user(name: &str, taken: &[&str], max: usize) -> String {
+    let base: String = name.chars().take(max).collect();
     if !taken.contains(&base.as_str()) {
         return base;
     }
     (2..)
         .map(|n| {
             let suffix = format!("_{n}");
-            let cut: String = base.chars().take(MAX_USER - suffix.len()).collect();
+            let cut: String = base.chars().take(max - suffix.len()).collect();
             format!("{cut}{suffix}")
         })
         .find(|u| !taken.contains(&u.as_str()))
@@ -141,7 +145,7 @@ pub(crate) fn default_label(name: &str, server: &str) -> String {
 }
 
 /// Checks that `server` can link one more database as `label`.
-fn check_link(
+pub(crate) fn check_link(
     state: &super::store::DbState,
     database: &str,
     server: &str,
@@ -205,24 +209,25 @@ async fn running(
     Ok((guard, host::host(inner, id)?))
 }
 
-async fn create_host(
+/// Makes a host. Its id is `base` (default: the engine's id, `mariadb`), with a number
+/// when that's taken.
+pub(crate) async fn create_host(
     inner: &Arc<Inner>,
     name: Option<String>,
     engine: DbEngine,
     memory_mb: Option<u32>,
+    base: Option<String>,
 ) -> Result<DbHost> {
     dumps::ensure_schedule(inner);
     let spec = engines::spec(engine);
-    let memory_mb = checked_memory(memory_mb.unwrap_or(spec.default_memory_mb))?;
+    let memory_mb = checked_memory(engine, memory_mb.unwrap_or(spec.default_memory_mb))?;
     let name = name
         .map(|n| n.trim().chars().take(60).collect::<String>())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| engine.name().to_string());
     let paths = inner.paths.clone();
     let made = inner.dbs.modify(&paths, |s| {
-        let base = match engine {
-            DbEngine::Mariadb => "mariadb",
-        };
+        let base = base.as_deref().unwrap_or(engine.id());
         // Not an id a deleted host's backups are still kept under.
         let id = (1..)
             .map(|n| {
@@ -267,21 +272,82 @@ async fn create_host(
     host::host(inner, &made.id)
 }
 
-fn checked_memory(memory_mb: u32) -> Result<u32> {
-    if (engines::MIN_MEMORY_MB..=engines::MAX_MEMORY_MB).contains(&memory_mb) {
+fn checked_memory(engine: DbEngine, memory_mb: u32) -> Result<u32> {
+    let least = engines::spec(engine).min_memory_mb;
+    if (least..=engines::MAX_MEMORY_MB).contains(&memory_mb) {
         Ok(memory_mb)
     } else {
         Err(Error::InvalidState(format!(
-            "Give a database host between {} MB and {} GB of memory.",
-            engines::MIN_MEMORY_MB,
+            "Give a {} host between {least} MB and {} GB of memory.",
+            engine.name(),
             engines::MAX_MEMORY_MB / 1024
         )))
     }
 }
 
-async fn create_database(
+/// Which host a new database goes in: `host_id` when given (of `engine`, when that's
+/// given too), else the engine's first host, made the first time. Valkey has one
+/// keyspace per host, so a Valkey database gets a host of its own (`valkey-<name>`),
+/// or an empty Valkey host when given one.
+async fn host_for(
     inner: &Arc<Inner>,
     host_id: Option<String>,
+    engine: Option<DbEngine>,
+    name: &str,
+) -> Result<String> {
+    if let Some(h) = host_id {
+        let h = host::host(inner, &h)?;
+        if let Some(e) = engine.filter(|e| *e != h.engine) {
+            return Err(Error::InvalidState(format!(
+                "{} is a {} host, not {}.",
+                h.name,
+                h.engine.name(),
+                e.name()
+            )));
+        }
+        let state = inner.dbs.snapshot();
+        if h.engine == DbEngine::Valkey && state.databases.iter().any(|d| d.host == h.id) {
+            return Err(Error::InvalidState(format!(
+                "{} already holds a database, and a Valkey host holds one. Leave out the \
+                 host, and Raptr makes one for the new database.",
+                h.name
+            )));
+        }
+        return Ok(h.id);
+    }
+    let engine = engine.unwrap_or(DbEngine::Mariadb);
+    if engine == DbEngine::Valkey {
+        let base = format!("valkey-{}", name.replace('_', "-"));
+        let name = format!("Valkey {name}");
+        return Ok(create_host(inner, Some(name), engine, None, Some(base))
+            .await?
+            .id);
+    }
+    let first = inner
+        .dbs
+        .snapshot()
+        .hosts
+        .iter()
+        .find(|h| h.engine == engine)
+        .map(|h| h.id.clone());
+    match first {
+        Some(h) => Ok(h),
+        None => Ok(create_host(inner, None, engine, None, None).await?.id),
+    }
+}
+
+/// The engine of a host, or of the database host a new database would go in.
+fn engine_for(inner: &Inner, host_id: Option<&str>, engine: Option<DbEngine>) -> Result<DbEngine> {
+    match host_id {
+        Some(h) => Ok(host::host(inner, h)?.engine),
+        None => Ok(engine.unwrap_or(DbEngine::Mariadb)),
+    }
+}
+
+pub(crate) async fn create_database(
+    inner: &Arc<Inner>,
+    host_id: Option<String>,
+    engine: Option<DbEngine>,
     label: &str,
     server: Option<String>,
 ) -> Result<Database> {
@@ -290,23 +356,9 @@ async fn create_database(
         inner.config(s)?;
         check_link(&inner.dbs.snapshot(), "", s, &label)?;
     }
-    let name = database_name(server.as_deref(), &label)?;
-    let host_id = match host_id {
-        Some(h) => host::host(inner, &h)?.id,
-        None => {
-            let first = inner
-                .dbs
-                .snapshot()
-                .hosts
-                .iter()
-                .find(|h| h.engine == DbEngine::Mariadb)
-                .map(|h| h.id.clone());
-            match first {
-                Some(h) => h,
-                None => create_host(inner, None, DbEngine::Mariadb, None).await?.id,
-            }
-        }
-    };
+    let spec = engines::spec(engine_for(inner, host_id.as_deref(), engine)?);
+    let name = database_name(server.as_deref(), &label, spec.max_name)?;
+    let host_id = host_for(inner, host_id, engine, &name).await?;
 
     let (guard, host) = running(inner, &host_id).await?;
     let result = async {
@@ -330,14 +382,23 @@ async fn create_database(
         let database = Database {
             id: format!("{}/{name}", host.id),
             host: host.id.clone(),
-            user: unique_user(&name, &users),
+            user: unique_user(&name, &users, engines::spec(host.engine).max_user),
             name: name.clone(),
             created: now(),
         };
         let password = secrets::new_password();
         secrets::set(&inner.paths, &password_key(&database.id), &password)?;
-        let sql = engines::create_sql(host.engine, &database.name, &database.user, &password);
-        if let Err(e) = host::admin_sql(inner, &host, &sql, &[&password]).await {
+        let made = match engines::create_sql(host.engine, &database.name, &database.user, &password)
+        {
+            Some(sql) => host::admin_sql(inner, &host, &sql, &[&password])
+                .await
+                .map(|_| ()),
+            None => {
+                let users = [(database.user.clone(), password.clone())];
+                host::restart_with(inner, &host, &users, &[]).await
+            }
+        };
+        if let Err(e) = made {
             let _ = secrets::remove(&inner.paths, &password_key(&database.id));
             return Err(e);
         }
@@ -384,6 +445,10 @@ async fn delete_database(inner: &Arc<Inner>, id: &str) -> Result<()> {
         .database(id)
         .cloned()
         .ok_or_else(|| no_database(id))?;
+    // A Valkey host is its one database's: they go together (its final backup kept).
+    if host::host(inner, &database.host)?.engine == DbEngine::Valkey {
+        return delete_host(inner, &database.host).await;
+    }
     let lock = inner.dbs.host_lock(&database.host);
     let guard = lock.lock_owned().await;
     let users = servers_using(inner, id);
@@ -521,13 +586,17 @@ async fn rotate(inner: &Arc<Inner>, id: &str) -> Result<()> {
 
 /// Saves a new password, then sets it in the engine (tried twice: setting it again is
 /// harmless). If that fails, the engine is asked which password is in effect, and the
-/// saved one follows it.
+/// saved one follows it. Valkey's goes in its users' file, read at every start, so the
+/// saved one is always the one it gets.
 async fn set_password(inner: &Inner, host: &DbHost, database: &Database) -> Result<()> {
     let key = password_key(&database.id);
     let old = secrets::get(&inner.paths, &key)?;
     let password = secrets::new_password();
     secrets::set(&inner.paths, &key, &password)?;
-    let sql = engines::password_sql(host.engine, &database.user, &password);
+    let Some(sql) = engines::password_sql(host.engine, &database.user, &password) else {
+        let users = host::file_users(inner, host)?;
+        return host::restart_with(inner, host, &users, &[]).await;
+    };
     let mut set = host::admin_sql(inner, host, &sql, &[&password]).await;
     if set.is_err() {
         set = host::admin_sql(inner, host, &sql, &[&password]).await;
@@ -535,7 +604,13 @@ async fn set_password(inner: &Inner, host: &DbHost, database: &Database) -> Resu
     let Err(e) = set else {
         return Ok(());
     };
-    let check = engines::password_is_sql(host.engine, &database.user, &password);
+    let Some(check) = engines::password_is_sql(host.engine, &database.user, &password) else {
+        return Err(Error::Other(format!(
+            "Raptr couldn't tell whether the new password of {} was set ({e}). Choose New \
+             password again.",
+            database.name
+        )));
+    };
     match host::admin_sql(inner, host, &check, &[&password]).await {
         Ok(out) if out.trim() == "1" => Ok(()),
         Ok(_) => {
@@ -595,7 +670,7 @@ impl Core {
         memory_mb: Option<u32>,
     ) -> impl Future<Output = Result<DbHost>> + 'static {
         let inner = self.inner.clone();
-        self.spawn(async move { create_host(&inner, name, engine, memory_mb).await })
+        self.spawn(async move { create_host(&inner, name, engine, memory_mb, None).await })
     }
 
     pub fn db_host_power(
@@ -625,7 +700,8 @@ impl Core {
         memory_mb: Option<u32>,
         keep_running: Option<bool>,
     ) -> Result<()> {
-        let memory_mb = memory_mb.map(checked_memory).transpose()?;
+        let engine = host::host(&self.inner, id)?.engine;
+        let memory_mb = memory_mb.map(|m| checked_memory(engine, m)).transpose()?;
         self.inner.dbs.modify(&self.inner.paths, |s| {
             let h = s.hosts.iter_mut().find(|h| h.id == id).ok_or_else(|| {
                 Error::InvalidState(format!("There's no database host called {id}."))
@@ -703,12 +779,25 @@ impl Core {
         label: &str,
         server: Option<String>,
     ) -> impl Future<Output = Result<Database>> + 'static {
+        self.create_database_with(None, host, label, server)
+    }
+
+    /// [`Core::create_database`] with an engine: without a host, the database goes in
+    /// that engine's first host (made the first time), or for Valkey a host of its own
+    /// (`valkey-<name>`). With a host, `engine` must be the host's.
+    pub fn create_database_with(
+        &self,
+        engine: Option<DbEngine>,
+        host: Option<String>,
+        label: &str,
+        server: Option<String>,
+    ) -> impl Future<Output = Result<Database>> + 'static {
         let (inner, label) = (self.inner.clone(), label.to_string());
-        self.spawn(async move { create_database(&inner, host, &label, server).await })
+        self.spawn(async move { create_database(&inner, host, engine, &label, server).await })
     }
 
     /// Takes a dump of its host first, then drops the database and its user and its
-    /// links.
+    /// links. A Valkey database's host goes with it.
     pub fn delete_database(&self, id: &str) -> impl Future<Output = Result<()>> + 'static {
         let (inner, id) = (self.inner.clone(), id.to_string());
         self.spawn(async move { delete_database(&inner, &id).await })
@@ -828,6 +917,88 @@ impl Core {
         })
     }
 
+    /// The backups that hold a database, newest first: its host's own (`None`, the host's
+    /// name) and its servers' (on this computer) with a dump of it, each with the
+    /// server's id and name.
+    pub fn database_backups(&self, id: &str) -> Result<Vec<(Option<String>, String, BackupInfo)>> {
+        let state = self.inner.dbs.snapshot();
+        let database = state.database(id).ok_or_else(|| no_database(id))?;
+        let h = state.host(&database.host).ok_or_else(|| no_database(id))?;
+        let mut found: Vec<(Option<String>, String, BackupInfo)> =
+            backup::list(&self.inner.paths, &backup_id(&h.id))
+                .into_iter()
+                .map(|b| (None, h.name.clone(), b))
+                .collect();
+        for s in self.servers() {
+            for b in backup::list(&self.inner.paths, &s.config.id) {
+                if b.databases.iter().any(|d| d.id == id && d.file.is_some()) {
+                    found.push((Some(s.config.id.clone()), s.config.name.clone(), b));
+                }
+            }
+        }
+        found.sort_by_key(|(_, _, b)| std::cmp::Reverse(b.created));
+        Ok(found)
+    }
+
+    /// Puts one database back from one of its host's backups (`server` empty) or a
+    /// server's (downloaded first when it's only at a destination). The servers using
+    /// it must be stopped; its host is backed up first.
+    pub fn restore_database(
+        &self,
+        id: &str,
+        server: Option<String>,
+        backup: &str,
+    ) -> impl Future<Output = Result<()>> + 'static {
+        let (inner, id, backup) = (self.inner.clone(), id.to_string(), backup.to_string());
+        self.spawn(async move {
+            let database = inner
+                .dbs
+                .snapshot()
+                .database(&id)
+                .cloned()
+                .ok_or_else(|| no_database(&id))?;
+            let from = match server {
+                Some(server) => {
+                    inner.config(&server)?;
+                    crate::storage::backup::api::ensure_local(&inner, &server, &backup, None)
+                        .await?;
+                    dumps::DumpSource::Server { server, backup }
+                }
+                None => {
+                    if !backup::list(&inner.paths, &backup_id(&database.host))
+                        .iter()
+                        .any(|b| b.name == backup)
+                    {
+                        return Err(Error::InvalidState(format!(
+                            "{backup} isn't one of its host's backups."
+                        )));
+                    }
+                    dumps::DumpSource::Host { backup }
+                }
+            };
+            dumps::restore_database(&inner, &id, &from).await?;
+            log_linked(
+                &inner,
+                &id,
+                "database_restore",
+                &database.name,
+                &format!("Database {} restored from a backup", database.name),
+            );
+            Ok(())
+        })
+    }
+
+    /// Starts importing a `.sql` / `.sql.gz` file into a database, as its own user. Its
+    /// job's number, for [`crate::databases::jobs`].
+    pub fn import_database(&self, id: &str, file: &str) -> Result<u64> {
+        super::imports::start_import(&self.inner, id, file)
+    }
+
+    /// Starts exporting a database to a `.sql.gz` file (`to`: a folder, or a new file).
+    pub fn export_database(&self, id: &str, to: &str) -> Result<u64> {
+        super::imports::start_export(&self.inner, id, to)
+    }
+
     /// For a host whose data is gone: keeps the volume that's there now as its data (the
     /// one it had, back after switching container engines; or another one chosen on
     /// purpose), and starts it.
@@ -851,29 +1022,56 @@ mod tests {
     #[test]
     fn names_from_servers_and_labels() {
         assert_eq!(
-            database_name(Some("survival"), "luckperms").unwrap(),
+            database_name(Some("survival"), "luckperms", 64).unwrap(),
             "survival_luckperms"
         );
-        assert_eq!(database_name(Some("my-smp"), "lp").unwrap(), "my_smp_lp");
-        assert_eq!(database_name(None, "shared").unwrap(), "shared");
-        assert_eq!(database_name(Some("2fort"), "lp").unwrap(), "db_2fort_lp");
-        let long = database_name(Some(&"s".repeat(60)), "luckperms").unwrap();
+        assert_eq!(
+            database_name(Some("my-smp"), "lp", 64).unwrap(),
+            "my_smp_lp"
+        );
+        assert_eq!(database_name(None, "shared", 64).unwrap(), "shared");
+        assert_eq!(
+            database_name(Some("2fort"), "lp", 64).unwrap(),
+            "db_2fort_lp"
+        );
+        let long = database_name(Some(&"s".repeat(60)), "luckperms", 64).unwrap();
         assert_eq!(long.len(), 64);
+        let pg = engines::spec(DbEngine::Postgres).max_name;
+        let long = database_name(Some(&"s".repeat(60)), "luckperms", pg).unwrap();
+        assert_eq!(long.len(), 63);
+        // The engines' own names are never a database's.
+        for label in [
+            "mysql",
+            "Postgres",
+            "template1",
+            "information-schema",
+            "pg_x",
+        ] {
+            let e = database_name(None, label, 64).unwrap_err().to_string();
+            assert!(e.contains("keep for themselves"), "{label}: {e}");
+        }
+        assert!(database_name(Some("pg"), "lp", 64).is_err());
+        assert_eq!(
+            database_name(Some("survival"), "mysql", 64).unwrap(),
+            "survival_mysql"
+        );
     }
 
     #[test]
     fn users_are_cut_and_made_unique() {
         let name = "a_very_long_server_name_for_testing_luckperms";
-        let first = unique_user(name, &[]);
+        let first = unique_user(name, &[], 32);
         assert_eq!(first.len(), 32);
         assert_eq!(first, &name[..32]);
-        let second = unique_user(name, &[&first]);
+        let second = unique_user(name, &[&first], 32);
         assert_eq!(second.len(), 32);
         assert!(second.ends_with("_2"));
-        let third = unique_user(name, &[&first, &second]);
+        let third = unique_user(name, &[&first, &second], 32);
         assert!(third.ends_with("_3"));
-        assert_eq!(unique_user("short", &[]), "short");
-        assert_eq!(unique_user("short", &["short"]), "short_2");
+        assert_eq!(unique_user("short", &[], 32), "short");
+        assert_eq!(unique_user("short", &["short"], 32), "short_2");
+        // PostgreSQL's users are their databases' names, whole.
+        assert_eq!(unique_user(name, &[], 63), name);
     }
 
     #[test]

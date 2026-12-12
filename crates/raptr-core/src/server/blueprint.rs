@@ -40,6 +40,8 @@ pub struct Preview {
     pub secrets: Vec<SecretNeed>,
     /// Settings the blueprint sets that differ from the server's ("Memory: 4096 → 8192 MB").
     pub settings: Vec<String>,
+    /// Databases it makes, links, sets plugins up for and unlinks.
+    pub databases: Vec<super::blueprint_databases::DbChange>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -299,14 +301,18 @@ fn secrets_path(paths: &crate::storage::paths::Paths, id: &str) -> PathBuf {
     paths.blueprint(id).join("secrets.json")
 }
 
-fn read_state(paths: &crate::storage::paths::Paths, id: &str) -> State {
+pub(super) fn read_state(paths: &crate::storage::paths::Paths, id: &str) -> State {
     std::fs::read_to_string(state_path(paths, id))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
 }
 
-fn write_state(paths: &crate::storage::paths::Paths, id: &str, state: &State) -> Result<()> {
+pub(super) fn write_state(
+    paths: &crate::storage::paths::Paths,
+    id: &str,
+    state: &State,
+) -> Result<()> {
     let path = state_path(paths, id);
     std::fs::create_dir_all(paths.blueprint(id))
         .map_err(Error::io("create folder", paths.blueprint(id)))?;
@@ -341,7 +347,7 @@ fn generated() -> String {
 // ---- The sync ----------------------------------------------------------------------
 
 impl Inner {
-    fn link(&self, id: &str) -> Result<BlueprintLink> {
+    pub(super) fn link(&self, id: &str) -> Result<BlueprintLink> {
         self.config(id)?
             .blueprint
             .ok_or_else(|| Error::InvalidState("This server isn't linked to a blueprint.".into()))
@@ -426,7 +432,34 @@ impl Inner {
         if let Some(m) = values.get("MEMORY").cloned() {
             values.entry("SERVER_MEMORY".into()).or_insert(m);
         }
+        // Its linked databases: `{{db.luckperms.host}}`.
+        values.extend(self.db_values(id));
         Ok(values)
+    }
+
+    /// `db.<label>.<key>` for each database linked to the server, as eggs' templates
+    /// get them at its start.
+    fn db_values(&self, id: &str) -> BTreeMap<String, String> {
+        use crate::databases::servers::{Linked, templates_for};
+        let state = self.dbs.snapshot();
+        let linked: Vec<Linked> = state
+            .links_of(id)
+            .into_iter()
+            .filter_map(|l| {
+                let engine = state
+                    .database(&l.database)
+                    .and_then(|d| state.host(&d.host))?
+                    .engine;
+                let connection =
+                    crate::databases::api::connection(self, &l.database, Some(id)).ok()?;
+                Some(Linked {
+                    label: l.label.clone(),
+                    engine,
+                    connection,
+                })
+            })
+            .collect();
+        templates_for(&linked).into_iter().collect()
     }
 
     fn needs(&self, id: &str, loaded: &Loaded, server: &str) -> Vec<SecretNeed> {
@@ -574,16 +607,33 @@ impl Inner {
         take: BTreeSet<String>,
         fill: bool,
     ) -> Result<(Fetched, apply::Plan, Vec<SecretNeed>)> {
+        let fetched = self.fetch_linked(id).await?;
+        self.plan_fetched(id, fetched, take, fill).await
+    }
+
+    /// The linked server's blueprint, fetched; it has to still have the server.
+    async fn fetch_linked(&self, id: &str) -> Result<Fetched> {
         let link = self.link(id)?;
         let paths = self.paths.clone();
-        let link2 = link.clone();
-        let fetched = blocking(move || fetch(&paths, &link2)).await?;
-        let server = link.server.clone();
+        let fetched = blocking(move || fetch(&paths, &link)).await?;
+        let server = self.link(id)?.server;
         if !fetched.loaded.blueprint.servers.contains_key(&server) {
             return Err(Error::InvalidState(format!(
                 "The blueprint has no server {server:?} any more."
             )));
         }
+        Ok(fetched)
+    }
+
+    async fn plan_fetched(
+        self: &Arc<Self>,
+        id: &str,
+        fetched: Fetched,
+        take: BTreeSet<String>,
+        fill: bool,
+    ) -> Result<(Fetched, apply::Plan, Vec<SecretNeed>)> {
+        let link = self.link(id)?;
+        let server = link.server.clone();
         let needs = self.needs(id, &fetched.loaded, &server);
         let missing = needs.iter().any(|n| !n.set && !n.optional);
         let values = self.values(id, &fetched.loaded, &server)?;
@@ -866,8 +916,22 @@ impl Core {
                 Err(e) => return Err(e),
             };
         let link = inner.link(id)?;
+        let db_plan = super::blueprint_databases::plan(&inner, id, &fetched.loaded)?;
         let mut notes = plan.notes.clone();
-        notes.extend(waiting);
+        let new_database = db_plan.steps.iter().any(|s| {
+            matches!(
+                s,
+                bp::databases::Step::Make { .. } | bp::databases::Step::Link { .. }
+            )
+        });
+        notes.extend(waiting.map(|why| {
+            if new_database && why.contains("db.") {
+                "Files that use its databases are filled in when it syncs, once they're linked."
+                    .to_string()
+            } else {
+                why
+            }
+        }));
         if secrets.iter().any(|s| !s.set && !s.optional) {
             notes.push("Fill in the secrets it needs; files that use them are made then.".into());
         }
@@ -876,7 +940,10 @@ impl Core {
             .into_iter()
             .map(|(_, _, words)| words)
             .collect();
+        let (databases, db_notes) = super::blueprint_databases::words(&inner, id, &db_plan);
+        notes.extend(db_notes);
         Ok(Preview {
+            databases,
             commit: fetched.commit,
             subject: fetched.subject,
             synced: link.synced.map(|s| s.commit),
@@ -1054,8 +1121,26 @@ async fn sync_claimed(
     take: BTreeSet<String>,
     running: bool,
 ) -> Result<SyncOutcome> {
-    let (fetched, plan, needs) = inner.plan_sync(id, take, true).await?;
-    let missing: Vec<String> = needs
+    sync_claimed_with(inner, id, take, running, super::blueprint_databases::make).await
+}
+
+/// [`sync_claimed`], with how a database is made (tests make them without a container
+/// engine).
+pub(super) async fn sync_claimed_with<F, Fut>(
+    inner: &Arc<Inner>,
+    id: &str,
+    take: BTreeSet<String>,
+    running: bool,
+    make: F,
+) -> Result<SyncOutcome>
+where
+    F: Fn(Arc<Inner>, crate::databases::DbEngine, String) -> Fut,
+    Fut: std::future::Future<Output = Result<String>>,
+{
+    let fetched = inner.fetch_linked(id).await?;
+    let server = inner.link(id)?.server;
+    let missing: Vec<String> = inner
+        .needs(id, &fetched.loaded, &server)
         .iter()
         .filter(|n| !n.set && !n.optional)
         .map(|n| n.name.clone())
@@ -1066,6 +1151,9 @@ async fn sync_claimed(
             missing.join(", ")
         )));
     }
+    // Its databases first, so the files can use them.
+    let plugins = super::blueprint_databases::prepare(inner, id, &fetched.loaded, make).await?;
+    let (fetched, plan, _) = inner.plan_fetched(id, fetched, take, true).await?;
     let changed = plan
         .changes
         .iter()
@@ -1083,6 +1171,7 @@ async fn sync_claimed(
         format!("Syncing {} ({})…", fetched.commit, fetched.subject),
     );
     let undo = inner.apply_sync(id, &fetched, plan).await?;
+    super::blueprint_databases::connect_plugins(inner, id, &plugins);
     let check: Vec<String> = inner
         .link(id)
         .ok()
@@ -1331,6 +1420,8 @@ impl Core {
             }
         };
         let (plugin_dir, fit) = crate::blueprint::fit_of(recipe.as_ref(), config.version.clone());
+        // Its linked databases: in the blueprint by label, their passwords never.
+        let databases = save_databases(&inner, id);
 
         // Configs, with secrets taken out.
         let mut taken: BTreeMap<String, String> = BTreeMap::new();
@@ -1384,10 +1475,14 @@ impl Core {
             let Ok(text) = std::fs::read_to_string(server_dir.join(&rel)) else {
                 continue;
             };
+            // A database's details become `{{db.<label>.…}}`, filled in at each sync.
+            let text = databases.template(&rel, text);
+            let with_database = text.contains("{{db.");
             let (text, found) = save::scrub(&rel, &text, &mut taken);
             // Only what changed, when there's a default to compare with (and nothing
             // secret in it: templates are whole files).
             if found.is_empty()
+                && !with_database
                 && let Some((_, dir)) = &defaults
                 && let Some(format) = crate::blueprint::format::Format::of(&rel)
                 && let Ok(default) = std::fs::read_to_string(dir.join(&rel))
@@ -1404,7 +1499,7 @@ impl Core {
                 merges.push(rel);
                 continue;
             }
-            let out = if found.is_empty() {
+            let out = if found.is_empty() && !with_database {
                 rel.clone()
             } else {
                 format!("{rel}.tmpl")
@@ -1554,6 +1649,14 @@ impl Core {
             let list: Vec<String> = taken.keys().map(|n| save::quote(n)).collect();
             let _ = writeln!(text, "secrets = [{}]", list.join(", "));
         }
+        if !databases.links.is_empty() {
+            let list: Vec<String> = databases
+                .links
+                .iter()
+                .map(|l| save::quote(&l.label))
+                .collect();
+            let _ = writeln!(text, "databases = [{}]", list.join(", "));
+        }
         if !variables.is_empty() {
             text.push_str(&format!("\n[servers.{name}.variables]\n"));
             for (k, v) in &variables {
@@ -1577,6 +1680,20 @@ impl Core {
             text.push_str("]\n");
         }
         text.push_str(&plugin_defs);
+        for l in &databases.links {
+            let _ = writeln!(text, "\n[databases.{}]", l.label);
+            if l.engine != crate::databases::DbEngine::Mariadb {
+                let engine = serde_json::to_value(l.engine)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default();
+                let _ = writeln!(text, "engine = {}", save::quote(&engine));
+            }
+            if !l.plugins.is_empty() {
+                let list: Vec<String> = l.plugins.iter().map(|p| save::quote(p)).collect();
+                let _ = writeln!(text, "plugins = [{}]", list.join(", "));
+            }
+        }
         if !taken.is_empty() {
             text.push_str("\n[secrets]\n");
             for secret in taken.keys() {
@@ -1586,6 +1703,22 @@ impl Core {
         }
         let file = folder.join(crate::blueprint::FILE);
         std::fs::write(&file, &text).map_err(Error::io("write", &file))?;
+        // Belt and braces: no database password anywhere in it.
+        if let Some(found) = databases.leaked(&folder) {
+            for written in [
+                "server",
+                "jars",
+                "eggs",
+                crate::blueprint::FILE,
+                crate::blueprint::LOCK_FILE,
+            ] {
+                let path = folder.join(written);
+                let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
+            }
+            return Err(Error::InvalidState(format!(
+                "A database password was still in {found}, so nothing was saved."
+            )));
+        }
         if !locked.plugins.is_empty() {
             let mut lock = Lock {
                 format: 1,
@@ -1640,6 +1773,112 @@ impl Core {
             secrets: secret_notes,
             linked: link,
         })
+    }
+}
+
+/// A server's linked databases, for Save as blueprint.
+struct SavedDatabases {
+    links: Vec<SavedLink>,
+    /// Files known to hold a password (plugin settings Raptr wrote, blueprint files
+    /// filled in with one), with the label of the database they're for.
+    files: BTreeMap<String, String>,
+}
+
+struct SavedLink {
+    label: String,
+    engine: crate::databases::DbEngine,
+    plugins: Vec<String>,
+    /// Its password and connection URL as this server has them.
+    password: Option<String>,
+    url: Option<String>,
+}
+
+fn save_databases(inner: &Inner, id: &str) -> SavedDatabases {
+    let state = inner.dbs.snapshot();
+    let mut files = BTreeMap::new();
+    let links = state
+        .links_of(id)
+        .into_iter()
+        .filter_map(|l| {
+            let engine = state
+                .database(&l.database)
+                .and_then(|d| state.host(&d.host))?
+                .engine;
+            let connection = crate::databases::api::connection(inner, &l.database, Some(id)).ok();
+            for plugin in &l.plugins {
+                for file in crate::databases::plugins::settings_files(plugin) {
+                    files.insert(file, l.label.clone());
+                }
+            }
+            Some(SavedLink {
+                label: l.label.clone(),
+                engine,
+                plugins: l.plugins.clone(),
+                url: connection.as_ref().map(|c| c.url(engine)),
+                password: connection.map(|c| c.password),
+            })
+        })
+        .collect();
+    // Files a blueprint filled in with a database's password.
+    for file in read_state(&inner.paths, id).secret_files {
+        files.entry(file).or_default();
+    }
+    SavedDatabases { links, files }
+}
+
+impl SavedDatabases {
+    /// A config file's text with the databases' details as templates: a connected
+    /// plugin's settings by their keys, and any password or URL wherever it is.
+    fn template(&self, rel: &str, mut text: String) -> String {
+        if let Some(label) = self.files.get(rel)
+            && let Some(link) = self.links.iter().find(|l| l.label == *label)
+        {
+            for plugin in &link.plugins {
+                if let Some(t) = crate::databases::plugins::templated(plugin, rel, &text, label) {
+                    text = t;
+                }
+            }
+        }
+        for link in &self.links {
+            if let Some(url) = link.url.as_deref().filter(|u| !u.is_empty()) {
+                text = text.replace(url, &format!("{{{{db.{}.url}}}}", link.label));
+            }
+            if let Some(pw) = link.password.as_deref().filter(|p| p.len() >= 8) {
+                text = text.replace(pw, &format!("{{{{db.{}.password}}}}", link.label));
+            }
+        }
+        text
+    }
+
+    /// The first file in `folder` that still holds a password, if any.
+    fn leaked(&self, folder: &Path) -> Option<String> {
+        let passwords: Vec<&str> = self
+            .links
+            .iter()
+            .filter_map(|l| l.password.as_deref())
+            .filter(|p| p.len() >= 8)
+            .collect();
+        if passwords.is_empty() {
+            return None;
+        }
+        walkdir::WalkDir::new(folder)
+            .into_iter()
+            .filter_entry(|e| e.file_name() != ".git")
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+            .find(|e| {
+                std::fs::read(e.path()).is_ok_and(|bytes| {
+                    let text = String::from_utf8_lossy(&bytes);
+                    passwords.iter().any(|p| text.contains(p))
+                })
+            })
+            .map(|e| {
+                e.path()
+                    .strip_prefix(folder)
+                    .unwrap_or(e.path())
+                    .display()
+                    .to_string()
+            })
     }
 }
 

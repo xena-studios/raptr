@@ -61,18 +61,20 @@ fn the_list_is_valid() {
     let known = ["{host}", "{port}", "{database}", "{user}", "{password}"];
     for plugin in catalog() {
         assert!(!plugin.installs.is_empty(), "{}", plugin.id);
+        assert!(
+            plugin.installs.iter().all(|i| !i.file.is_empty()),
+            "{}",
+            plugin.id
+        );
         assert_eq!(
             plugin.set().count(),
             plugin.set.len(),
-            "{}: set is text",
+            "{}: set is text or true/false",
             plugin.id
         );
         for (key, value) in plugin.set() {
-            assert!(
-                key.matches('.').count() <= 1,
-                "{}: {key} is too deep",
-                plugin.id
-            );
+            assert!(!key.split('.').any(str::is_empty), "{}: {key}", plugin.id);
+            let Value::Text(value) = value else { continue };
             let mut rest = value.to_string();
             for k in known {
                 rest = rest.replace(k, "");
@@ -83,10 +85,38 @@ fn the_list_is_valid() {
                 plugin.id
             );
         }
+        // The keys that pick its storage are among those written.
+        for key in &plugin.local.keys {
+            assert!(plugin.set().any(|(k, _)| k == key), "{}: {key}", plugin.id);
+        }
         if let Some(m) = &plugin.r#move {
-            assert!(!m.exported.is_empty() && !m.imported.is_empty());
+            assert!(
+                !m.export.is_empty() || !m.import.is_empty(),
+                "{}",
+                plugin.id
+            );
+            assert_eq!(m.export.is_empty(), m.exported.is_empty(), "{}", plugin.id);
+            assert_eq!(m.import.is_empty(), m.imported.is_empty(), "{}", plugin.id);
+            assert!(m.file.is_none() || !m.export.is_empty(), "{}", plugin.id);
+        } else {
+            assert!(plugin.notes.is_some(), "{}: say how to move it", plugin.id);
+        }
+        if let Some(notes) = &plugin.notes {
+            assert!(notes.starts_with("https://"), "{}", plugin.id);
         }
     }
+    let ids: Vec<&str> = catalog().iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "luckperms",
+            "coreprotect",
+            "litebans",
+            "plan",
+            "advancedban",
+            "cmi"
+        ]
+    );
 }
 
 #[test]
@@ -171,7 +201,7 @@ fn finds_the_install_and_local_data() {
         ("lp", Format::Yaml)
     );
 
-    let file = folder.join(&install.file);
+    let file = install.settings(folder);
     assert!(!has_local_data(luckperms(), &file));
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file.with_file_name("luckperms-h2-v2.mv.db"), "x").unwrap();
@@ -252,6 +282,23 @@ impl Server for Fake {
             *self.import_saw.lock().unwrap() = top_level_value(&text, "storage-method");
             let _ = self.lines.send(self.import_says.into());
         }
+        // Plan: asks first, then copies into the database in its settings.
+        if command == "plan db move sqlite mysql" {
+            let _ = self
+                .lines
+                .send("You are about to overwrite data in Plan MySQL with data in SQLite".into());
+            let _ = self
+                .lines
+                .send("Confirm: \u{1b}[0;32;1m/plan accept \u{1b}[0;31;1m/plan cancel".into());
+        }
+        if command == "plan accept" {
+            let text = std::fs::read_to_string(&self.file).unwrap_or_default();
+            *self.import_saw.lock().unwrap() = yaml_value(&text, "Database.Type")
+                .zip(yaml_value(&text, "Database.MySQL.Host"))
+                .map(|(t, h)| format!("{t} {h}"));
+            let _ = self.lines.send("Writing to MySQL..".into());
+            let _ = self.lines.send(self.import_says.into());
+        }
         Ok(rx)
     }
     fn say(&self, text: String) {
@@ -280,12 +327,18 @@ fn switch_for<'a>(file: &Path, install: &'a Install) -> Switch<'a> {
         file: file.to_path_buf(),
         label: "luckperms".into(),
         connection: connection(),
-        waits: Waits {
-            start: Duration::from_secs(5),
-            export: Duration::from_millis(300),
-            import: Duration::from_millis(300),
-            file: Duration::from_millis(300),
-        },
+        start_empty: false,
+        waits: waits(),
+    }
+}
+
+fn waits() -> Waits {
+    Waits {
+        start: Duration::from_secs(5),
+        export: Duration::from_millis(300),
+        import: Duration::from_millis(300),
+        file: Duration::from_millis(300),
+        confirm: Duration::from_millis(1),
     }
 }
 
@@ -412,7 +465,7 @@ async fn an_export_that_never_finishes_changes_nothing() {
         .unwrap_err()
         .to_string();
     assert!(
-        e.contains("didn't export") && e.contains("Nothing was changed"),
+        e.contains("didn't move its data") && e.contains("Nothing was changed"),
         "{e}"
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), LUCKPERMS);
@@ -422,7 +475,7 @@ async fn an_export_that_never_finishes_changes_nothing() {
 
 /// A core with one server (`s`) linked to `mariadb/s_luckperms` (with `plugins`) and
 /// to `mariadb/s_other`, and LuckPerms installed on it.
-fn core_with_link(plugins: &[&str]) -> (tempfile::TempDir, Core) {
+pub(crate) fn core_with_link(plugins: &[&str]) -> (tempfile::TempDir, Core) {
     use crate::storage::paths::Paths;
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
@@ -492,10 +545,44 @@ fn lists_the_plugins_on_a_server() {
 #[test]
 fn a_switch_needs_a_link_and_the_plugin() {
     let (_dir, core) = core_with_link(&[]);
-    let e = core.block_on(core.use_database_for_plugin("s", "mariadb/nope", "luckperms"));
+    let e = core.block_on(core.use_database_for_plugin("s", "mariadb/nope", "luckperms", false));
     assert!(e.unwrap_err().to_string().contains("Link the database"));
-    let e = core.block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "nope"));
+    let e = core.block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "nope", false));
     assert!(e.unwrap_err().to_string().contains("can't set up"));
+    // Plugins get MariaDB settings: another engine's database is refused, saying so.
+    core.inner
+        .dbs
+        .modify(&core.inner.paths, |s| {
+            s.hosts.push(crate::databases::DbHost {
+                id: "mariadb".into(),
+                name: "PostgreSQL".into(),
+                engine: crate::databases::DbEngine::Postgres,
+                version: "17".into(),
+                port: 15432,
+                memory_mb: 512,
+                keep_running: false,
+                volume_mark: None,
+                setup_mark: None,
+                data_gone: false,
+                created: String::new(),
+            });
+            s.databases.push(crate::databases::Database {
+                id: "mariadb/s_luckperms".into(),
+                host: "mariadb".into(),
+                name: "s_luckperms".into(),
+                user: "s_luckperms".into(),
+                created: String::new(),
+            });
+            Ok(())
+        })
+        .unwrap();
+    let e =
+        core.block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "luckperms", false));
+    let e = e.unwrap_err().to_string();
+    assert!(
+        e.contains("MariaDB databases only") && e.contains("PostgreSQL"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -529,6 +616,9 @@ fn rewrite_updates_connected_plugins() {
     rewrite(&core.inner, "mariadb/s_luckperms", |_| Ok(c.clone())).unwrap();
     let once = std::fs::read_to_string(&file).unwrap();
     assert!(once.contains("password: 's3cret''pw'"));
+    // Only how to connect: where it keeps its data (switched back to its own files
+    // here) stays as it is.
+    assert!(once.contains("storage-method: h2\n"), "{once}");
     c.password = "new".into();
     c.port = 13307;
     rewrite(&core.inner, "mariadb/s_luckperms", |_| Ok(c.clone())).unwrap();
@@ -547,4 +637,768 @@ fn only_the_plugins_own_lines_fail_a_move() {
     assert!(!moving.failed("[12:00:01 WARN]: [Essentials] World 'nether' does not exist"));
     assert!(moving.failed("[12:00:01 INFO]: Unknown command. Type \"/help\" for help."));
     assert!(!moving.failed("[12:00:01 INFO]: [LP] Import > COMPLETED - took 1.2 seconds"));
+}
+
+// ---- The other plugins, from their own default settings (trimmed) ----
+
+/// CoreProtect 24's config.yml (it writes the file itself, from Config.java).
+const COREPROTECT_24: &str = "\
+# CoreProtect Config
+
+# CoreProtect is donationware. Obtain a donation key from coreprotect.net/donate/
+donation-key: 
+
+# MySQL is optional and not required.
+# If you prefer to use MySQL, enable the following and fill out the fields.
+use-mysql: false
+table-prefix: co_
+mysql-host: 127.0.0.1
+mysql-port: 3306
+mysql-database: database
+mysql-username: root
+mysql-password: 
+
+# If enabled, CoreProtect will check for updates when your server starts up.
+# If an update is available, you'll be notified via your server console.
+check-updates: true
+";
+
+/// CoreProtect 25's: `database-type` picks the database (DuckDB for new installs).
+const COREPROTECT_25: &str = "\
+# CoreProtect Config
+
+# Database engine used by CoreProtect. Valid values are duckdb, clickhouse, sqlite, and mysql.
+# Run /co reload or restart the server after changing the database engine or connection target.
+database-type: duckdb
+table-prefix: co_
+
+# Connection settings for MySQL.
+mysql-host: 127.0.0.1
+mysql-port: 3306
+mysql-database: database
+mysql-username: root
+mysql-password: 
+";
+
+/// LiteBans' config.yml (gitlab.com/ruany/LiteBans, master).
+const LITEBANS: &str = "\
+# LiteBans config.yml generated by version 2.18.0
+
+sql:
+  # H2, MySQL, MariaDB, and PostgreSQL are supported database drivers.
+  driver: H2
+
+  ## MySQL/PostgreSQL settings ##
+  # If using H2, the database will be stored in the LiteBans plugin folder,
+  # and most of these settings won't apply.
+
+  # Database server address.
+  address: localhost:3306
+
+  # Database name, username and password.
+  database: 'litebans'
+  username: ''
+  password: ''
+
+  pool:
+    min_connections: 1
+    max_connections: 10
+
+  # Database engine. Only applies to MySQL & MariaDB.
+  engine: InnoDB
+
+  options: 'useSSL=false&serverTimezone=UTC'
+
+  table_prefix: 'litebans_'
+
+import:
+  from: vanilla
+  sqlite: true
+  import_mysql_address: localhost:3306
+  import_mysql_username: ''
+  import_mysql_password: ''
+";
+
+/// Plan's config.yml (Plan/common/src/main/resources/assets/plan/config.yml).
+const PLAN: &str = "\
+# -----------------------------------------------------
+# Plan Bukkit Configuration file
+# -----------------------------------------------------
+Server:
+  ServerName: Plan
+# -----------------------------------------------------
+# Supported databases: SQLite, MySQL
+# -----------------------------------------------------
+Database:
+  Type: SQLite
+  MySQL:
+    Host: localhost
+    Port: 3306
+    User: root
+    Password: minecraft
+    Database: Plan
+    # Launch options to append after mysql driver address
+    Launch_options: \"?rewriteBatchedStatements=true&serverTimezone=UTC\"
+    Max_connections: 8
+    Max_Lifetime:
+      Time: 25
+      Unit: MINUTES
+# -----------------------------------------------------
+Webserver:
+  Port: 8804
+";
+
+/// AdvancedBan's config.yml (core/src/main/resources/config.yml).
+const ADVANCEDBAN: &str = "\
+# AdvancedBan v2 - Coded by Leoko
+
+# If set to false all bans will be saved locally in a HSQLDB-Database
+UseMySQL: false
+
+MySQL:
+  IP: localhost
+  DB-Name: database-name
+  Username: admin
+  Password: superSecret
+  Port: 3306
+  Properties: 'verifyServerCertificate=false&useSSL=false&useUnicode=true&characterEncoding=utf8'
+
+# Set to false if you want to have only short messages in the console
+DetailedEnableMessage: true
+
+MuteCommands:
+- 'me'
+- 'say'
+";
+
+/// CMI's Settings/DataBaseInfo.yml.
+const CMI: &str = "\
+storage:
+  # storage method, can be MySQL or sqlite
+  # ATTENTION! DON'T USE SAME DATABASE TABLES FOR MORE THEN ONE SERVER, YOU WILL HAVE UNEXPECTED ISSUES. EACH SERVER SHOULD HAVE ITS OWN DATABASE TABLE SETUP
+  method: SqLite
+mysql:
+  # Requires Mysql.
+  username: root
+  password: ''
+  hostname: localhost:3306
+  database: minecraft
+  tablePrefix: CMI_
+  # If you have no clue what these values do, then keep it at default values
+  autoReconnect: true
+  useSSL: false
+  verifyServerCertificate: false
+# Auto save interval in seconds
+AutoSaveInterval: 15
+";
+
+/// A plugin as installed: its jar, its settings (`file`, relative to the server's
+/// folder) and a file of its own data.
+struct Case {
+    id: &'static str,
+    jar: &'static str,
+    file: &'static str,
+    text: &'static str,
+    data: &'static str,
+    /// A comment that must still be there after Raptr writes.
+    comment: &'static str,
+    /// Where each value went: (key path, what it reads as).
+    expect: &'static [(&'static str, &'static str)],
+}
+
+const CASES: &[Case] = &[
+    Case {
+        id: "coreprotect",
+        jar: "plugins/CoreProtect-CE-24.1.jar",
+        file: "plugins/CoreProtect/config.yml",
+        text: COREPROTECT_24,
+        data: "database.db",
+        comment: "# If you prefer to use MySQL, enable the following and fill out the fields.",
+        expect: &[
+            ("use-mysql", "true"),
+            ("database-type", "mysql"),
+            ("mysql-host", "127.0.0.1"),
+            ("mysql-port", "13306"),
+            ("mysql-database", "survival_luckperms"),
+            ("mysql-username", "survival_luckperms"),
+            ("mysql-password", "s3cret'pw"),
+            ("table-prefix", "co_"),
+        ],
+    },
+    Case {
+        id: "coreprotect",
+        jar: "plugins/CoreProtect-25.0.jar",
+        file: "plugins/CoreProtect/config.yml",
+        text: COREPROTECT_25,
+        data: "database.duckdb",
+        comment: "# Connection settings for MySQL.",
+        expect: &[
+            ("database-type", "mysql"),
+            ("use-mysql", "true"),
+            ("mysql-port", "13306"),
+            ("mysql-password", "s3cret'pw"),
+        ],
+    },
+    Case {
+        id: "litebans",
+        jar: "plugins/LiteBans.jar",
+        file: "plugins/LiteBans/config.yml",
+        text: LITEBANS,
+        data: "litebans.mv.db",
+        comment: "  # Database name, username and password.",
+        expect: &[
+            ("sql.driver", "MariaDB"),
+            ("sql.address", "127.0.0.1:13306"),
+            ("sql.database", "survival_luckperms"),
+            ("sql.username", "survival_luckperms"),
+            ("sql.password", "s3cret'pw"),
+            ("sql.table_prefix", "litebans_"),
+            ("import.import_mysql_password", ""),
+        ],
+    },
+    Case {
+        id: "plan",
+        jar: "plugins/Plan-5.6-build-2965.jar",
+        file: "plugins/Plan/config.yml",
+        text: PLAN,
+        data: "database.db",
+        comment: "    # Launch options to append after mysql driver address",
+        expect: &[
+            ("Database.Type", "MySQL"),
+            ("Database.MySQL.Host", "127.0.0.1"),
+            ("Database.MySQL.Port", "13306"),
+            ("Database.MySQL.User", "survival_luckperms"),
+            ("Database.MySQL.Password", "s3cret'pw"),
+            ("Database.MySQL.Database", "survival_luckperms"),
+            ("Database.MySQL.Max_Lifetime.Time", "25"),
+            ("Webserver.Port", "8804"),
+        ],
+    },
+    Case {
+        id: "advancedban",
+        jar: "plugins/AdvancedBan-Bundle-2.3.0-RELEASE.jar",
+        file: "plugins/AdvancedBan/config.yml",
+        text: ADVANCEDBAN,
+        data: "data/storage.script",
+        comment: "# If set to false all bans will be saved locally in a HSQLDB-Database",
+        expect: &[
+            ("UseMySQL", "true"),
+            ("MySQL.IP", "127.0.0.1"),
+            ("MySQL.DB-Name", "survival_luckperms"),
+            ("MySQL.Username", "survival_luckperms"),
+            ("MySQL.Password", "s3cret'pw"),
+            ("MySQL.Port", "13306"),
+        ],
+    },
+    Case {
+        id: "cmi",
+        jar: "plugins/CMI-9.7.14.3.jar",
+        file: "plugins/CMI/Settings/DataBaseInfo.yml",
+        text: CMI,
+        data: "../cmi.sqlite.db",
+        comment: "  # storage method, can be MySQL or sqlite",
+        expect: &[
+            ("storage.method", "MySQL"),
+            ("mysql.hostname", "127.0.0.1:13306"),
+            ("mysql.database", "survival_luckperms"),
+            ("mysql.username", "survival_luckperms"),
+            ("mysql.password", "s3cret'pw"),
+            ("mysql.tablePrefix", "CMI_"),
+        ],
+    },
+];
+
+/// The value at a key path in parsed YAML, as text.
+fn parsed(text: &str, key: &str) -> String {
+    let mut value: serde_norway::Value = serde_norway::from_str(text).unwrap();
+    for name in key.split('.') {
+        value = value[name].clone();
+    }
+    match value {
+        serde_norway::Value::String(s) => s,
+        serde_norway::Value::Null => String::new(),
+        serde_norway::Value::Bool(b) => b.to_string(),
+        serde_norway::Value::Number(n) => n.to_string(),
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+/// A server folder with the case's plugin, its settings and its own data.
+fn server_with(case: &Case) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let jar = dir.path().join(case.jar);
+    std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+    std::fs::write(&jar, "").unwrap();
+    let file = dir.path().join(case.file);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, case.text).unwrap();
+    let data = file.parent().unwrap().join(case.data);
+    std::fs::create_dir_all(data.parent().unwrap()).unwrap();
+    std::fs::write(&data, "x").unwrap();
+    (dir, file)
+}
+
+#[test]
+fn each_plugin_is_found_switched_and_rotated() {
+    for case in CASES {
+        let plugin = Plugin::find(case.id).unwrap();
+        let (dir, file) = server_with(case);
+        let install = installed(plugin, dir.path()).unwrap_or_else(|| panic!("{}", case.jar));
+        assert_eq!(install.settings(dir.path()), file, "{}", case.id);
+        assert!(has_local_data(plugin, &file), "{}: local data", case.jar);
+
+        write_settings(plugin, &file, &connection(), |_| true).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (key, want) in case.expect {
+            assert_eq!(parsed(&text, key), *want, "{}: {key}\n{text}", case.jar);
+        }
+        assert!(text.contains(case.comment), "{}: comment\n{text}", case.jar);
+        assert!(!has_local_data(plugin, &file), "{}: still local", case.jar);
+        // Its own data stays where it was.
+        assert!(file.parent().unwrap().join(case.data).exists());
+
+        // A new password changes the password's line and nothing else.
+        let mut c = connection();
+        c.password = "Rotated42".into();
+        write_settings(plugin, &file, &c, |_| true).unwrap();
+        let rotated = std::fs::read_to_string(&file).unwrap();
+        let changed: Vec<(&str, &str)> = text
+            .lines()
+            .zip(rotated.lines())
+            .filter(|(a, b)| a != b)
+            .collect();
+        assert_eq!(changed.len(), 1, "{}: {changed:?}", case.jar);
+        assert!(changed[0].1.contains("'Rotated42'"), "{}", case.jar);
+        assert_eq!(text.lines().count(), rotated.lines().count());
+        // Twice is the same as once.
+        write_settings(plugin, &file, &c, |_| true).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), rotated);
+    }
+}
+
+#[test]
+fn plugin_files_are_found_in_any_case_and_jars_as_words() {
+    assert!(jar_matches("CMI-9.7.14.3.jar", "cmi"));
+    assert!(!jar_matches("CMILib1.5.2.0.jar", "cmi"));
+    assert!(jar_matches("Plan-5.6-build-2965.jar", "plan"));
+    assert!(!jar_matches("Airplane.jar", "plan"));
+    assert!(!jar_matches("LiteBans.zip", "litebans"));
+    assert!(jar_matches(
+        "LuckPerms-Velocity-5.4.141.jar",
+        "luckperms-velocity"
+    ));
+
+    // CMILib alone isn't CMI.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("plugins")).unwrap();
+    std::fs::write(dir.path().join("plugins/CMILib1.5.2.0.jar"), "").unwrap();
+    assert!(installed(Plugin::find("cmi").unwrap(), dir.path()).is_none());
+
+    // Velocity keeps LiteBans in plugins/litebans.
+    let (dir, _) = server_with(&CASES[2]);
+    let plugins = dir.path().join("plugins");
+    std::fs::rename(plugins.join("LiteBans"), plugins.join("lb")).unwrap();
+    std::fs::rename(plugins.join("lb"), plugins.join("litebans")).unwrap();
+    let install = installed(Plugin::find("litebans").unwrap(), dir.path()).unwrap();
+    let file = install.settings(dir.path());
+    assert!(file.is_file(), "{}", file.display());
+    assert!(has_local_data(Plugin::find("litebans").unwrap(), &file));
+
+    // Older CMI keeps dataBaseInfo.yml in its own folder.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("plugins/CMI")).unwrap();
+    std::fs::write(dir.path().join("plugins/CMI-9.0.jar"), "").unwrap();
+    std::fs::write(dir.path().join("plugins/CMI/dataBaseInfo.yml"), CMI).unwrap();
+    let install = installed(Plugin::find("cmi").unwrap(), dir.path()).unwrap();
+    assert!(
+        install
+            .settings(dir.path())
+            .ends_with("plugins/CMI/dataBaseInfo.yml")
+    );
+}
+
+#[test]
+fn coreprotect_before_25_keeps_data_by_use_mysql() {
+    let cp = Plugin::find("coreprotect").unwrap();
+    assert_eq!(storage(cp, Some(COREPROTECT_24)), "false");
+    assert_eq!(storage(cp, Some(COREPROTECT_25)), "duckdb");
+    let mysql = COREPROTECT_24.replace("use-mysql: false", "use-mysql: true");
+    assert_eq!(storage(cp, Some(&mysql)), "true");
+    // 25 decides by database-type, whatever use-mysql says.
+    let both = format!("{COREPROTECT_25}use-mysql: true\n");
+    assert_eq!(storage(cp, Some(&both)), "duckdb");
+}
+
+#[test]
+fn advancedban_writes_mysql_yml_when_it_has_one() {
+    let ab = Plugin::find("advancedban").unwrap();
+    let (dir, file) = server_with(&CASES[4]);
+    let old = "MySQL:\n  IP: localhost\n  DB-Name: bans\n  Username: root\n  Password: ''\n  Port: 3306\n";
+    let mysql = file.with_file_name("MySQL.yml");
+    std::fs::write(&mysql, old).unwrap();
+    write_settings(ab, &file, &connection(), |_| true).unwrap();
+    let config = std::fs::read_to_string(&file).unwrap();
+    let mysql = std::fs::read_to_string(&mysql).unwrap();
+    assert_eq!(parsed(&config, "UseMySQL"), "true");
+    // config.yml's own MySQL section is left alone: AdvancedBan reads MySQL.yml's.
+    assert_eq!(parsed(&config, "MySQL.Password"), "superSecret");
+    assert_eq!(parsed(&mysql, "MySQL.Password"), "s3cret'pw");
+    assert_eq!(parsed(&mysql, "MySQL.Port"), "13306");
+    assert_eq!(parsed(&mysql, "MySQL.DB-Name"), "survival_luckperms");
+    drop(dir);
+}
+
+#[test]
+fn deeper_keys_are_found_and_added() {
+    assert_eq!(
+        yaml_value(PLAN, "Database.MySQL.Max_Lifetime.Unit").as_deref(),
+        Some("MINUTES")
+    );
+    assert_eq!(yaml_value(PLAN, "Database.Type").as_deref(), Some("SQLite"));
+    // Webserver.Port isn't Database.MySQL.Port.
+    assert_eq!(yaml_value(PLAN, "Webserver.Port").as_deref(), Some("8804"));
+    assert_eq!(yaml_value(PLAN, "Database.Nope"), None);
+    let out = set_yaml(PLAN, "Database.MySQL.Pool.Size", "4");
+    assert_eq!(parsed(&out, "Database.MySQL.Pool.Size"), "4");
+    assert_eq!(parsed(&out, "Database.MySQL.Max_Lifetime.Time"), "25");
+    assert!(out.contains("      Unit: MINUTES\n    Pool:\n      Size: '4'\n# ---"));
+    assert_eq!(
+        set_yaml("a: 1\n", "b.c.d", "x"),
+        "a: 1\nb:\n  c:\n    d: 'x'\n"
+    );
+}
+
+fn switch_of<'a>(plugin: &'a Plugin, file: &Path, install: &'a Install) -> Switch<'a> {
+    Switch {
+        plugin,
+        install,
+        file: file.to_path_buf(),
+        label: "stats".into(),
+        connection: connection(),
+        start_empty: false,
+        waits: waits(),
+    }
+}
+
+#[tokio::test]
+async fn data_raptr_cant_move_needs_start_empty_and_stays() {
+    let cp = Plugin::find("coreprotect").unwrap();
+    let (dir, file) = server_with(&CASES[0]);
+    let install = installed(cp, dir.path()).unwrap();
+    let fake = Fake::new(file.clone(), ServerState::Offline);
+    let mut s = switch_of(cp, &file, install);
+    let (calls, record) = recorder();
+    let e = switch(&fake, &s, &record).await.unwrap_err().to_string();
+    assert!(
+        e.contains("can't move") && e.contains("docs/database-migration.md"),
+        "{e}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), COREPROTECT_24);
+    assert!(calls.lock().unwrap().is_empty());
+
+    s.start_empty = true;
+    let said = switch(&fake, &s, &record).await.unwrap();
+    assert!(
+        said.contains("from the server's next start") && said.contains("old data stays"),
+        "{said}"
+    );
+    assert!(fake.commands.lock().unwrap().is_empty());
+    assert!(file.with_file_name("database.db").exists());
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(parsed(&text, "use-mysql"), "true");
+}
+
+#[tokio::test]
+async fn plan_moves_its_data_with_its_own_command_before_switching() {
+    let plan = Plugin::find("plan").unwrap();
+    let (dir, file) = server_with(&CASES[3]);
+    let install = installed(plan, dir.path()).unwrap();
+    let mut fake = Fake::new(file.clone(), ServerState::Running);
+    fake.import_says = "\u{1b}[0;32;1m> Success!\u{1b}[m";
+    let (calls, record) = recorder();
+    let said = switch(&fake, &switch_of(plan, &file, install), record)
+        .await
+        .unwrap();
+    assert!(
+        said.starts_with("Plan now uses the stats database"),
+        "{said}"
+    );
+    assert_eq!(
+        *fake.commands.lock().unwrap(),
+        ["plan db move sqlite mysql", "plan accept"]
+    );
+    // The move ran with the database's details in, but still on SQLite.
+    assert_eq!(
+        fake.import_saw.lock().unwrap().as_deref(),
+        Some("SQLite 127.0.0.1")
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(parsed(&text, "Database.Type"), "MySQL");
+    assert_eq!(fake.state_now(), ServerState::Running);
+    assert_eq!(*calls.lock().unwrap(), [true]);
+    assert!(file.with_file_name("database.db").exists());
+    assert!(
+        fake.said
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|s| !s.contains("s3cret"))
+    );
+}
+
+#[tokio::test]
+async fn a_failed_plan_move_changes_nothing() {
+    let plan = Plugin::find("plan").unwrap();
+    let (dir, file) = server_with(&CASES[3]);
+    let install = installed(plan, dir.path()).unwrap();
+    let mut fake = Fake::new(file.clone(), ServerState::Offline);
+    fake.import_says = "> Something went wrong: Access denied for user";
+    let (calls, record) = recorder();
+    let e = switch(&fake, &switch_of(plan, &file, install), record)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("Access denied") && e.contains("Nothing was changed"),
+        "{e}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), PLAN);
+    assert!(calls.lock().unwrap().is_empty());
+    assert_eq!(fake.state_now(), ServerState::Offline);
+}
+
+#[test]
+fn a_switch_needs_the_plugins_own_settings_file() {
+    let (_dir, core) = core_with_link(&[]);
+    let file = core
+        .inner
+        .paths
+        .server("s")
+        .join("plugins/LuckPerms/config.yml");
+    std::fs::remove_file(&file).unwrap();
+    let e =
+        core.block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "luckperms", false));
+    assert!(
+        e.unwrap_err().to_string().contains("Start the server once"),
+        "settings file"
+    );
+    assert!(!file.exists());
+}
+
+#[test]
+fn ai_tools_see_linked_passwords_hidden() {
+    use base64::Engine;
+    let (_dir, core) = core_with_link(&["luckperms"]);
+    let paths = &core.inner.paths;
+    super::super::secrets::set(
+        paths,
+        &super::super::dumps::password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    super::super::secrets::set(
+        paths,
+        &super::super::dumps::password_key("mariadb/s_other"),
+        "OtherPass9",
+    )
+    .unwrap();
+    let text = "a: 'LpPass123'\nb: OtherPass9\nc: LpPass123\n";
+    std::fs::write(paths.server("s").join("x.yml"), text).unwrap();
+
+    let read = core.read_file("s", "x.yml", false).unwrap();
+    let hidden = core.hide_database_passwords("s", read).unwrap().content;
+    assert_eq!(
+        hidden,
+        "a: '‹password hidden›'\nb: ‹password hidden›\nc: ‹password hidden›\n"
+    );
+    let read = core.read_file("s", "x.yml", true).unwrap();
+    let hidden64 = core.hide_database_passwords("s", read).unwrap().content;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(hidden64)
+        .unwrap();
+    assert_eq!(String::from_utf8(bytes).unwrap(), hidden);
+
+    // Written back with the markers where they were, the passwords come back.
+    let edited = hidden.replace("c:", "d:");
+    assert_eq!(
+        core.restore_database_passwords("s", "x.yml", &edited)
+            .unwrap(),
+        text.replace("c:", "d:")
+    );
+    // One marker too many can't be told apart.
+    let e = core
+        .restore_database_passwords("s", "x.yml", &format!("{hidden}e: ‹password hidden›\n"))
+        .unwrap_err();
+    assert!(e.to_string().contains("Keep each one"), "{e}");
+    // With one password in the file, every marker is that one.
+    std::fs::write(paths.server("s").join("y.yml"), "p: LpPass123\n").unwrap();
+    assert_eq!(
+        core.restore_database_passwords(
+            "s",
+            "y.yml",
+            "p: ‹password hidden›\nq: ‹password hidden›\n"
+        )
+        .unwrap(),
+        "p: LpPass123\nq: LpPass123\n"
+    );
+    // A server with no linked databases reads as it is.
+    let plain = crate::storage::files::FileRead {
+        content: "LpPass123".into(),
+        size: 9,
+        modified: None,
+        binary: false,
+        base64: false,
+    };
+    assert_eq!(
+        core.hide_database_passwords("t", plain).unwrap().content,
+        "LpPass123"
+    );
+}
+
+/// Base64 reads have the passwords hidden in the bytes (the rest kept as it is, even
+/// when it isn't UTF-8), and an archive that holds one, or can't be looked into, isn't
+/// read at all; nor packed by an AI tool.
+#[test]
+fn ai_tools_cant_read_passwords_through_archives() {
+    use base64::Engine;
+    use std::io::Write;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let (_dir, core) = core_with_link(&["luckperms"]);
+    let paths = &core.inner.paths;
+    super::super::secrets::set(
+        paths,
+        &super::super::dumps::password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    let folder = paths.server("s");
+    let read64 = |rel: &str| {
+        let read = core.read_file("s", rel, true).unwrap();
+        core.hide_database_passwords("s", read)
+            .map(|r| engine.decode(r.content).unwrap())
+    };
+
+    // Not UTF-8: only the password changes.
+    let mut raw = vec![0xff, 0xfe, 0x00];
+    raw.extend_from_slice(b"pw=LpPass123;");
+    raw.push(0x80);
+    std::fs::write(folder.join("raw.bin"), &raw).unwrap();
+    let mut want = vec![0xff, 0xfe, 0x00];
+    want.extend_from_slice("pw=‹password hidden›;".as_bytes());
+    want.push(0x80);
+    assert_eq!(read64("raw.bin").unwrap(), want);
+
+    // A zip or gzip holding it is refused; one without it reads as it is.
+    let zip_of = |text: &str| {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("config.yml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let gz_of = |bytes: &[u8]| {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(bytes).unwrap();
+        gz.finish().unwrap()
+    };
+    std::fs::write(folder.join("a.zip"), zip_of("password: LpPass123\n")).unwrap();
+    std::fs::write(folder.join("b.zip"), zip_of("password: other\n")).unwrap();
+    std::fs::write(folder.join("c.tar.gz"), gz_of(b"x password: LpPass123")).unwrap();
+    // A zip in a gzip.
+    std::fs::write(folder.join("d.gz"), gz_of(&zip_of("password: LpPass123\n"))).unwrap();
+    std::fs::write(folder.join("e.gz"), gz_of(b"nothing")).unwrap();
+    std::fs::write(folder.join("f.bz2"), b"BZh91AY&SY...").unwrap();
+    for refused in ["a.zip", "c.tar.gz", "d.gz", "f.bz2"] {
+        let e = read64(refused).unwrap_err().to_string();
+        assert!(e.contains("archive holds"), "{refused}: {e}");
+    }
+    assert_eq!(read64("b.zip").unwrap(), zip_of("password: other\n"));
+    assert_eq!(read64("e.gz").unwrap(), gz_of(b"nothing"));
+    // Another server's (no linked databases) archives read as they are.
+    let plain = crate::storage::files::FileRead {
+        content: engine.encode(zip_of("password: LpPass123\n")),
+        size: 0,
+        modified: None,
+        binary: true,
+        base64: true,
+    };
+    assert!(core.hide_database_passwords("t", plain).is_ok());
+
+    // Packing: refused when a file in it holds the password (deep in a folder too), or
+    // is an archive that does; fine otherwise.
+    std::fs::create_dir_all(folder.join("plugins/X/deep")).unwrap();
+    std::fs::write(folder.join("plugins/X/deep/c.yml"), "p: LpPass123").unwrap();
+    std::fs::write(folder.join("plugins/X/ok.yml"), "p: other").unwrap();
+    let pack = |dir: &str, names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        core.refuse_packing_database_passwords("s", dir, &names)
+    };
+    let e = pack("", &["plugins"]).unwrap_err().to_string();
+    assert!(e.contains("plugins/X/deep/c.yml"), "{e}");
+    assert!(pack("plugins/X", &["ok.yml"]).is_ok());
+    assert!(pack("", &["a.zip"]).is_err());
+    assert!(pack("", &["b.zip", "e.gz"]).is_ok());
+    assert!(pack("", &["../x"]).is_err());
+    // A password split across the pieces a big file is read in is still found.
+    let mut big = vec![b'a'; 1024 * 1024 - 4];
+    big.extend_from_slice(b"LpPass123");
+    std::fs::write(folder.join("big.log"), &big).unwrap();
+    assert!(pack("", &["big.log"]).is_err());
+}
+
+/// Moving a plugin's data replaces what's in the database: never into one another
+/// server uses too (refused before anything starts or changes).
+#[test]
+fn data_is_never_moved_into_a_shared_database() {
+    let (_dir, core) = core_with_link(&[]);
+    let paths = core.inner.paths.clone();
+    core.inner
+        .dbs
+        .modify(&paths, |s| {
+            s.hosts.push(crate::databases::DbHost {
+                id: "mariadb".into(),
+                name: "MariaDB".into(),
+                engine: crate::databases::DbEngine::Mariadb,
+                version: "11.4".into(),
+                port: 13306,
+                memory_mb: 512,
+                keep_running: false,
+                volume_mark: None,
+                setup_mark: None,
+                data_gone: false,
+                created: String::new(),
+            });
+            s.databases.push(crate::databases::Database {
+                id: "mariadb/s_luckperms".into(),
+                host: "mariadb".into(),
+                name: "s_luckperms".into(),
+                user: "s_luckperms".into(),
+                created: String::new(),
+            });
+            s.links.push(super::super::Link {
+                database: "mariadb/s_luckperms".into(),
+                server: "t".into(),
+                label: "luckperms".into(),
+                plugins: Vec::new(),
+            });
+            Ok(())
+        })
+        .unwrap();
+    super::super::secrets::set(
+        &paths,
+        &super::super::dumps::password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    let folder = paths.server("s").join("plugins/LuckPerms");
+    std::fs::write(folder.join("luckperms-h2-v2.mv.db"), "data").unwrap();
+    let e = core
+        .block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "luckperms", false))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("used by t too") && e.contains("replace"), "{e}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("config.yml")).unwrap(),
+        LUCKPERMS
+    );
 }

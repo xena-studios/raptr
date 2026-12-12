@@ -33,6 +33,12 @@ pub const METHODS: &[&str] = &[
     "database_password_rotate",
     "database_plugins",
     "database_use_plugin",
+    "database_backups",
+    "database_restore",
+    "database_import",
+    "database_export",
+    "database_jobs",
+    "database_job_cancel",
 ];
 
 fn done(message: impl Into<String>) -> RpcResult {
@@ -44,6 +50,16 @@ fn done(message: impl Into<String>) -> RpcResult {
 fn engine(e: DbEngine) -> p::DbEngine {
     match e {
         DbEngine::Mariadb => p::DbEngine::Mariadb,
+        DbEngine::Postgres => p::DbEngine::Postgres,
+        DbEngine::Valkey => p::DbEngine::Valkey,
+    }
+}
+
+fn from_protocol(e: p::DbEngine) -> DbEngine {
+    match e {
+        p::DbEngine::Mariadb => DbEngine::Mariadb,
+        p::DbEngine::Postgres => DbEngine::Postgres,
+        p::DbEngine::Valkey => DbEngine::Valkey,
     }
 }
 
@@ -126,9 +142,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         ),
         "db_host_create" => {
             let q: p::DbHostCreate = parse(params)?;
-            let engine = match q.engine {
-                p::DbEngine::Mariadb => DbEngine::Mariadb,
-            };
+            let engine = from_protocol(q.engine);
             let host = core.create_db_host(q.name, engine, q.memory_mb).await?;
             let view = core
                 .db_hosts()
@@ -227,7 +241,9 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             if let Some(s) = &q.server {
                 server(core, s)?;
             }
-            let made = core.create_database(q.host, &q.label, q.server).await?;
+            let made = core
+                .create_database_with(q.engine.map(from_protocol), q.host, &q.label, q.server)
+                .await?;
             let view = core
                 .databases(None)
                 .into_iter()
@@ -272,8 +288,13 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 Some(s) => crate::databases::servers::variable_names(core, s, &q.id),
                 None => Vec::new(),
             };
+            let of = core
+                .databases(None)
+                .into_iter()
+                .find(|d| d.database.id == q.id)
+                .map_or(DbEngine::Mariadb, |d| d.engine);
             reply(p::DatabaseConnection {
-                url: format!("mysql://{}@{}:{}/{}", c.user, c.host, c.port, c.database),
+                url: c.url_without_password(of),
                 host: c.host,
                 port: c.port,
                 database: c.database,
@@ -308,14 +329,93 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             confirm_if_ai(
                 q.confirm,
                 &format!(
-                    "This switches {} on {} to the database {} (moving its data where it can).",
-                    q.plugin, q.server, q.id
+                    "This switches {} on {} to the database {} ({}).",
+                    q.plugin,
+                    q.server,
+                    q.id,
+                    if q.start_empty {
+                        "it starts empty there, and its data in its own files stays behind"
+                    } else {
+                        "moving its data where it can"
+                    }
                 ),
             )?;
             let message = core
-                .use_database_for_plugin(&q.server, &q.id, &q.plugin)
+                .use_database_for_plugin(&q.server, &q.id, &q.plugin, q.start_empty)
                 .await?;
             done(message)
+        }
+        "database_backups" => {
+            let q: p::DatabaseId = parse(params)?;
+            let found = core.database_backups(&q.id)?;
+            reply(
+                found
+                    .into_iter()
+                    .map(|(server, source_name, b)| p::DatabaseBackup {
+                        name: b.name,
+                        server,
+                        source_name,
+                        created: b.created.to_rfc3339(),
+                        automatic: b.automatic,
+                        label: b.label,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "database_restore" => {
+            let q: p::DatabaseRestore = parse(params)?;
+            if let Some(s) = &q.server {
+                server(core, s)?;
+            }
+            let from = match &q.server {
+                Some(s) => format!("{s}'s backup {}", q.backup),
+                None => format!("its host's backup {}", q.backup),
+            };
+            confirm(
+                q.confirm,
+                &format!(
+                    "This puts the database {} back as it was in {from} (its host is backed \
+                     up first; the servers using it must be stopped).",
+                    q.id
+                ),
+            )?;
+            core.restore_database(&q.id, q.server, &q.backup).await?;
+            done("Restored.")
+        }
+        "database_import" => {
+            let q: p::DatabaseImport = parse(params)?;
+            confirm(
+                q.confirm,
+                &format!(
+                    "This runs {} in the database {} (its host is backed up first, and the \
+                     database is put back as it was if it fails).",
+                    q.file, q.id
+                ),
+            )?;
+            let job = core.import_database(&q.id, &q.file)?;
+            reply(p::DatabaseJobStarted { job })
+        }
+        "database_export" => {
+            let q: p::DatabaseExport = parse(params)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This saves the database {} with all its data to {} on this computer.",
+                    q.id, q.to
+                ),
+            )?;
+            let job = core.export_database(&q.id, &q.to)?;
+            reply(p::DatabaseJobStarted { job })
+        }
+        "database_jobs" => {
+            let q: p::DatabaseJobsQuery = parse(params)?;
+            reply(crate::databases::jobs::list(q.id.as_deref()))
+        }
+        "database_job_cancel" => {
+            let q: p::DatabaseJobCancel = parse(params)?;
+            reply(p::TransferCancelled {
+                cancelled: crate::databases::jobs::cancel(q.job),
+            })
         }
         _ => Err(RpcError::new(RpcError::NO_METHOD, "no such method")),
     }

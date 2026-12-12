@@ -1,7 +1,8 @@
 //! What a linked server gets at each start: its hosts running (via `host`), environment
-//! variables (`LUCKPERMS_DB_HOST`…, and the unprefixed `DB_HOST`… for its first
-//! database unless its egg declares them), `{{db.<label>.<key>}}` in templates, and, in a
-//! container, its hosts' networks.
+//! variables (`LUCKPERMS_DB_HOST`…, and the unprefixed `DB_HOST`… for its first SQL
+//! database unless its egg declares them; Valkey's are `CACHE_REDIS_HOST`… and
+//! `REDIS_HOST`…), `{{db.<label>.<key>}}` in templates, and, in a container, its hosts'
+//! networks.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -149,10 +150,11 @@ pub(crate) fn forget_server(inner: &Arc<Inner>, server: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// The variable suffixes an engine's databases get, each with what it holds.
-fn variables(engine: DbEngine) -> [(&'static str, Value); 6] {
+/// The variable suffixes an engine's databases get, each with what it holds. Valkey
+/// has no database names, and its clients want a user with the password.
+fn variables(engine: DbEngine) -> &'static [(&'static str, Value)] {
     match engine {
-        DbEngine::Mariadb => [
+        DbEngine::Mariadb | DbEngine::Postgres => &[
             ("DB_HOST", Value::Host),
             ("DB_PORT", Value::Port),
             ("DB_NAME", Value::Name),
@@ -160,7 +162,38 @@ fn variables(engine: DbEngine) -> [(&'static str, Value); 6] {
             ("DB_PASSWORD", Value::Password),
             ("DATABASE_URL", Value::Url),
         ],
+        DbEngine::Valkey => &[
+            ("REDIS_HOST", Value::Host),
+            ("REDIS_PORT", Value::Port),
+            ("REDIS_USER", Value::User),
+            ("REDIS_PASSWORD", Value::Password),
+            ("REDIS_URL", Value::Url),
+        ],
     }
+}
+
+/// The variable suffix (`DB_PASSWORD`, `REDIS_URL`) that holds `{{db.<label>.<key>}}`'s
+/// value for a database of `engine`.
+pub fn variable_for(engine: DbEngine, key: &str) -> Option<&'static str> {
+    variables(engine)
+        .iter()
+        .find(|(_, v)| v.key() == key)
+        .map(|(name, _)| *name)
+}
+
+/// Which of `engines` (a server's links', in order) get the unprefixed variables: the
+/// first SQL database, and the first Valkey one (their names don't clash).
+fn unprefixed(engines: &[DbEngine]) -> Vec<bool> {
+    let mut seen: Vec<&'static str> = Vec::new();
+    engines
+        .iter()
+        .map(|e| {
+            let first = variables(*e)[0].0;
+            let new = !seen.contains(&first);
+            seen.push(first);
+            new
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -199,17 +232,19 @@ impl Value {
     }
 }
 
-/// The variables for each link (`LUCKPERMS_DB_HOST`…), and for the first one also the
-/// unprefixed `DB_HOST`…, leaving out any the server's egg declares (`declared`).
-/// Callers never let these replace a variable the server already has.
+/// The variables for each link (`LUCKPERMS_DB_HOST`…), and for the first of its kind
+/// also the unprefixed `DB_HOST`… (`REDIS_HOST`…), leaving out any the server's egg
+/// declares (`declared`). Callers never let these replace a variable the server already
+/// has.
 pub(crate) fn env_for(linked: &[Linked], declared: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
     let mut env = Vec::new();
-    for (i, link) in linked.iter().enumerate() {
+    let engines: Vec<DbEngine> = linked.iter().map(|l| l.engine).collect();
+    for (link, first) in linked.iter().zip(unprefixed(&engines)) {
         let prefix = link.label.to_uppercase();
         for (suffix, value) in variables(link.engine) {
             env.push((format!("{prefix}_{suffix}"), value.of(link)));
         }
-        if i == 0 {
+        if first {
             for (name, value) in variables(link.engine) {
                 if !declared(name) {
                     env.push((name.to_string(), value.of(link)));
@@ -248,11 +283,14 @@ pub fn variable_names(core: &Core, server: &str, database: &str) -> Vec<String> 
     let Some(i) = links.iter().position(|l| l.database == database) else {
         return Vec::new();
     };
-    let engine = state
-        .database(database)
-        .and_then(|d| state.host(&d.host))
-        .map(|h| h.engine)
-        .unwrap_or(DbEngine::Mariadb);
+    let engine_of = |id: &str| {
+        state
+            .database(id)
+            .and_then(|d| state.host(&d.host))
+            .map_or(DbEngine::Mariadb, |h| h.engine)
+    };
+    let engines: Vec<DbEngine> = links.iter().map(|l| engine_of(&l.database)).collect();
+    let engine = engines[i];
     let config = inner.config(server).ok();
     let recipe = config.as_ref().and_then(|c| inner.recipe(&c.recipe));
     let declared = |key: &str| {
@@ -266,7 +304,7 @@ pub fn variable_names(core: &Core, server: &str, database: &str) -> Vec<String> 
         .iter()
         .map(|(suffix, _)| format!("{prefix}_{suffix}"))
         .collect();
-    if i == 0 {
+    if unprefixed(&engines)[i] {
         names.extend(
             variables(engine)
                 .iter()
@@ -283,9 +321,13 @@ mod tests {
     use super::*;
 
     fn linked(label: &str, port: u16) -> Linked {
+        of(DbEngine::Mariadb, label, port)
+    }
+
+    fn of(engine: DbEngine, label: &str, port: u16) -> Linked {
         Linked {
             label: label.into(),
-            engine: DbEngine::Mariadb,
+            engine,
             connection: Connection {
                 host: "127.0.0.1".into(),
                 port,
@@ -356,6 +398,68 @@ mod tests {
         assert_eq!(t["db.luckperms.password"], "pw");
         assert!(t["db.luckperms.url"].starts_with("mysql://"));
         assert_eq!(t.len(), 6);
+    }
+
+    #[test]
+    fn postgres_gets_a_postgres_url() {
+        let env = env_for(&[of(DbEngine::Postgres, "plan", 15432)], &|_| false);
+        assert_eq!(
+            get(&env, "PLAN_DATABASE_URL"),
+            Some("postgres://survival_plan:pw@127.0.0.1:15432/survival_plan")
+        );
+        assert_eq!(get(&env, "PLAN_DB_PORT"), Some("15432"));
+        assert_eq!(
+            get(&env, "DATABASE_URL"),
+            Some("postgres://survival_plan:pw@127.0.0.1:15432/survival_plan")
+        );
+        let t = templates_for(&[of(DbEngine::Postgres, "plan", 15432)]);
+        assert!(t["db.plan.url"].starts_with("postgres://"));
+    }
+
+    #[test]
+    fn valkey_gets_redis_variables_and_its_own_unprefixed_ones() {
+        let mut cache = of(DbEngine::Valkey, "cache", 16379);
+        cache.connection.host = "db-valkey-survival-cache".into();
+        cache.connection.port = 6379;
+        let linked = [
+            linked("luckperms", 13306),
+            cache,
+            of(DbEngine::Postgres, "plan", 15432),
+            of(DbEngine::Valkey, "sessions", 16380),
+        ];
+        let env = env_for(&linked, &|_| false);
+        assert_eq!(
+            get(&env, "CACHE_REDIS_HOST"),
+            Some("db-valkey-survival-cache")
+        );
+        assert_eq!(get(&env, "CACHE_REDIS_PORT"), Some("6379"));
+        assert_eq!(get(&env, "CACHE_REDIS_USER"), Some("survival_cache"));
+        assert_eq!(get(&env, "CACHE_REDIS_PASSWORD"), Some("pw"));
+        assert_eq!(
+            get(&env, "CACHE_REDIS_URL"),
+            Some("redis://survival_cache:pw@db-valkey-survival-cache:6379")
+        );
+        assert_eq!(get(&env, "CACHE_DB_HOST"), None);
+        // The first SQL database and the first Valkey one get the unprefixed ones.
+        assert_eq!(get(&env, "DB_PORT"), Some("13306"));
+        assert_eq!(get(&env, "REDIS_PORT"), Some("6379"));
+        assert_eq!(env.iter().filter(|(k, _)| k == "REDIS_PORT").count(), 1);
+        assert_eq!(env.iter().filter(|(k, _)| k == "DB_PORT").count(), 1);
+        assert_eq!(get(&env, "SESSIONS_REDIS_PORT"), Some("16380"));
+        assert_eq!(env.len(), 6 + 5 + 6 + 5 + 6 + 5);
+
+        let t = templates_for(&linked);
+        assert_eq!(t["db.cache.host"], "db-valkey-survival-cache");
+        assert_eq!(t["db.cache.user"], "survival_cache");
+        assert_eq!(
+            t["db.cache.url"],
+            "redis://survival_cache:pw@db-valkey-survival-cache:6379"
+        );
+        assert!(!t.contains_key("db.cache.name"));
+        assert_eq!(
+            unprefixed(&[DbEngine::Valkey, DbEngine::Postgres, DbEngine::Mariadb]),
+            [true, true, false]
+        );
     }
 }
 

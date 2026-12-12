@@ -4,11 +4,24 @@
 //! passwords on stdin, never as arguments) to make and drop a database and its user,
 //! change a password, check it answers, dump and restore.
 //!
-//! MariaDB's admin is `root@localhost` only (`MARIADB_ROOT_HOST=localhost`), with a
-//! random password given at setup through `MARIADB_ROOT_PASSWORD_FILE`. Raptr signs in
-//! as it over the container's own socket with an option file (`/etc/raptr/root.cnf`,
-//! 0600, root's) it puts in each container it makes; the password is never an
-//! environment variable or a command-line argument.
+//! - **MariaDB**'s admin is `root@localhost` only (`MARIADB_ROOT_HOST=localhost`), with a
+//!   random password given at setup through `MARIADB_ROOT_PASSWORD_FILE`. Raptr signs in
+//!   as it over the container's own socket with an option file (`/etc/raptr/root.cnf`,
+//!   0600, root's).
+//! - **PostgreSQL**'s admin is `postgres`, refused from every address by Raptr's
+//!   `pg_hba.conf`: it signs in only over the container's own socket, with a password
+//!   given at setup through `POSTGRES_PASSWORD_FILE` and a password file
+//!   (`/etc/raptr/pgpass`, 0600, root's). Each database's user owns it, and `PUBLIC` may
+//!   neither connect to it nor create in its schema.
+//! - **Valkey** has one keyspace, so a host holds one database. Its `default` user is off
+//!   and its only user is the database's, from an ACL file Raptr writes at every start
+//!   (passwords as SHA-256, never in plain). There's no admin: Raptr's own commands sign
+//!   in as that user, with `AUTH` on stdin. A change of user or password is a new ACL
+//!   file and a restart.
+//!
+//! The password is never an environment variable or a command-line argument.
+
+use sha2::{Digest as _, Sha256};
 
 use super::DbEngine;
 
@@ -24,8 +37,18 @@ pub struct EngineSpec {
     /// The first port of Raptr's range for it on this computer.
     pub first_port: u16,
     pub default_memory_mb: u32,
-    /// Where it keeps its data inside the container (the volume goes there).
+    /// The least memory it runs well in.
+    pub min_memory_mb: u32,
+    /// Where its volume goes inside the container (with Raptr's mark in it).
     pub data_dir: &'static str,
+    /// A file, relative to `data_dir`, that every set-up data folder has: a volume with
+    /// it holds data.
+    pub data_file: &'static str,
+    /// How long it gets to stop before it's killed.
+    pub stop_timeout_secs: i32,
+    /// The longest database name and user name it takes.
+    pub max_name: usize,
+    pub max_user: usize,
 }
 
 /// MariaDB 11.4 LTS (11.4.14 when pinned).
@@ -35,33 +58,86 @@ const MARIADB: EngineSpec = EngineSpec {
     port: 3306,
     first_port: 13306,
     default_memory_mb: 512,
+    min_memory_mb: 256,
     data_dir: "/var/lib/mysql",
+    data_file: "aria_log_control",
+    stop_timeout_secs: 60,
+    max_name: 64,
+    max_user: 32,
+};
+
+/// PostgreSQL 17 (17.12 when pinned). Its data is in a folder of the volume, since
+/// `initdb` wants an empty one and the volume holds Raptr's mark.
+const POSTGRES: EngineSpec = EngineSpec {
+    image: "postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9",
+    version: "17",
+    port: 5432,
+    first_port: 15432,
+    default_memory_mb: 512,
+    min_memory_mb: 256,
+    data_dir: "/var/lib/postgresql/data",
+    data_file: "pgdata/PG_VERSION",
+    stop_timeout_secs: 60,
+    max_name: 63,
+    max_user: 63,
+};
+
+/// Valkey 8.1 (8.1.11 when pinned).
+const VALKEY: EngineSpec = EngineSpec {
+    image: "valkey/valkey:8@sha256:8f836008e0986c36adf50da714c7060cf689dbb335f61fe077939d90fa650809",
+    version: "8.1",
+    port: 6379,
+    first_port: 16379,
+    default_memory_mb: 128,
+    min_memory_mb: 64,
+    data_dir: "/data",
+    data_file: "dump.rdb",
+    stop_timeout_secs: 60,
+    max_name: 64,
+    max_user: 64,
 };
 
 pub fn spec(engine: DbEngine) -> EngineSpec {
     match engine {
         DbEngine::Mariadb => MARIADB,
+        DbEngine::Postgres => POSTGRES,
+        DbEngine::Valkey => VALKEY,
     }
 }
 
-/// The least and most memory a host may have.
-pub const MIN_MEMORY_MB: u32 = 256;
+/// The most memory a host may have.
 pub const MAX_MEMORY_MB: u32 = 65_536;
 
-/// Where Raptr puts the admin's password and option file in each container it makes.
+/// Where Raptr puts the admin's password and sign-in file in each container it makes
+/// (root's only).
 pub const SECRETS_DIR: &str = "/etc/raptr";
 pub const ROOT_PASSWORD_FILE: &str = "root-password";
+/// MariaDB's option file and PostgreSQL's password file, in [`SECRETS_DIR`].
 pub const ROOT_OPTIONS_FILE: &str = "root.cnf";
+pub const PG_PASSWORD_FILE: &str = "pgpass";
+/// Where Raptr puts settings the engine itself reads (it runs as its own user, so they
+/// can't be in [`SECRETS_DIR`]). Nothing in them is a password.
+pub const CONFIG_DIR: &str = "/etc";
+pub const PG_HBA_FILE: &str = "raptr-pg_hba.conf";
+pub const VALKEY_ACL_FILE: &str = "raptr-users.acl";
 /// The volume's mark, written when the host is made, to notice a volume that's gone.
 pub const MARK_FILE: &str = ".raptr-mark";
+/// Valkey's data, and the file a Valkey backup holds.
+pub const VALKEY_DUMP_FILE: &str = "dump.rdb";
+/// PostgreSQL's data folder in the volume.
+const PG_DATA: &str = "/var/lib/postgresql/data/pgdata";
+const PG_SOCKET: &str = "/var/run/postgresql";
 
-/// The server's settings, sized to its memory: half for InnoDB's buffer pool, about a
-/// hundred connections at the default 512 MB.
+/// The server's settings, sized to its memory.
+/// - MariaDB: half for InnoDB's buffer pool, about a hundred connections at 512 MB.
+/// - PostgreSQL: a quarter for shared buffers, as many connections as MariaDB.
+/// - Valkey: three quarters for data (room to save in the background), never evicting
+///   (a plugin's data isn't a cache), saved every minute something changed and at stop.
 pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
+    let connections = (memory_mb / 5).clamp(50, 500);
     match engine {
         DbEngine::Mariadb => {
             let pool = (memory_mb / 2).max(64);
-            let connections = (memory_mb / 5).clamp(50, 500);
             vec![
                 format!("--innodb-buffer-pool-size={pool}M"),
                 format!("--max-connections={connections}"),
@@ -71,12 +147,46 @@ pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
                 "--performance-schema=OFF".into(),
             ]
         }
+        DbEngine::Postgres => {
+            let settings = [
+                format!("shared_buffers={}MB", (memory_mb / 4).max(32)),
+                format!("effective_cache_size={}MB", (memory_mb / 2).max(64)),
+                format!("maintenance_work_mem={}MB", (memory_mb / 16).max(16)),
+                "work_mem=4MB".to_string(),
+                format!("max_connections={connections}"),
+                format!("hba_file={CONFIG_DIR}/{PG_HBA_FILE}"),
+                "password_encryption=scram-sha-256".to_string(),
+            ];
+            settings
+                .into_iter()
+                .flat_map(|s| ["-c".to_string(), s])
+                .collect()
+        }
+        DbEngine::Valkey => {
+            let data = (memory_mb * 3 / 4).max(32);
+            [
+                ("--maxmemory", format!("{data}mb")),
+                ("--maxmemory-policy", "noeviction".into()),
+                ("--save", "60 1".into()),
+                ("--appendonly", "no".into()),
+                // Backups ask for the data as a replica would: written to disk first, so
+                // the copy is exactly the file.
+                ("--repl-diskless-sync", "no".into()),
+                ("--aclfile", format!("{CONFIG_DIR}/{VALKEY_ACL_FILE}")),
+                ("--dir", VALKEY.data_dir.into()),
+                ("--dbfilename", VALKEY_DUMP_FILE.into()),
+            ]
+            .into_iter()
+            .flat_map(|(k, v)| [k.to_string(), v])
+            .collect()
+        }
     }
 }
 
 /// The environment for the container. `init` when the volume is new: then the admin's
 /// password is read from the file Raptr put there (never the variable itself).
 pub fn env(engine: DbEngine, init: bool) -> Vec<String> {
+    let password_file = format!("{SECRETS_DIR}/{ROOT_PASSWORD_FILE}");
     match engine {
         DbEngine::Mariadb => {
             let mut env = vec![
@@ -84,24 +194,83 @@ pub fn env(engine: DbEngine, init: bool) -> Vec<String> {
                 "MARIADB_AUTO_UPGRADE=1".to_string(),
             ];
             if init {
-                env.push(format!(
-                    "MARIADB_ROOT_PASSWORD_FILE={SECRETS_DIR}/{ROOT_PASSWORD_FILE}"
-                ));
+                env.push(format!("MARIADB_ROOT_PASSWORD_FILE={password_file}"));
             }
             env
         }
+        DbEngine::Postgres => {
+            let mut env = vec![format!("PGDATA={PG_DATA}")];
+            if init {
+                env.push(format!("POSTGRES_PASSWORD_FILE={password_file}"));
+            }
+            env
+        }
+        DbEngine::Valkey => Vec::new(),
     }
 }
 
-/// The admin's option file: how Raptr's commands sign in.
-pub fn root_options(engine: DbEngine, password: &str) -> String {
+/// The files Raptr puts in [`SECRETS_DIR`] (0600, root's): how its commands sign in as
+/// the admin, and at setup the admin's password.
+pub fn secret_files(engine: DbEngine, password: &str, init: bool) -> Vec<(&'static str, String)> {
+    let sign_in = match engine {
+        DbEngine::Mariadb => (
+            ROOT_OPTIONS_FILE,
+            format!("[client]\nuser=root\npassword={password}\n"),
+        ),
+        // Any host, port and database, for the admin only.
+        DbEngine::Postgres => (PG_PASSWORD_FILE, format!("*:*:*:postgres:{password}\n")),
+        DbEngine::Valkey => return Vec::new(),
+    };
+    let mut files = vec![sign_in];
+    if init {
+        files.push((ROOT_PASSWORD_FILE, password.to_string()));
+    }
+    files
+}
+
+/// The files Raptr puts in [`CONFIG_DIR`] (0644) at every start: PostgreSQL's
+/// `pg_hba.conf`, Valkey's users. `users` are the host's database users and their
+/// passwords (Valkey's only).
+pub fn config_files(engine: DbEngine, users: &[(String, String)]) -> Vec<(&'static str, String)> {
     match engine {
-        DbEngine::Mariadb => format!("[client]\nuser=root\npassword={password}\n"),
+        DbEngine::Mariadb => Vec::new(),
+        DbEngine::Postgres => vec![(PG_HBA_FILE, PG_HBA.to_string())],
+        DbEngine::Valkey => vec![(VALKEY_ACL_FILE, valkey_acl(users))],
     }
 }
 
-/// The engine's client signed in as the admin over the local socket, reading SQL from
-/// stdin; tab-separated output without column names.
+/// The admin over the container's socket only; everyone else with a password, from
+/// anywhere (each user can connect only to its own database).
+const PG_HBA: &str = "# Raptr's: the admin signs in only from inside the container.\n\
+local  all  postgres        scram-sha-256\n\
+host   all  postgres  all   reject\n\
+local  all  all             scram-sha-256\n\
+host   all  all       all   scram-sha-256\n";
+
+/// What a Valkey database's user may do: everything with its data, nothing that runs
+/// the server (settings, other users, shutting it down), except what backups need.
+const VALKEY_RIGHTS: &str = "~* &* +@all -@admin +sync +psync +replconf";
+
+/// Valkey's ACL file: `default` off, and each user with the SHA-256 of its password.
+/// Users are checked names (letters, digits and `_`).
+pub fn valkey_acl(users: &[(String, String)]) -> String {
+    let mut acl = String::from("user default reset off\n");
+    for (user, password) in users {
+        let hash = hex::encode(Sha256::digest(password.as_bytes()));
+        acl.push_str(&format!("user {user} reset on #{hash} {VALKEY_RIGHTS}\n"));
+    }
+    acl
+}
+
+/// Whether the engine's users are in a file Raptr writes at every start (Valkey), not
+/// made with SQL: changing them means a new file and a restart.
+pub fn users_in_file(engine: DbEngine) -> bool {
+    engine == DbEngine::Valkey
+}
+
+/// The engine's client signed in as the admin over the local socket, reading its
+/// commands from stdin; tab-separated output without column names. Valkey's signs in
+/// with an `AUTH` line first ([`admin_input`]).
 pub fn admin_command(engine: DbEngine) -> Vec<String> {
     match engine {
         DbEngine::Mariadb => vec![
@@ -110,13 +279,293 @@ pub fn admin_command(engine: DbEngine) -> Vec<String> {
             "--batch".into(),
             "--skip-column-names".into(),
         ],
+        DbEngine::Postgres => vec![
+            "psql".into(),
+            pg_admin("postgres"),
+            "--no-psqlrc".into(),
+            "--quiet".into(),
+            "--no-align".into(),
+            "--tuples-only".into(),
+            "--set=ON_ERROR_STOP=1".into(),
+        ],
+        DbEngine::Valkey => vec!["valkey-cli".into(), "--no-auth-warning".into()],
     }
 }
 
-/// A dump of `databases` (all of the host's, never the engine's own), consistent for
-/// InnoDB, with routines, triggers and events, dropping each database before it's put
-/// back.
-pub fn dump_command(engine: DbEngine, databases: &[String]) -> Vec<String> {
+/// PostgreSQL's admin connection to `database` over the socket, as libpq takes it.
+fn pg_admin(database: &str) -> String {
+    format!(
+        "host={PG_SOCKET} user=postgres dbname={} passfile={SECRETS_DIR}/{PG_PASSWORD_FILE}",
+        conninfo_value(database)
+    )
+}
+
+/// A value in a libpq connection string: `'…'` with `\` and `'` escaped.
+fn conninfo_value(text: &str) -> String {
+    format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+/// What goes on the admin client's stdin: `script`, after `AUTH user password` for
+/// Valkey when it has a user to sign in as.
+pub fn admin_input(engine: DbEngine, auth: Option<(&str, &str)>, script: &str) -> String {
+    match (engine, auth) {
+        (DbEngine::Valkey, Some((user, password))) => format!(
+            "AUTH {} {}\n{script}",
+            valkey_arg(user),
+            valkey_arg(password)
+        ),
+        _ => script.to_string(),
+    }
+}
+
+/// The admin client's output, or the engine's error. `valkey-cli` reading stdin always
+/// ends well, so its replies are looked at; the `AUTH` reply goes.
+pub fn admin_output(
+    engine: DbEngine,
+    authed: bool,
+    stdout: &str,
+) -> std::result::Result<String, String> {
+    if engine != DbEngine::Valkey {
+        return Ok(stdout.to_string());
+    }
+    if let Some(error) = stdout.lines().find(|l| valkey_error(l)) {
+        return Err(error.to_string());
+    }
+    let mut lines = stdout.lines();
+    if authed {
+        lines.next();
+    }
+    Ok(lines.collect::<Vec<_>>().join("\n"))
+}
+
+/// A Valkey error reply, as `valkey-cli` prints it without a terminal.
+fn valkey_error(line: &str) -> bool {
+    const CODES: [&str; 11] = [
+        "ERR",
+        "WRONGPASS",
+        "NOAUTH",
+        "NOPERM",
+        "LOADING",
+        "BUSY",
+        "MISCONF",
+        "READONLY",
+        "OOM",
+        "EXECABORT",
+        "WRONGTYPE",
+    ];
+    let word = line.split(' ').next().unwrap_or_default();
+    CODES.contains(&word)
+}
+
+/// `text` as one argument on a `valkey-cli` line: `"…"` with `\` and `"` escaped.
+pub fn valkey_arg(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Asks whether the server takes connections (while it's being set up it runs without
+/// networking); [`is_ready`] reads the answer.
+pub fn ready_sql(engine: DbEngine) -> &'static str {
+    match engine {
+        DbEngine::Mariadb => "SELECT @@skip_networking;\n",
+        DbEngine::Postgres => {
+            "SELECT CASE WHEN current_setting('listen_addresses') = '' THEN 1 ELSE 0 END;\n"
+        }
+        DbEngine::Valkey => "PING\n",
+    }
+}
+
+/// Whether [`ready_sql`]'s output says it's ready. A Valkey host with no user yet
+/// answers that it wants one: that's ready too.
+pub fn is_ready(engine: DbEngine, authed: bool, stdout: &str) -> bool {
+    match engine {
+        DbEngine::Mariadb | DbEngine::Postgres => stdout.trim() == "0",
+        DbEngine::Valkey => {
+            let last = stdout.trim().lines().last().unwrap_or_default();
+            last == "PONG" || (!authed && last.starts_with("NOAUTH"))
+        }
+    }
+}
+
+/// `name` as a MariaDB identifier: `` `name` ``.
+pub fn quote_ident(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
+/// `text` as a MariaDB string: `'text'`.
+pub fn quote_str(text: &str) -> String {
+    format!("'{}'", text.replace('\\', "\\\\").replace('\'', "''"))
+}
+
+/// `name` as a PostgreSQL identifier: `"name"`.
+pub fn pg_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// `text` as a PostgreSQL string, the same whatever `standard_conforming_strings` says:
+/// `E'text'`, with `\` and `'` escaped.
+pub fn pg_str(text: &str) -> String {
+    format!("E'{}'", text.replace('\\', "\\\\").replace('\'', "''"))
+}
+
+/// `text` as an argument of a `psql` command (`\connect`): `'text'`.
+fn psql_arg(text: &str) -> String {
+    format!("'{}'", text.replace('\\', "\\\\").replace('\'', "''"))
+}
+
+/// Makes the database and its user (or brings them back as they should be: also used
+/// after a restore). Its user can reach this database and nothing else. `None` for
+/// Valkey, whose users are in its ACL file.
+pub fn create_sql(engine: DbEngine, name: &str, user: &str, password: &str) -> Option<String> {
+    match engine {
+        DbEngine::Mariadb => {
+            let (db, account) = (quote_ident(name), account(user));
+            let pw = quote_str(password);
+            Some(format!(
+                "CREATE DATABASE IF NOT EXISTS {db} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n\
+                 CREATE USER IF NOT EXISTS {account} IDENTIFIED BY {pw};\n\
+                 ALTER USER {account} IDENTIFIED BY {pw};\n\
+                 GRANT ALL PRIVILEGES ON {db}.* TO {account};\n"
+            ))
+        }
+        DbEngine::Postgres => {
+            let (db, role) = (pg_ident(name), pg_ident(user));
+            let (name_s, user_s) = (pg_str(name), pg_str(user));
+            Some(format!(
+                "SELECT format('CREATE ROLE %I LOGIN', {user_s}) \
+                 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = {user_s})\\gexec\n\
+                 ALTER ROLE {role} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD {pw};\n\
+                 SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING %L', \
+                 {name_s}, {user_s}, 'UTF8') \
+                 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = {name_s})\\gexec\n\
+                 ALTER DATABASE {db} OWNER TO {role};\n\
+                 REVOKE ALL ON DATABASE {db} FROM PUBLIC;\n\
+                 REVOKE CONNECT, TEMPORARY ON DATABASE postgres FROM PUBLIC;\n\
+                 REVOKE CONNECT, TEMPORARY ON DATABASE template1 FROM PUBLIC;\n\
+                 \\connect {conn}\n\
+                 ALTER SCHEMA public OWNER TO {role};\n\
+                 REVOKE ALL ON SCHEMA public FROM PUBLIC;\n",
+                pw = pg_str(password),
+                conn = psql_arg(name),
+            ))
+        }
+        DbEngine::Valkey => None,
+    }
+}
+
+/// Drops the database and its user. Valkey's: empties it (its user goes with the next
+/// ACL file).
+pub fn drop_sql(engine: DbEngine, name: &str, user: &str) -> String {
+    match engine {
+        DbEngine::Mariadb => format!(
+            "DROP DATABASE IF EXISTS {};\nDROP USER IF EXISTS {};\n",
+            quote_ident(name),
+            account(user)
+        ),
+        DbEngine::Postgres => format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE);\nDROP ROLE IF EXISTS {};\n",
+            pg_ident(name),
+            pg_ident(user)
+        ),
+        DbEngine::Valkey => "FLUSHALL\n".to_string(),
+    }
+}
+
+/// Sets `user`'s password. `None` for Valkey (a new ACL file).
+pub fn password_sql(engine: DbEngine, user: &str, password: &str) -> Option<String> {
+    match engine {
+        DbEngine::Mariadb => Some(format!(
+            "ALTER USER {} IDENTIFIED BY {};\n",
+            account(user),
+            quote_str(password)
+        )),
+        DbEngine::Postgres => Some(format!(
+            "ALTER ROLE {} WITH PASSWORD {};\n",
+            pg_ident(user),
+            pg_str(password)
+        )),
+        DbEngine::Valkey => None,
+    }
+}
+
+/// Answers `1` when `user`'s password is `password` (to tell whether a change took), where
+/// the engine can say.
+pub fn password_is_sql(engine: DbEngine, user: &str, password: &str) -> Option<String> {
+    match engine {
+        DbEngine::Mariadb => Some(format!(
+            "SELECT COUNT(*) FROM mysql.user WHERE User = {} AND Host = '%' AND \
+             authentication_string = PASSWORD({});\n",
+            quote_str(user),
+            quote_str(password)
+        )),
+        DbEngine::Postgres | DbEngine::Valkey => None,
+    }
+}
+
+/// Each database's size: `name<TAB>bytes` lines (Valkey: its memory report).
+pub fn sizes_sql(engine: DbEngine) -> &'static str {
+    match engine {
+        DbEngine::Mariadb => {
+            "SELECT table_schema, SUM(data_length + index_length) FROM information_schema.tables \
+             GROUP BY table_schema;\n"
+        }
+        DbEngine::Postgres => {
+            "SELECT datname || E'\\t' || pg_database_size(datname) FROM pg_database \
+             WHERE NOT datistemplate;\n"
+        }
+        DbEngine::Valkey => "INFO memory\n",
+    }
+}
+
+/// Reads [`sizes_sql`]'s output. A Valkey host's one keyspace is all of `databases`'.
+pub fn parse_sizes(engine: DbEngine, output: &str, databases: &[&str]) -> Vec<(String, u64)> {
+    if engine == DbEngine::Valkey {
+        let bytes = output
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("used_memory_dataset:"))
+            .and_then(|n| n.trim().parse().ok());
+        return match bytes {
+            Some(b) => databases.iter().map(|d| (d.to_string(), b)).collect(),
+            None => Vec::new(),
+        };
+    }
+    output
+        .lines()
+        .filter_map(|line| {
+            let (name, size) = line.split_once('\t')?;
+            Some((name.to_string(), size.trim().parse().unwrap_or(0)))
+        })
+        .collect()
+}
+
+/// One file of a backup: the command (run in the container) whose output it is, what
+/// that reads on stdin, and whether Raptr compresses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DumpPart {
+    pub file: String,
+    pub cmd: Vec<String>,
+    pub input: Option<String>,
+    pub gzip: bool,
+}
+
+/// The MariaDB backup's one file.
+pub const MARIADB_DUMP_FILE: &str = "dump.sql.gz";
+
+/// A PostgreSQL database's file in a backup.
+pub fn pg_dump_file(database: &str) -> String {
+    format!("{database}.pgdump")
+}
+
+/// The files a backup of `databases` (all of the host's, never the engine's own) is
+/// made of. `auth` is Valkey's user, which reads its password on stdin.
+/// - MariaDB: one dump, consistent for InnoDB, with routines, triggers and events,
+///   dropping each database before it's put back.
+/// - PostgreSQL: `pg_dump -Fc` (compressed) per database.
+/// - Valkey: the data as a replica gets it (`valkey-cli --rdb -`).
+pub fn dump_parts(
+    engine: DbEngine,
+    databases: &[String],
+    auth: Option<(&str, &str)>,
+) -> Vec<DumpPart> {
     match engine {
         DbEngine::Mariadb => {
             let mut cmd = vec![
@@ -130,97 +579,325 @@ pub fn dump_command(engine: DbEngine, databases: &[String]) -> Vec<String> {
                 "--databases".into(),
             ];
             cmd.extend(databases.iter().cloned());
+            vec![DumpPart {
+                file: MARIADB_DUMP_FILE.into(),
+                cmd,
+                input: None,
+                gzip: true,
+            }]
+        }
+        DbEngine::Postgres => databases
+            .iter()
+            .map(|d| DumpPart {
+                file: pg_dump_file(d),
+                cmd: vec!["pg_dump".into(), pg_admin(d), "--format=custom".into()],
+                input: None,
+                gzip: false,
+            })
+            .collect(),
+        DbEngine::Valkey => {
+            let Some((user, password)) = auth else {
+                return Vec::new();
+            };
+            vec![DumpPart {
+                file: VALKEY_DUMP_FILE.into(),
+                cmd: vec![
+                    "valkey-cli".into(),
+                    "--no-auth-warning".into(),
+                    "--user".into(),
+                    user.to_string(),
+                    "--askpass".into(),
+                    "--rdb".into(),
+                    "-".into(),
+                ],
+                input: Some(format!("{password}\n")),
+                gzip: false,
+            }]
+        }
+    }
+}
+
+/// How a backup goes back in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restore {
+    /// One script through [`admin_command`] (MariaDB's `dump.sql.gz`).
+    Script,
+    /// Each database dropped, made again ([`create_sql`]) and its file put back with
+    /// [`restore_command`] (PostgreSQL).
+    EachDatabase,
+    /// The file put in the data folder while the host is stopped (Valkey's `dump.rdb`).
+    DataFile(&'static str),
+}
+
+// One database: server backups, restoring one alone, import and export --------------
+//
+// None of the commands carries a password: the admin signs in with its own file, a
+// database's user with one Raptr puts in the container for the job ([`user_options`])
+// and removes after.
+
+/// A dump of one database by itself, for a server's backup, put back with
+/// [`restore_command`]. MariaDB's has no date in it and drops and makes the database
+/// again; PostgreSQL's is `pg_dump -Fc`; Valkey's is its host's data (a Valkey host is
+/// its one database's). `auth` is Valkey's user.
+pub fn dump_one_part(engine: DbEngine, database: &str, auth: Option<(&str, &str)>) -> DumpPart {
+    let file = format!("{database}.{}", dump_extension(engine));
+    match engine {
+        DbEngine::Mariadb => DumpPart {
+            file,
+            cmd: vec![
+                "mariadb-dump".into(),
+                format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
+                "--single-transaction".into(),
+                "--routines".into(),
+                "--triggers".into(),
+                "--events".into(),
+                "--skip-dump-date".into(),
+                "--add-drop-database".into(),
+                "--databases".into(),
+                database.into(),
+            ],
+            input: None,
+            gzip: false,
+        },
+        DbEngine::Postgres | DbEngine::Valkey => {
+            let names = [database.to_string()];
+            let mut part = dump_parts(engine, &names, auth)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| DumpPart {
+                    file: String::new(),
+                    cmd: Vec::new(),
+                    input: None,
+                    gzip: false,
+                });
+            part.file = file;
+            part
+        }
+    }
+}
+
+/// The extension of [`dump_one_part`]'s file, in a server's backup.
+pub fn dump_extension(engine: DbEngine) -> &'static str {
+    match engine {
+        DbEngine::Mariadb => "sql",
+        DbEngine::Postgres => "pgdump",
+        DbEngine::Valkey => "rdb",
+    }
+}
+
+/// The file of a host's own backup that holds `database` ([`dump_parts`]), and whether
+/// Raptr gzipped it. MariaDB's holds every database ([`extract_one`] takes one out).
+pub fn host_dump_file(engine: DbEngine, database: &str) -> (String, bool) {
+    match engine {
+        DbEngine::Mariadb => (MARIADB_DUMP_FILE.into(), true),
+        DbEngine::Postgres => (pg_dump_file(database), false),
+        DbEngine::Valkey => (VALKEY_DUMP_FILE.into(), false),
+    }
+}
+
+/// Whether a database of the engine can be imported from and exported to an SQL file.
+/// Valkey's data isn't SQL: its host's backups are how it's kept and put back.
+pub fn has_sql_files(engine: DbEngine) -> bool {
+    engine != DbEngine::Valkey
+}
+
+/// An export of one database to a file people keep (gzipped by Raptr): its tables,
+/// data, routines and triggers, and nothing else (no other database, no users,
+/// passwords, owners or grants, no `CREATE DATABASE`), so it imports into any database
+/// of the engine.
+pub fn export_command(engine: DbEngine, database: &str) -> Vec<String> {
+    match engine {
+        DbEngine::Mariadb => vec![
+            "mariadb-dump".into(),
+            format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
+            "--single-transaction".into(),
+            "--routines".into(),
+            "--triggers".into(),
+            "--events".into(),
+            database.into(),
+        ],
+        // None ([`has_sql_files`]): a command that only fails.
+        DbEngine::Valkey => vec!["false".into()],
+        DbEngine::Postgres => vec![
+            "pg_dump".into(),
+            pg_admin(database),
+            "--format=plain".into(),
+            "--no-owner".into(),
+            "--no-privileges".into(),
+        ],
+    }
+}
+
+/// Who runs a client fed a file Raptr didn't write (an import): `nobody`, which can't
+/// read [`SECRETS_DIR`] (root's only) nor the engine's data (its own user's), so client
+/// commands in the file (`\!`, `system`, `\copy … from`, `LOAD DATA LOCAL INFILE`) find
+/// nothing to take, and which the engine trusts no more than anyone else (MariaDB's
+/// root takes a password unless the OS user is root; PostgreSQL's socket wants one).
+pub const UNPRIVILEGED_USER: &str = "65534:65534";
+
+/// Makes a folder only [`UNPRIVILEGED_USER`] can read in the container's `/tmp`, writes
+/// stdin (a sign-in file) into it as `file` (0600) and prints the folder. Run as that
+/// user.
+pub fn job_folder_command(file: &str) -> Vec<String> {
+    vec![
+        "sh".into(),
+        "-c".into(),
+        format!(
+            "umask 077 && d=$(mktemp -d /tmp/raptr-job.XXXXXXXX) && cat > \"$d/{file}\" && printf %s \"$d\""
+        ),
+    ]
+}
+
+/// The file a database's user signs in with during an import, in the job's folder
+/// ([`job_folder_command`]).
+pub fn user_options_file(engine: DbEngine, user: &str) -> String {
+    match engine {
+        DbEngine::Postgres => format!("user-{user}.pgpass"),
+        DbEngine::Mariadb | DbEngine::Valkey => format!("user-{user}.cnf"),
+    }
+}
+
+/// The content of [`user_options_file`].
+pub fn user_options(engine: DbEngine, user: &str, password: &str) -> String {
+    match engine {
+        DbEngine::Postgres => format!("*:*:*:{user}:{password}\n"),
+        DbEngine::Mariadb | DbEngine::Valkey => {
+            format!("[client]\nuser={user}\npassword={password}\n")
+        }
+    }
+}
+
+/// Runs SQL from stdin in `database` as its own `user` (never the admin), so a file
+/// can't reach anything that user can't, signing in with `options` (the user's file,
+/// [`user_options`]). Run as [`UNPRIVILEGED_USER`]. Stops at the first error. MariaDB's
+/// client also refuses the file's commands that reach files (`--sandbox`) and local
+/// files for `LOAD DATA`.
+pub fn import_command(engine: DbEngine, database: &str, user: &str, options: &str) -> Vec<String> {
+    match engine {
+        DbEngine::Valkey => vec!["false".into()],
+        DbEngine::Mariadb => vec![
+            "mariadb".into(),
+            format!("--defaults-extra-file={options}"),
+            // Over TCP, as servers sign in: the user is `'user'@'%'`.
+            "--protocol=tcp".into(),
+            "--host=127.0.0.1".into(),
+            "--batch".into(),
+            "--sandbox".into(),
+            "--local-infile=0".into(),
+            format!("--database={database}"),
+        ],
+        // Over TCP too: the socket would do, but servers come this way.
+        DbEngine::Postgres => vec![
+            "psql".into(),
+            format!(
+                "host=127.0.0.1 user={} dbname={} passfile={options}",
+                conninfo_value(user),
+                conninfo_value(database)
+            ),
+            "--no-psqlrc".into(),
+            "--quiet".into(),
+            "--set=ON_ERROR_STOP=1".into(),
+        ],
+    }
+}
+
+/// Ends every connection of `user` (an import that was cancelled).
+pub fn kill_user_sql(engine: DbEngine, user: &str) -> String {
+    match engine {
+        DbEngine::Mariadb => format!("KILL HARD USER {};\n", quote_str(user)),
+        DbEngine::Valkey => String::new(),
+        DbEngine::Postgres => format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = {};\n",
+            pg_str(user)
+        ),
+    }
+}
+
+/// Copies the part of a host's backup file ([`host_dump_file`]) that's `database` to
+/// `out`, so it can be put back alone. False when the dump doesn't hold it. PostgreSQL's
+/// and Valkey's files are one database's already: copied whole.
+pub fn extract_one(
+    engine: DbEngine,
+    database: &str,
+    input: &mut dyn std::io::BufRead,
+    out: &mut dyn std::io::Write,
+) -> std::io::Result<bool> {
+    match engine {
+        DbEngine::Mariadb => {
+            // mariadb-dump starts each database with this comment; what comes before the
+            // first is the settings every part needs.
+            const MARK: &str = "-- Current Database: ";
+            let wanted = format!("{MARK}{}", quote_ident(database));
+            let (mut header, mut inside, mut found) = (true, false, false);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                if input.read_until(b'\n', &mut line)? == 0 {
+                    break;
+                }
+                if line.starts_with(MARK.as_bytes()) {
+                    header = false;
+                    let text = String::from_utf8_lossy(&line);
+                    inside = text.trim_end() == wanted;
+                    found |= inside;
+                }
+                if header || inside {
+                    out.write_all(&line)?;
+                }
+            }
+            Ok(found)
+        }
+        DbEngine::Postgres | DbEngine::Valkey => {
+            std::io::copy(input, out)?;
+            Ok(true)
+        }
+    }
+}
+
+pub fn restore_kind(engine: DbEngine) -> Restore {
+    match engine {
+        DbEngine::Mariadb => Restore::Script,
+        DbEngine::Postgres => Restore::EachDatabase,
+        DbEngine::Valkey => Restore::DataFile(VALKEY_DUMP_FILE),
+    }
+}
+
+/// Puts one database's dump (on stdin) back into it, all or nothing.
+pub fn restore_command(engine: DbEngine, database: &str) -> Vec<String> {
+    match engine {
+        DbEngine::Postgres => vec![
+            "pg_restore".into(),
+            format!("--dbname={}", pg_admin(database)),
+            "--exit-on-error".into(),
+            "--single-transaction".into(),
+        ],
+        // A dump runs as the admin: no client command in it may reach a file.
+        DbEngine::Mariadb => {
+            let mut cmd = admin_command(engine);
+            cmd.push("--sandbox".into());
             cmd
         }
+        DbEngine::Valkey => admin_command(engine),
     }
 }
 
-/// `name` as an SQL identifier: `` `name` ``.
-pub fn quote_ident(name: &str) -> String {
-    format!("`{}`", name.replace('`', "``"))
-}
-
-/// `text` as an SQL string: `'text'`.
-pub fn quote_str(text: &str) -> String {
-    format!("'{}'", text.replace('\\', "\\\\").replace('\'', "''"))
-}
-
-/// Makes the database and its user (or brings them back as they should be: also used
-/// after a restore). Its user can reach this database and nothing else.
-pub fn create_sql(engine: DbEngine, name: &str, user: &str, password: &str) -> String {
+/// Reads a dump of one database (on stdin) without restoring it: fails when the engine
+/// can't read it. PostgreSQL's `pg_restore --list`; nothing to run for the others.
+pub fn check_dump_command(engine: DbEngine) -> Vec<String> {
     match engine {
-        DbEngine::Mariadb => {
-            let (db, account) = (quote_ident(name), account(user));
-            let pw = quote_str(password);
-            format!(
-                "CREATE DATABASE IF NOT EXISTS {db} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n\
-                 CREATE USER IF NOT EXISTS {account} IDENTIFIED BY {pw};\n\
-                 ALTER USER {account} IDENTIFIED BY {pw};\n\
-                 GRANT ALL PRIVILEGES ON {db}.* TO {account};\n"
-            )
-        }
+        DbEngine::Postgres => vec!["pg_restore".into(), "--list".into()],
+        DbEngine::Mariadb | DbEngine::Valkey => vec!["true".into()],
     }
 }
 
-pub fn drop_sql(engine: DbEngine, name: &str, user: &str) -> String {
+/// Before a database's dump goes back in: it's dropped (its connections closed), to be
+/// made again empty.
+pub fn drop_for_restore_sql(engine: DbEngine, name: &str) -> String {
     match engine {
-        DbEngine::Mariadb => format!(
-            "DROP DATABASE IF EXISTS {};\nDROP USER IF EXISTS {};\n",
-            quote_ident(name),
-            account(user)
-        ),
+        DbEngine::Postgres => format!("DROP DATABASE IF EXISTS {} WITH (FORCE);\n", pg_ident(name)),
+        DbEngine::Mariadb => format!("DROP DATABASE IF EXISTS {};\n", quote_ident(name)),
+        DbEngine::Valkey => "FLUSHALL\n".into(),
     }
-}
-
-pub fn password_sql(engine: DbEngine, user: &str, password: &str) -> String {
-    match engine {
-        DbEngine::Mariadb => format!(
-            "ALTER USER {} IDENTIFIED BY {};\n",
-            account(user),
-            quote_str(password)
-        ),
-    }
-}
-
-/// Answers `1` when `user`'s password is `password` (to tell whether a change took).
-pub fn password_is_sql(engine: DbEngine, user: &str, password: &str) -> String {
-    match engine {
-        DbEngine::Mariadb => format!(
-            "SELECT COUNT(*) FROM mysql.user WHERE User = {} AND Host = '%' AND \
-             authentication_string = PASSWORD({});\n",
-            quote_str(user),
-            quote_str(password)
-        ),
-    }
-}
-
-/// Answers `0` once the server takes connections from the network (while it's being
-/// set up it runs without networking).
-pub fn ready_sql(engine: DbEngine) -> &'static str {
-    match engine {
-        DbEngine::Mariadb => "SELECT @@skip_networking;\n",
-    }
-}
-
-/// Each database's size: `name<TAB>bytes` lines.
-pub fn sizes_sql(engine: DbEngine) -> &'static str {
-    match engine {
-        DbEngine::Mariadb => {
-            "SELECT table_schema, SUM(data_length + index_length) FROM information_schema.tables \
-             GROUP BY table_schema;\n"
-        }
-    }
-}
-
-/// Reads [`sizes_sql`]'s output.
-pub fn parse_sizes(output: &str) -> Vec<(String, u64)> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let (name, size) = line.split_once('\t')?;
-            Some((name.to_string(), size.trim().parse().unwrap_or(0)))
-        })
-        .collect()
 }
 
 /// `'user'@'%'`: from any address, since servers reach it from this computer (through
@@ -233,12 +910,23 @@ fn account(user: &str) -> String {
 mod tests {
     use super::*;
 
+    const ALL: [DbEngine; 3] = [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey];
+
     #[test]
-    fn image_is_pinned_by_digest() {
-        let image = spec(DbEngine::Mariadb).image;
-        let (_, digest) = image.split_once("@sha256:").unwrap();
-        assert_eq!(digest.len(), 64);
-        assert!(image.starts_with("mariadb:11.4@"));
+    fn images_are_pinned_by_digest() {
+        for (engine, tag) in [
+            (DbEngine::Mariadb, "mariadb:11.4@"),
+            (DbEngine::Postgres, "postgres:17@"),
+            (DbEngine::Valkey, "valkey/valkey:8@"),
+        ] {
+            let image = spec(engine).image;
+            let (_, digest) = image.split_once("@sha256:").unwrap();
+            assert_eq!(digest.len(), 64);
+            assert!(image.starts_with(tag), "{image}");
+        }
+        assert_eq!(spec(DbEngine::Postgres).first_port, 15432);
+        assert_eq!(spec(DbEngine::Valkey).first_port, 16379);
+        assert_eq!(spec(DbEngine::Valkey).default_memory_mb, 128);
     }
 
     #[test]
@@ -247,26 +935,101 @@ mod tests {
         assert!(args.contains(&"--innodb-buffer-pool-size=256M".to_string()));
         assert!(args.contains(&"--max-connections=102".to_string()));
         assert!(args.contains(&"--collation-server=utf8mb4_unicode_ci".to_string()));
-        // The password only ever comes from a file.
-        assert!(env(DbEngine::Mariadb, true).iter().all(|e| {
-            !e.starts_with("MARIADB_ROOT_PASSWORD=") && !e.starts_with("MYSQL_ROOT_PASSWORD=")
-        }));
+
+        let args = server_args(DbEngine::Postgres, 512);
+        let has = |s: &str| args.windows(2).any(|w| w[0] == "-c" && w[1] == s);
+        assert!(has("shared_buffers=128MB"), "{args:?}");
+        assert!(has("max_connections=102"));
+        assert!(has("hba_file=/etc/raptr-pg_hba.conf"));
+
+        let args = server_args(DbEngine::Valkey, 128);
+        let pair = |k: &str, v: &str| args.windows(2).any(|w| w[0] == k && w[1] == v);
+        assert!(pair("--maxmemory", "96mb"), "{args:?}");
+        assert!(pair("--maxmemory-policy", "noeviction"));
+        assert!(pair("--aclfile", "/etc/raptr-users.acl"));
+        assert!(pair("--save", "60 1"));
+    }
+
+    #[test]
+    fn passwords_only_ever_come_from_files() {
+        for engine in ALL {
+            for init in [true, false] {
+                for e in env(engine, init) {
+                    assert!(
+                        !e.contains("PASSWORD=") || e.contains("PASSWORD_FILE="),
+                        "{e}"
+                    );
+                }
+            }
+        }
         assert!(
             env(DbEngine::Mariadb, true)
                 .contains(&"MARIADB_ROOT_PASSWORD_FILE=/etc/raptr/root-password".to_string())
         );
         assert!(
-            !env(DbEngine::Mariadb, false)
-                .iter()
-                .any(|e| e.contains("PASSWORD"))
+            env(DbEngine::Postgres, true)
+                .contains(&"POSTGRES_PASSWORD_FILE=/etc/raptr/root-password".to_string())
         );
+        assert!(
+            env(DbEngine::Postgres, false)
+                .iter()
+                .all(|e| !e.contains("PASSWORD"))
+        );
+        assert_eq!(
+            secret_files(DbEngine::Postgres, "pw", false),
+            vec![(PG_PASSWORD_FILE, "*:*:*:postgres:pw\n".to_string())]
+        );
+        assert!(secret_files(DbEngine::Valkey, "pw", true).is_empty());
+        // Nothing the engine reads holds a password in plain.
+        for engine in ALL {
+            let users = [("app".to_string(), "secret-pw".to_string())];
+            for (_, content) in config_files(engine, &users) {
+                assert!(!content.contains("secret-pw"), "{content}");
+            }
+            for cmd in [admin_command(engine), restore_command(engine, "app")] {
+                assert!(cmd.iter().all(|a| !a.contains("secret-pw")));
+            }
+        }
     }
 
     #[test]
-    fn sql_is_quoted() {
+    fn postgres_admin_is_refused_from_the_network() {
+        let hba = &config_files(DbEngine::Postgres, &[])[0].1;
+        let rules: Vec<Vec<&str>> = hba
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| l.split_whitespace().collect())
+            .collect();
+        // The first rule for postgres from an address rejects it, before any that would
+        // let users in.
+        let first_host = rules.iter().position(|r| r[0] == "host").unwrap();
+        assert_eq!(
+            rules[first_host],
+            ["host", "all", "postgres", "all", "reject"]
+        );
+        assert_eq!(rules[0], ["local", "all", "postgres", "scram-sha-256"]);
+        assert!(rules.iter().all(|r| !r.contains(&"trust")));
+    }
+
+    #[test]
+    fn valkey_users_are_in_its_acl_file() {
+        let acl = valkey_acl(&[("smp_cache".into(), "pw".into())]);
+        let lines: Vec<&str> = acl.lines().collect();
+        assert_eq!(lines[0], "user default reset off");
+        let hash = hex::encode(Sha256::digest(b"pw"));
+        assert_eq!(
+            lines[1],
+            format!("user smp_cache reset on #{hash} ~* &* +@all -@admin +sync +psync +replconf")
+        );
+        assert_eq!(valkey_acl(&[]), "user default reset off\n");
+        assert!(users_in_file(DbEngine::Valkey) && !users_in_file(DbEngine::Postgres));
+    }
+
+    #[test]
+    fn mariadb_sql_is_quoted() {
         assert_eq!(quote_ident("a`b"), "`a``b`");
         assert_eq!(quote_str("it's \\ x"), "'it''s \\\\ x'");
-        let sql = create_sql(DbEngine::Mariadb, "survival_lp", "survival_lp", "pw'1");
+        let sql = create_sql(DbEngine::Mariadb, "survival_lp", "survival_lp", "pw'1").unwrap();
         assert!(sql.contains("CREATE DATABASE IF NOT EXISTS `survival_lp` CHARACTER SET utf8mb4"));
         assert!(sql.contains("CREATE USER IF NOT EXISTS 'survival_lp'@'%' IDENTIFIED BY 'pw''1';"));
         assert!(sql.contains("GRANT ALL PRIVILEGES ON `survival_lp`.* TO 'survival_lp'@'%';"));
@@ -275,24 +1038,226 @@ mod tests {
             "DROP DATABASE IF EXISTS `a`;\nDROP USER IF EXISTS 'b'@'%';\n"
         );
         assert_eq!(
-            password_sql(DbEngine::Mariadb, "b", "x"),
+            password_sql(DbEngine::Mariadb, "b", "x").unwrap(),
             "ALTER USER 'b'@'%' IDENTIFIED BY 'x';\n"
         );
     }
 
     #[test]
+    fn postgres_sql_is_quoted() {
+        assert_eq!(pg_ident("a\"b"), "\"a\"\"b\"");
+        // The same whatever standard_conforming_strings is.
+        assert_eq!(pg_str("it's \\ x"), "E'it''s \\\\ x'");
+        assert_eq!(psql_arg("a'b"), "'a''b'");
+        assert_eq!(conninfo_value("a'b\\c"), "'a\\'b\\\\c'");
+        let sql = create_sql(DbEngine::Postgres, "smp_lp", "smp_lp", "pw'1\\").unwrap();
+        assert!(sql.contains("SELECT format('CREATE ROLE %I LOGIN', E'smp_lp') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = E'smp_lp')\\gexec\n"), "{sql}");
+        assert!(sql.contains("ALTER ROLE \"smp_lp\" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD E'pw''1\\\\';\n"), "{sql}");
+        assert!(sql.contains("'CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING %L', E'smp_lp', E'smp_lp', 'UTF8'"));
+        assert!(sql.contains("REVOKE ALL ON DATABASE \"smp_lp\" FROM PUBLIC;\n"));
+        assert!(sql.contains("REVOKE CONNECT, TEMPORARY ON DATABASE postgres FROM PUBLIC;\n"));
+        assert!(sql.contains("\\connect 'smp_lp'\nALTER SCHEMA public OWNER TO \"smp_lp\";\nREVOKE ALL ON SCHEMA public FROM PUBLIC;\n"));
+        assert_eq!(
+            drop_sql(DbEngine::Postgres, "a", "b"),
+            "DROP DATABASE IF EXISTS \"a\" WITH (FORCE);\nDROP ROLE IF EXISTS \"b\";\n"
+        );
+        assert_eq!(
+            password_sql(DbEngine::Postgres, "b", "x'y").unwrap(),
+            "ALTER ROLE \"b\" WITH PASSWORD E'x''y';\n"
+        );
+        assert!(password_is_sql(DbEngine::Postgres, "b", "x").is_none());
+        let admin = admin_command(DbEngine::Postgres);
+        assert_eq!(
+            admin[1],
+            "host=/var/run/postgresql user=postgres dbname='postgres' passfile=/etc/raptr/pgpass"
+        );
+        assert!(admin.contains(&"--set=ON_ERROR_STOP=1".to_string()));
+    }
+
+    #[test]
+    fn valkey_commands_sign_in_on_stdin() {
+        assert_eq!(valkey_arg("a\"b\\c d"), "\"a\\\"b\\\\c d\"");
+        assert_eq!(
+            admin_input(DbEngine::Valkey, Some(("u", "p")), "PING\n"),
+            "AUTH \"u\" \"p\"\nPING\n"
+        );
+        assert_eq!(admin_input(DbEngine::Valkey, None, "PING\n"), "PING\n");
+        assert_eq!(
+            admin_input(DbEngine::Mariadb, Some(("u", "p")), "SELECT 1;"),
+            "SELECT 1;"
+        );
+        assert_eq!(
+            admin_output(DbEngine::Valkey, true, "OK\nPONG\n").unwrap(),
+            "PONG"
+        );
+        assert!(admin_output(DbEngine::Valkey, true, "WRONGPASS invalid\nNOAUTH x\n").is_err());
+        assert!(admin_output(DbEngine::Valkey, false, "ERR unknown command\n").is_err());
+        assert!(is_ready(DbEngine::Valkey, true, "OK\nPONG\n"));
+        assert!(!is_ready(
+            DbEngine::Valkey,
+            true,
+            "OK\nLOADING Valkey is loading\n"
+        ));
+        assert!(!is_ready(DbEngine::Valkey, true, "WRONGPASS x\nNOAUTH x\n"));
+        assert!(is_ready(
+            DbEngine::Valkey,
+            false,
+            "NOAUTH Authentication required.\n"
+        ));
+        assert!(is_ready(DbEngine::Postgres, false, "0\n"));
+        assert!(!is_ready(DbEngine::Postgres, false, "1\n"));
+    }
+
+    #[test]
     fn dumps_name_their_databases() {
-        let cmd = dump_command(DbEngine::Mariadb, &["a".into(), "b".into()]);
+        let parts = dump_parts(DbEngine::Mariadb, &["a".into(), "b".into()], None);
+        assert_eq!(parts.len(), 1);
+        let cmd = &parts[0].cmd;
         assert_eq!(cmd.first().map(String::as_str), Some("mariadb-dump"));
         assert!(cmd.ends_with(&["--databases".into(), "a".into(), "b".into()]));
         assert!(cmd.iter().all(|a| !a.contains("password")));
+
+        let parts = dump_parts(DbEngine::Postgres, &["a".into(), "b".into()], None);
+        assert_eq!(
+            parts.iter().map(|p| p.file.as_str()).collect::<Vec<_>>(),
+            ["a.pgdump", "b.pgdump"]
+        );
+        assert!(parts[1].cmd[1].contains("dbname='b'"));
+        assert!(parts[1].cmd.contains(&"--format=custom".to_string()));
+
+        let parts = dump_parts(DbEngine::Valkey, &["c".into()], Some(("c", "pw")));
+        assert_eq!(parts[0].file, "dump.rdb");
+        assert_eq!(parts[0].input.as_deref(), Some("pw\n"));
+        assert!(parts[0].cmd.iter().all(|a| a != "pw"));
+        assert!(
+            parts[0]
+                .cmd
+                .ends_with(&["--askpass".into(), "--rdb".into(), "-".into()])
+        );
+        assert!(dump_parts(DbEngine::Valkey, &[], None).is_empty());
+
+        assert_eq!(restore_kind(DbEngine::Postgres), Restore::EachDatabase);
+        assert_eq!(
+            restore_command(DbEngine::Postgres, "a")[1],
+            "--dbname=host=/var/run/postgresql user=postgres dbname='a' passfile=/etc/raptr/pgpass"
+        );
+    }
+
+    #[test]
+    fn one_database_commands_carry_no_secrets() {
+        let e = DbEngine::Mariadb;
+        let part = dump_one_part(e, "a", None);
+        assert_eq!(part.file, "a.sql");
+        let one = part.cmd;
+        assert!(one.ends_with(&["--databases".into(), "a".into()]));
+        assert!(one.contains(&"--skip-dump-date".to_string()));
+        let export = export_command(e, "a");
+        assert_eq!(export.last().map(String::as_str), Some("a"));
+        assert!(!export.contains(&"--databases".to_string()));
+        assert!(!export.iter().any(|a| a.contains("all-databases")));
+        let import = import_command(e, "a", "a_user", "/tmp/raptr-job.x/user-a_user.cnf");
+        assert_eq!(import[0], "mariadb");
+        assert!(import.contains(&"--defaults-extra-file=/tmp/raptr-job.x/user-a_user.cnf".into()));
+        assert!(import.contains(&"--database=a".into()));
+        // A file's client commands reach no file, nor local files for LOAD DATA.
+        assert!(import.contains(&"--sandbox".into()));
+        assert!(import.contains(&"--local-infile=0".into()));
+        assert!(restore_command(e, "a").contains(&"--sandbox".into()));
+        // The admin never runs an import.
+        assert!(!import.iter().any(|a| a.contains(ROOT_OPTIONS_FILE)));
+        for cmd in [one, export, import, restore_command(e, "a")] {
+            assert!(cmd.iter().all(|a| !a.contains("password")), "{cmd:?}");
+        }
+        assert_eq!(
+            user_options(e, "u", "p'w"),
+            "[client]\nuser=u\npassword=p'w\n"
+        );
+        assert_eq!(kill_user_sql(e, "u"), "KILL HARD USER 'u';\n");
+    }
+
+    #[test]
+    fn one_postgres_or_valkey_database() {
+        let pg = DbEngine::Postgres;
+        let part = dump_one_part(pg, "a", None);
+        assert_eq!(part.file, "a.pgdump");
+        assert!(part.cmd.contains(&"--format=custom".to_string()));
+        assert_eq!(host_dump_file(pg, "a"), ("a.pgdump".to_string(), false));
+        let export = export_command(pg, "a");
+        assert_eq!(export[0], "pg_dump");
+        assert!(
+            export.contains(&"--no-owner".to_string())
+                && export.contains(&"--format=plain".to_string())
+        );
+        // A dump is read before the database is dropped for it.
+        assert_eq!(check_dump_command(pg), ["pg_restore", "--list"]);
+        let import = import_command(pg, "a", "a_user", "/tmp/raptr-job.x/user-a_user.pgpass");
+        assert_eq!(import[0], "psql");
+        assert_eq!(
+            import[1],
+            "host=127.0.0.1 user='a_user' dbname='a' passfile=/tmp/raptr-job.x/user-a_user.pgpass"
+        );
+        assert!(import.contains(&"--set=ON_ERROR_STOP=1".to_string()));
+        assert!(!import.iter().any(|a| a.contains("postgres")));
+        assert_eq!(user_options(pg, "u", "pw"), "*:*:*:u:pw\n");
+        assert_eq!(
+            kill_user_sql(pg, "u"),
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = E'u';\n"
+        );
+
+        let vk = DbEngine::Valkey;
+        let part = dump_one_part(vk, "c", Some(("c", "pw")));
+        assert_eq!(part.file, "c.rdb");
+        assert_eq!(part.input.as_deref(), Some("pw\n"));
+        assert_eq!(host_dump_file(vk, "c"), ("dump.rdb".to_string(), false));
+        assert!(!has_sql_files(vk) && has_sql_files(pg));
+        // Whole files: copied as they are.
+        let mut out = Vec::new();
+        assert!(extract_one(vk, "c", &mut &b"REDIS0011"[..], &mut out).unwrap());
+        assert_eq!(out, b"REDIS0011");
+    }
+
+    #[test]
+    fn one_database_comes_out_of_a_host_dump() {
+        let dump = "-- MariaDB dump\n/*!40101 SET NAMES utf8mb4 */;\n\n--\n\
+                    -- Current Database: `a`\n--\n\nCREATE DATABASE `a`;\nUSE `a`;\n\
+                    INSERT INTO t VALUES ('-- Current Database: `b`');\n--\n\
+                    -- Current Database: `ab`\n--\nUSE `ab`;\n--\n\
+                    -- Current Database: `b`\n--\nUSE `b`;\nINSERT INTO u VALUES (2);\n";
+        let take = |name: &str| {
+            let mut out = Vec::new();
+            let found =
+                extract_one(DbEngine::Mariadb, name, &mut dump.as_bytes(), &mut out).unwrap();
+            (found, String::from_utf8(out).unwrap())
+        };
+        let (found, a) = take("a");
+        assert!(found);
+        assert!(a.starts_with("-- MariaDB dump\n/*!40101 SET NAMES utf8mb4 */;"));
+        assert!(a.contains("USE `a`;") && a.contains("VALUES ('-- Current"));
+        assert!(!a.contains("USE `ab`;") && !a.contains("USE `b`;"));
+        let (found, b) = take("b");
+        assert!(found);
+        assert!(b.contains("USE `b`;\nINSERT INTO u VALUES (2);"));
+        assert!(!b.contains("USE `a`;"));
+        assert!(!take("c").0);
     }
 
     #[test]
     fn sizes_are_read() {
         assert_eq!(
-            parse_sizes("a\t16384\nb\tNULL\n"),
+            parse_sizes(DbEngine::Mariadb, "a\t16384\nb\tNULL\n", &[]),
             vec![("a".to_string(), 16384), ("b".to_string(), 0)]
+        );
+        assert_eq!(
+            parse_sizes(DbEngine::Postgres, "a\t7763635\n", &[]),
+            vec![("a".to_string(), 7_763_635)]
+        );
+        assert_eq!(
+            parse_sizes(
+                DbEngine::Valkey,
+                "# Memory\r\nused_memory:1007144\r\nused_memory_dataset:4096\r\n",
+                &["cache"]
+            ),
+            vec![("cache".to_string(), 4096)]
         );
     }
 }

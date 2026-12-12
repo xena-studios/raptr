@@ -133,8 +133,15 @@ then CoreProtect, LiteBans, Plan, AdvancedBan, CMI), the server's Databases tab 
    SQLite), switching would start it empty. Raptr says so, and:
    - **LuckPerms:** moves it across with LuckPerms' own tools: `/lp export` while it
      still uses the file, switch, restart, `/lp import`.
-   - **Others** without a migration: asks first, keeps the old files, and links the
-     plugin's own migration notes where it has them.
+   - **Plan:** its own `/plan db move sqlite mysql` (and `/plan accept`) with the
+     database's details written but SQLite still picked, then switch and restart, as its
+     wiki says.
+   - **Others** without a migration Raptr can drive (CoreProtect's is Patreon-only,
+     LiteBans' and CMI's give nothing to wait for, AdvancedBan has none): asks first
+     (`start_empty`), keeps the old files, and links the plugin's own migration notes.
+
+   A move replaces what's in the database, so it goes only into one no other server
+   uses and with no tables yet, after a dump of its host ("Before moving …'s data").
 2. **Write the settings** (storage type, address, database, user, password) and keep
    them in step: a new password or port is rewritten into the file.
 
@@ -183,9 +190,14 @@ data, its migration steps), like eggs, so adding one is a pull request without c
   the same.
 - **With its servers** (stage 2): a server's backup includes dumps of its linked
   databases, so restoring a server can bring its data back to the same moment; restoring
-  one database alone is a choice in the restore dialog, after a safety dump.
+  one database alone is a choice in the restore dialog, after a safety dump. Only a
+  database still linked to that server, and the same one (not deleted and made again
+  under its name), goes back; one shared with other servers isn't ticked to start with.
 - **Import and export** (stage 2): run a `.sql` / `.sql.gz` (or Postgres dump) from a
-  file, or export one, as a job with progress and cancel.
+  file, or export one, as a job with progress and cancel. The file runs as the
+  database's own user, from a client running as `nobody` (MariaDB's with `--sandbox`
+  and no local files), so client commands in it (`\!`, `\copy`, `LOAD DATA LOCAL`)
+  can't read the admin's sign-in files.
 
 ### Updates
 
@@ -225,6 +237,17 @@ databases = ["luckperms"]
 Linking or creating servers from it makes the host (or reuses the blueprint's), the
 database and the links; templates and plugin connections fill in the rest. Passwords
 never go in the repo.
+
+As built (stage 2): `[databases.<label>]` takes `engine` (default `mariadb`) and
+`plugins` (set up with "Use for …" when that's only writing their settings; a plugin with
+data of its own is left to the Databases tab, and the preview says so). A server lists
+them with `databases = [...]`, by label. The database is made once per blueprint
+(`<blueprint>_<label>`) and remembered in each server's blueprint state, so its network
+shares it; a server already using a database by that label keeps it. One that leaves the
+blueprint is unlinked at the next sync, never deleted. Save as blueprint writes the
+server's linked databases and turns their details into `{{db.<label>.…}}` (the files
+plugins were connected in, and any file holding the password), and refuses to save if a
+password is left anywhere.
 
 ### The engine, CLI and AI tools
 

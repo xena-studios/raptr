@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use raptr_core::Core;
+use raptr_core::databases::DbEngine;
 use raptr_core::integrations::control;
 use raptr_core::storage::paths::Paths;
 use serde_json::{Value, json};
@@ -76,10 +77,23 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
             let label = args
                 .get(1)
                 .context("what is it for? e.g. raptr db create luckperms --server smp")?;
+            let engine = match flag(args, "--engine") {
+                Some(e) => Some(
+                    DbEngine::from_id(e)
+                        .with_context(|| format!("no engine {e}: try mariadb, postgres or valkey"))?
+                        .id(),
+                ),
+                None => None,
+            };
             let made = call(
                 paths,
                 "database_create",
-                json!({ "label": label, "server": flag(args, "--server"), "host": flag(args, "--host") }),
+                json!({
+                    "label": label,
+                    "server": flag(args, "--server"),
+                    "host": flag(args, "--host"),
+                    "engine": engine,
+                }),
             )?;
             if json_out {
                 return print_json(&made);
@@ -100,7 +114,165 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
             let id = args.get(1).context("which database? see `raptr db ls`")?;
             shell(paths, id)
         }
-        Some(other) => bail!("no `db {other}`: try ls, create, dump or shell"),
+        Some("import") => {
+            let id = args.get(1).context("which database? see `raptr db ls`")?;
+            let file = args
+                .get(2)
+                .context("which file? raptr db import <database> <file.sql | file.sql.gz>")?;
+            let file = absolute(file)?;
+            run_job(
+                paths,
+                "database_import",
+                json!({ "id": id, "file": file, "confirm": true }),
+                json_out,
+            )
+        }
+        Some("export") => {
+            let id = args.get(1).context("which database? see `raptr db ls`")?;
+            let to = absolute(args.get(2).map_or(".", String::as_str))?;
+            run_job(
+                paths,
+                "database_export",
+                json!({ "id": id, "to": to }),
+                json_out,
+            )
+        }
+        Some(other) => bail!("no `db {other}`: try ls, create, dump, shell, import or export"),
+    }
+}
+
+/// A path as the engine wants it: from the top of the disk.
+fn absolute(path: &str) -> Result<String> {
+    let path = std::path::Path::new(path);
+    let full = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    Ok(full.to_string_lossy().into_owned())
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+}
+
+/// Starts an import or export and follows it until it ends; Ctrl-C cancels it (an
+/// import is then put back as it was). Uses the app when it's open, else an engine in
+/// this process kept for the whole job.
+fn run_job(paths: &Paths, method: &str, params: Value, json_out: bool) -> Result<()> {
+    let mut app = try_connect(paths)?;
+    let here = match app {
+        Some(_) => None,
+        None => Some(Core::new(paths.clone())?),
+    };
+    let mut call = |method: &str, params: Value| -> Result<Value> {
+        match (&mut app, &here) {
+            (Some(client), _) => Ok(client.call(method, params)?),
+            (None, Some(core)) => core
+                .block_on(control::call_databases(core, method, params))
+                .map_err(anyhow::Error::msg),
+            (None, None) => unreachable!("one of them is there"),
+        }
+    };
+    let job = call(method, params)?["job"]
+        .as_u64()
+        .context("the engine didn't say which job")?;
+
+    // Ctrl-C asks the job to stop instead of ending this process mid-way.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async {
+                while tokio::signal::ctrl_c().await.is_ok() {
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+        });
+    }
+    let mut asked = false;
+    let ended = loop {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) && !asked {
+            asked = true;
+            eprintln!("\nCancelling…");
+            call("database_job_cancel", json!({ "job": job }))?;
+        }
+        let jobs = call("database_jobs", json!({}))?;
+        let Some(j) = jobs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|j| j["job"].as_u64() == Some(job))
+            .cloned()
+        else {
+            bail!("the job is gone");
+        };
+        if j["state"] != "running" {
+            break j;
+        }
+        if !json_out {
+            let done = j["done"].as_u64().unwrap_or(0);
+            let of = j["total"]
+                .as_u64()
+                .map(|t| format!(" of {}", megabytes(t)))
+                .unwrap_or_default();
+            eprint!("\r{} {}{of}        ", s(&j["step"]), megabytes(done));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    };
+    if !json_out {
+        eprintln!();
+    }
+    if json_out {
+        print_json(&ended)?;
+    }
+    match ended["state"].as_str() {
+        Some("done") => {
+            if !json_out {
+                match ended["kind"].as_str() {
+                    Some("export") => println!("Exported to {}.", s(&ended["file"])),
+                    _ => println!("Imported {}.", s(&ended["file"])),
+                }
+            }
+            Ok(())
+        }
+        Some("cancelled") => bail!(
+            "cancelled. {}",
+            ended["error"].as_str().unwrap_or("Nothing was changed.")
+        ),
+        _ => bail!("{}", s(&ended["error"])),
+    }
+}
+
+/// How to open the engine's own client signed in as `user` on `database`: the variable
+/// it reads the password from, and the command.
+fn client(engine: DbEngine, user: &str, database: &str) -> (&'static str, Vec<String>) {
+    match engine {
+        DbEngine::Mariadb => (
+            "MYSQL_PWD",
+            vec!["mariadb".into(), format!("-u{user}"), database.into()],
+        ),
+        DbEngine::Postgres => (
+            "PGPASSWORD",
+            vec![
+                "psql".into(),
+                "-h".into(),
+                "127.0.0.1".into(),
+                "-U".into(),
+                user.into(),
+                database.into(),
+            ],
+        ),
+        DbEngine::Valkey => (
+            "REDISCLI_AUTH",
+            vec!["valkey-cli".into(), "--user".into(), user.into()],
+        ),
     }
 }
 
@@ -113,17 +285,50 @@ fn shell(paths: &Paths, id: &str) -> Result<()> {
         "database_password",
         json!({ "id": id, "confirm": true }),
     )?;
+    let listed = call(paths, "databases_list", json!({}))?;
+    let engine = listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|d| d["id"] == id)
+        .and_then(|d| d["engine"].as_str())
+        .and_then(DbEngine::from_id)
+        .unwrap_or(DbEngine::Mariadb);
     let host = id.split('/').next().unwrap_or_default();
     let container = raptr_core::databases::host::docker_name(paths, host);
+    let (variable, command) = client(engine, &s(&conn["user"]), &s(&conn["database"]));
     let status = std::process::Command::new("docker")
-        .env("MYSQL_PWD", s(&password["password"]))
-        .args(["exec", "-it", "-e", "MYSQL_PWD", &container, "mariadb"])
-        .arg(format!("-u{}", s(&conn["user"])))
-        .arg(s(&conn["database"]))
+        .env(variable, s(&password["password"]))
+        .args(["exec", "-it", "-e", variable, &container])
+        .args(&command)
         .status()
         .context("couldn't run docker")?;
     if !status.success() {
         bail!("the database shell ended with {status}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shells_never_take_the_password_as_an_argument() {
+        for engine in [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey] {
+            let (variable, command) = client(engine, "smp_lp", "smp_lp");
+            assert!(["MYSQL_PWD", "PGPASSWORD", "REDISCLI_AUTH"].contains(&variable));
+            assert!(
+                command
+                    .iter()
+                    .all(|a| !a.contains("-p") && !a.starts_with("-a"))
+            );
+            assert!(command.iter().any(|a| a.contains("smp_lp")));
+        }
+        assert_eq!(client(DbEngine::Postgres, "u", "d").1[0], "psql");
+        assert_eq!(
+            client(DbEngine::Valkey, "u", "d").1,
+            ["valkey-cli", "--user", "u"]
+        );
+    }
 }

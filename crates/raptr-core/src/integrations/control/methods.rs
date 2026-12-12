@@ -59,11 +59,16 @@ pub(super) fn confirm(confirmed: bool, what: &str) -> Result<(), RpcError> {
     }
 }
 
+/// Whether an AI tool made this call.
+pub(super) fn is_ai() -> bool {
+    use crate::storage::activity::{Actor, current_actor};
+    current_actor() == Some(Actor::Ai)
+}
+
 /// [`confirm`] for methods AI tools must ask about first (see
 /// [`p::Method::ask_first`]); the app and the `raptr` command needn't.
 pub(super) fn confirm_if_ai(confirmed: bool, what: &str) -> Result<(), RpcError> {
-    use crate::storage::activity::{Actor, current_actor};
-    if current_actor() == Some(Actor::Ai) {
+    if is_ai() {
         confirm(confirmed, what)
     } else {
         Ok(())
@@ -237,7 +242,10 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         "read_file" => {
             let q: p::ReadFile = parse(params)?;
             server(core, &q.id)?;
-            let read = core.read_file(&q.id, &q.path, q.as_base64)?;
+            let mut read = core.read_file(&q.id, &q.path, q.as_base64)?;
+            if is_ai() {
+                read = core.hide_database_passwords(&q.id, read)?;
+            }
             reply(p::FileText {
                 path: q.path,
                 content: read.content,
@@ -254,8 +262,13 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         "write_file" => {
             let q: p::WriteFile = parse(params)?;
             server(core, &q.id)?;
+            let content = if is_ai() {
+                core.restore_database_passwords(&q.id, &q.path, &q.content)?
+            } else {
+                q.content.clone()
+            };
             let modified =
-                core.write_file(&q.id, &q.path, &q.content, q.expected_modified.as_deref())?;
+                core.write_file(&q.id, &q.path, &content, q.expected_modified.as_deref())?;
             reply(p::Written {
                 bytes: q.content.len(),
                 path: q.path,

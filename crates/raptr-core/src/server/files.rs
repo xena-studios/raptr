@@ -447,8 +447,8 @@ impl Core {
         self.spawn(async move { backup::create(&inner, &id, false).await })
     }
 
-    /// Replaces a stopped server's files with a backup's. The current files are backed
-    /// up first.
+    /// Replaces a stopped server's files with a backup's, and puts back the linked
+    /// databases it holds. The current files are backed up first.
     pub fn restore_backup(
         &self,
         id: &str,
@@ -457,7 +457,7 @@ impl Core {
         let inner = self.inner.clone();
         let id = id.to_string();
         let name = name.to_string();
-        self.spawn(async move { backup::restore(&inner, &id, &name).await })
+        self.spawn(async move { backup::restore(&inner, &id, &name, None).await.map(|_| ()) })
     }
 
     /// Deletes a backup and the data only it used. Runs off the caller's thread; waits
