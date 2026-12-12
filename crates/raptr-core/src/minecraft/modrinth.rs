@@ -578,6 +578,83 @@ async fn chosen_version(
         })
 }
 
+/// A version's main file, as a blueprint pins it.
+#[derive(Debug, Clone)]
+pub(crate) struct PinnedFile {
+    pub version: String,
+    pub filename: String,
+    pub url: String,
+    pub checksum: Checksum,
+}
+
+/// For blueprints: the file a project resolves to on these loaders. `version` picks
+/// one by its number (`5.12.2`) or id; otherwise the newest release that fits
+/// `game_version` (or the newest of any kind when there's no release).
+pub(crate) async fn resolve_file(
+    http: &reqwest::Client,
+    loaders: &[String],
+    game_version: &str,
+    project: &str,
+    version: Option<&str>,
+) -> Result<PinnedFile> {
+    let addons = Addons {
+        kind: AddonKind::Plugin,
+        loaders: loaders.to_vec(),
+        folder: None,
+    };
+    let versions = fitting_versions(
+        http,
+        &addons,
+        if version.is_some() { "" } else { game_version },
+        project,
+    )
+    .await?;
+    let picked = match version {
+        Some(v) => versions
+            .iter()
+            .find(|x| x.version_number == v || x.id == v)
+            .ok_or_else(|| {
+                Error::InvalidState(format!(
+                    "Modrinth's {project} has no version {v} for {}.",
+                    loaders.join("/")
+                ))
+            })?,
+        None => versions
+            .iter()
+            .find(|x| x.version_type == "release")
+            .or_else(|| versions.first())
+            .ok_or_else(|| {
+                Error::InvalidState(format!(
+                    "Modrinth's {project} has no version for {} {game_version}.",
+                    loaders.join("/")
+                ))
+            })?,
+    };
+    let file = picked
+        .files
+        .iter()
+        .find(|f| f.primary)
+        .or_else(|| picked.files.first())
+        .ok_or_else(|| Error::Other(format!("{project} {} has no files", picked.version_number)))?;
+    if !file.url.starts_with("https://cdn.modrinth.com/") {
+        return Err(Error::Other(
+            "Modrinth listed a file from somewhere else".into(),
+        ));
+    }
+    let checksum = file
+        .hashes
+        .get("sha512")
+        .cloned()
+        .map(Checksum::Sha512)
+        .ok_or_else(|| Error::Other(format!("Modrinth gave no SHA-512 for {}", file.filename)))?;
+    Ok(PinnedFile {
+        version: picked.version_number.clone(),
+        filename: file.filename.clone(),
+        url: file.url.clone(),
+        checksum,
+    })
+}
+
 /// Downloads a version's main file into `dir`, checked against Modrinth's SHA-512.
 async fn download_version(
     http: &reqwest::Client,

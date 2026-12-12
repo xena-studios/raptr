@@ -1,0 +1,389 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use super::apply::{self, ChangeKind, Options, State, Target, What};
+use super::*;
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn read(root: &Path, rel: &str) -> String {
+    std::fs::read_to_string(root.join(rel)).unwrap()
+}
+
+const BLUEPRINT: &str = r#"
+format = 1
+name = "Test"
+
+[layers.backend]
+merge = [{ file = "config/backend/server.properties", into = "server.properties", create = true }]
+
+[servers.game]
+egg = "minecraft/paper"
+version = "26.3"
+layers = ["backend"]
+files = { copy = "server/files", seed = [{ file = "maps/spawn.schem", into = "plugins/WorldEdit/schematics/" }], remove = ["old.txt"] }
+plugins = ["core"]
+secrets = ["DB_PASSWORD"]
+
+[plugins.core]
+path = "jars/Core.jar"
+replaces = ["Core-*.jar"]
+
+[secrets]
+DB_PASSWORD = { ask = "The database password" }
+"#;
+
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    std::fs::create_dir(r.join(".git")).unwrap();
+    write(r, FILE, BLUEPRINT);
+    write(
+        r,
+        "config/backend/server.properties",
+        "view-distance=8\nmax-players=50\n",
+    );
+    write(
+        r,
+        "server/files/bukkit.yml",
+        "spawn-limits:\n  monsters: 10\n",
+    );
+    write(
+        r,
+        "server/files/plugins/Core/config.yml.tmpl",
+        "db: '${DB_PASSWORD}'\n",
+    );
+    write(r, "maps/spawn.schem", "schematic");
+    write(r, "jars/Core.jar", "core v1");
+    dir
+}
+
+async fn plan_for(
+    loaded: &Loaded,
+    folder: &Path,
+    old: &State,
+    take: &[&str],
+) -> crate::Result<apply::Plan> {
+    let values = |name: &str| (name == "DB_PASSWORD").then(|| "hunter2".to_string());
+    let (plugin_dir, fit) = loaded.fit("game");
+    apply::plan(
+        &reqwest::Client::new(),
+        &loaded.root,
+        &loaded.blueprint,
+        &loaded.lock,
+        &Target {
+            name: "game",
+            folder,
+            plugin_dir,
+            fit,
+        },
+        old,
+        &Options {
+            cache: folder.parent().unwrap().join("cache"),
+            github_token: None,
+            locked: false,
+            take: take.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>(),
+            values: Some(&values),
+        },
+    )
+    .await
+}
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn a_blueprint_applies_resyncs_and_undoes() {
+    let repo = repo();
+    let loaded = Loaded::read(&find(repo.path()).unwrap()).unwrap();
+    let server = tempfile::tempdir().unwrap();
+    let folder = server.path().join("game");
+    std::fs::create_dir_all(folder.join("plugins")).unwrap();
+    write(
+        &folder,
+        "server.properties",
+        "# made by the game\nmotd=Hi\nview-distance=10\n",
+    );
+    write(&folder, "old.txt", "by hand");
+    write(&folder, "plugins/Core-0.9.jar", "old core");
+    write(&folder, "world/level.dat", "the world");
+    let rt = rt();
+
+    // First sync.
+    let plan = rt
+        .block_on(plan_for(&loaded, &folder, &State::default(), &[]))
+        .unwrap();
+    let paths: Vec<(&str, ChangeKind)> = plan
+        .changes
+        .iter()
+        .map(|c| (c.path.as_str(), c.change))
+        .collect();
+    assert!(
+        paths.contains(&("server.properties", ChangeKind::Update)),
+        "{paths:?}"
+    );
+    assert!(paths.contains(&("plugins/Core.jar", ChangeKind::Add)));
+    assert!(paths.contains(&("plugins/Core/config.yml", ChangeKind::Add)));
+    assert!(paths.contains(&("plugins/Core-0.9.jar", ChangeKind::Remove)));
+    assert!(paths.contains(&("old.txt", ChangeKind::Remove)));
+    let undo = server.path().join("undo1");
+    apply::apply(&plan, &folder, Some(&undo)).unwrap();
+    let state = plan.state.clone();
+
+    assert_eq!(
+        read(&folder, "server.properties"),
+        "# made by the game\nmotd=Hi\nview-distance=8\nmax-players=50\n"
+    );
+    assert_eq!(
+        read(&folder, "bukkit.yml"),
+        "spawn-limits:\n  monsters: 10\n"
+    );
+    assert_eq!(read(&folder, "plugins/Core/config.yml"), "db: 'hunter2'\n");
+    assert_eq!(
+        read(&folder, "plugins/WorldEdit/schematics/spawn.schem"),
+        "schematic"
+    );
+    assert_eq!(read(&folder, "plugins/Core.jar"), "core v1");
+    assert!(!folder.join("plugins/Core-0.9.jar").exists());
+    assert!(!folder.join("old.txt").exists());
+    assert_eq!(read(&folder, "world/level.dat"), "the world");
+    // Merged files and seeds belong to the server.
+    assert!(!state.owned.contains_key("server.properties"));
+    assert!(
+        !state
+            .owned
+            .contains_key("plugins/WorldEdit/schematics/spawn.schem")
+    );
+    assert!(state.owned.contains_key("bukkit.yml"));
+
+    // Nothing changed: nothing to do.
+    let again = rt
+        .block_on(plan_for(&loaded, &folder, &state, &[]))
+        .unwrap();
+    assert!(again.is_empty(), "{:?}", again.changes);
+
+    // The server changes a synced file and a seed; the repo moves on.
+    write(&folder, "bukkit.yml", "spawn-limits:\n  monsters: 70\n");
+    write(
+        &folder,
+        "plugins/WorldEdit/schematics/spawn.schem",
+        "edited in game",
+    );
+    write(
+        repo.path(),
+        "server/files/bukkit.yml",
+        "spawn-limits:\n  monsters: 5\n",
+    );
+    write(repo.path(), "jars/Core.jar", "core v2");
+    std::fs::remove_file(
+        repo.path()
+            .join("server/files/plugins/Core/config.yml.tmpl"),
+    )
+    .unwrap();
+    let plan = rt
+        .block_on(plan_for(&loaded, &folder, &state, &[]))
+        .unwrap();
+    let bukkit = plan
+        .changes
+        .iter()
+        .find(|c| c.path == "bukkit.yml")
+        .unwrap();
+    assert_eq!(bukkit.change, ChangeKind::ChangedOnServer);
+    assert!(
+        plan.changes
+            .iter()
+            .any(|c| c.path == "plugins/Core.jar" && c.change == ChangeKind::Update)
+    );
+    // The template left the blueprint, and so do the files it made.
+    assert!(
+        plan.changes
+            .iter()
+            .any(|c| c.path == "plugins/Core/config.yml" && c.change == ChangeKind::Remove)
+    );
+    let undo2 = server.path().join("undo2");
+    apply::apply(&plan, &folder, Some(&undo2)).unwrap();
+    assert_eq!(
+        read(&folder, "bukkit.yml"),
+        "spawn-limits:\n  monsters: 70\n"
+    );
+    assert_eq!(
+        read(&folder, "plugins/WorldEdit/schematics/spawn.schem"),
+        "edited in game"
+    );
+    assert_eq!(read(&folder, "plugins/Core.jar"), "core v2");
+    assert!(!folder.join("plugins/Core/config.yml").exists());
+
+    // Still flagged next time; taking the blueprint's replaces it.
+    let plan = rt
+        .block_on(plan_for(&loaded, &folder, &plan.state, &["bukkit.yml"]))
+        .unwrap();
+    assert!(
+        plan.changes
+            .iter()
+            .any(|c| c.path == "bukkit.yml" && c.change == ChangeKind::Update)
+    );
+    apply::apply(&plan, &folder, None).unwrap();
+    assert_eq!(
+        read(&folder, "bukkit.yml"),
+        "spawn-limits:\n  monsters: 5\n"
+    );
+
+    // Undo the second sync: v1 and the template's file are back.
+    apply::undo(&folder, &undo2).unwrap();
+    assert_eq!(read(&folder, "plugins/Core.jar"), "core v1");
+    assert_eq!(read(&folder, "plugins/Core/config.yml"), "db: 'hunter2'\n");
+    // Undo the first: as it was before any sync.
+    apply::undo(&folder, &undo).unwrap();
+    assert_eq!(read(&folder, "plugins/Core-0.9.jar"), "old core");
+    assert_eq!(read(&folder, "old.txt"), "by hand");
+    assert!(!folder.join("plugins/Core.jar").exists());
+    assert_eq!(
+        read(&folder, "server.properties"),
+        "# made by the game\nmotd=Hi\nview-distance=10\n"
+    );
+}
+
+#[test]
+fn missing_values_are_all_named() {
+    let repo = repo();
+    write(
+        repo.path(),
+        "server/files/a.yml.tmpl",
+        "${TOKEN} ${DB_PASSWORD}",
+    );
+    let loaded = Loaded::read(&find(repo.path()).unwrap()).unwrap();
+    let server = tempfile::tempdir().unwrap();
+    let folder = server.path().join("game");
+    std::fs::create_dir_all(&folder).unwrap();
+    let none = |_: &str| None;
+    let (plugin_dir, fit) = loaded.fit("game");
+    let err = rt()
+        .block_on(apply::plan(
+            &reqwest::Client::new(),
+            &loaded.root,
+            &loaded.blueprint,
+            &loaded.lock,
+            &Target {
+                name: "game",
+                folder: &folder,
+                plugin_dir,
+                fit,
+            },
+            &State::default(),
+            &Options {
+                cache: server.path().join("cache"),
+                github_token: None,
+                locked: false,
+                take: BTreeSet::new(),
+                values: Some(&none),
+            },
+        ))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("DB_PASSWORD (for "), "{err}");
+    assert!(err.contains("TOKEN (for a.yml.tmpl)"), "{err}");
+}
+
+#[test]
+fn checks_name_every_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = r#"
+format = 2
+[servers.Game]
+egg = "minecraft/nope"
+layers = ["missing"]
+plugins = ["x", "y"]
+secrets = ["NOPE"]
+after = ["Game", "other"]
+files = { copy = "../outside", merge = [{ file = "a.conf", into = "a.conf" }], remove = ["raptr.toml"] }
+java = { heap = "lots" }
+
+[plugins.x]
+modrinth = "a"
+url = "https://b"
+
+[plugins.y]
+github = "nope"
+release = "server"
+"#;
+    let b = Blueprint::parse(text).unwrap();
+    let problems: Vec<String> = b
+        .check(dir.path(), egg_exists)
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
+    let has = |needle: &str| {
+        assert!(
+            problems.iter().any(|p| p.contains(needle)),
+            "no {needle:?} in {problems:#?}"
+        );
+    };
+    has("format: is 2");
+    has("servers.Game: names use lowercase");
+    has("isn't an egg in Raptr's library");
+    has("\"missing\" isn't one of the [layers]");
+    has("\"NOPE\" isn't one of the [secrets]");
+    has("can't be after itself");
+    has("\"other\" isn't one of the servers");
+    has("must be a path inside the repo");
+    has("\"a.conf\" isn't in the repo");
+    has("can't tell \"a.conf\"'s format");
+    has("raptr.toml is Raptr's own settings");
+    has("isn't a share");
+    has("more than one of modrinth");
+    has("should be \"owner/name\"");
+    has("a release needs `asset`");
+}
+
+#[test]
+fn unknown_keys_say_where() {
+    let err = Blueprint::parse("format = 1\n[servers.a]\negg = \"minecraft/paper\"\nmemmory = 4\n")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("memmory") && err.contains("line 4"), "{err}");
+}
+
+#[test]
+fn circles_in_after_are_found() {
+    let b = Blueprint::parse(
+        "format = 1\n[servers.a]\negg = \"minecraft/paper\"\nafter = [\"b\"]\n[servers.b]\negg = \"minecraft/paper\"\nafter = [\"a\"]\n",
+    )
+    .unwrap();
+    let problems = b.check(Path::new("."), egg_exists);
+    assert!(
+        problems.iter().any(|p| p.message.contains("a → b → a")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn plugin_folders_come_from_the_egg() {
+    let paper = crate::catalog::library::recipe("minecraft/paper").unwrap();
+    let (dir, fit) = fit_of(Some(&paper), "26.3".into());
+    assert_eq!(dir, "plugins");
+    assert!(
+        fit.loaders.contains(&"paper".to_string()),
+        "{:?}",
+        fit.loaders
+    );
+    let fabric = crate::catalog::library::recipe("minecraft/fabric").unwrap();
+    assert_eq!(fit_of(Some(&fabric), String::new()).0, "mods");
+}
+
+#[test]
+fn what_is_serialized_for_previews() {
+    let w = serde_json::to_value(What::Plugin {
+        name: "core".into(),
+        version: Some("1".into()),
+    })
+    .unwrap();
+    assert_eq!(w["kind"], "plugin");
+}
