@@ -60,6 +60,8 @@ rustls.workspace = true
 argon2.workspace = true
 chacha20poly1305.workspace = true
 getrandom.workspace = true
+rcgen.workspace = true
+socket2.workspace = true
 
 # Packs the server library (library/) into one compressed blob (build.rs).
 [build-dependencies]

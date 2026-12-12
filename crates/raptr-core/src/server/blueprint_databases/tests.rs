@@ -135,6 +135,8 @@ fn fake_make(
                     volume_mark: Some("test-never-made".into()),
                     setup_mark: None,
                     data_gone: false,
+                    reach: Default::default(),
+                    tls_port: None,
                     created: String::new(),
                 });
             }

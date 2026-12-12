@@ -564,6 +564,8 @@ fn a_switch_needs_a_link_and_the_plugin() {
                 volume_mark: None,
                 setup_mark: None,
                 data_gone: false,
+                reach: Default::default(),
+                tls_port: None,
                 created: String::new(),
             });
             s.databases.push(crate::databases::Database {

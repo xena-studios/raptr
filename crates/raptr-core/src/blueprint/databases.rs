@@ -305,6 +305,8 @@ databases = ["luckperms"]
             volume_mark: None,
             setup_mark: None,
             data_gone: false,
+            reach: Default::default(),
+            tls_port: None,
             created: String::new(),
         }
     }

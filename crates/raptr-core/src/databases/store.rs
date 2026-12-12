@@ -70,6 +70,8 @@ pub struct Dbs {
     /// Held while a host is started, stopped, changed or deleted, so two of those never
     /// overlap for one host. Per host id.
     pub(crate) host_locks: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    /// Raptr's forwarders for hosts open to other computers.
+    pub(crate) reach: super::reach::Forwarders,
 }
 
 pub fn dir(paths: &Paths) -> PathBuf {
