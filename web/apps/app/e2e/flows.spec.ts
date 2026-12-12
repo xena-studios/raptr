@@ -908,7 +908,7 @@ test("blueprints: make servers from one, then start and stop the network", async
   // Both are picked; the EULA comes first.
   const make = dialog.getByRole("button", { name: "Make 2 servers" });
   await expect(make).toBeDisabled();
-  await dialog.getByText("I accept Minecraft's EULA").click();
+  await dialog.getByRole("checkbox", { name: "I accept Minecraft's EULA" }).check();
   await make.click();
   await expect(page.getByText("Made 2 servers from acme/servers")).toBeVisible();
   await expect(page).toHaveURL(/#\/servers\/servers-game\/console/);
@@ -946,7 +946,7 @@ test("blueprints: dev mode for a blueprint in a folder", async ({ page }) => {
   await dialog.getByRole("button", { name: "Find servers" }).click();
   // Only one of its servers.
   await dialog.getByText("proxy", { exact: true }).click();
-  await dialog.getByText("I accept Minecraft's EULA").click();
+  await dialog.getByRole("checkbox", { name: "I accept Minecraft's EULA" }).check();
   await dialog.getByRole("button", { name: "Make 1 server" }).click();
   await expect(page).toHaveURL(/#\/servers\/acme-net-game\/console/);
 
