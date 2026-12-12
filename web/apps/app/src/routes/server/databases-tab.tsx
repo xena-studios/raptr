@@ -5,7 +5,7 @@
 import type { DatabasePluginsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Database as DatabaseIcon, Link2, Plus, Unlink } from "lucide-react";
+import { Database as DatabaseIcon, ExternalLink, Link2, Plus, Unlink } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Failed, Loading } from "@/components/empty";
@@ -148,8 +148,15 @@ function Linked({ db, server }: { db: Database; server: ServerDetails }) {
 /** "luckperms" → "LuckPerms", for the plugins Raptr knows. */
 function pluginName(id: string): string {
   return (
-    { luckperms: "LuckPerms", coreprotect: "CoreProtect", litebans: "LiteBans" }[id] ??
-    id.charAt(0).toUpperCase() + id.slice(1)
+    (
+      {
+        luckperms: "LuckPerms",
+        coreprotect: "CoreProtect",
+        litebans: "LiteBans",
+        advancedban: "AdvancedBan",
+        cmi: "CMI",
+      } as Record<string, string>
+    )[id] ?? id.charAt(0).toUpperCase() + id.slice(1)
   );
 }
 
@@ -320,6 +327,8 @@ function PluginRow({
         id,
         server: server.id,
         plugin: p.id,
+        // Its data stays in its own files: the dialog said so.
+        start_empty: p.has_local_data && !p.can_move_data,
         confirm: true,
       }),
     done: (r) => r.message,
@@ -331,6 +340,7 @@ function PluginRow({
     : p.can_move_data
       ? "Raptr moves its data across (the server restarts)."
       : "It has data in its own files, which stay there: it starts empty in the database.";
+  const leftBehind = p.has_local_data && !p.can_move_data;
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-3">
       <div className="min-w-0 flex-1">
@@ -344,6 +354,17 @@ function PluginRow({
             "Uses its own files"
           )}
           {note && <span className="block text-warn-text">{note}</span>}
+          {leftBehind && p.notes && (
+            <a
+              href={p.notes}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground"
+            >
+              How to move it with {p.name}'s own tools
+              <ExternalLink className="size-3" />
+            </a>
+          )}
         </p>
       </div>
       {linked.length === 0 ? (

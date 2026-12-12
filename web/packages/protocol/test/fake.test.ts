@@ -157,5 +157,22 @@ describe("the fake engine", () => {
       has_local_data: false,
       database: "mariadb/smp_luckperms",
     });
+    const cp = plugins.find((p) => p.id === "coreprotect");
+    expect(cp).toMatchObject({ installed: true, has_local_data: true, can_move_data: false });
+    expect(cp?.notes).toMatch(/^https:/);
+    expect(plugins.map((p) => p.id)).toEqual(
+      expect.arrayContaining(["litebans", "plan", "advancedban", "cmi"]),
+    );
+    // Its data can't be moved, so it switches only when told to start empty.
+    const use = {
+      id: "mariadb/smp_coreprotect",
+      server: "smp",
+      plugin: "coreprotect",
+      confirm: true,
+    };
+    const kept = await raptr.call("database_use_plugin", use).catch((e) => e);
+    expect((kept as RpcError).message).toContain("start");
+    const used = await raptr.call("database_use_plugin", { ...use, start_empty: true });
+    expect(used.message).toContain("old data stays");
   });
 });

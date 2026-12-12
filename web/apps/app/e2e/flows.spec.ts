@@ -651,8 +651,8 @@ test("databases: a server's linked database, with its variables", async ({ page 
 test("databases: make one from a server, and show its password", async ({ page }) => {
   await page.goto("/#/servers/smp/databases");
   const name = page.getByRole("textbox", { name: "New database's name" });
-  await expect(name).toHaveValue("data");
-  await name.fill("coreprotect");
+  // The first installed plugin without a database of its own.
+  await expect(name).toHaveValue("coreprotect");
   await page.getByRole("button", { name: "New database", exact: true }).click();
   const card = page
     .getByRole("listitem")
@@ -662,6 +662,36 @@ test("databases: make one from a server, and show its password", async ({ page }
   await expect(card.locator("code")).toHaveText(/^[A-Za-z0-9]{32}$/);
   await card.getByRole("button", { name: "Hide" }).click();
   await expect(card.getByRole("button", { name: "Show password" })).toBeVisible();
+});
+
+test("databases: use one for CoreProtect, whose old data stays", async ({ page }) => {
+  await page.goto("/#/servers/smp/databases");
+  const plugins = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Use for a plugin" }) });
+  const row = (name: string) =>
+    plugins.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
+  const plan = row("Plan");
+  await expect(plan.getByText("Raptr moves its data across")).toBeVisible();
+  const cp = row("CoreProtect");
+  await expect(cp.getByText("it starts empty in the database")).toBeVisible();
+  await expect(cp.getByRole("link", { name: /How to move it/ })).toHaveAttribute(
+    "href",
+    /CoreProtect/,
+  );
+  await expect(row("LiteBans")).toBeVisible();
+
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unlink smp_coreprotect" })).toBeVisible();
+  await cp.getByRole("combobox", { name: "Database for CoreProtect" }).selectOption({
+    label: "smp_coreprotect",
+  });
+  await cp.getByRole("button", { name: "Use it" }).click();
+  const dialog = page.getByRole("dialog", { name: "Use smp_coreprotect for CoreProtect?" });
+  await expect(dialog).toContainText("CoreProtect starts empty in the database");
+  await dialog.getByRole("button", { name: "Use for CoreProtect" }).click();
+  await expect(page.getByText(/Its old data stays in its own files/)).toBeVisible();
+  await expect(cp.getByText("Uses smp_coreprotect")).toBeVisible();
 });
 
 test("change the theme", async ({ page }) => {

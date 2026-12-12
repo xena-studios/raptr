@@ -39,10 +39,34 @@ export interface DatabaseWorld {
   later(ms: number, run: () => void): void;
 }
 
-/** Plugins whose database settings Raptr knows how to write. */
+/** Plugins whose database settings Raptr knows how to write (plugins-db.yaml). */
 const PLUGINS = [
-  { id: "luckperms", name: "LuckPerms", can_move_data: true },
-  { id: "coreprotect", name: "CoreProtect", can_move_data: false },
+  { id: "luckperms", name: "LuckPerms", can_move_data: true, notes: null },
+  {
+    id: "coreprotect",
+    name: "CoreProtect",
+    can_move_data: false,
+    notes: "https://github.com/PlayPro/CoreProtect/blob/master/docs/database-migration.md",
+  },
+  {
+    id: "litebans",
+    name: "LiteBans",
+    can_move_data: false,
+    notes: "https://gitlab.com/ruany/LiteBans/-/wikis/Importing#litebans",
+  },
+  {
+    id: "plan",
+    name: "Plan",
+    can_move_data: true,
+    notes: "https://github.com/plan-player-analytics/Plan/wiki/Database-management",
+  },
+  {
+    id: "advancedban",
+    name: "AdvancedBan",
+    can_move_data: false,
+    notes: "https://github.com/DevLeoko/AdvancedBan/wiki",
+  },
+  { id: "cmi", name: "CMI", can_move_data: false, notes: "https://www.zrips.net/cmi/first-run/" },
 ];
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -91,7 +115,15 @@ export class FakeDatabases {
       size_bytes: 3_276_800,
       created: ago(24 * 9),
     });
-    this.installed.set("smp", new Map([["luckperms", { local: false }]]));
+    this.installed.set(
+      "smp",
+      new Map([
+        ["luckperms", { local: false }],
+        ["coreprotect", { local: true }],
+        ["plan", { local: true }],
+        ["litebans", { local: false }],
+      ]),
+    );
   }
 
   /** Forget a deleted server's links (its databases stay). */
@@ -438,6 +470,7 @@ export class FakeDatabases {
     id,
     server,
     plugin,
+    start_empty,
     confirm,
   }: Params<"database_use_plugin">): Result<"database_use_plugin"> {
     const d = this.db(id);
@@ -445,19 +478,24 @@ export class FakeDatabases {
     if (!p) throw failed(`Raptr doesn't know ${plugin}'s settings.`);
     const link = d.links.find((l) => l.server === server);
     if (!link) throw failed(`${d.name} isn't linked to ${this.serverName(server)}.`);
+    const local = this.installed.get(server)?.get(plugin);
+    const leftBehind = local?.local && !p.can_move_data;
+    if (leftBehind && !start_empty)
+      throw failed(
+        `${p.name} has data in its own files, which Raptr can't move across. Move it with its own tools (how: ${p.notes}), or switch anyway: it starts empty in the database and its old files stay.`,
+      );
     this.needsConfirm(confirm, `Switch ${p.name} to ${d.name}?`);
     for (const other of this.dbs.values())
       for (const l of other.links)
         if (l.server === server) l.plugins = l.plugins.filter((x) => x !== plugin);
     link.plugins.push(plugin);
-    const local = this.installed.get(server)?.get(plugin);
     const moved = local?.local && p.can_move_data;
     if (local) local.local = false;
     this.changed();
     return {
       message: moved
         ? `${p.name} uses ${d.name} now, with its data moved across.`
-        : `${p.name} uses ${d.name} from the server's next start.`,
+        : `${p.name} uses ${d.name} from the server's next start.${leftBehind ? " Its old data stays in its own files." : ""}`,
     };
   }
 }
