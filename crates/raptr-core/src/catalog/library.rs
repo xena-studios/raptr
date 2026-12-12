@@ -428,6 +428,29 @@ fn default_port(id: &str) -> (u16, Protocol) {
     }
 }
 
+/// The library egg that installs Steam app `app_id` (its `SRCDS_APPID`, or its
+/// `native:` Steam app), for importing a Steam game's folder.
+pub fn by_steam_app(app_id: u32) -> Option<&'static str> {
+    let wanted = app_id.to_string();
+    entries()
+        .iter()
+        .filter(|e| e.id.starts_with("steam/") || e.id.starts_with("standalone/"))
+        .find(|e| {
+            let Ok(egg) = egg(&e.id) else {
+                return false;
+            };
+            egg.variables
+                .iter()
+                .any(|v| v.env_variable == "SRCDS_APPID" && v.default_value == wanted)
+                || e.native
+                    .as_deref()
+                    .and_then(|n| natives().iter().find(|r| r.id == n))
+                    .and_then(|r| r.steam.as_ref())
+                    .is_some_and(|s| s.app_id == app_id)
+        })
+        .map(|e| e.id.as_str())
+}
+
 /// The recipe an egg in the library makes (always the egg's, never the built-in's).
 pub fn recipe(id: &str) -> Result<Recipe, String> {
     let egg = egg(id)?;
