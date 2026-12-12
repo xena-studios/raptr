@@ -141,7 +141,7 @@ pub(crate) fn default_label(name: &str, server: &str) -> String {
 }
 
 /// Checks that `server` can link one more database as `label`.
-fn check_link(
+pub(crate) fn check_link(
     state: &super::store::DbState,
     database: &str,
     server: &str,
@@ -205,7 +205,7 @@ async fn running(
     Ok((guard, host::host(inner, id)?))
 }
 
-async fn create_host(
+pub(crate) async fn create_host(
     inner: &Arc<Inner>,
     name: Option<String>,
     engine: DbEngine,
@@ -279,7 +279,7 @@ fn checked_memory(memory_mb: u32) -> Result<u32> {
     }
 }
 
-async fn create_database(
+pub(crate) async fn create_database(
     inner: &Arc<Inner>,
     host_id: Option<String>,
     label: &str,

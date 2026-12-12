@@ -200,6 +200,7 @@ fn not_a_value(v: &str) -> bool {
     let t = v.trim().trim_matches(['"', '\'']);
     t.is_empty()
         || t.contains("${")
+        || t.contains("{{")
         || matches!(
             t.to_ascii_lowercase().as_str(),
             "null"
@@ -316,7 +317,7 @@ pub fn scrub(rel: &str, text: &str, taken: &mut BTreeMap<String, String>) -> (St
             for c in url_re.captures_iter(&new_body.clone()) {
                 let m = c.get(0).expect("match");
                 let pass = c["pass"].to_string();
-                if pass.contains("${") {
+                if pass.contains("${") || pass.contains("{{") {
                     continue;
                 }
                 let name = use_name("password".into(), pass, taken);

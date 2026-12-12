@@ -5722,6 +5722,27 @@ export interface BlueprintLinkResult {
    * The server's settings the blueprint changes, in words.
    */
   settings: string[];
+  /**
+   * Databases a sync makes, links, sets plugins up for and unlinks (never deletes).
+   *
+   * Items: One database change of a sync.
+   */
+  databases: {
+    /**
+     * The database's label in the blueprint (`luckperms`).
+     */
+    label: string;
+    /**
+     * "make" (made once, shared by the blueprint's servers), "link", "keep" (the
+     * server's own becomes the blueprint's), "plugin" (a plugin set up to use it) or
+     * "unlink" (it left the blueprint; it stays).
+     */
+    kind: string;
+    /**
+     * In words.
+     */
+    text: string;
+  }[];
 }
 
 /** Stop syncing a server from its blueprint. Its files stay as they are. */
@@ -5795,6 +5816,37 @@ export interface BlueprintStatusResult {
    * Dev mode: plugins come from your own builds, and changes sync by themselves.
    */
   dev: boolean;
+  /**
+   * The blueprint's databases this server uses, as of its last sync.
+   *
+   * Items: One of the blueprint's databases a linked server uses.
+   */
+  databases: {
+    /**
+     * Its label in the blueprint and on the server (`luckperms`).
+     */
+    label: string;
+    /**
+     * The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.
+     */
+    database: string;
+    /**
+     * Its name in its host.
+     */
+    name: string;
+    /**
+     * "MariaDB".
+     */
+    engine: string;
+    /**
+     * Plugins set up to use it on this server.
+     */
+    plugins: string[];
+    /**
+     * The other servers here using it.
+     */
+    shared_with: string[];
+  }[];
 }
 
 /** What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, and secrets still to fill in. Changes nothing. */
@@ -5862,6 +5914,27 @@ export interface BlueprintPreviewResult {
    * The server's settings the blueprint changes, in words.
    */
   settings: string[];
+  /**
+   * Databases a sync makes, links, sets plugins up for and unlinks (never deletes).
+   *
+   * Items: One database change of a sync.
+   */
+  databases: {
+    /**
+     * The database's label in the blueprint (`luckperms`).
+     */
+    label: string;
+    /**
+     * "make" (made once, shared by the blueprint's servers), "link", "keep" (the
+     * server's own becomes the blueprint's), "plugin" (a plugin set up to use it) or
+     * "unlink" (it left the blueprint; it stays).
+     */
+    kind: string;
+    /**
+     * In words.
+     */
+    text: string;
+  }[];
 }
 
 /** Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first and pass confirm. */
@@ -6067,6 +6140,37 @@ export interface BlueprintPinResult {
    * Dev mode: plugins come from your own builds, and changes sync by themselves.
    */
   dev: boolean;
+  /**
+   * The blueprint's databases this server uses, as of its last sync.
+   *
+   * Items: One of the blueprint's databases a linked server uses.
+   */
+  databases: {
+    /**
+     * Its label in the blueprint and on the server (`luckperms`).
+     */
+    label: string;
+    /**
+     * The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.
+     */
+    database: string;
+    /**
+     * Its name in its host.
+     */
+    name: string;
+    /**
+     * "MariaDB".
+     */
+    engine: string;
+    /**
+     * Plugins set up to use it on this server.
+     */
+    plugins: string[];
+    /**
+     * The other servers here using it.
+     */
+    shared_with: string[];
+  }[];
 }
 
 /** Pin a linked server to exactly what another server following the same blueprint last synced and started with (promote dev to production). Nothing changes until the next blueprint_sync. */
@@ -6129,6 +6233,37 @@ export interface BlueprintPromoteResult {
    * Dev mode: plugins come from your own builds, and changes sync by themselves.
    */
   dev: boolean;
+  /**
+   * The blueprint's databases this server uses, as of its last sync.
+   *
+   * Items: One of the blueprint's databases a linked server uses.
+   */
+  databases: {
+    /**
+     * Its label in the blueprint and on the server (`luckperms`).
+     */
+    label: string;
+    /**
+     * The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.
+     */
+    database: string;
+    /**
+     * Its name in its host.
+     */
+    name: string;
+    /**
+     * "MariaDB".
+     */
+    engine: string;
+    /**
+     * Plugins set up to use it on this server.
+     */
+    plugins: string[];
+    /**
+     * The other servers here using it.
+     */
+    shared_with: string[];
+  }[];
 }
 
 /** Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Eggs from the repo run in containers. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm. */
@@ -6277,6 +6412,37 @@ export interface BlueprintDevResult {
    * Dev mode: plugins come from your own builds, and changes sync by themselves.
    */
   dev: boolean;
+  /**
+   * The blueprint's databases this server uses, as of its last sync.
+   *
+   * Items: One of the blueprint's databases a linked server uses.
+   */
+  databases: {
+    /**
+     * Its label in the blueprint and on the server (`luckperms`).
+     */
+    label: string;
+    /**
+     * The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.
+     */
+    database: string;
+    /**
+     * Its name in its host.
+     */
+    name: string;
+    /**
+     * "MariaDB".
+     */
+    engine: string;
+    /**
+     * Plugins set up to use it on this server.
+     */
+    plugins: string[];
+    /**
+     * The other servers here using it.
+     */
+    shared_with: string[];
+  }[];
 }
 
 /** Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start). */
@@ -6343,6 +6509,37 @@ export interface BlueprintSettingsResult {
    * Dev mode: plugins come from your own builds, and changes sync by themselves.
    */
   dev: boolean;
+  /**
+   * The blueprint's databases this server uses, as of its last sync.
+   *
+   * Items: One of the blueprint's databases a linked server uses.
+   */
+  databases: {
+    /**
+     * Its label in the blueprint and on the server (`luckperms`).
+     */
+    label: string;
+    /**
+     * The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.
+     */
+    database: string;
+    /**
+     * Its name in its host.
+     */
+    name: string;
+    /**
+     * "MariaDB".
+     */
+    engine: string;
+    /**
+     * Plugins set up to use it on this server.
+     */
+    plugins: string[];
+    /**
+     * The other servers here using it.
+     */
+    shared_with: string[];
+  }[];
 }
 
 /** Something that happened in the engine, pushed to subscribers. */

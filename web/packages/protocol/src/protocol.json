@@ -13055,7 +13055,8 @@
           "changes",
           "notes",
           "secrets",
-          "settings"
+          "settings",
+          "databases"
         ],
         "properties": {
           "commit": {
@@ -13161,6 +13162,33 @@
             "items": {
               "type": "string"
             }
+          },
+          "databases": {
+            "description": "Databases a sync makes, links, sets plugins up for and unlinks (never deletes).",
+            "type": "array",
+            "items": {
+              "description": "One database change of a sync.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "The database's label in the blueprint (`luckperms`).",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "\"make\" (made once, shared by the blueprint's servers), \"link\", \"keep\" (the\nserver's own becomes the blueprint's), \"plugin\" (a plugin set up to use it) or\n\"unlink\" (it left the blueprint; it stays).",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "In words.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "kind",
+                "text"
+              ]
+            }
           }
         },
         "description": "What a sync would do now.",
@@ -13228,7 +13256,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -13331,6 +13360,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",
@@ -13362,7 +13439,8 @@
           "changes",
           "notes",
           "secrets",
-          "settings"
+          "settings",
+          "databases"
         ],
         "properties": {
           "commit": {
@@ -13467,6 +13545,33 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "databases": {
+            "description": "Databases a sync makes, links, sets plugins up for and unlinks (never deletes).",
+            "type": "array",
+            "items": {
+              "description": "One database change of a sync.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "The database's label in the blueprint (`luckperms`).",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "\"make\" (made once, shared by the blueprint's servers), \"link\", \"keep\" (the\nserver's own becomes the blueprint's), \"plugin\" (a plugin set up to use it) or\n\"unlink\" (it left the blueprint; it stays).",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "In words.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "kind",
+                "text"
+              ]
             }
           }
         },
@@ -13766,7 +13871,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -13869,6 +13975,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",
@@ -13911,7 +14065,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -14014,6 +14169,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",
@@ -14234,7 +14437,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -14337,6 +14541,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",
@@ -14411,7 +14663,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -14514,6 +14767,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",
