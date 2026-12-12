@@ -24,6 +24,8 @@ const ENGINES: Record<
     scheme: string;
     variables: string[];
     ready: string;
+    /** Its versions and their tested releases, oldest first (the first: new hosts'). */
+    lines: { line: string; releases: string[] }[];
   }
 > = {
   mariadb: {
@@ -35,6 +37,10 @@ const ENGINES: Record<
     scheme: "mysql",
     variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
     ready: "mariadbd: ready for connections.",
+    lines: [
+      { line: "11.4", releases: ["11.4.13", "11.4.14"] },
+      { line: "11.8", releases: ["11.8.8", "11.8.9"] },
+    ],
   },
   postgres: {
     name: "PostgreSQL",
@@ -45,6 +51,10 @@ const ENGINES: Record<
     scheme: "postgres",
     variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
     ready: "database system is ready to accept connections",
+    lines: [
+      { line: "17", releases: ["17.11", "17.12"] },
+      { line: "18", releases: ["18.6", "18.7"] },
+    ],
   },
   valkey: {
     name: "Valkey",
@@ -55,9 +65,15 @@ const ENGINES: Record<
     scheme: "redis",
     variables: ["REDIS_HOST", "REDIS_PORT", "REDIS_USER", "REDIS_PASSWORD", "REDIS_URL"],
     ready: "Ready to accept connections tcp",
+    lines: [
+      { line: "8.1", releases: ["8.1.10", "8.1.11"] },
+      { line: "9.1", releases: ["9.1.2", "9.1.3"] },
+    ],
   },
 };
 type Backup = Result<"db_host_backups">[number];
+type Updates = Result<"db_host_updates">;
+type Progress = NonNullable<Updates["progress"]>;
 type Job = Result<"database_jobs">[number];
 type HeldIn = Result<"database_backups">[number];
 
@@ -67,6 +83,19 @@ const KEEP_JOBS_MS = 10 * 60_000;
 interface FakeHost extends Omit<Host, "databases" | "size_bytes"> {
   backups: Backup[];
   logs: string[];
+  /** Its latest update. */
+  update?: Progress;
+  /** What it ran before a major move, kept 7 days for Go back. */
+  previous?: { version: string; release: string; until: string };
+}
+
+/** Compares dotted versions by their numbers: 11.4.9 < 11.4.10. */
+function newer(a: string, b: string): boolean {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++)
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
 }
 
 interface FakeLink {
@@ -164,6 +193,8 @@ export class FakeDatabases {
 
   constructor(private readonly world: DatabaseWorld) {
     const host = this.makeHost("MariaDB", 512, "mariadb");
+    // An older patch release, so the host page offers its update.
+    host.release = "11.4.13";
     host.state = "running";
     host.created = ago(24 * 9);
     host.logs = [
@@ -326,6 +357,7 @@ export class FakeDatabases {
       name,
       engine,
       version: spec.version,
+      release: spec.lines[0]?.releases.at(-1) ?? spec.version,
       port: ports.length ? Math.max(...ports) + 1 : spec.firstPort,
       memory_mb: memory,
       keep_running: false,
@@ -352,7 +384,7 @@ export class FakeDatabases {
   }
 
   private view(h: FakeHost): Host {
-    const { backups: _, logs: __, ...rest } = h;
+    const { backups: _, logs: __, update: ___, previous: ____, ...rest } = h;
     const mine = [...this.dbs.values()].filter((d) => d.host === h.id);
     return {
       ...rest,
@@ -429,9 +461,22 @@ export class FakeDatabases {
     return [...this.hosts.values()].map((h) => this.view(h));
   }
 
-  hostCreate({ name, engine, memory_mb }: Params<"db_host_create">): Result<"db_host_create"> {
+  hostCreate({
+    name,
+    engine,
+    memory_mb,
+    version,
+  }: Params<"db_host_create">): Result<"db_host_create"> {
     const e = engine ?? "mariadb";
+    const line = version
+      ? ENGINES[e].lines.find((l) => l.line === version || l.releases.includes(version))
+      : ENGINES[e].lines[0];
+    if (!line) throw failed(`Raptr hasn't tested ${ENGINES[e].name} ${version}.`);
     const host = this.makeHost(name?.trim() || ENGINES[e].name, memory_mb ?? ENGINES[e].memory, e);
+    host.version = line.line;
+    host.release = line.releases.includes(version ?? "")
+      ? (version as string)
+      : (line.releases.at(-1) ?? line.line);
     host.backups = [];
     this.changed();
     this.start(host);
@@ -503,6 +548,122 @@ export class FakeDatabases {
     } else h.backups.unshift(this.backup(0, true, 12_000, "Before restore"));
     this.changed();
     return { message: `Restored ${h.name} from ${new Date(b.created).toLocaleString()}.` };
+  }
+
+  hostUpdates({ id }: Params<"db_host_updates">): Result<"db_host_updates"> {
+    const h = this.host(id);
+    const lines = ENGINES[h.engine].lines;
+    const own = lines.find((l) => l.line === h.version);
+    const newest = own?.releases.at(-1);
+    return {
+      id,
+      version: h.version,
+      release: h.release,
+      patch: newest && newer(newest, h.release) ? newest : null,
+      majors: lines.filter((l) => newer(l.line, h.version)).map((l) => l.line),
+      go_back: h.previous ? { version: h.previous.version, until: h.previous.until } : null,
+      progress: h.update ? { ...h.update, steps: [...h.update.steps] } : null,
+    };
+  }
+
+  hostUpdate({ id, to, confirm }: Params<"db_host_update">): Result<"db_host_update"> {
+    const h = this.host(id);
+    this.needsConfirm(confirm, `Update ${h.name}? It's backed up first and stops for a moment.`);
+    if (h.state === "data_gone") throw failed(`${h.name}'s data is gone: restore a backup first.`);
+    if (h.update?.state === "running") throw failed(`${h.name} is updating already.`);
+    const options = this.hostUpdates({ id });
+    const lines = ENGINES[h.engine].lines;
+    const line = to ? lines.find((l) => l.line === to || l.releases.includes(to)) : undefined;
+    if (to && !line) throw failed(`Raptr hasn't tested ${ENGINES[h.engine].name} ${to}.`);
+    const major = !!line && line.line !== h.version;
+    const release = line
+      ? to && line.releases.includes(to)
+        ? to
+        : (line.releases.at(-1) as string)
+      : options.patch;
+    if (!release) throw failed("It's up to date: no newer release of its version is out.");
+    if (!major && !newer(release, h.release)) throw failed(`It already runs ${release} or newer.`);
+    if (major && line && !newer(line.line, h.version))
+      throw failed(`${ENGINES[h.engine].name} can't go back to an older version.`);
+    if (major) {
+      for (const d of this.dbs.values())
+        if (d.host === id)
+          this.needsStopped(d, `move it to ${ENGINES[h.engine].name} ${line?.line}`);
+      if (h.previous)
+        throw failed(`${h.name} still keeps its ${h.previous.version} data. Go back first.`);
+    }
+    const from = h.release;
+    const steps = major
+      ? [
+          `Backing up ${h.name}`,
+          `Stopping ${from}`,
+          `Setting up ${release} on a new volume`,
+          "Putting the databases and their users in",
+          `Checking ${release}`,
+        ]
+      : [`Backing up ${h.name}`, `Stopping ${from}`, `Starting ${release}`, `Checking ${release}`];
+    const update: Progress = {
+      from,
+      to: release,
+      major,
+      state: "running",
+      steps: [],
+      detail: null,
+      message: null,
+    };
+    h.update = update;
+    h.backups.unshift(
+      this.backup(
+        0,
+        false,
+        12_000,
+        major ? `Before moving to ${release}` : `Before update to ${release}`,
+      ),
+    );
+    this.changed();
+    for (const [i, text] of steps.entries())
+      this.world.later(400 * (i + 1), () => {
+        update.steps.push(text);
+        this.changed();
+      });
+    this.world.later(400 * (steps.length + 1), () => {
+      const oldVersion = h.version;
+      h.release = release;
+      if (major && line) {
+        h.version = line.line;
+        const until = new Date(Date.now() + 7 * 86_400_000).toISOString();
+        h.previous = { version: oldVersion, release: from, until };
+        update.message = `${h.name} moved from ${from} to ${release}. Its ${from} data is kept for 7 days for Go back.`;
+      } else update.message = `${h.name} updated from ${from} to ${release}.`;
+      update.steps.push(major ? `Moved to ${release}` : `Updated to ${release}`);
+      update.state = "done";
+      this.changed();
+    });
+    return {
+      id,
+      from,
+      to: release,
+      major,
+      next: "Follow it with db_host_updates.",
+    };
+  }
+
+  hostGoBack({ id, confirm }: Params<"db_host_go_back">): Result<"db_host_go_back"> {
+    const h = this.host(id);
+    const p = h.previous;
+    if (!p) throw failed(`${h.name} has no older version to go back to.`);
+    this.needsConfirm(confirm, `Put ${h.name} back on ${p.version}?`);
+    for (const d of this.dbs.values())
+      if (d.host === id) this.needsStopped(d, `go back to ${ENGINES[h.engine].name} ${p.version}`);
+    const from = h.release;
+    h.backups.unshift(this.backup(0, false, 12_000, `Before going back to ${p.version}`));
+    h.version = p.version;
+    h.release = p.release;
+    h.previous = undefined;
+    this.changed();
+    return {
+      message: `${h.name} is back on ${p.release}. What was written on ${from} is in the backup "Before going back to ${p.version}".`,
+    };
   }
 
   hostKeepData({ id }: Params<"db_host_keep_data">): Result<"db_host_keep_data"> {

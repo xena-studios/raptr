@@ -234,6 +234,12 @@ export const q = {
       queryKey: ["db-hosts", host, "backups"],
       queryFn: () => raptr.call("db_host_backups", { id: host }),
     }),
+  /** What a host can update to, and how its latest update is going. */
+  dbUpdates: (host: string) =>
+    queryOptions({
+      queryKey: ["db-hosts", host, "updates"],
+      queryFn: () => raptr.call("db_host_updates", { id: host }),
+    }),
   /** Fetched when asked (the Logs section's Refresh), not on every change. */
   dbLogs: (host: string) =>
     queryOptions({
