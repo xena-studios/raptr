@@ -162,6 +162,41 @@ export interface ServerStatusResult {
    */
   takes_commands: boolean;
   /**
+   * The config files its egg names, and the keys Raptr writes into them before
+   * each start.
+   *
+   * Items: A config file a server's egg names.
+   */
+  config_files: {
+    /**
+     * Relative to the server's folder.
+     */
+    path: string;
+    /**
+     * properties, ini, json, yaml, xml, or file (lines that start with each key).
+     */
+    format: string;
+    /**
+     * Keys Raptr sets before each start: a hand edit to one of these is replaced.
+     */
+    managed: {
+      key: string;
+      /**
+       * The server setting it comes from (its label), when it's one.
+       */
+      setting: string | null;
+    }[];
+  }[];
+  /**
+   * What else Raptr can do for it: what its egg lists that Raptr can do for its
+   * game. Each has its own page.
+   *
+   * Items: Something Raptr can do for a server beyond running it, its files, backups and
+   * schedules. An egg lists the ones it has in `features:`, next to Pterodactyl's own
+   * (`eula`, `java_version`), which Pterodactyl ignores.
+   */
+  features: ("players" | "worlds" | "properties" | "tuning")[];
+  /**
    * The Java version it needs, when it's missing.
    */
   java_needed: number | null;

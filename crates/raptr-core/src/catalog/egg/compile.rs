@@ -625,15 +625,24 @@ pub fn compile(
         Some(l) => format!("lib-{}", slug(&l.id.replace('/', "-"))),
         None => format!("egg-{}", slug(&egg.name)),
     };
-    let game = if minecraft_java {
-        "Minecraft: Java Edition".to_string()
-    } else {
-        egg.name.clone()
+    // The game its `native:` block names (Bedrock's, run in Docker on a Mac, is still
+    // Bedrock), else Minecraft Java when it looks like it, else the egg's name.
+    let native_game = egg
+        .native
+        .as_ref()
+        .and_then(|n| n.get("game"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let game = match native_game {
+        Some(game) => game,
+        None if minecraft_java => "Minecraft: Java Edition".to_string(),
+        None => egg.name.clone(),
     };
     let recipe = Recipe {
         id,
         name: egg.name,
         game,
+        features: crate::catalog::recipe::Feature::listed(&features),
         description,
         provider: ProviderKind::None,
         runtime: RuntimeKind::None,

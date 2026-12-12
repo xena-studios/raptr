@@ -418,6 +418,16 @@ export class FakeEngine implements Transport {
     this.add("smp", "Survival SMP", "minecraft/paper", "Minecraft: Java Edition", "1.21.4", 25565);
     this.add("valheim", "Vikings", "steam/valheim", "Valheim", "", 2456, "container");
     this.add("kuma", "Uptime Kuma", "software/uptime-kuma", "Uptime Kuma", "", 3001, "container");
+    const terraria = this.add(
+      "terraria",
+      "Terraria",
+      "standalone/terraria",
+      "Terraria",
+      "",
+      7777,
+      "container",
+    );
+    terraria.files.set("serverconfig.txt", "worldname=World\nmaxplayers=8\nport=7777\n");
     const smp = this.server("smp");
     smp.activity = fakeHistory(smp.game, smp.version);
     smp.domain = "play.example.com";
@@ -1142,6 +1152,8 @@ export class FakeEngine implements Transport {
         autostart: false,
         addon_kinds: s.egg.startsWith("minecraft/") ? ["plugin", "datapack"] : [],
         takes_commands: s.egg !== "steam/valheim",
+        config_files: configFilesOf(s.egg),
+        features: featuresOf(s.egg),
         java_needed: null,
         diagnosis: s.diagnosis,
       };
@@ -2219,4 +2231,37 @@ export class FakeEngine implements Transport {
       { title: "Disk space", status: "ok", detail: "182 GB free.", fix: null },
     ],
   };
+}
+
+/** What a server of this egg has besides the basics, as the engine says: players and
+ *  worlds for Minecraft servers (not proxies), the optimizer for Java ones. */
+/** The config files each fake server's egg names, as the real eggs do. */
+function configFilesOf(egg: string): Result<"server_status">["config_files"] {
+  if (egg === "standalone/terraria")
+    return [
+      {
+        path: "serverconfig.txt",
+        format: "properties",
+        managed: [
+          { key: "worldname", setting: "World name" },
+          { key: "maxplayers", setting: "Max players" },
+          { key: "port", setting: "Port" },
+        ],
+      },
+    ];
+  if (egg.startsWith("minecraft/"))
+    return [
+      {
+        path: "server.properties",
+        format: "properties",
+        managed: [{ key: "server-port", setting: "Port" }],
+      },
+    ];
+  return [];
+}
+
+function featuresOf(egg: string): ("players" | "worlds" | "properties" | "tuning")[] {
+  if (!egg.startsWith("minecraft/") || /velocity|bungeecord|waterfall|geyser/.test(egg)) return [];
+  if (egg === "minecraft/bedrock") return ["players", "worlds", "properties"];
+  return ["players", "worlds", "properties", "tuning"];
 }

@@ -26,6 +26,13 @@ It's Pterodactyl's `PTDL_v2` egg, field for field, with three differences:
    names it, and must be `install.sh`).
 3. A `raptr:` block holds Raptr's features.
 
+`features:` takes Raptr's names next to Pterodactyl's, and they decide the pages a
+server gets: `players` (who's on, the whitelist, ops, bans) and `worlds` for Minecraft
+Java and Bedrock servers, `properties` for server.properties setting by setting, and
+`tuning` for the optimizer on Java servers. A proxy lists none of them. An egg that
+lists none (one from Pterodactyl) gets what its game has; a name its game can't have is
+left out.
+
 ```yaml
 # yaml-language-server: $schema=../../egg.schema.json
 meta:
@@ -33,7 +40,8 @@ meta:
 name: 'Minecraft: Paper'
 author: support@raptr.dev
 description: Paper, the fast Minecraft Java server …
-features: [eula, java_version, pid_limit]   # Pterodactyl's features
+features: [eula, java_version, pid_limit,   # Pterodactyl's features
+           players, worlds, properties, tuning]   # and Raptr's: the server's pages
 docker_images:                              # label: image; the first is the default
   Java 21: ghcr.io/xena-studios/raptr-yolks:java_21
 startup: java -Xms128M -jar {{SERVER_JARFILE}} nogui

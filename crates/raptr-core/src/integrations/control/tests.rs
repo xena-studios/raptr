@@ -55,3 +55,72 @@ fn long_lines_are_cut_on_a_char_boundary() {
     let servers = c.servers.lock().unwrap();
     assert!(servers["s"].lines[0].2.len() <= MAX_CONSOLE_LINE + 3);
 }
+
+/// Each egg's pages are what its `features:` lists, as far as Raptr can do them for its
+/// game; an egg that lists none (from Pterodactyl) gets what its game has.
+#[test]
+fn features_follow_the_egg() {
+    use crate::catalog::library;
+    use crate::protocol::Feature::{Players, Properties, Tuning, Worlds};
+    let of = |id: &str| super::methods::features(&library::recipe(id).unwrap());
+    for id in [
+        "minecraft/paper",
+        "minecraft/spigot",
+        "minecraft/fabric",
+        "minecraft/vanilla",
+    ] {
+        assert_eq!(of(id), [Players, Worlds, Properties, Tuning], "{id}");
+    }
+    assert_eq!(of("minecraft/bedrock"), [Players, Worlds, Properties]);
+    assert_eq!(of("minecraft/nukkit"), [Properties]);
+    for id in [
+        "minecraft/velocity",
+        "minecraft/bungeecord",
+        "minecraft/geyser",
+        "steam/valheim",
+        "standalone/terraria",
+        "software/grafana",
+    ] {
+        assert!(of(id).is_empty(), "{id}: {:?}", of(id));
+    }
+    // The built-in (native) ones read the same list.
+    for native in library::natives() {
+        let java = native.game.ends_with("Java Edition") && native.eula.is_some();
+        let f = super::methods::features(native);
+        assert_eq!(f.contains(&Tuning), java, "{}", native.id);
+    }
+
+    // From Pterodactyl, listing none: worked out from the game.
+    let mut paper = library::recipe("minecraft/paper").unwrap();
+    paper.features.clear();
+    assert_eq!(
+        super::methods::features(&paper),
+        [Players, Worlds, Properties, Tuning]
+    );
+    // Listing what the game can't have: left out.
+    let mut valheim = library::recipe("steam/valheim").unwrap();
+    valheim.features = vec![Players, Worlds, Properties, Tuning];
+    assert_eq!(super::methods::features(&valheim), [Properties]);
+}
+
+/// Any game's config files show, with the keys Raptr writes and the settings they
+/// come from.
+#[test]
+fn config_files_name_their_settings() {
+    use crate::catalog::library;
+    let rust = super::methods::config_files(&library::recipe("steam/rust").unwrap());
+    let cfg = rust
+        .iter()
+        .find(|f| f.path == "server/rust/cfg/server.cfg")
+        .unwrap();
+    assert_eq!(cfg.format, "file");
+    let hostname = cfg
+        .managed
+        .iter()
+        .find(|k| k.key == "server.hostname")
+        .unwrap();
+    assert!(hostname.setting.is_some(), "{hostname:?}");
+    // Minecraft's too.
+    let paper = super::methods::config_files(&library::recipe("minecraft/paper").unwrap());
+    assert!(paper.iter().any(|f| f.path == "server.properties"));
+}

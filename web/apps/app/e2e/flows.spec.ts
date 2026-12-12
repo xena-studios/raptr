@@ -116,6 +116,23 @@ test("a crash explains itself", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Ask AI" })).toBeVisible();
 });
 
+test("any game's config files show, with what Raptr writes", async ({ page }) => {
+  await page.goto("/#/servers/terraria/config");
+  const row = page.getByRole("listitem").filter({ hasText: "serverconfig.txt" });
+  await expect(row).toContainText("Raptr writes 3 keys here before each start");
+  await expect(row).toContainText("World name");
+  await row.getByRole("button", { name: "Edit" }).click();
+  await expect(page).toHaveURL(/files.*serverconfig\.txt/);
+});
+
+test("a game without console commands says so", async ({ page }) => {
+  await page.goto("/#/servers/valheim/console");
+  await expect(page.getByRole("textbox", { name: "Command" })).toHaveAttribute(
+    "placeholder",
+    /takes no console commands/,
+  );
+});
+
 test("save a schedule", async ({ page }) => {
   await page.goto("/#/servers/smp/schedules");
   await page.getByRole("button", { name: /New schedule/ }).click();
@@ -577,6 +594,7 @@ const SCREENS = [
   "/#/servers/smp/activity",
   "/#/servers/smp/settings",
   "/#/servers/kuma/console",
+  "/#/servers/terraria/config",
   "/#/settings/general",
   "/#/settings/ai",
 ];

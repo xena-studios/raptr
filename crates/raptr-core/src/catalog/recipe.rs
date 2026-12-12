@@ -75,6 +75,56 @@ pub struct Recipe {
     /// Set for recipes imported from Pterodactyl eggs.
     #[serde(skip)]
     pub egg: Option<EggParts>,
+    /// The Raptr features the egg lists in `features:`; empty when it lists none (an
+    /// egg from Pterodactyl), and then they're worked out from the game.
+    #[serde(skip)]
+    pub features: Vec<Feature>,
+}
+
+/// Something Raptr can do for a server beyond running it, its files, backups and
+/// schedules. An egg lists the ones it has in `features:`, next to Pterodactyl's own
+/// (`eula`, `java_version`), which Pterodactyl ignores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Feature {
+    /// Who's on, the whitelist, ops and bans (Minecraft Java and Bedrock).
+    Players,
+    /// Its worlds: the one it plays, switching, resetting, the seed (Minecraft Java and
+    /// Bedrock).
+    Worlds,
+    /// `server.properties`, setting by setting.
+    Properties,
+    /// The optimizer, which tunes view distance, entities and Paper's settings
+    /// (Minecraft Java).
+    Tuning,
+}
+
+impl Feature {
+    pub const ALL: [Feature; 4] = [
+        Feature::Players,
+        Feature::Worlds,
+        Feature::Properties,
+        Feature::Tuning,
+    ];
+
+    /// Its name in an egg's `features:`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Feature::Players => "players",
+            Feature::Worlds => "worlds",
+            Feature::Properties => "properties",
+            Feature::Tuning => "tuning",
+        }
+    }
+
+    /// The Raptr features in an egg's `features:` list, in Raptr's order; other
+    /// names (Pterodactyl's) are skipped.
+    pub fn listed(names: &[String]) -> Vec<Feature> {
+        Feature::ALL
+            .into_iter()
+            .filter(|f| names.iter().any(|n| n == f.name()))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -471,6 +521,19 @@ pub enum ConfigFormat {
     Yaml,
     /// Element paths from the root (`Settings.Port`).
     Xml,
+}
+
+impl ConfigFormat {
+    pub fn name(self) -> &'static str {
+        match self {
+            ConfigFormat::Properties => "properties",
+            ConfigFormat::File => "file",
+            ConfigFormat::Ini => "ini",
+            ConfigFormat::Json => "json",
+            ConfigFormat::Yaml => "yaml",
+            ConfigFormat::Xml => "xml",
+        }
+    }
 }
 
 impl Recipe {

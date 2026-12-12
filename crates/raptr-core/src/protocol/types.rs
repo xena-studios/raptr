@@ -8,6 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::catalog::recipe::AddonKind;
+pub use crate::catalog::recipe::Feature;
 use crate::server::diagnose::Fix;
 
 // Shared ---------------------------------------------------------------------------
@@ -213,9 +214,33 @@ pub struct ServerDetails {
     pub addon_kinds: Vec<AddonKind>,
     /// Its game's console takes commands (some, like Valheim's, take none).
     pub takes_commands: bool,
+    /// The config files its egg names, and the keys Raptr writes into them before
+    /// each start.
+    pub config_files: Vec<ConfigFileView>,
+    /// What else Raptr can do for it: what its egg lists that Raptr can do for its
+    /// game. Each has its own page.
+    pub features: Vec<Feature>,
     /// The Java version it needs, when it's missing.
     pub java_needed: Option<u32>,
     pub diagnosis: Option<DiagnosisView>,
+}
+
+/// A config file a server's egg names.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ConfigFileView {
+    /// Relative to the server's folder.
+    pub path: String,
+    /// properties, ini, json, yaml, xml, or file (lines that start with each key).
+    pub format: String,
+    /// Keys Raptr sets before each start: a hand edit to one of these is replaced.
+    pub managed: Vec<ManagedKey>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ManagedKey {
+    pub key: String,
+    /// The server setting it comes from (its label), when it's one.
+    pub setting: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
