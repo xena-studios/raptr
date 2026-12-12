@@ -452,3 +452,85 @@ fn valkey_from_other_computers() {
     let view = core.block_on(core.db_host_reach(id)).unwrap();
     assert!(view.refused >= 1);
 }
+
+#[test]
+fn mongodb_from_other_computers() {
+    if !wanted() {
+        return;
+    }
+    let (dir, core) = common::setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let db = core
+        .block_on(core.create_database_with(Some(DbEngine::Mongodb), None, "docs", None))
+        .unwrap();
+    let id = "mongodb";
+    let c = core.database_connection(&db.id, None).unwrap();
+    let name = host::docker_name(&paths, id);
+    let said = open(&core, id, &LOCAL);
+    assert!(said.contains("restarted to turn TLS on"), "{said}");
+    let port = reach_port(&core, id);
+    assert!(port >= 37017);
+    only_on_loopback(&name);
+    put_ca(&core, id, &name);
+
+    // The URI (with the password) goes in on stdin, never as an argument.
+    let ping = |host: &str, port: u16, tls: bool| {
+        let mut uri = format!(
+            "mongodb://{}:{}@{host}:{port}/docs?authSource=docs&serverSelectionTimeoutMS=5000",
+            c.user, c.password
+        );
+        if tls {
+            uri.push_str(&format!("&tls=true&tlsCAFile={CA}"));
+        }
+        let script = format!(
+            "try {{ print(connect({}).runCommand({{ ping: 1 }}).ok); }} catch (e) {{ print(\"refused: \" + e.message); }}\n",
+            serde_json::to_string(&uri).unwrap()
+        );
+        let mut child = Command::new("docker")
+            .args([
+                "exec",
+                "-i",
+                "-e",
+                "HOME=/tmp",
+                &name,
+                "mongosh",
+                "--quiet",
+                "--norc",
+                "--nodb",
+                "/dev/stdin",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        text(&child.wait_with_output().unwrap())
+    };
+    let out = ping(OTHER, port, true);
+    assert_eq!(out.trim(), "1", "{out}");
+    // Without TLS from the first byte the forwarder lets nothing through.
+    let out = ping(OTHER, port, false);
+    assert!(out.contains("refused"), "{out}");
+    // The linked servers' way in is unchanged: plain, on its own port.
+    let out = ping("127.0.0.1", 27017, false);
+    assert_eq!(out.trim(), "1", "{out}");
+    let view = core.block_on(core.db_host_reach(id)).unwrap();
+    assert!(view.refused >= 1);
+    assert!(
+        view.connections[0].url.contains("tls=true&tlsCAFile="),
+        "{:?}",
+        view.connections
+    );
+
+    // Not on the list: refused.
+    open(&core, id, &["10.255.255.254"]);
+    let out = ping(OTHER, port, true);
+    assert!(out.contains("refused"), "{out}");
+}
