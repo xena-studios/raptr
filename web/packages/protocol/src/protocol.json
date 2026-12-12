@@ -2288,7 +2288,7 @@
       }
     },
     "read_file": {
-      "description": "Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change.",
+      "description": "Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change. Linked databases' passwords show as ‹password hidden›; leave those where they are and write_file puts the passwords back.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -4933,6 +4933,13 @@
               "description": "Raptr can move its data across.",
               "type": "boolean"
             },
+            "notes": {
+              "description": "Where the plugin explains moving its data itself (a web page), for plugins\nRaptr can't move.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "database": {
               "description": "The database it uses now, when Raptr set it up.",
               "type": [
@@ -4947,6 +4954,7 @@
             "installed",
             "has_local_data",
             "can_move_data",
+            "notes",
             "database"
           ]
         },
@@ -4977,6 +4985,11 @@
           "plugin": {
             "description": "The plugin's id, from database_plugins.",
             "type": "string"
+          },
+          "start_empty": {
+            "description": "Switch even though the plugin has data in its own files that Raptr can't move\n(has_local_data without can_move_data): it starts empty in the database and the\nold files stay. Ask the user first.",
+            "type": "boolean",
+            "default": false
           },
           "confirm": {
             "description": "Must be true when an AI tool calls this. Ask the user first.",

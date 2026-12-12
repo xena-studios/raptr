@@ -308,12 +308,19 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             confirm_if_ai(
                 q.confirm,
                 &format!(
-                    "This switches {} on {} to the database {} (moving its data where it can).",
-                    q.plugin, q.server, q.id
+                    "This switches {} on {} to the database {} ({}).",
+                    q.plugin,
+                    q.server,
+                    q.id,
+                    if q.start_empty {
+                        "it starts empty there, and its data in its own files stays behind"
+                    } else {
+                        "moving its data where it can"
+                    }
                 ),
             )?;
             let message = core
-                .use_database_for_plugin(&q.server, &q.id, &q.plugin)
+                .use_database_for_plugin(&q.server, &q.id, &q.plugin, q.start_empty)
                 .await?;
             done(message)
         }

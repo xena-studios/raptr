@@ -124,3 +124,52 @@ fn config_files_name_their_settings() {
     let paper = super::methods::config_files(&library::recipe("minecraft/paper").unwrap());
     assert!(paper.iter().any(|f| f.path == "server.properties"));
 }
+
+/// AI tools' read_file shows linked databases' passwords as ‹password hidden›, and
+/// write_file puts them back; the app sees and saves the file as it is.
+#[test]
+fn ai_tools_read_files_with_database_passwords_hidden() {
+    use crate::databases::{dumps::password_key, secrets};
+    use crate::storage::activity::Actor;
+    let (_dir, core) = crate::databases::plugins::tests::core_with_link(&["luckperms"]);
+    secrets::set(
+        core.paths(),
+        &password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    std::fs::write(
+        core.paths().server("s").join("config.yml"),
+        "password: 'LpPass123'\n",
+    )
+    .unwrap();
+    let ctx = Ctx {
+        core: core.clone(),
+        consoles: Arc::new(Consoles::default()),
+        events: broadcast::channel(4).0,
+        token: None,
+        on_show: None,
+    };
+    let read = |actor| {
+        core.block_on(call_as(
+            &ctx,
+            actor,
+            "read_file",
+            &json!({ "id": "s", "path": "config.yml" }),
+        ))
+        .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(read(Actor::Ai), "password: '‹password hidden›'\n");
+    assert_eq!(read(Actor::You), "password: 'LpPass123'\n");
+    core.block_on(call_as(
+        &ctx,
+        Actor::Ai,
+        "write_file",
+        &json!({ "id": "s", "path": "config.yml", "content": "# hi\npassword: '‹password hidden›'\n" }),
+    ))
+    .unwrap();
+    assert_eq!(read(Actor::You), "# hi\npassword: 'LpPass123'\n");
+}

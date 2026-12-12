@@ -904,7 +904,7 @@ export type ListFilesResult = {
   modified: string | null;
 }[];
 
-/** Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change. */
+/** Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change. Linked databases' passwords show as ‹password hidden›; leave those where they are and write_file puts the passwords back. */
 export interface ReadFileParams {
   /**
    * The server's id, from list_servers.
@@ -2102,6 +2102,11 @@ export type DatabasePluginsResult = {
    */
   can_move_data: boolean;
   /**
+   * Where the plugin explains moving its data itself (a web page), for plugins
+   * Raptr can't move.
+   */
+  notes: string | null;
+  /**
    * The database it uses now, when Raptr set it up.
    */
   database: string | null;
@@ -2121,6 +2126,12 @@ export interface DatabaseUsePluginParams {
    * The plugin's id, from database_plugins.
    */
   plugin: string;
+  /**
+   * Switch even though the plugin has data in its own files that Raptr can't move
+   * (has_local_data without can_move_data): it starts empty in the database and the
+   * old files stay. Ask the user first.
+   */
+  start_empty?: boolean;
   /**
    * Must be true when an AI tool calls this. Ask the user first.
    */

@@ -268,6 +268,9 @@ pub struct DatabasePlugin {
     pub has_local_data: bool,
     /// Raptr can move its data across.
     pub can_move_data: bool,
+    /// Where the plugin explains moving its data itself (a web page), for plugins
+    /// Raptr can't move.
+    pub notes: Option<String>,
     /// The database it uses now, when Raptr set it up.
     pub database: Option<String>,
 }
@@ -281,6 +284,11 @@ pub struct DatabaseUsePlugin {
     pub server: String,
     /// The plugin's id, from database_plugins.
     pub plugin: String,
+    /// Switch even though the plugin has data in its own files that Raptr can't move
+    /// (has_local_data without can_move_data): it starts empty in the database and the
+    /// old files stay. Ask the user first.
+    #[serde(default)]
+    pub start_empty: bool,
     /// Must be true when an AI tool calls this. Ask the user first.
     #[serde(default)]
     pub confirm: bool,
