@@ -252,6 +252,18 @@ export const q = {
       queryKey: ["databases", "connection", id, server],
       queryFn: () => raptr.call("database_connection", { id, server }),
     }),
+  /** Every backup that holds one database (its host's and its servers'). */
+  databaseBackups: (id: string) =>
+    queryOptions({
+      queryKey: ["databases", "backups", id],
+      queryFn: () => raptr.call("database_backups", { id }),
+    }),
+  /** One database's imports and exports. */
+  databaseJobs: (id: string) =>
+    queryOptions({
+      queryKey: ["databases", "jobs", id],
+      queryFn: () => raptr.call("database_jobs", { id }),
+    }),
   dbPlugins: (server: string) =>
     queryOptions({
       queryKey: ["databases", "plugins", server],

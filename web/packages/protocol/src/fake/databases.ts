@@ -9,6 +9,11 @@ type Params<M extends MethodName> = Methods[M]["params"];
 type Host = Result<"db_hosts_list">[number];
 type HostState = Host["state"];
 type Backup = Result<"db_host_backups">[number];
+type Job = Result<"database_jobs">[number];
+type HeldIn = Result<"database_backups">[number];
+
+/** How long a finished import or export stays listed, like the engine. */
+const KEEP_JOBS_MS = 10 * 60_000;
 
 interface FakeHost extends Omit<Host, "databases" | "size_bytes"> {
   backups: Backup[];
@@ -34,7 +39,14 @@ interface FakeDatabase {
 /** What the fake engine tells the databases about its servers. */
 export interface DatabaseWorld {
   /** A server's name and how it runs; throws when there's none. */
-  server(id: string): { name: string; egg: string; runtime: "native" | "container" };
+  server(id: string): {
+    name: string;
+    egg: string;
+    runtime: "native" | "container";
+    state: string;
+  };
+  /** The servers' backups that hold a database (not skipped), newest first. */
+  serverBackups(db: string): HeldIn[];
   emit(event: Event): void;
   later(ms: number, run: () => void): void;
 }
@@ -89,6 +101,8 @@ export class FakeDatabases {
   private readonly dbs = new Map<string, FakeDatabase>();
   /** Plugins installed on each server, and whether they have data of their own. */
   private readonly installed = new Map<string, Map<string, { local: boolean }>>();
+  private readonly jobs: (Job & { finished?: number })[] = [];
+  private nextJob = 1;
 
   constructor(private readonly world: DatabaseWorld) {
     const host = this.makeHost("MariaDB", 512);
@@ -497,5 +511,156 @@ export class FakeDatabases {
         ? `${p.name} uses ${d.name} now, with its data moved across.`
         : `${p.name} uses ${d.name} from the server's next start.${leftBehind ? " Its old data stays in its own files." : ""}`,
     };
+  }
+
+  /** Restores and imports need the servers using a database stopped. */
+  private needsStopped(d: FakeDatabase, then: string): void {
+    const running = d.links
+      .filter((l) => {
+        try {
+          const state = this.world.server(l.server).state;
+          return state !== "stopped" && state !== "crashed";
+        } catch {
+          return false;
+        }
+      })
+      .map((l) => this.serverName(l.server));
+    if (running.length)
+      throw failed(`Stop ${running.join(" and ")} first (they use this database), then ${then}.`);
+  }
+
+  /** The host's own backups, before something that could lose data. */
+  private backUpFirst(d: FakeDatabase): void {
+    this.host(d.host).backups.unshift(this.backup(0, true, 12_000, `Before changing ${d.name}`));
+  }
+
+  backups({ id }: Params<"database_backups">): Result<"database_backups"> {
+    const d = this.db(id);
+    const h = this.host(d.host);
+    const own: HeldIn[] = h.backups.map((b) => ({
+      name: b.name,
+      server: null,
+      source_name: h.name,
+      created: b.created,
+      automatic: b.automatic,
+      label: b.label,
+    }));
+    return [...own, ...this.world.serverBackups(id)].sort((a, b) =>
+      b.created.localeCompare(a.created),
+    );
+  }
+
+  restore({ id, backup, server, confirm }: Params<"database_restore">): Result<"database_restore"> {
+    const d = this.db(id);
+    const b = this.backups({ id }).find(
+      (x) => x.name === backup && (x.server ?? null) === (server ?? null),
+    );
+    if (!b) throw failed(`no backup "${backup}" holds ${d.name}; call database_backups`);
+    this.needsConfirm(confirm, `Put ${d.name} back as it was in ${b.name}?`);
+    this.needsStopped(d, "restore it");
+    this.backUpFirst(d);
+    this.changed();
+    return {
+      message: `Put ${d.name} back as it was ${new Date(b.created).toLocaleString()}. Its host was backed up first.`,
+    };
+  }
+
+  import({ id, file, confirm }: Params<"database_import">): Result<"database_import"> {
+    const d = this.db(id);
+    if (!file.startsWith("/")) throw failed("Give the file's full path, starting with /.");
+    if (!/\.sql(\.gz)?$/i.test(file)) throw failed("Pick a .sql or .sql.gz file.");
+    this.needsConfirm(confirm, `Run ${file} in ${d.name}?`);
+    this.needsStopped(d, "import into it");
+    // A file named like "broken.sql" fails halfway, to show what that looks like.
+    return { job: this.run(id, "import", file, 46_000_000, /broken/i.test(file)) };
+  }
+
+  export({ id, to }: Params<"database_export">): Result<"database_export"> {
+    const d = this.db(id);
+    if (!to.startsWith("/")) throw failed("Give the folder's full path, starting with /.");
+    let file: string;
+    if (/\.sql\.gz$/i.test(to)) file = to;
+    else if (/\.[a-z0-9]+$/i.test(to))
+      throw failed("Give a folder, or a file name ending in .sql.gz.");
+    else
+      file = `${to.replace(/\/+$/, "")}/${d.name}-${new Date().toISOString().slice(0, 10)}.sql.gz`;
+    return { job: this.run(id, "export", file, null, false) };
+  }
+
+  /** An import or export: a few steps over a few seconds. */
+  private run(
+    database: string,
+    kind: Job["kind"],
+    file: string,
+    total: number | null,
+    breaks: boolean,
+  ): number {
+    const job: Job & { finished?: number } = {
+      job: this.nextJob++,
+      database,
+      kind,
+      file,
+      step: kind === "import" ? "Backing up first…" : "Exporting…",
+      done: 0,
+      total,
+      state: "running",
+      error: null,
+    };
+    this.jobs.push(job);
+    const d = this.db(database);
+    if (kind === "import") this.backUpFirst(d);
+    const size = total ?? 1_800_000;
+    const steps = 10;
+    const tick = (n: number) => {
+      if (job.state !== "running") return;
+      if (kind === "import" && n > 0) job.step = "Importing…";
+      job.done = Math.round((size * n) / steps);
+      if (breaks && n === steps / 2) {
+        this.finish(
+          job,
+          "failed",
+          "ERROR 1064 at line 212: You have an error in your SQL syntax. The database was put back as it was.",
+        );
+        return;
+      }
+      if (n >= steps) {
+        if (kind === "import") d.size_bytes = Math.round(size * 0.6);
+        this.finish(job, "done");
+        return;
+      }
+      this.world.later(400, () => tick(n + 1));
+    };
+    this.world.later(400, () => tick(0));
+    return job.job;
+  }
+
+  private finish(job: Job & { finished?: number }, state: Job["state"], error?: string): void {
+    job.state = state;
+    job.error = error ?? null;
+    job.step = { running: job.step, done: "Done", failed: "Failed", cancelled: "Cancelled" }[state];
+    job.finished = Date.now();
+    if (job.kind === "import") this.changed();
+  }
+
+  jobsList({ id }: Params<"database_jobs">): Result<"database_jobs"> {
+    const now = Date.now();
+    return this.jobs
+      .filter((j) => !j.finished || now - j.finished < KEEP_JOBS_MS)
+      .filter((j) => !id || j.database === id)
+      .map(({ finished: _, ...j }) => ({ ...j }))
+      .sort((a, b) => b.job - a.job);
+  }
+
+  jobCancel({ job }: Params<"database_job_cancel">): Result<"database_job_cancel"> {
+    const j = this.jobs.find((x) => x.job === job);
+    if (j?.state !== "running") return { cancelled: false };
+    this.finish(
+      j,
+      "cancelled",
+      j.kind === "import"
+        ? "The database was put back as it was."
+        : "The unfinished file was removed.",
+    );
+    return { cancelled: true };
   }
 }

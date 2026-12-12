@@ -206,6 +206,17 @@ pub struct BackupSettings {
     /// destination default when one isn't listed).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub copy_keep: BTreeMap<String, crate::protocol::Retention>,
+    /// Backups hold dumps of the server's linked databases (on unless turned off).
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub include_databases: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(b: &bool) -> bool {
+    *b
 }
 
 fn default_keep() -> crate::protocol::Retention {
@@ -219,6 +230,7 @@ impl Default for BackupSettings {
             keep: default_keep(),
             copy_to: Vec::new(),
             copy_keep: BTreeMap::new(),
+            include_databases: true,
         }
     }
 }

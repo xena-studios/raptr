@@ -17,12 +17,12 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 
-use super::{DbHost, engines, host, secrets};
+use super::{Database, DbHost, engines, host, secrets};
 use crate::protocol::Retention;
 use crate::runtime::docker;
 use crate::runtime::docker::db::{self, Input, Output};
 use crate::server::Inner;
-use crate::storage::backup::{self, BackupInfo};
+use crate::storage::backup::{self, BackupDatabase, BackupInfo, DATABASES_DIR, DatabaseDumps};
 use crate::storage::paths::Paths;
 use crate::{Error, Event, Result};
 
@@ -218,6 +218,256 @@ async fn restore_users(inner: &Arc<Inner>, host: &DbHost) -> Result<()> {
         };
         let sql = engines::create_sql(host.engine, &d.name, &d.user, &password);
         host::admin_sql(inner, host, &sql, &[&password]).await?;
+    }
+    Ok(())
+}
+
+// One database ---------------------------------------------------------------------
+
+/// Nothing to show while a host starts for a backup or restore.
+fn quiet(line: String) {
+    tracing::debug!("{line}");
+}
+
+/// Dumps each of `server`'s linked databases alone into `dir`, for its backup. A host
+/// that isn't running is started for it (and let go after, as a linked server does). A
+/// database that can't be dumped is listed with why; it never fails the backup.
+pub(crate) async fn dump_for_server(
+    inner: &Arc<Inner>,
+    server: &str,
+    dir: &std::path::Path,
+) -> DatabaseDumps {
+    let state = inner.dbs.snapshot();
+    let mut dumps = DatabaseDumps::default();
+    for link in state.links_of(server) {
+        let Some(d) = state.database(&link.database) else {
+            continue;
+        };
+        let Some(h) = state.host(&d.host) else {
+            continue;
+        };
+        let ext = engines::dump_extension(h.engine);
+        let rel = format!("{DATABASES_DIR}/{}/{}.{ext}", h.id, d.name);
+        let file = dir.join(&h.id).join(format!("{}.{ext}", d.name));
+        let mut entry = BackupDatabase {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            label: link.label.clone(),
+            engine: h.engine,
+            file: None,
+            skipped: None,
+        };
+        match dump_one(inner, h, d, &file).await {
+            Ok(()) => {
+                entry.file = Some(rel.clone());
+                dumps.files.push((rel, file));
+            }
+            Err(e) => entry.skipped = Some(e.to_string()),
+        }
+        dumps.databases.push(entry);
+    }
+    dumps
+}
+
+/// One database's dump in `file`, starting its host if needed.
+async fn dump_one(
+    inner: &Arc<Inner>,
+    h: &DbHost,
+    d: &Database,
+    file: &std::path::Path,
+) -> Result<()> {
+    let lock = inner.dbs.host_lock(&h.id);
+    let guard = lock.lock().await;
+    let result = match host::start_locked(inner, &h.id, &quiet).await {
+        Ok(()) => {
+            let cmd = engines::dump_one_command(h.engine, &d.name);
+            to_file(inner, h, &cmd, file).await
+        }
+        Err(e) => Err(Error::Other(format!(
+            "its host {} didn't start ({})",
+            h.name,
+            e.to_string().trim_end_matches('.')
+        ))),
+    };
+    drop(guard);
+    host::release(inner, &h.id);
+    result
+}
+
+/// Runs `cmd` in the running host, its output into a new `file`.
+async fn to_file(inner: &Inner, h: &DbHost, cmd: &[String], file: &std::path::Path) -> Result<()> {
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
+    }
+    let out = std::fs::File::create(file).map_err(Error::io("create", file))?;
+    let mut writer = std::io::BufWriter::new(out);
+    let docker = docker::connect().await?;
+    let name = host::docker_name(&inner.paths, &h.id);
+    let done = db::exec(
+        &docker,
+        &name,
+        cmd,
+        Input::None,
+        Output::Writer(&mut writer),
+    )
+    .await?;
+    if !done.ok() {
+        return Err(Error::Other(done.stderr));
+    }
+    writer
+        .into_inner()
+        .map_err(|e| e.into_error())
+        .and_then(|f| f.sync_all())
+        .map_err(Error::io("write", file))
+}
+
+/// Where a database's dump to put back is.
+#[derive(Debug, Clone)]
+pub(crate) enum DumpSource {
+    /// One of its host's own backups (a dump of every database in it).
+    Host { backup: String },
+    /// One of a server's backups, which holds a dump of the database alone.
+    Server { server: String, backup: String },
+}
+
+/// Puts one database back from a backup, with every server using it stopped. Its host is
+/// dumped first ("Before restoring <name>").
+pub(crate) async fn restore_database(
+    inner: &Arc<Inner>,
+    id: &str,
+    from: &DumpSource,
+) -> Result<()> {
+    let d = inner
+        .dbs
+        .snapshot()
+        .database(id)
+        .cloned()
+        .ok_or_else(|| Error::InvalidState(format!("There's no database {id}.")))?;
+    // A server's backup says what it holds: checked before anything starts.
+    if let DumpSource::Server { server, backup } = from {
+        let holds = backup::list(&inner.paths, server).iter().any(|b| {
+            b.name == *backup
+                && b.databases
+                    .iter()
+                    .any(|held| held.id == id && held.file.is_some())
+        });
+        if !holds {
+            return Err(Error::InvalidState(format!(
+                "The backup {backup} doesn't hold {}.",
+                d.name
+            )));
+        }
+    }
+    let lock = inner.dbs.host_lock(&d.host);
+    let guard = lock.lock().await;
+    let users: Vec<String> = inner
+        .dbs
+        .snapshot()
+        .servers_of(id)
+        .iter()
+        .map(|l| l.server.clone())
+        .collect();
+    host::require_stopped(&host::running_of(inner, &users), "restore it")?;
+    let result = async {
+        host::start_locked(inner, &d.host, &quiet).await?;
+        let h = host::host(inner, &d.host)?;
+        dump(
+            inner,
+            &h,
+            false,
+            Some(format!("Before restoring {}", d.name)),
+        )
+        .await?;
+        put_back(inner, &h, &d, from).await
+    }
+    .await;
+    let _ = host::refresh_sizes(inner, &d.host).await;
+    drop(guard);
+    host::release(inner, &d.host);
+    inner.emit(Event::DatabasesChanged);
+    result.map_err(|e| {
+        Error::Other(format!(
+            "Restoring {} failed: {}",
+            d.name,
+            e.to_string().trim_end_matches('.')
+        ))
+    })
+}
+
+/// Puts one database back from `from` into the running host, as the admin, then its
+/// user and saved password. The caller holds the host's lock.
+pub(crate) async fn put_back(
+    inner: &Arc<Inner>,
+    h: &DbHost,
+    d: &Database,
+    from: &DumpSource,
+) -> Result<()> {
+    let dir = temp_dir(&inner.paths, &h.id);
+    let result = put_back_in(inner, h, d, from, &dir).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+async fn put_back_in(
+    inner: &Arc<Inner>,
+    h: &DbHost,
+    d: &Database,
+    from: &DumpSource,
+    dir: &std::path::Path,
+) -> Result<()> {
+    std::fs::create_dir_all(dir).map_err(Error::io("create folder", dir))?;
+    let sql = dir.join("one.sql");
+    let (paths, from, engine, database) = (inner.paths.clone(), from.clone(), h.engine, d.clone());
+    let (sql_file, unpack) = (sql.clone(), dir.join("backup"));
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let out = std::fs::File::create(&sql_file).map_err(Error::io("create", &sql_file))?;
+        let mut out = std::io::BufWriter::new(out);
+        match from {
+            DumpSource::Server { server, backup } => {
+                backup::read_database_dump(&paths, &server, &backup, &database.id, &mut out)?;
+            }
+            DumpSource::Host { backup } => {
+                std::fs::create_dir_all(&unpack).map_err(Error::io("create folder", &unpack))?;
+                backup::restore_all(&paths, &backup_id(&database.host), &backup, &unpack, &[])?;
+                let file = unpack.join(DUMP_FILE);
+                let input = std::fs::File::open(&file).map_err(Error::io("open", &file))?;
+                let mut input = std::io::BufReader::new(GzDecoder::new(input));
+                let found = engines::extract_one(engine, &database.name, &mut input, &mut out)
+                    .map_err(|e| Error::Other(format!("the backup can't be read: {e}")))?;
+                if !found {
+                    return Err(Error::InvalidState(format!(
+                        "The backup {backup} doesn't hold {}.",
+                        database.name
+                    )));
+                }
+            }
+        }
+        out.into_inner()
+            .map_err(|e| e.into_error())
+            .and_then(|f| f.sync_all())
+            .map_err(Error::io("write", &sql_file))
+    })
+    .await
+    .map_err(|e| Error::Other(format!("the restore task failed: {e}")))??;
+
+    let reader = std::fs::File::open(&sql).map_err(Error::io("open", &sql))?;
+    let docker = docker::connect().await?;
+    let name = host::docker_name(&inner.paths, &h.id);
+    let done = db::exec(
+        &docker,
+        &name,
+        &engines::restore_command(h.engine, &d.name),
+        Input::Reader(Box::new(std::io::BufReader::new(reader))),
+        Output::Keep,
+    )
+    .await?;
+    if !done.ok() {
+        return Err(Error::Other(done.stderr));
+    }
+    // Its user, with its saved password (dumps leave users out).
+    if let Some(password) = secrets::get(&inner.paths, &password_key(&d.id))? {
+        let sql = engines::create_sql(h.engine, &d.name, &d.user, &password);
+        host::admin_sql(inner, h, &sql, &[&password]).await?;
     }
     Ok(())
 }

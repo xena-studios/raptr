@@ -6,7 +6,10 @@
 //! - `secrets`: passwords, sealed in `<data>/databases/secrets.json`.
 //! - `engines`: what each engine needs (image, setup, SQL, dump and restore).
 //! - `host`: a host's container, volume, network and port; start, stop, wait.
-//! - `dumps`: backups of a host, in Raptr's backup store.
+//! - `dumps`: backups of a host, in Raptr's backup store; databases in servers' backups,
+//!   and putting one database back alone.
+//! - `imports`: importing a `.sql` / `.sql.gz` file, exporting one.
+//! - `jobs`: imports' and exports' progress, and cancelling them.
 //! - `servers`: what a linked server gets (environment, `{{db.*}}`, start order).
 //! - `plugins`: "Use for LuckPerms": writing a plugin's settings, moving its data.
 //! - `api`: the [`crate::Core`] methods the app, CLI and AI tools call.
@@ -15,6 +18,8 @@ pub mod api;
 pub mod dumps;
 pub mod engines;
 pub mod host;
+pub mod imports;
+pub mod jobs;
 pub mod plugins;
 pub mod secrets;
 pub mod servers;

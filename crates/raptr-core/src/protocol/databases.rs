@@ -306,3 +306,131 @@ pub struct DbHostRestore {
     #[schemars(extend("const" = true))]
     pub confirm: bool,
 }
+
+/// A linked database in a server's backup.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct BackupDatabase {
+    /// The database's id (`<host>/<name>`), from databases_list.
+    pub id: String,
+    /// Its name in the engine.
+    pub name: String,
+    /// How the server knew it ("luckperms").
+    pub label: String,
+    pub engine: DbEngine,
+    /// Why it isn't in the backup ("its host didn't start: …"); empty when it is.
+    pub skipped: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseRestore {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// The backup's name, from database_backups.
+    pub backup: String,
+    /// The server whose backup it is (from database_backups); empty: one of its host's
+    /// own backups.
+    #[serde(default)]
+    pub server: Option<String>,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+/// A backup that holds a database: one of its host's own, or a server's.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DatabaseBackup {
+    /// Pass it to database_restore as backup.
+    pub name: String,
+    /// The server whose backup it is; empty for the host's own backups.
+    pub server: Option<String>,
+    /// The server's or the host's name.
+    pub source_name: String,
+    /// RFC 3339.
+    pub created: String,
+    pub automatic: bool,
+    /// Its note ("Before restore").
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseImport {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// A .sql or .sql.gz file on this computer (absolute path).
+    pub file: String,
+    /// Must be true: the file's SQL runs in the database. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseExport {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a
+    /// new file's path ending in .sql.gz. Nothing there is replaced.
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseJobKind {
+    Import,
+    Export,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseJobState {
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// An import or export, and how far it's got.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DatabaseJob {
+    /// Pass it to database_job_cancel.
+    pub job: u64,
+    /// The database's id.
+    pub database: String,
+    pub kind: DatabaseJobKind,
+    /// The file it reads (import) or writes (export).
+    pub file: String,
+    /// What it's doing now: "Backing up first…", "Importing…".
+    pub step: String,
+    /// Bytes of the file read (import) or written (export) so far.
+    pub done: u64,
+    /// The file's size, for an import.
+    pub total: Option<u64>,
+    pub state: DatabaseJobState,
+    /// Why it failed, or what happened after a cancel or failure.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DatabaseJobStarted {
+    /// Follow it with database_jobs; stop it with database_job_cancel.
+    pub job: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseJobsQuery {
+    /// Only this database's jobs (its id); empty: every database's.
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseJobCancel {
+    /// The job, from database_jobs.
+    pub job: u64,
+}

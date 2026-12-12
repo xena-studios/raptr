@@ -44,7 +44,8 @@ Usage:
   raptr schedules <id> [list | templates | add <template number> | run <schedule>
                 | delete <schedule> | enable <schedule> | disable <schedule>]
                                   Multi-step schedules
-  raptr db [ls | create <label> [--server <id>] [--host <host>] | dump <host> | shell <database>]
+  raptr db [ls | create <label> [--server <id>] [--host <host>] | dump <host> | shell <database>
+                | import <database> <file.sql|file.sql.gz> | export <database> [file|folder]]
                                   Databases for your servers (MariaDB in a container)
   raptr containers [use <engine|auto>]
                                   The container engines here (Docker, OrbStack, Podman, …),

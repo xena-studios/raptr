@@ -25,6 +25,7 @@ import {
   HostNotice,
   HostPower,
 } from "./shared";
+import { DatabaseTools } from "./tools";
 
 export function HostPage() {
   const { host: id } = useParams({ from: "/databases/$host" });
@@ -203,6 +204,7 @@ function DatabaseCard({ db }: { db: Database }) {
         </Button>
       </div>
       <Connection db={db} />
+      <DatabaseTools db={db} />
     </li>
   );
 }

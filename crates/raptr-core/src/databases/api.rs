@@ -828,6 +828,88 @@ impl Core {
         })
     }
 
+    /// The backups that hold a database, newest first: its host's own (`None`, the host's
+    /// name) and its servers' (on this computer) with a dump of it, each with the
+    /// server's id and name.
+    pub fn database_backups(&self, id: &str) -> Result<Vec<(Option<String>, String, BackupInfo)>> {
+        let state = self.inner.dbs.snapshot();
+        let database = state.database(id).ok_or_else(|| no_database(id))?;
+        let h = state.host(&database.host).ok_or_else(|| no_database(id))?;
+        let mut found: Vec<(Option<String>, String, BackupInfo)> =
+            backup::list(&self.inner.paths, &backup_id(&h.id))
+                .into_iter()
+                .map(|b| (None, h.name.clone(), b))
+                .collect();
+        for s in self.servers() {
+            for b in backup::list(&self.inner.paths, &s.config.id) {
+                if b.databases.iter().any(|d| d.id == id && d.file.is_some()) {
+                    found.push((Some(s.config.id.clone()), s.config.name.clone(), b));
+                }
+            }
+        }
+        found.sort_by_key(|(_, _, b)| std::cmp::Reverse(b.created));
+        Ok(found)
+    }
+
+    /// Puts one database back from one of its host's backups (`server` empty) or a
+    /// server's (downloaded first when it's only at a destination). The servers using
+    /// it must be stopped; its host is backed up first.
+    pub fn restore_database(
+        &self,
+        id: &str,
+        server: Option<String>,
+        backup: &str,
+    ) -> impl Future<Output = Result<()>> + 'static {
+        let (inner, id, backup) = (self.inner.clone(), id.to_string(), backup.to_string());
+        self.spawn(async move {
+            let database = inner
+                .dbs
+                .snapshot()
+                .database(&id)
+                .cloned()
+                .ok_or_else(|| no_database(&id))?;
+            let from = match server {
+                Some(server) => {
+                    inner.config(&server)?;
+                    crate::storage::backup::api::ensure_local(&inner, &server, &backup, None)
+                        .await?;
+                    dumps::DumpSource::Server { server, backup }
+                }
+                None => {
+                    if !backup::list(&inner.paths, &backup_id(&database.host))
+                        .iter()
+                        .any(|b| b.name == backup)
+                    {
+                        return Err(Error::InvalidState(format!(
+                            "{backup} isn't one of its host's backups."
+                        )));
+                    }
+                    dumps::DumpSource::Host { backup }
+                }
+            };
+            dumps::restore_database(&inner, &id, &from).await?;
+            log_linked(
+                &inner,
+                &id,
+                "database_restore",
+                &database.name,
+                &format!("Database {} restored from a backup", database.name),
+            );
+            Ok(())
+        })
+    }
+
+    /// Starts importing a `.sql` / `.sql.gz` file into a database, as its own user. Its
+    /// job's number, for [`crate::databases::jobs`].
+    pub fn import_database(&self, id: &str, file: &str) -> Result<u64> {
+        super::imports::start_import(&self.inner, id, file)
+    }
+
+    /// Starts exporting a database to a `.sql.gz` file (`to`: a folder, or a new file).
+    pub fn export_database(&self, id: &str, to: &str) -> Result<u64> {
+        super::imports::start_export(&self.inner, id, to)
+    }
+
     /// For a host whose data is gone: keeps the volume that's there now as its data (the
     /// one it had, back after switching container engines; or another one chosen on
     /// purpose), and starts it.
