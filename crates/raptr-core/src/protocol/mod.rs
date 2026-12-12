@@ -10,7 +10,9 @@
 mod app;
 mod backups;
 mod blueprints;
+mod databases;
 mod manage;
+mod mods;
 mod network;
 mod types;
 
@@ -21,7 +23,9 @@ use serde_json::Value;
 pub use app::*;
 pub use backups::*;
 pub use blueprints::*;
+pub use databases::*;
 pub use manage::*;
+pub use mods::*;
 pub use network::*;
 pub use types::*;
 
@@ -159,7 +163,7 @@ pub static METHODS: &[Method] = &[
     ),
     method::<ImportServer, ImportStarted>(
         "import_server",
-        "Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. Its files can run on this computer: ask the user first and pass confirm.",
+        "Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server; Steam games by their Steam app, Terraria, tModLoader, tShock and Factorio, made from their eggs) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. Its files can run on this computer: ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<EggImport, EggImported>(
@@ -182,8 +186,12 @@ pub static METHODS: &[Method] = &[
         "Start a server. It goes to \"starting\", then \"running\" when ready; poll server_status and read console_tail.",
     ),
     method::<ServerId, ServerSummary>(
+        "start_without_databases",
+        "Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work.",
+    ),
+    method::<ServerId, ServerSummary>(
         "stop",
-        "Stop a server gracefully (saves the world). It's killed if it hasn't exited in 30 seconds.",
+        "Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it).",
     ),
     method::<ServerId, ServerSummary>(
         "restart",
@@ -195,7 +203,7 @@ pub static METHODS: &[Method] = &[
     ),
     method::<SendCommand, Sent>(
         "send_command",
-        "Type a command into a running server's console (e.g. \"say hi\", \"op Steve\", \"whitelist add Alex\"). Read the answer with console_tail, passing the returned cursor as since.",
+        "Type a command into a running server's console, in the game's own words (Minecraft: \"say hi\", \"op Steve\"; ARK: \"ServerChat hi\"; Source games: \"say hi\"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since.",
     ),
     method::<ConsoleTail, ConsoleLines>(
         "console_tail",
@@ -245,11 +253,144 @@ pub static METHODS: &[Method] = &[
         "The add-ons installed in a server, as Modrinth knows them, optionally with available updates.",
     )
     .read_only(),
+    method::<GameModsSearch, Vec<GameModHit>>(
+        "game_mods_search",
+        "Search a non-Minecraft game's mod site for mods that fit it: Thunderstore (Valheim's BepInEx mods) or uMod (Rust's Oxide and Carbon plugins), 30 at a time, most downloaded first. server_status's mods says which, and whether its mod loader is on.",
+    )
+    .read_only(),
+    method::<ServerId, Vec<InstalledGameMod>>(
+        "game_mods_list",
+        "The mods in a non-Minecraft game's mod folder (Thunderstore packages, uMod plugins).",
+    )
+    .read_only(),
+    method::<GameModRef, GameModsInstalled>(
+        "game_mods_install",
+        "Install a mod from game_mods_search into a non-Minecraft game, with the mods it needs (Thunderstore). Loads at the next start.",
+    ),
+    method::<GameModRemove, Done>(
+        "game_mods_remove",
+        "Remove a mod (to the server's trash, restorable for 7 days). Ask the user first.",
+    )
+    .destructive(),
+    method::<ServerId, GameWorldsList>(
+        "game_worlds_list",
+        "A non-Minecraft game's worlds (Valheim, Terraria, tModLoader, tShock, Factorio): each world's files, size and last save, and which one the server plays.",
+    )
+    .read_only(),
+    method::<GameWorldSwitch, Done>(
+        "game_world_switch",
+        "Make a non-Minecraft game play another world from its next start; a new name makes a new world.",
+    ),
+    method::<GameWorldDelete, Done>(
+        "game_world_delete",
+        "Move one of a stopped non-Minecraft game's worlds to its trash (restorable for 7 days). Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<ServerId, WorkshopList>(
+        "workshop_list",
+        "A game's Steam Workshop items (ARK, CS2, Garry's Mod, Conan, Squad), with their names and pictures from Steam.",
+    )
+    .read_only(),
+    method::<WorkshopSet, WorkshopSaved>(
+        "workshop_set",
+        "Set a game's Steam Workshop items (ids or links, the whole list). Used at its next restart, or reinstall for some games (workshop_list's apply says).",
+    ),
+    method::<NoParams, Vec<DbHostView>>(
+        "db_hosts_list",
+        "The database hosts Raptr runs (MariaDB in a container), with their state, port on this computer, memory and how many databases each holds.",
+    )
+    .read_only(),
+    method::<DbHostCreate, Option<DbHostView>>(
+        "db_host_create",
+        "Make a database host (MariaDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+    ),
+    method::<DbHostPower, Done>(
+        "db_host_power",
+        "Start, stop or restart a database host. Hosts also start with the servers linked to their databases.",
+    ),
+    method::<DbHostSettings, Done>(
+        "db_host_settings",
+        "A database host's memory (used from its next start) and whether it keeps running when no linked server runs.",
+    ),
+    method::<DbHostDelete, Done>(
+        "db_host_delete",
+        "Delete a database host and every database in it (a final backup is kept for 30 days). Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DbHostLogs, Vec<String>>(
+        "db_host_logs",
+        "A database host's recent log lines, newest last.",
+    )
+    .read_only(),
+    method::<DbHostId, Done>(
+        "db_host_keep_data",
+        "For a database host whose data is gone: use the data the container engine has for it now (it's back after switching engines back), and start it.",
+    ),
+    method::<DbHostId, Vec<Backup>>(
+        "db_host_backups",
+        "A database host's backups (dumps of its databases), newest first.",
+    )
+    .read_only(),
+    method::<DbHostId, Backup>(
+        "db_host_backup",
+        "Back up a database host's databases now.",
+    ),
+    method::<DbHostRestore, Done>(
+        "db_host_restore",
+        "Put a database host's databases back as they were in one of its backups (what's there now is backed up first). Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabasesList, Vec<DatabaseView>>(
+        "databases_list",
+        "Databases, or one server's linked databases: their host, name, user, size and the servers they're linked to. Never their passwords.",
+    )
+    .read_only(),
+    method::<DatabaseCreate, Option<DatabaseView>>(
+        "database_create",
+        "Make a database with its own user (in a MariaDB host, made the first time), and link it to a server: the server gets its address and password as environment variables and {{db.<label>.*}} in templates from its next start. database_use_plugin puts it in a plugin's settings.",
+    ),
+    method::<DatabaseDelete, Done>(
+        "database_delete",
+        "Delete a database and everything in it (its host is backed up first). Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabaseLink, Done>(
+        "database_link",
+        "Link a database to another server (a network sharing one LuckPerms database). Used from the server's next start.",
+    ),
+    method::<DatabaseUnlink, Done>(
+        "database_unlink",
+        "Stop a server using a database; the database stays.",
+    ),
+    method::<DatabaseConnectionQuery, DatabaseConnection>(
+        "database_connection",
+        "How to reach a database, for a server (its address depends on how the server runs) or from this computer, and the variables the server gets. Without its password.",
+    )
+    .read_only(),
+    method::<DatabasePasswordQuery, DatabasePassword>(
+        "database_password",
+        "A database's password. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseId, Done>(
+        "database_password_rotate",
+        "Give a database a new password; linked servers get it from their next start and plugin settings Raptr wrote are updated.",
+    ),
+    method::<DatabasePluginsQuery, Vec<DatabasePlugin>>(
+        "database_plugins",
+        "The plugins on a server whose database settings Raptr can write (LuckPerms…), whether each has data of its own, and the database it uses.",
+    )
+    .read_only(),
+    method::<DatabaseUsePlugin, Done>(
+        "database_use_plugin",
+        "Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<ServerId, Vec<Backup>>("backups_list", "A server's backups, newest first.")
         .read_only(),
     method::<BackupCreate, Backup>(
         "backup_create",
-        "Back a server up now, optionally with a note. A running Minecraft server keeps running while it's copied. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
+        "Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
     ),
     method::<BackupRestore, Restored>(
         "backup_restore",
@@ -302,7 +443,7 @@ pub static METHODS: &[Method] = &[
     .destructive(),
     method::<UpdateCheck, UpdateCheckResult>(
         "update_check",
-        "Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true.",
+        "Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock, and Steam games' builds), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true.",
     )
     .read_only(),
     method::<ServerId, UpdateStarted>(
@@ -360,7 +501,7 @@ pub static METHODS: &[Method] = &[
     ),
     method::<ServerId, Done>(
         "reinstall",
-        "Run a stopped server's install again (downloads its files again; worlds and settings stay).",
+        "Run a stopped server's install again (downloads its files again, and a Steam game has every file checked; worlds and settings stay).",
     ),
     method::<ServerId, DiskUsage>(
         "disk_usage",

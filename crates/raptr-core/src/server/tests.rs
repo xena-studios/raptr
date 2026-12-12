@@ -39,7 +39,7 @@ fn handle() -> ProcessHandle {
     ProcessHandle {
         stdin: tokio::sync::mpsc::unbounded_channel().0,
         kill: Default::default(),
-        interrupt: Default::default(),
+        signal: Default::default(),
         generation: 1,
         pid: None,
         container: None,

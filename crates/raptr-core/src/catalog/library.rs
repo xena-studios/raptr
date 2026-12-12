@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::Recipe;
 use crate::catalog::egg::{self, Egg, LibraryHints};
+use crate::catalog::recipe::Protocol;
 
 static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/library.bin.zst"));
 
@@ -397,24 +398,57 @@ fn folder(id: &str) -> &str {
     id.split('/').next().unwrap_or_default()
 }
 
-/// The port a new server from this entry suggests.
-fn default_port(id: &str) -> u16 {
+/// The port a new server from this entry suggests, and its protocol, when the egg
+/// doesn't say (`raptr.port`).
+fn default_port(id: &str) -> (u16, Protocol) {
     let name = id.split('/').nth(1).unwrap_or_default();
     match folder(id) {
         "minecraft"
-            if ["bedrock", "nukkit", "pocketmine", "endstone", "waterdog"]
-                .iter()
-                .any(|n| name.contains(n)) =>
+            if [
+                "bedrock",
+                "nukkit",
+                "pocketmine",
+                "endstone",
+                "waterdog",
+                "geyser",
+            ]
+            .iter()
+            .any(|n| name.contains(n)) =>
         {
-            19132
+            (19132, Protocol::Udp)
         }
-        "minecraft" => 25565,
-        "steam" | "standalone" => 27015,
-        "voice" if name == "mumble" => 64738,
-        "voice" if name.starts_with("teamspeak") => 9987,
-        "voice" => 6667,
-        _ => 8080,
+        // Java servers and proxies (Geyser's own Bedrock port is in its config).
+        "minecraft" => (25565, Protocol::Tcp),
+        "steam" | "standalone" => (27015, Protocol::Both),
+        "voice" if name == "mumble" => (64738, Protocol::Both),
+        "voice" if name.starts_with("teamspeak") => (9987, Protocol::Udp),
+        "voice" => (6667, Protocol::Tcp),
+        // Apps: a web page.
+        _ => (8080, Protocol::Tcp),
     }
+}
+
+/// The library egg that installs Steam app `app_id` (its `SRCDS_APPID`, or its
+/// `native:` Steam app), for importing a Steam game's folder.
+pub fn by_steam_app(app_id: u32) -> Option<&'static str> {
+    let wanted = app_id.to_string();
+    entries()
+        .iter()
+        .filter(|e| e.id.starts_with("steam/") || e.id.starts_with("standalone/"))
+        .find(|e| {
+            let Ok(egg) = egg(&e.id) else {
+                return false;
+            };
+            egg.variables
+                .iter()
+                .any(|v| v.env_variable == "SRCDS_APPID" && v.default_value == wanted)
+                || e.native
+                    .as_deref()
+                    .and_then(|n| natives().iter().find(|r| r.id == n))
+                    .and_then(|r| r.steam.as_ref())
+                    .is_some_and(|s| s.app_id == app_id)
+        })
+        .map(|e| e.id.as_str())
 }
 
 /// The recipe an egg in the library makes (always the egg's, never the built-in's).
@@ -425,7 +459,8 @@ pub fn recipe(id: &str) -> Result<Recipe, String> {
         install_script(id, &egg),
         Some(LibraryHints {
             id,
-            default_port: default_port(id),
+            default_port: default_port(id).0,
+            protocol: default_port(id).1,
         }),
     )
     .map_err(|e| format!("{id}: {e}"))
@@ -444,6 +479,8 @@ mod tests {
         let mut skipped = Vec::new();
         let mut formats = std::collections::BTreeMap::new();
         let mut source_queries = 0;
+        let mut dropped_queries = Vec::new();
+        let mut clashes = Vec::new();
         let mut patterns = 0;
         for id in &ids {
             // Eggs that only run on this computer have no container side.
@@ -453,8 +490,29 @@ mod tests {
             match recipe(id) {
                 Ok(recipe) => {
                     assert!(recipe.id.starts_with("lib-"), "{id}");
-                    source_queries +=
-                        usize::from(recipe.egg.as_ref().unwrap().source_query.is_some());
+                    let has_query = recipe.egg.as_ref().unwrap().source_query.is_some();
+                    source_queries += usize::from(has_query);
+                    // An egg's player query is never silently lost.
+                    if egg(id)
+                        .unwrap()
+                        .raptr
+                        .players
+                        .is_some_and(|p| p.query == "source")
+                        && !has_query
+                    {
+                        dropped_queries.push(id.to_string());
+                    }
+                    // Two ports a new server listens on can't start out the same.
+                    let ports = recipe.ports(&recipe.default_values());
+                    for (i, (a, pa)) in ports.iter().enumerate() {
+                        for (b, pb) in &ports[i + 1..] {
+                            let overlap =
+                                pa == pb || *pa == Protocol::Both || *pb == Protocol::Both;
+                            if a == b && overlap {
+                                clashes.push(format!("{id}: {a}"));
+                            }
+                        }
+                    }
                     patterns += usize::from(!recipe.startup.done_regex.is_empty());
                     skipped.extend(recipe.egg.unwrap().skipped);
                     for file in &recipe.config_files {
@@ -465,6 +523,8 @@ mod tests {
             }
         }
         assert!(failed.is_empty(), "{failed:#?}");
+        assert!(dropped_queries.is_empty(), "{dropped_queries:#?}");
+        assert!(clashes.is_empty(), "{clashes:#?}");
         // Steam games' player counts (A2S): every `query: source` whose port is known.
         assert!(source_queries >= 50, "{source_queries}");
         // `regex:` ready lines (TeamSpeak, …) compile, or those servers never get Running.
@@ -534,6 +594,194 @@ mod tests {
             crate::catalog::egg::convert(&crate::catalog::egg::library_stub("minecraft/quilt"))
                 .unwrap();
         assert_eq!(again.id, quilt.id);
+    }
+
+    #[test]
+    fn other_games_get_their_own_ports_memory_and_stops() {
+        let port = |r: &Recipe| {
+            let v = r.variables.iter().find(|v| v.key == "PORT").unwrap();
+            (v.default.clone(), v.protocol)
+        };
+        let memory = |r: &Recipe| {
+            let v = r.variables.iter().find(|v| v.key == "MEMORY").unwrap();
+            v.default.parse::<u64>().unwrap()
+        };
+        // Valheim: its own port, the query next to it, and time to save its world.
+        let valheim = recipe("steam/valheim").unwrap();
+        assert_eq!(port(&valheim), ("2456".into(), Protocol::Udp));
+        let values = valheim.default_values();
+        assert_eq!(valheim.source_query_port(&values), Some(2457));
+        assert!(valheim.ports(&values).contains(&(2457, Protocol::Udp)));
+        assert_eq!(valheim.stop_timeout().as_secs(), 90);
+        // Rising World's query is the port below.
+        let rising = recipe("steam/rising-world").unwrap();
+        assert_eq!(
+            rising.source_query_port(&rising.default_values()),
+            Some(4254)
+        );
+        // Factorio, Terraria: their own ports and protocols.
+        assert_eq!(
+            port(&recipe("standalone/factorio").unwrap()),
+            ("34197".into(), Protocol::Udp)
+        );
+        assert_eq!(
+            port(&recipe("standalone/terraria").unwrap()),
+            ("7777".into(), Protocol::Tcp)
+        );
+        // Minecraft: Java is TCP, Bedrock (and Geyser) UDP.
+        assert_eq!(
+            port(&recipe("minecraft/quilt").unwrap()),
+            ("25565".into(), Protocol::Tcp)
+        );
+        assert_eq!(
+            port(&recipe("minecraft/geyser").unwrap()),
+            ("19132".into(), Protocol::Udp)
+        );
+        // Geyser's Java server is somewhere else: not a port Geyser listens on.
+        let geyser = recipe("minecraft/geyser").unwrap();
+        let java = geyser
+            .variables
+            .iter()
+            .find(|v| v.key == "JAVA_PORT")
+            .unwrap();
+        assert_ne!(java.kind, VariableKind::Port);
+        // ARK: the memory it was tested with, a long stop, and RCON kept off the router.
+        let ark = recipe("steam/ark").unwrap();
+        assert!(memory(&ark) >= 8192, "{}", memory(&ark));
+        assert_eq!(ark.stop_timeout().as_secs(), 180);
+        let values = ark.default_values();
+        assert_eq!(ark.admin_ports(&values), [27020]);
+        assert!(ark.ports(&values).iter().any(|(p, _)| *p == 27020));
+        assert!(!ark.public_ports(&values).iter().any(|(p, _)| *p == 27020));
+        // Small games keep 2 GB; anything else stops in 30 seconds.
+        let terraria = recipe("standalone/terraria").unwrap();
+        assert_eq!(memory(&terraria), 2048);
+        assert_eq!(terraria.stop_timeout().as_secs(), 30);
+    }
+
+    #[test]
+    fn backups_leave_out_the_games_own_files() {
+        let native = |id: &str| natives().iter().find(|r| r.id == id).unwrap().clone();
+        let ark = recipe("steam/ark").unwrap();
+        for skip in ["ShooterGame/Binaries", "Engine", "steamcmd", "steamapps"] {
+            assert!(ark.backup_skip.iter().any(|s| s == skip), "{skip}");
+        }
+        // On this computer too, from the same egg.
+        let valheim = native("steam-valheim");
+        assert!(
+            valheim
+                .backup_skip
+                .iter()
+                .any(|s| s == "valheim_server_Data")
+        );
+        assert!(valheim.backup_skip.iter().any(|s| s == "steamapps"));
+        // Every Steam game skips SteamCMD's files; Minecraft keeps everything.
+        assert!(
+            recipe("steam/cs2")
+                .unwrap()
+                .backup_skip
+                .iter()
+                .any(|s| s == "steamcmd")
+        );
+        assert!(native("minecraft-paper").backup_skip.is_empty());
+        assert!(recipe("minecraft/quilt").unwrap().backup_skip.is_empty());
+    }
+
+    #[test]
+    fn steam_games_know_their_app() {
+        let native = |id: &str| natives().iter().find(|r| r.id == id).unwrap().clone();
+        let valheim = recipe("steam/valheim").unwrap();
+        let mut values = valheim.default_values();
+        let app = valheim.steam_app(&values).unwrap();
+        assert_eq!((app.app_id, app.beta), (896_660, None));
+        values.insert("SRCDS_BETAID".into(), "public-test".into());
+        assert_eq!(
+            valheim.steam_app(&values).unwrap().beta.as_deref(),
+            Some("public-test")
+        );
+        let on_this_computer = native("steam-valheim");
+        assert_eq!(
+            on_this_computer
+                .steam_app(&on_this_computer.default_values())
+                .unwrap()
+                .app_id,
+            896_660
+        );
+        // Not a Steam game.
+        assert!(
+            recipe("minecraft/quilt")
+                .unwrap()
+                .steam_app(&values)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn games_know_where_their_mods_come_from() {
+        use crate::catalog::recipe::ModSource;
+        let valheim = recipe("steam/valheim").unwrap();
+        let mods = valheim.egg.as_ref().unwrap().mods.clone().unwrap();
+        assert_eq!(mods.source, ModSource::Thunderstore);
+        let mut values = valheim.default_values();
+        assert_eq!(mods.dir(&valheim, &values), None, "vanilla: no mods");
+        values.insert("MOD_LOADER".into(), "bepinex".into());
+        assert_eq!(
+            mods.dir(&valheim, &values).as_deref(),
+            Some("BepInEx/plugins")
+        );
+
+        let rust = recipe("steam/rust").unwrap();
+        let mods = rust.egg.as_ref().unwrap().mods.clone().unwrap();
+        assert_eq!(mods.source, ModSource::Umod);
+        let mut values = rust.default_values();
+        values.insert("FRAMEWORK".into(), "carbon".into());
+        assert_eq!(mods.dir(&rust, &values).as_deref(), Some("carbon/plugins"));
+
+        // The Workshop games.
+        for id in [
+            "steam/ark",
+            "steam/conan-exiles",
+            "steam/cs2",
+            "steam/gmod",
+            "steam/squad",
+        ] {
+            let workshop = recipe(id).unwrap().egg.unwrap().workshop;
+            assert!(workshop.is_some(), "{id}");
+        }
+        let cs2 = recipe("steam/cs2").unwrap().egg.unwrap().workshop.unwrap();
+        assert!(cs2.collection);
+        assert_eq!(cs2.app_id, 730);
+    }
+
+    #[test]
+    fn consoles_follow_the_game() {
+        let native = |id: &str| natives().iter().find(|r| r.id == id).unwrap().clone();
+        // Valheim has no console, in a container or not.
+        assert!(!recipe("steam/valheim").unwrap().takes_commands());
+        assert!(!native("steam-valheim").takes_commands());
+        assert_eq!(recipe("steam/valheim").unwrap().announce_line("hi"), None);
+        // Palworld's container talks RCON for it; on this computer it has no console.
+        assert!(recipe("steam/palworld").unwrap().takes_commands());
+        assert!(!native("steam-palworld").takes_commands());
+        // Each game's own way to tell players.
+        assert_eq!(
+            recipe("steam/ark").unwrap().announce_line("Restarting"),
+            Some("ServerChat Restarting".into())
+        );
+        assert_eq!(
+            native("standalone-terraria").announce_line("Hi"),
+            Some("say Hi".into())
+        );
+        assert_eq!(
+            native("minecraft-paper").announce_line("Hi"),
+            Some("say Hi".into())
+        );
+        // Proxies and games Raptr doesn't know can't.
+        assert_eq!(native("minecraft-velocity").announce_line("Hi"), None);
+        assert_eq!(
+            recipe("steam/conan-exiles").unwrap().announce_line("Hi"),
+            None
+        );
     }
 
     #[test]

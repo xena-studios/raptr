@@ -380,3 +380,54 @@ Error: A fatal exception has occurred. Program will exit.";
         "Its memory setting doesn't work"
     );
 }
+
+#[test]
+fn steam_and_system_problems_are_explained() {
+    let steam = |log: &str| {
+        analyse(&Evidence {
+            lines: log.lines().map(str::to_string).collect(),
+            install: true,
+            ..Evidence::default()
+        })
+    };
+    assert_eq!(
+        steam("Error! App '896660' state is 0x202 after update job.").title,
+        "The disk is full"
+    );
+    let d = steam("Error! App '896660' state is 0x602 after update job.");
+    assert_eq!(d.title, "Steam couldn't install the game");
+    assert!(
+        d.explanation.contains("lost its connection"),
+        "{}",
+        d.explanation
+    );
+    assert_eq!(
+        steam("ERROR! Failed to install app '376030' (No subscription)").title,
+        "Steam won't hand it out anonymously"
+    );
+    let d = steam(
+        "./RustDedicated: error while loading shared libraries: libgdiplus.so: cannot open shared object file",
+    );
+    assert_eq!(d.title, "A system library is missing");
+    assert!(d.explanation.contains("libgdiplus.so"));
+    assert_eq!(
+        steam("write failed: No space left on device").title,
+        "The disk is full"
+    );
+}
+
+#[test]
+fn memory_advice_fits_the_game() {
+    let d = analyse(&Evidence {
+        lines: vec!["OOMKilled".into()],
+        memory_mb: Some(8192),
+        machine_mb: Some(8192),
+        ..Evidence::default()
+    });
+    assert!(
+        !d.explanation.contains("view distance"),
+        "{}",
+        d.explanation
+    );
+    assert!(d.explanation.contains("fewer players"), "{}", d.explanation);
+}

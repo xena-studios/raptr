@@ -77,6 +77,9 @@ fn git(paths: &crate::storage::paths::Paths, dir: Option<&Path>, args: &[&str]) 
     cmd.arg("-c")
         .arg(format!("core.hooksPath={}", hooks.display()))
         .args(["-c", "protocol.file.allow=user"])
+        // A blueprint's files arrive as committed, whatever this computer's git does
+        // to line endings (Git for Windows turns on `core.autocrlf`).
+        .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "")
@@ -208,6 +211,7 @@ fn fetch(paths: &crate::storage::paths::Paths, link: &BlueprintLink) -> Result<F
                 let _ = std::fs::remove_dir_all(&part);
                 std::fs::create_dir_all(&part).map_err(Error::io("create folder", &part))?;
                 let tar = Command::new("git")
+                    .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
                     .args(["archive", "--format=tar", &commit])
                     .current_dir(&store)
                     .stdin(std::process::Stdio::null())

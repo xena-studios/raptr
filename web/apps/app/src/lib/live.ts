@@ -84,6 +84,11 @@ export function onEvent(event: Event) {
     case "backups_changed":
       void queryClient.invalidateQueries({ queryKey: ["backups", event.id] });
       break;
+    case "databases_changed":
+      // A host or database came, went or changed (its state, links, password).
+      void queryClient.invalidateQueries({ queryKey: ["db-hosts"] });
+      void queryClient.invalidateQueries({ queryKey: ["databases"] });
+      break;
     case "activity":
       // Schedule runs are recorded here too.
       void queryClient.invalidateQueries({ queryKey: ["activity", event.id] });
@@ -130,6 +135,8 @@ const ENGINE_STATE = new Set([
   "config",
   "network",
   "addons",
+  "db-hosts",
+  "databases",
 ]);
 let lastLagRefetch = 0;
 

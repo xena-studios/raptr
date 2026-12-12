@@ -8,6 +8,8 @@ mod create;
 pub mod diagnose;
 pub mod doctor;
 mod files;
+pub mod game_mods;
+pub mod game_worlds;
 mod idle;
 pub mod import;
 mod install;
@@ -43,9 +45,6 @@ use install::find_orphan_containers;
 pub(crate) use config::change_line;
 pub use idle::STOP_WHEN_EMPTY_CHOICES;
 pub(crate) use install::ensure_java;
-
-/// How long a server gets to save and exit after its stop command before it's killed.
-pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The handle to Raptr's engine. Cheap to clone.
 #[derive(Clone)]
@@ -110,6 +109,8 @@ pub(crate) struct Inner {
     pub awake: crate::runtime::awake::KeepAwake,
     /// Wakes the stats loop when a server's state changes (it waits while none runs).
     pub stats_wake: tokio::sync::Notify,
+    /// Database hosts, databases and links (decision 0010).
+    pub(crate) dbs: crate::databases::store::Dbs,
     /// This `Inner`, for starting background work from `&self` (schedules set off by a
     /// state change).
     me: std::sync::Weak<Inner>,
@@ -229,6 +230,7 @@ impl Core {
         }
 
         let (tx, rx) = async_channel::unbounded();
+        let dbs = crate::databases::store::Dbs::load(&paths)?;
         let app_settings = crate::storage::settings::load(&paths);
         let keep_awake = app_settings.keep_awake;
         crate::runtime::docker::engine::set_preferred(
@@ -241,6 +243,7 @@ impl Core {
             me: me.clone(),
             awake: crate::runtime::awake::KeepAwake::new(keep_awake),
             stats_wake: tokio::sync::Notify::new(),
+            dbs,
             playit: crate::integrations::playit::Playit::new(
                 runtime.handle().clone(),
                 paths.clone(),
@@ -260,6 +263,11 @@ impl Core {
         runtime.spawn(stats::run(inner.clone()));
         runtime.spawn(crate::schedules::scheduler(inner.clone()));
         runtime.spawn(find_orphan_containers(inner.clone()));
+        // Database hosts' daily dumps (it does nothing while there are none).
+        {
+            let _guard = runtime.enter();
+            crate::databases::dumps::ensure_schedule(&inner);
+        }
         Ok(Self {
             inner,
             runtime: Arc::new(runtime),

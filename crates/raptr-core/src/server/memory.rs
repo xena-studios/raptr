@@ -27,7 +27,9 @@ pub fn typical_mb(recipe: &Recipe, modded: bool) -> Option<(u32, u32)> {
     if modded {
         return Some((4096, 8192));
     }
-    Some(match recipe.id.as_str() {
+    // The same server type in Docker: `lib-minecraft-paper`.
+    let id = recipe.id.strip_prefix("lib-").unwrap_or(&recipe.id);
+    Some(match id {
         "minecraft-paper" | "minecraft-purpur" | "minecraft-folia" | "minecraft-custom-java" => {
             (2048, 4096)
         }

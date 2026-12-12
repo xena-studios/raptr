@@ -5,10 +5,10 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRight, Cpu, MemoryStick, Users } from "lucide-react";
 import Console from "@/components/console";
 import { Stat } from "@/components/stat";
-import { megabytes } from "@/lib/format";
+import { megabytes, playerCount } from "@/lib/format";
 import { useStats } from "@/lib/live";
 import type { ServerDetails } from "@/lib/types";
-import { isMinecraft } from "./tabs";
+import { has } from "./tabs";
 
 export default function ConsoleTab({ server }: { server: ServerDetails }) {
   const samples = useStats(server.id);
@@ -16,9 +16,8 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
   const latest = samples.at(-1);
   const cpu = running && latest?.cpu != null ? `${Math.round(latest.cpu)}%` : "—";
   const memory = running && latest?.memory != null ? megabytes(latest.memory) : "—";
-  const hasPlayers = server.players != null || isMinecraft(server);
-  const players =
-    running && server.players ? `${server.players.online}/${server.players.max}` : "—";
+  const hasPlayers = server.players != null || has(server, "players");
+  const players = running && server.players ? playerCount(server.players) : "—";
 
   return (
     <div className="@container flex h-full gap-4 p-4">
@@ -31,6 +30,11 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
           server.state === "stopped"
             ? `${server.name} is stopped. Start it to see what it's doing here.`
             : undefined
+        }
+        noCommands={
+          server.takes_commands
+            ? undefined
+            : `${server.game ?? "This game"} takes no console commands. Change it under Settings.`
         }
         className="min-w-0 flex-1"
         toolbar={
@@ -69,7 +73,7 @@ function Players({ server }: { server: ServerDetails }) {
         </p>
         {running && server.players && (
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            {server.players.online}/{server.players.max}
+            {playerCount(server.players)}
           </span>
         )}
       </div>
@@ -91,7 +95,7 @@ function Players({ server }: { server: ServerDetails }) {
           </li>
         )}
       </ul>
-      {isMinecraft(server) && (
+      {has(server, "players") && (
         <Link
           to="/servers/$id/$tab"
           params={{ id: server.id, tab: "players" }}

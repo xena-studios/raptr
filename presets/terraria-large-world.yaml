@@ -1,0 +1,12 @@
+# Preset: a starting point on the New Server page.
+id: terraria-large-world
+name: Terraria large world
+description: Terraria with a large world for up to 16 players and a daily backup.
+egg: standalone/terraria
+backup_every_hours: 24
+# Keys for both ways it runs (on this computer and in a container).
+values:
+  SIZE: '3'
+  WORLD_SIZE: '3'
+  PLAYERS: '16'
+  MAX_PLAYERS: '16'

@@ -58,6 +58,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 14159
+    protocol: udp
   backup:
     pre:
     - save
