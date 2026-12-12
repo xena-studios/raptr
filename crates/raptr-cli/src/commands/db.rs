@@ -137,8 +137,134 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
                 json_out,
             )
         }
-        Some(other) => bail!("no `db {other}`: try ls, create, dump, shell, import or export"),
+        Some("query" | "sql") => {
+            let id = args.get(1).context("which database? see `raptr db ls`")?;
+            let sql = args
+                .get(2)
+                .filter(|s| !s.starts_with("--"))
+                .context("what SQL? raptr db query <database> \"SELECT …\"")?;
+            query(paths, id, sql, args, json_out)
+        }
+        Some(other) => {
+            bail!("no `db {other}`: try ls, create, dump, shell, query, import or export")
+        }
     }
+}
+
+/// Runs SQL as the database's user (or its read-only user, `--reader`), read-only unless
+/// `--write`, and prints each statement's rows or how many it changed.
+fn query(paths: &Paths, id: &str, sql: &str, args: &[String], json_out: bool) -> Result<()> {
+    let write = args.iter().any(|a| a == "--write");
+    let timeout = match flag(args, "--timeout") {
+        Some(t) => Some(t.parse::<u32>().context("--timeout takes seconds")?),
+        None => None,
+    };
+    let out = call(
+        paths,
+        "database_query",
+        json!({
+            "id": id,
+            "sql": sql,
+            "write": write,
+            "confirm": write,
+            "as_reader": args.iter().any(|a| a == "--reader"),
+            "timeout_secs": timeout,
+        }),
+    )?;
+    if json_out {
+        return print_json(&out);
+    }
+    for r in out["results"].as_array().into_iter().flatten() {
+        if let Some(n) = r["affected"].as_u64() {
+            println!("{n} {} changed.", if n == 1 { "row" } else { "rows" });
+            continue;
+        }
+        let columns: Vec<String> = r["columns"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(s)
+            .collect();
+        let rows: Vec<Vec<String>> = r["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| {
+                row.as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|v| {
+                        if v.is_null() {
+                            "NULL".into()
+                        } else {
+                            shown(&s(v))
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        print!("{}", table(&columns, &rows));
+        let n = rows.len();
+        let more = if r["more"] == true {
+            " (more left out)"
+        } else {
+            ""
+        };
+        println!("({n} {}{more})", if n == 1 { "row" } else { "rows" });
+    }
+    if out["read_only"] == true && !write {
+        eprintln!("Read-only; pass --write to allow changes.");
+    }
+    Ok(())
+}
+
+/// A value on one line: its tabs and line breaks written out.
+fn shown(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+        .replace('\r', "\\r")
+}
+
+/// Rows as an aligned table, each column at most 40 characters wide.
+fn table(columns: &[String], rows: &[Vec<String>]) -> String {
+    const WIDEST: usize = 40;
+    let cut = |v: &str| -> String {
+        if v.chars().count() > WIDEST {
+            format!("{}…", v.chars().take(WIDEST - 1).collect::<String>())
+        } else {
+            v.to_string()
+        }
+    };
+    let mut widths: Vec<usize> = columns.iter().map(|c| cut(c).chars().count()).collect();
+    for row in rows {
+        for (i, v) in row.iter().enumerate() {
+            if let Some(w) = widths.get_mut(i) {
+                *w = (*w).max(cut(v).chars().count());
+            }
+        }
+    }
+    let line = |values: &[String]| -> String {
+        let cells: Vec<String> = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let w = widths.get(i).copied().unwrap_or(0);
+                format!("{:<w$}", cut(v))
+            })
+            .collect();
+        format!("{}\n", cells.join(" | ").trim_end())
+    };
+    let mut out = String::new();
+    if !columns.is_empty() {
+        out.push_str(&line(columns));
+        let rule: Vec<String> = widths.iter().map(|w| "-".repeat(*w)).collect();
+        out.push_str(&format!("{}\n", rule.join("-+-")));
+    }
+    for row in rows {
+        out.push_str(&line(row));
+    }
+    out
 }
 
 /// A path as the engine wants it: from the top of the disk.
@@ -326,6 +452,15 @@ mod tests {
             assert!(command.iter().any(|a| a.contains("smp_lp")));
         }
         assert_eq!(client(DbEngine::Postgres, "u", "d").1[0], "psql");
+        assert_eq!(shown("a\tb\nc\\"), "a\\tb\\nc\\\\");
+        let t = table(
+            &["id".into(), "name".into()],
+            &[
+                vec!["1".into(), "NULL".into()],
+                vec!["22".into(), "é".into()],
+            ],
+        );
+        assert_eq!(t, "id | name\n---+-----\n1  | NULL\n22 | é\n");
         assert_eq!(
             client(DbEngine::Valkey, "u", "d").1,
             ["valkey-cli", "--user", "u"]

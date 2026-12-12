@@ -213,6 +213,35 @@ into a new volume, the old one kept 7 days for "Go back".
   with streamed results and a timeout, running queries with Kill; a key browser for
   Valkey. Read-only users browse in a read-only transaction.
 
+  As built (stage 3): a database's own page (Browse on its host's page and a server's
+  Databases tab). Everything runs as the database's user or its read-only user, never
+  an admin, through the engine's client in the container with the password as the first
+  line of its stdin. Results come in machine-readable form (`mariadb --xml
+  --binary-as-hex`, `psql --csv` with a random NULL word and a line of Raptr's after
+  each statement, `valkey-cli --json`), so NULL, the text `NULL`, tabs, line breaks and
+  bytes come through exactly; values over 16 KB and results over 32 MB are cut. Queries
+  are read-only unless allowed (a read-only transaction, and statements that would leave
+  it or reach outside the database, like `COMMIT`, `SET … TRANSACTION`, `\…` and
+  MariaDB's `use`/`source`, refused before they run), 30 seconds by default (the
+  engine's own limit, and Raptr ends the connection if it's still going), 500 rows per
+  statement. Rows are edited by primary key only. Running queries (and Kill) are those
+  of the database's own and read-only users. Valkey's keys come a page at a time with
+  `SCAN`; only strings are set here.
+
+  **Read-only users** (`<user>_ro`): MariaDB `SELECT, SHOW VIEW` on the database; a
+  PostgreSQL role with `CONNECT`, `USAGE` on its user's schemas, `SELECT` on their tables
+  and default privileges for tables made later (a removed one stays as a role that can't
+  sign in, so older backups that grant it something still restore); a Valkey ACL user
+  `-@all +@read -@write -@dangerous` on every key (Valkey restarts for it). Passwords
+  sealed like the others (`reader:<database>`), made again after every restore. Methods:
+  `database_tables`, `database_table`, `database_rows`, `database_row_save`
+  (`ask_first`), `database_row_delete` (destructive), `database_query` (`ask_first` when
+  `write`), `database_queries`, `database_query_kill` (`ask_first`), `database_keys`,
+  `database_key`, `database_key_set` (`ask_first`), `database_key_delete` (destructive),
+  `database_reader`, `database_reader_add`, `database_reader_password` (`ask_first`),
+  `database_reader_rotate`, `database_reader_remove` (destructive). CLI: `raptr db query
+  <db> "<sql>" [--write] [--reader]`.
+
 ### Blueprints
 
 A blueprint can declare databases and link them, so a network's shared LuckPerms is one
