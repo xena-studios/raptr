@@ -3,8 +3,8 @@
 //! - **Patch updates** (11.4.13 → 11.4.14), offered like server builds: a dump ("Before
 //!   update to 11.4.14", kept), stop, the container made again on the new image with the
 //!   same volume (MariaDB upgrades its own files, `MARIADB_AUTO_UPGRADE`), start, wait
-//!   until it answers and check it (MariaDB `mariadb-check` of every table, PostgreSQL a
-//!   query in each database, Valkey `PING` and `DBSIZE`). Otherwise back to the old image,
+//!   until it answers and check it (MariaDB `mariadb-check` and MySQL `CHECK TABLE` of
+//!   every table, PostgreSQL a query in each database, Valkey `PING` and `DBSIZE`). Otherwise back to the old image,
 //!   and when the new version changed the volume (or the old one doesn't check clean on
 //!   it), the dump goes back in. Like a major move, it needs every linked server
 //!   stopped: what they wrote during it would be lost if the dump goes back in.
@@ -377,10 +377,10 @@ fn set_image(inner: &Inner, id: &str, image: &str) -> Result<()> {
 }
 
 /// Whether a newer patch release may rewrite the engine's files as it starts: MariaDB
-/// upgrades its system tables (`MARIADB_AUTO_UPGRADE`). PostgreSQL's and Valkey's patch
-/// releases leave them as they are.
+/// upgrades its system tables (`MARIADB_AUTO_UPGRADE`), MySQL its data dictionary
+/// (`--upgrade=AUTO`). PostgreSQL's and Valkey's patch releases leave them as they are.
 fn changes_files(engine: DbEngine) -> bool {
-    engine == DbEngine::Mariadb
+    engine.mysql_like()
 }
 
 /// Whether the host's container, made on the new image, ever started (and so had its
@@ -436,6 +436,20 @@ pub(crate) async fn check(inner: &Inner, id: &str) -> Result<String> {
             }
             text
         }
+        // `CHECK TABLE` of each table, as the SQL printed them.
+        DbEngine::Mysql if !databases.is_empty() => {
+            let checks = engines::check_sql(h.engine, &databases);
+            let tables = host::admin_sql(inner, &h, &checks, &[])
+                .await
+                .map_err(|e| failed(e.to_string()))?;
+            if tables.trim().is_empty() {
+                String::new()
+            } else {
+                host::admin_sql(inner, &h, &tables, &[])
+                    .await
+                    .map_err(|e| failed(e.to_string()))?
+            }
+        }
         // A Valkey host with no database has no user to ask: it answered when it started.
         DbEngine::Valkey if databases.is_empty() => return Ok("it answers".into()),
         _ => {
@@ -449,7 +463,7 @@ pub(crate) async fn check(inner: &Inner, id: &str) -> Result<String> {
         return Err(failed(problem));
     }
     Ok(match h.engine {
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             let tables = output
                 .lines()
                 .filter(|l| l.trim_end().ends_with("OK"))

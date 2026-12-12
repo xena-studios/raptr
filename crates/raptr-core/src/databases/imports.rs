@@ -1,7 +1,7 @@
 //! Import and export: a `.sql` / `.sql.gz` file run into a database, or a database saved
 //! to a `.sql.gz` file, as background jobs with progress and cancel ([`super::jobs`]).
-//! MariaDB and PostgreSQL (plain SQL, as `pg_dump` writes it without owners); not Valkey,
-//! whose data isn't SQL.
+//! MariaDB, MySQL and PostgreSQL (plain SQL, as `pg_dump` writes it without owners); not
+//! Valkey, whose data isn't SQL.
 //!
 //! An import runs as the database's own user (never the admin), the file streamed over
 //! the client's stdin, by a client running as `nobody` (which can't read the admin's
@@ -22,7 +22,7 @@ use flate2::write::GzEncoder;
 
 use super::dumps::{self, DumpSource, password_key};
 use super::jobs::Job;
-use super::{Database, DbHost, engines, host, secrets};
+use super::{Database, DbEngine, DbHost, engines, host, secrets};
 use crate::protocol::{DatabaseJobKind, DatabaseJobState};
 use crate::runtime::docker;
 use crate::runtime::docker::db::{self, Input, Output};
@@ -419,7 +419,13 @@ async fn run_import(
             None => {
                 // Whatever it was running stops now.
                 let kill = engines::kill_user_sql(h.engine, &d.user);
-                let _ = host::admin_sql(inner, h, &kill, &[]).await;
+                let killed = host::admin_sql(inner, h, &kill, &[]).await;
+                // MySQL's printed the KILLs to run.
+                if let (DbEngine::Mysql, Ok(kills)) = (h.engine, &killed)
+                    && !kills.trim().is_empty()
+                {
+                    let _ = host::admin_sql(inner, h, kills, &[]).await;
+                }
                 Err(Error::Other("cancelled".into()))
             }
         }

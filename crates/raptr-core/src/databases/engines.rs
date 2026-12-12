@@ -8,6 +8,12 @@
 //!   random password given at setup through `MARIADB_ROOT_PASSWORD_FILE`. Raptr signs in
 //!   as it over the container's own socket with an option file (`/etc/raptr/root.cnf`,
 //!   0600, root's).
+//! - **MySQL** is set up like MariaDB (`MYSQL_ROOT_HOST=localhost`,
+//!   `MYSQL_ROOT_PASSWORD_FILE`, the same option file), with its own clients (`mysql`,
+//!   `mysqldump`, `mysqlcheck`). Its users sign in with `mysql_native_password`, turned
+//!   back on with `--mysql-native-password=ON`: MySQL 8.4's default
+//!   (`caching_sha2_password`) wants TLS or the server's RSA key from old Java drivers,
+//!   which plugins bundle and set up without either.
 //! - **PostgreSQL**'s admin is `postgres`, refused from every address by Raptr's
 //!   `pg_hba.conf`: it signs in only over the container's own socket, with a password
 //!   given at setup through `POSTGRES_PASSWORD_FILE` and a password file
@@ -66,6 +72,21 @@ const MARIADB: EngineSpec = EngineSpec {
     max_user: 32,
 };
 
+/// MySQL 8.4 LTS (8.4.11 when pinned). Its range starts where MariaDB's 1000 ends.
+const MYSQL: EngineSpec = EngineSpec {
+    image: "mysql:8.4@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364",
+    version: "8.4",
+    port: 3306,
+    first_port: 14306,
+    default_memory_mb: 512,
+    min_memory_mb: 256,
+    data_dir: "/var/lib/mysql",
+    data_file: "mysql.ibd",
+    stop_timeout_secs: 60,
+    max_name: 64,
+    max_user: 32,
+};
+
 /// PostgreSQL 17 (17.12 when pinned). Its data is in a folder of the volume, since
 /// `initdb` wants an empty one and the volume holds Raptr's mark.
 const POSTGRES: EngineSpec = EngineSpec {
@@ -100,6 +121,7 @@ const VALKEY: EngineSpec = EngineSpec {
 pub fn spec(engine: DbEngine) -> EngineSpec {
     match engine {
         DbEngine::Mariadb => MARIADB,
+        DbEngine::Mysql => MYSQL,
         DbEngine::Postgres => POSTGRES,
         DbEngine::Valkey => VALKEY,
     }
@@ -130,6 +152,8 @@ const PG_SOCKET: &str = "/var/run/postgresql";
 
 /// The server's settings, sized to its memory.
 /// - MariaDB: half for InnoDB's buffer pool, about a hundred connections at 512 MB.
+/// - MySQL: the same, without its binary log (nothing replicates from it) and X
+///   protocol, and with `mysql_native_password` on for old drivers.
 /// - PostgreSQL: a quarter for shared buffers, as many connections as MariaDB.
 /// - Valkey: three quarters for data (room to save in the background), never evicting
 ///   (a plugin's data isn't a cache), saved every minute something changed and at stop.
@@ -145,6 +169,22 @@ pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
                 "--collation-server=utf8mb4_unicode_ci".into(),
                 "--skip-name-resolve".into(),
                 "--performance-schema=OFF".into(),
+            ]
+        }
+        DbEngine::Mysql => {
+            let pool = (memory_mb / 2).max(64);
+            vec![
+                format!("--innodb-buffer-pool-size={pool}M"),
+                format!("--max-connections={connections}"),
+                "--character-set-server=utf8mb4".into(),
+                "--collation-server=utf8mb4_unicode_ci".into(),
+                "--skip-name-resolve".into(),
+                "--performance-schema=OFF".into(),
+                "--skip-log-bin".into(),
+                "--mysqlx=OFF".into(),
+                "--mysql-native-password=ON".into(),
+                // Sizes and row counts as they are now, not as cached for a day.
+                "--information-schema-stats-expiry=0".into(),
             ]
         }
         DbEngine::Postgres => {
@@ -198,6 +238,14 @@ pub fn env(engine: DbEngine, init: bool) -> Vec<String> {
             }
             env
         }
+        // MySQL upgrades its own files at start (`--upgrade=AUTO`, its default).
+        DbEngine::Mysql => {
+            let mut env = vec!["MYSQL_ROOT_HOST=localhost".to_string()];
+            if init {
+                env.push(format!("MYSQL_ROOT_PASSWORD_FILE={password_file}"));
+            }
+            env
+        }
         DbEngine::Postgres => {
             let mut env = vec![format!("PGDATA={PG_DATA}")];
             if init {
@@ -213,7 +261,7 @@ pub fn env(engine: DbEngine, init: bool) -> Vec<String> {
 /// the admin, and at setup the admin's password.
 pub fn secret_files(engine: DbEngine, password: &str, init: bool) -> Vec<(&'static str, String)> {
     let sign_in = match engine {
-        DbEngine::Mariadb => (
+        DbEngine::Mariadb | DbEngine::Mysql => (
             ROOT_OPTIONS_FILE,
             format!("[client]\nuser=root\npassword={password}\n"),
         ),
@@ -237,7 +285,7 @@ pub fn config_files(
     readers: &[(String, String)],
 ) -> Vec<(&'static str, String)> {
     match engine {
-        DbEngine::Mariadb => Vec::new(),
+        DbEngine::Mariadb | DbEngine::Mysql => Vec::new(),
         DbEngine::Postgres => vec![(PG_HBA_FILE, PG_HBA.to_string())],
         DbEngine::Valkey => {
             let mut acl = valkey_acl(users);
@@ -259,8 +307,8 @@ pub const TLS_DIR: &str = "/etc/raptr-tls";
 pub const TLS_CERT_FILE: &str = "server.crt";
 pub const TLS_KEY_FILE: &str = "server.key";
 pub const TLS_CA_FILE: &str = "ca.crt";
-/// The user every engine's image runs as (`mysql`, `postgres`, `valkey`), who must be
-/// able to read the key.
+/// The user every engine's image runs as (`mysql` for MariaDB and MySQL, `postgres`,
+/// `valkey`), who must be able to read the key.
 pub const ENGINE_UID: u64 = 999;
 /// Valkey's TLS-only port inside the container. Its plain port stays for this computer
 /// and linked servers; other computers reach only this one.
@@ -272,7 +320,7 @@ pub const VALKEY_TLS_PORT: u16 = 6380;
 pub fn tls_args(engine: DbEngine) -> Vec<String> {
     let file = |f: &str| format!("{TLS_DIR}/{f}");
     match engine {
-        DbEngine::Mariadb => vec![
+        DbEngine::Mariadb | DbEngine::Mysql => vec![
             format!("--ssl-cert={}", file(TLS_CERT_FILE)),
             format!("--ssl-key={}", file(TLS_KEY_FILE)),
             format!("--ssl-ca={}", file(TLS_CA_FILE)),
@@ -305,6 +353,7 @@ pub fn tls_args(engine: DbEngine) -> Vec<String> {
 pub fn tls_reload_sql(engine: DbEngine) -> Option<&'static str> {
     match engine {
         DbEngine::Mariadb => Some("FLUSH SSL;\n"),
+        DbEngine::Mysql => Some("ALTER INSTANCE RELOAD TLS;\n"),
         DbEngine::Postgres => Some("SELECT pg_reload_conf();\n"),
         DbEngine::Valkey => None,
     }
@@ -344,8 +393,8 @@ pub fn users_in_file(engine: DbEngine) -> bool {
 /// with an `AUTH` line first ([`admin_input`]).
 pub fn admin_command(engine: DbEngine) -> Vec<String> {
     match engine {
-        DbEngine::Mariadb => vec![
-            "mariadb".into(),
+        DbEngine::Mariadb | DbEngine::Mysql => vec![
+            client(engine).into(),
             format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
             "--batch".into(),
             "--skip-column-names".into(),
@@ -360,6 +409,45 @@ pub fn admin_command(engine: DbEngine) -> Vec<String> {
             "--set=ON_ERROR_STOP=1".into(),
         ],
         DbEngine::Valkey => vec!["valkey-cli".into(), "--no-auth-warning".into()],
+    }
+}
+
+/// MariaDB's or MySQL's own client: `mariadb`, `mysql`.
+pub fn client(engine: DbEngine) -> &'static str {
+    match engine {
+        DbEngine::Mysql => "mysql",
+        _ => "mariadb",
+    }
+}
+
+/// MariaDB's or MySQL's dump tool: `mariadb-dump`, `mysqldump`.
+fn dump_tool(engine: DbEngine) -> &'static str {
+    match engine {
+        DbEngine::Mysql => "mysqldump",
+        _ => "mariadb-dump",
+    }
+}
+
+/// What keeps MariaDB's or MySQL's client from running its own commands that reach
+/// outside the database (`system`, `\!`, `source`, `tee`) when fed SQL Raptr didn't
+/// write. MariaDB's `--sandbox`; MySQL has none, so all its client commands are off but
+/// `delimiter` and `use` (dumps need them), and `system` by its own switch too.
+pub fn sandbox_args(engine: DbEngine) -> Vec<String> {
+    match engine {
+        DbEngine::Mysql => vec!["--skip-commands".into(), "--skip-system-command".into()],
+        _ => vec!["--sandbox".into()],
+    }
+}
+
+/// How MariaDB's or MySQL's users sign in with `password` (quoted): MySQL's with
+/// `mysql_native_password`, which every driver plugins bundle understands.
+pub(crate) fn identified_by(engine: DbEngine, password: &str) -> String {
+    match engine {
+        DbEngine::Mysql => format!(
+            "IDENTIFIED WITH mysql_native_password BY {}",
+            quote_str(password)
+        ),
+        _ => format!("IDENTIFIED BY {}", quote_str(password)),
     }
 }
 
@@ -437,7 +525,7 @@ pub fn valkey_arg(text: &str) -> String {
 /// networking); [`is_ready`] reads the answer.
 pub fn ready_sql(engine: DbEngine) -> &'static str {
     match engine {
-        DbEngine::Mariadb => "SELECT @@skip_networking;\n",
+        DbEngine::Mariadb | DbEngine::Mysql => "SELECT @@skip_networking;\n",
         DbEngine::Postgres => {
             "SELECT CASE WHEN current_setting('listen_addresses') = '' THEN 1 ELSE 0 END;\n"
         }
@@ -449,7 +537,7 @@ pub fn ready_sql(engine: DbEngine) -> &'static str {
 /// answers that it wants one: that's ready too.
 pub fn is_ready(engine: DbEngine, authed: bool, stdout: &str) -> bool {
     match engine {
-        DbEngine::Mariadb | DbEngine::Postgres => stdout.trim() == "0",
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => stdout.trim() == "0",
         DbEngine::Valkey => {
             let last = stdout.trim().lines().last().unwrap_or_default();
             last == "PONG" || (!authed && last.starts_with("NOAUTH"))
@@ -488,13 +576,13 @@ fn psql_arg(text: &str) -> String {
 /// Valkey, whose users are in its ACL file.
 pub fn create_sql(engine: DbEngine, name: &str, user: &str, password: &str) -> Option<String> {
     match engine {
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             let (db, account) = (quote_ident(name), account(user));
-            let pw = quote_str(password);
+            let by = identified_by(engine, password);
             Some(format!(
                 "CREATE DATABASE IF NOT EXISTS {db} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n\
-                 CREATE USER IF NOT EXISTS {account} IDENTIFIED BY {pw};\n\
-                 ALTER USER {account} IDENTIFIED BY {pw};\n\
+                 CREATE USER IF NOT EXISTS {account} {by};\n\
+                 ALTER USER {account} {by};\n\
                  GRANT ALL PRIVILEGES ON {db}.* TO {account};\n"
             ))
         }
@@ -527,7 +615,7 @@ pub fn create_sql(engine: DbEngine, name: &str, user: &str, password: &str) -> O
 /// ACL file).
 pub fn drop_sql(engine: DbEngine, name: &str, user: &str) -> String {
     match engine {
-        DbEngine::Mariadb => format!(
+        DbEngine::Mariadb | DbEngine::Mysql => format!(
             "DROP DATABASE IF EXISTS {};\nDROP USER IF EXISTS {};\n",
             quote_ident(name),
             account(user)
@@ -544,10 +632,10 @@ pub fn drop_sql(engine: DbEngine, name: &str, user: &str) -> String {
 /// Sets `user`'s password. `None` for Valkey (a new ACL file).
 pub fn password_sql(engine: DbEngine, user: &str, password: &str) -> Option<String> {
     match engine {
-        DbEngine::Mariadb => Some(format!(
-            "ALTER USER {} IDENTIFIED BY {};\n",
+        DbEngine::Mariadb | DbEngine::Mysql => Some(format!(
+            "ALTER USER {} {};\n",
             account(user),
-            quote_str(password)
+            identified_by(engine, password)
         )),
         DbEngine::Postgres => Some(format!(
             "ALTER ROLE {} WITH PASSWORD {};\n",
@@ -568,6 +656,13 @@ pub fn password_is_sql(engine: DbEngine, user: &str, password: &str) -> Option<S
             quote_str(user),
             quote_str(password)
         )),
+        // MySQL has no PASSWORD(): mysql_native_password's hash, worked out the same way.
+        DbEngine::Mysql => Some(format!(
+            "SELECT COUNT(*) FROM mysql.user WHERE User = {} AND Host = '%' AND \
+             authentication_string = CONCAT('*', UPPER(SHA1(UNHEX(SHA1({})))));\n",
+            quote_str(user),
+            quote_str(password)
+        )),
         DbEngine::Postgres | DbEngine::Valkey => None,
     }
 }
@@ -575,7 +670,7 @@ pub fn password_is_sql(engine: DbEngine, user: &str, password: &str) -> Option<S
 /// Each database's size: `name<TAB>bytes` lines (Valkey: its memory report).
 pub fn sizes_sql(engine: DbEngine) -> &'static str {
     match engine {
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             "SELECT table_schema, SUM(data_length + index_length) FROM information_schema.tables \
              GROUP BY table_schema;\n"
         }
@@ -638,17 +733,9 @@ pub fn dump_parts(
     auth: Option<(&str, &str)>,
 ) -> Vec<DumpPart> {
     match engine {
-        DbEngine::Mariadb => {
-            let mut cmd = vec![
-                "mariadb-dump".into(),
-                format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
-                "--single-transaction".into(),
-                "--routines".into(),
-                "--triggers".into(),
-                "--events".into(),
-                "--add-drop-database".into(),
-                "--databases".into(),
-            ];
+        DbEngine::Mariadb | DbEngine::Mysql => {
+            let mut cmd = mysql_dump(engine);
+            cmd.extend(["--add-drop-database".into(), "--databases".into()]);
             cmd.extend(databases.iter().cloned());
             vec![DumpPart {
                 file: MARIADB_DUMP_FILE.into(),
@@ -688,6 +775,24 @@ pub fn dump_parts(
     }
 }
 
+/// MariaDB's or MySQL's dump as the admin, consistent for InnoDB, with routines,
+/// triggers and events; MySQL's without GTIDs (it keeps no binary log, and a dump with
+/// them won't go back into a server that has its own).
+fn mysql_dump(engine: DbEngine) -> Vec<String> {
+    let mut cmd = vec![
+        dump_tool(engine).into(),
+        format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
+        "--single-transaction".into(),
+        "--routines".into(),
+        "--triggers".into(),
+        "--events".into(),
+    ];
+    if engine == DbEngine::Mysql {
+        cmd.push("--set-gtid-purged=OFF".into());
+    }
+    cmd
+}
+
 /// How a backup goes back in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Restore {
@@ -713,23 +818,21 @@ pub enum Restore {
 pub fn dump_one_part(engine: DbEngine, database: &str, auth: Option<(&str, &str)>) -> DumpPart {
     let file = format!("{database}.{}", dump_extension(engine));
     match engine {
-        DbEngine::Mariadb => DumpPart {
-            file,
-            cmd: vec![
-                "mariadb-dump".into(),
-                format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
-                "--single-transaction".into(),
-                "--routines".into(),
-                "--triggers".into(),
-                "--events".into(),
+        DbEngine::Mariadb | DbEngine::Mysql => {
+            let mut cmd = mysql_dump(engine);
+            cmd.extend([
                 "--skip-dump-date".into(),
                 "--add-drop-database".into(),
                 "--databases".into(),
                 database.into(),
-            ],
-            input: None,
-            gzip: false,
-        },
+            ]);
+            DumpPart {
+                file,
+                cmd,
+                input: None,
+                gzip: false,
+            }
+        }
         DbEngine::Postgres | DbEngine::Valkey => {
             let names = [database.to_string()];
             let mut part = dump_parts(engine, &names, auth)
@@ -750,7 +853,7 @@ pub fn dump_one_part(engine: DbEngine, database: &str, auth: Option<(&str, &str)
 /// The extension of [`dump_one_part`]'s file, in a server's backup.
 pub fn dump_extension(engine: DbEngine) -> &'static str {
     match engine {
-        DbEngine::Mariadb => "sql",
+        DbEngine::Mariadb | DbEngine::Mysql => "sql",
         DbEngine::Postgres => "pgdump",
         DbEngine::Valkey => "rdb",
     }
@@ -760,7 +863,7 @@ pub fn dump_extension(engine: DbEngine) -> &'static str {
 /// Raptr gzipped it. MariaDB's holds every database ([`extract_one`] takes one out).
 pub fn host_dump_file(engine: DbEngine, database: &str) -> (String, bool) {
     match engine {
-        DbEngine::Mariadb => (MARIADB_DUMP_FILE.into(), true),
+        DbEngine::Mariadb | DbEngine::Mysql => (MARIADB_DUMP_FILE.into(), true),
         DbEngine::Postgres => (pg_dump_file(database), false),
         DbEngine::Valkey => (VALKEY_DUMP_FILE.into(), false),
     }
@@ -778,15 +881,11 @@ pub fn has_sql_files(engine: DbEngine) -> bool {
 /// of the engine.
 pub fn export_command(engine: DbEngine, database: &str) -> Vec<String> {
     match engine {
-        DbEngine::Mariadb => vec![
-            "mariadb-dump".into(),
-            format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
-            "--single-transaction".into(),
-            "--routines".into(),
-            "--triggers".into(),
-            "--events".into(),
-            database.into(),
-        ],
+        DbEngine::Mariadb | DbEngine::Mysql => {
+            let mut cmd = mysql_dump(engine);
+            cmd.push(database.into());
+            cmd
+        }
         // None ([`has_sql_files`]): a command that only fails.
         DbEngine::Valkey => vec!["false".into()],
         DbEngine::Postgres => vec![
@@ -824,7 +923,7 @@ pub fn job_folder_command(file: &str) -> Vec<String> {
 pub fn user_options_file(engine: DbEngine, user: &str) -> String {
     match engine {
         DbEngine::Postgres => format!("user-{user}.pgpass"),
-        DbEngine::Mariadb | DbEngine::Valkey => format!("user-{user}.cnf"),
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Valkey => format!("user-{user}.cnf"),
     }
 }
 
@@ -832,7 +931,7 @@ pub fn user_options_file(engine: DbEngine, user: &str) -> String {
 pub fn user_options(engine: DbEngine, user: &str, password: &str) -> String {
     match engine {
         DbEngine::Postgres => format!("*:*:*:{user}:{password}\n"),
-        DbEngine::Mariadb | DbEngine::Valkey => {
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Valkey => {
             format!("[client]\nuser={user}\npassword={password}\n")
         }
     }
@@ -841,22 +940,24 @@ pub fn user_options(engine: DbEngine, user: &str, password: &str) -> String {
 /// Runs SQL from stdin in `database` as its own `user` (never the admin), so a file
 /// can't reach anything that user can't, signing in with `options` (the user's file,
 /// [`user_options`]). Run as [`UNPRIVILEGED_USER`]. Stops at the first error. MariaDB's
-/// client also refuses the file's commands that reach files (`--sandbox`) and local
-/// files for `LOAD DATA`.
+/// and MySQL's clients also refuse the file's commands that reach outside the database
+/// ([`sandbox_args`]) and local files for `LOAD DATA`.
 pub fn import_command(engine: DbEngine, database: &str, user: &str, options: &str) -> Vec<String> {
     match engine {
         DbEngine::Valkey => vec!["false".into()],
-        DbEngine::Mariadb => vec![
-            "mariadb".into(),
-            format!("--defaults-extra-file={options}"),
-            // Over TCP, as servers sign in: the user is `'user'@'%'`.
-            "--protocol=tcp".into(),
-            "--host=127.0.0.1".into(),
-            "--batch".into(),
-            "--sandbox".into(),
-            "--local-infile=0".into(),
-            format!("--database={database}"),
-        ],
+        DbEngine::Mariadb | DbEngine::Mysql => {
+            let mut cmd = vec![
+                client(engine).into(),
+                format!("--defaults-extra-file={options}"),
+                // Over TCP, as servers sign in: the user is `'user'@'%'`.
+                "--protocol=tcp".into(),
+                "--host=127.0.0.1".into(),
+                "--batch".into(),
+            ];
+            cmd.extend(sandbox_args(engine));
+            cmd.extend(["--local-infile=0".into(), format!("--database={database}")]);
+            cmd
+        }
         // Over TCP too: the socket would do, but servers come this way.
         DbEngine::Postgres => vec![
             "psql".into(),
@@ -872,10 +973,15 @@ pub fn import_command(engine: DbEngine, database: &str, user: &str, options: &st
     }
 }
 
-/// Ends every connection of `user` (an import that was cancelled).
+/// Ends every connection of `user` (an import that was cancelled). MySQL has no `KILL
+/// USER`: its SQL prints a `KILL` for each connection, to run next.
 pub fn kill_user_sql(engine: DbEngine, user: &str) -> String {
     match engine {
         DbEngine::Mariadb => format!("KILL HARD USER {};\n", quote_str(user)),
+        DbEngine::Mysql => format!(
+            "SELECT CONCAT('KILL ', id, ';') FROM information_schema.PROCESSLIST WHERE USER = {};\n",
+            quote_str(user)
+        ),
         DbEngine::Valkey => String::new(),
         DbEngine::Postgres => format!(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = {};\n",
@@ -894,8 +1000,8 @@ pub fn extract_one(
     out: &mut dyn std::io::Write,
 ) -> std::io::Result<bool> {
     match engine {
-        DbEngine::Mariadb => {
-            // mariadb-dump starts each database with this comment; what comes before the
+        DbEngine::Mariadb | DbEngine::Mysql => {
+            // mariadb-dump and mysqldump start each database with this comment; what comes before the
             // first is the settings every part needs.
             const MARK: &str = "-- Current Database: ";
             let wanted = format!("{MARK}{}", quote_ident(database));
@@ -927,7 +1033,7 @@ pub fn extract_one(
 
 pub fn restore_kind(engine: DbEngine) -> Restore {
     match engine {
-        DbEngine::Mariadb => Restore::Script,
+        DbEngine::Mariadb | DbEngine::Mysql => Restore::Script,
         DbEngine::Postgres => Restore::EachDatabase,
         DbEngine::Valkey => Restore::DataFile(VALKEY_DUMP_FILE),
     }
@@ -943,9 +1049,9 @@ pub fn restore_command(engine: DbEngine, database: &str) -> Vec<String> {
             "--single-transaction".into(),
         ],
         // A dump runs as the admin: no client command in it may reach a file.
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             let mut cmd = admin_command(engine);
-            cmd.push("--sandbox".into());
+            cmd.extend(sandbox_args(engine));
             cmd
         }
         DbEngine::Valkey => admin_command(engine),
@@ -957,7 +1063,7 @@ pub fn restore_command(engine: DbEngine, database: &str) -> Vec<String> {
 pub fn check_dump_command(engine: DbEngine) -> Vec<String> {
     match engine {
         DbEngine::Postgres => vec!["pg_restore".into(), "--list".into()],
-        DbEngine::Mariadb | DbEngine::Valkey => vec!["true".into()],
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Valkey => vec!["true".into()],
     }
 }
 
@@ -966,7 +1072,9 @@ pub fn check_dump_command(engine: DbEngine) -> Vec<String> {
 pub fn drop_for_restore_sql(engine: DbEngine, name: &str) -> String {
     match engine {
         DbEngine::Postgres => format!("DROP DATABASE IF EXISTS {} WITH (FORCE);\n", pg_ident(name)),
-        DbEngine::Mariadb => format!("DROP DATABASE IF EXISTS {};\n", quote_ident(name)),
+        DbEngine::Mariadb | DbEngine::Mysql => {
+            format!("DROP DATABASE IF EXISTS {};\n", quote_ident(name))
+        }
         DbEngine::Valkey => "FLUSHALL\n".into(),
     }
 }
@@ -987,10 +1095,22 @@ pub fn mariadb_check_command(databases: &[String]) -> Vec<String> {
 
 /// What the admin client runs to check a host after an update ([`admin_command`]): a
 /// query in each PostgreSQL database (connecting to it reads its catalog), Valkey's
-/// `PING` and `DBSIZE`. MariaDB's is [`mariadb_check_command`].
+/// `PING` and `DBSIZE`; for MySQL, whose image has no `mysqlcheck`, SQL that prints a
+/// `CHECK TABLE` of each of the databases' tables, to run next. MariaDB's is
+/// [`mariadb_check_command`].
 pub fn check_sql(engine: DbEngine, databases: &[String]) -> String {
     match engine {
-        DbEngine::Mariadb => "SELECT 1;\n".into(),
+        DbEngine::Mysql if !databases.is_empty() => {
+            let names: Vec<String> = databases.iter().map(|d| quote_str(d)).collect();
+            format!(
+                "SELECT CONCAT('CHECK TABLE `', REPLACE(TABLE_SCHEMA, '`', '``'), '`.`', \
+                 REPLACE(TABLE_NAME, '`', '``'), '`;') FROM information_schema.TABLES WHERE \
+                 TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA IN ({}) ORDER BY TABLE_SCHEMA, \
+                 TABLE_NAME;\n",
+                names.join(", ")
+            )
+        }
+        DbEngine::Mariadb | DbEngine::Mysql => "SELECT 1;\n".into(),
         DbEngine::Postgres => {
             let mut sql = String::new();
             for d in databases {
@@ -1008,9 +1128,9 @@ pub fn check_sql(engine: DbEngine, databases: &[String]) -> String {
     }
 }
 
-/// What's wrong according to a check's output, if anything: a table `mariadb-check`
-/// reports an error for, a PostgreSQL database with no answer, Valkey not answering
-/// `PONG` and a number of keys.
+/// What's wrong according to a check's output, if anything: a table `mariadb-check` (or
+/// MySQL's `CHECK TABLE`) reports an error for, a PostgreSQL database with no answer,
+/// Valkey not answering `PONG` and a number of keys.
 pub fn check_problem(engine: DbEngine, databases: &[String], output: &str) -> Option<String> {
     let lines: Vec<&str> = output
         .lines()
@@ -1018,6 +1138,12 @@ pub fn check_problem(engine: DbEngine, databases: &[String], output: &str) -> Op
         .filter(|l| !l.is_empty())
         .collect();
     match engine {
+        // "db.table<TAB>check<TAB>status<TAB>OK", or "error" and what's wrong.
+        DbEngine::Mysql => lines.iter().find_map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            (f.len() >= 4 && f[2].eq_ignore_ascii_case("error"))
+                .then(|| format!("{}: {}", f[0], f[3]))
+        }),
         DbEngine::Mariadb => {
             // "db.table   OK", or the table's name and then "error    : Corrupt".
             let mut table = "";
@@ -1054,7 +1180,12 @@ fn account(user: &str) -> String {
 mod tests {
     use super::*;
 
-    const ALL: [DbEngine; 3] = [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey];
+    const ALL: [DbEngine; 4] = [
+        DbEngine::Mariadb,
+        DbEngine::Mysql,
+        DbEngine::Postgres,
+        DbEngine::Valkey,
+    ];
 
     #[test]
     fn images_are_pinned_by_digest() {
@@ -1235,6 +1366,114 @@ mod tests {
     }
 
     #[test]
+    fn mysql_is_mariadb_with_its_own_clients() {
+        let e = DbEngine::Mysql;
+        let spec = spec(e);
+        assert!(spec.image.starts_with("mysql:8.4@sha256:"));
+        assert_eq!((spec.port, spec.first_port), (3306, 14306));
+        // Its range starts past MariaDB's 1000 and ends before PostgreSQL's.
+        assert!(spec.first_port >= spec_first(DbEngine::Mariadb) + 1000);
+        assert!(spec.first_port + 1000 <= spec_first(DbEngine::Postgres));
+        let args = server_args(e, 512);
+        for want in [
+            "--innodb-buffer-pool-size=256M",
+            "--max-connections=102",
+            "--collation-server=utf8mb4_unicode_ci",
+            "--mysql-native-password=ON",
+            "--skip-log-bin",
+        ] {
+            assert!(args.contains(&want.to_string()), "{want}: {args:?}");
+        }
+        assert_eq!(
+            env(e, true),
+            [
+                "MYSQL_ROOT_HOST=localhost",
+                "MYSQL_ROOT_PASSWORD_FILE=/etc/raptr/root-password"
+            ]
+        );
+        assert_eq!(env(e, false), ["MYSQL_ROOT_HOST=localhost"]);
+        assert_eq!(
+            secret_files(e, "pw", false),
+            vec![(
+                ROOT_OPTIONS_FILE,
+                "[client]\nuser=root\npassword=pw\n".to_string()
+            )]
+        );
+        assert_eq!(admin_command(e)[0], "mysql");
+        assert_eq!(tls_reload_sql(e), Some("ALTER INSTANCE RELOAD TLS;\n"));
+        assert!(tls_args(e).contains(&"--ssl-cert=/etc/raptr-tls/server.crt".to_string()));
+
+        // Plugins' old drivers sign in with mysql_native_password.
+        let sql = create_sql(e, "smp_lp", "smp_lp", "pw'1").unwrap();
+        assert!(sql.contains(
+            "CREATE USER IF NOT EXISTS 'smp_lp'@'%' IDENTIFIED WITH mysql_native_password BY 'pw''1';"
+        ));
+        assert!(sql.contains("GRANT ALL PRIVILEGES ON `smp_lp`.* TO 'smp_lp'@'%';"));
+        assert_eq!(
+            password_sql(e, "b", "x").unwrap(),
+            "ALTER USER 'b'@'%' IDENTIFIED WITH mysql_native_password BY 'x';\n"
+        );
+        let is = password_is_sql(e, "b", "x").unwrap();
+        assert!(
+            is.contains("CONCAT('*', UPPER(SHA1(UNHEX(SHA1('x'))))"),
+            "{is}"
+        );
+        assert!(!is.contains("PASSWORD("));
+        assert!(kill_user_sql(e, "u").starts_with("SELECT CONCAT('KILL ', id, ';')"));
+
+        // Dumps without GTIDs, by mysqldump.
+        let parts = dump_parts(e, &["a".into()], None);
+        assert_eq!(parts[0].file, MARIADB_DUMP_FILE);
+        assert_eq!(parts[0].cmd[0], "mysqldump");
+        assert!(parts[0].cmd.contains(&"--set-gtid-purged=OFF".to_string()));
+        assert!(parts[0].cmd.contains(&"--single-transaction".to_string()));
+        let one = dump_one_part(e, "a", None);
+        assert_eq!(one.file, "a.sql");
+        assert!(one.cmd.ends_with(&["--databases".into(), "a".into()]));
+        assert_eq!(export_command(e, "a")[0], "mysqldump");
+        assert_eq!(restore_kind(e), Restore::Script);
+        // Its image has no mysqlcheck: CHECK TABLE of each table, printed and then run.
+        let check = check_sql(e, &["a".into(), "b`c".into()]);
+        assert!(check.contains("CONCAT('CHECK TABLE `'"), "{check}");
+        assert!(check.contains("TABLE_SCHEMA IN ('a', 'b`c')"), "{check}");
+        assert_eq!(check_sql(e, &[]), "SELECT 1;\n");
+        let dbs = ["a".to_string()];
+        let ok = "a.t\tcheck\tstatus\tOK\na.u\tcheck\tstatus\tOK\n";
+        assert_eq!(check_problem(e, &dbs, ok), None);
+        let bad = "a.t\tcheck\twarning\tTable is marked as crashed\na.t\tcheck\terror\tCorrupt\n";
+        assert_eq!(check_problem(e, &dbs, bad).as_deref(), Some("a.t: Corrupt"));
+    }
+
+    fn spec_first(engine: DbEngine) -> u16 {
+        spec(engine).first_port
+    }
+
+    #[test]
+    fn mysql_runs_no_client_commands_from_files() {
+        let e = DbEngine::Mysql;
+        // MySQL's client has no --sandbox: its commands (system, \!, source, tee) are off.
+        let import = import_command(e, "a", "a_user", "/tmp/raptr-job.x/user-a_user.cnf");
+        assert_eq!(import[0], "mysql");
+        // Option files must come first for MySQL's client.
+        assert_eq!(
+            import[1],
+            "--defaults-extra-file=/tmp/raptr-job.x/user-a_user.cnf"
+        );
+        for want in [
+            "--skip-commands",
+            "--skip-system-command",
+            "--local-infile=0",
+        ] {
+            assert!(import.contains(&want.to_string()), "{want}: {import:?}");
+        }
+        assert!(!import.contains(&"--sandbox".to_string()));
+        let restore = restore_command(e, "a");
+        assert!(restore.contains(&"--skip-commands".to_string()));
+        assert!(restore.contains(&"--skip-system-command".to_string()));
+        assert_eq!(sandbox_args(DbEngine::Mariadb), ["--sandbox"]);
+    }
+
+    #[test]
     fn postgres_sql_is_quoted() {
         assert_eq!(pg_ident("a\"b"), "\"a\"\"b\"");
         // The same whatever standard_conforming_strings is.
@@ -1337,6 +1576,7 @@ mod tests {
     #[test]
     fn one_database_commands_carry_no_secrets() {
         let e = DbEngine::Mariadb;
+        assert_eq!(admin_command(e)[0], "mariadb");
         let part = dump_one_part(e, "a", None);
         assert_eq!(part.file, "a.sql");
         let one = part.cmd;

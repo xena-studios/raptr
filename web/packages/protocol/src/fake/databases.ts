@@ -1,4 +1,4 @@
-// The fake engine's databases: MariaDB, PostgreSQL and Valkey hosts in made-up
+// The fake engine's databases: MariaDB, MySQL, PostgreSQL and Valkey hosts in made-up
 // containers, their databases, links to servers, passwords, logs and backups, all in
 // memory. Like the real one, each Valkey database gets a host of its own.
 
@@ -41,6 +41,18 @@ const ENGINES: Record<
       { line: "11.4", releases: ["11.4.13", "11.4.14"] },
       { line: "11.8", releases: ["11.8.8", "11.8.9"] },
     ],
+  },
+  mysql: {
+    name: "MySQL",
+    version: "8.4",
+    port: 3306,
+    firstPort: 14306,
+    memory: 512,
+    scheme: "mysql",
+    variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
+    ready: "/usr/sbin/mysqld: ready for connections.",
+    // One line so far: no major moves.
+    lines: [{ line: "8.4", releases: ["8.4.10", "8.4.11"] }],
   },
   postgres: {
     name: "PostgreSQL",
@@ -1519,6 +1531,18 @@ function remoteConnection(
       command: tls
         ? `mariadb --host=${address} --port=${port} --user=${user} --password --ssl-ca=${caFile} --ssl-verify-server-cert ${database}`
         : `mariadb --host=${address} --port=${port} --user=${user} --password ${database}`,
+    };
+  // Connector/J wants a Java trust store, not a PEM file: MySQL's own URI form.
+  if (engine === "mysql")
+    return {
+      database,
+      user,
+      url: tls
+        ? `mysql://${user}@${at}:${port}/${database}?ssl-mode=VERIFY_IDENTITY&ssl-ca=${caFile}`
+        : `mysql://${user}@${at}:${port}/${database}`,
+      command: tls
+        ? `mysql --host=${address} --port=${port} --user=${user} --password --ssl-ca=${caFile} --ssl-mode=VERIFY_IDENTITY ${database}`
+        : `mysql --host=${address} --port=${port} --user=${user} --password ${database}`,
     };
   if (engine === "postgres")
     return {

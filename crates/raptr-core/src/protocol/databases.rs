@@ -4,13 +4,14 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
-/// host).
+/// A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one
+/// database per host).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DbEngine {
     #[default]
     Mariadb,
+    Mysql,
     Postgres,
     Valkey,
 }
@@ -101,10 +102,10 @@ pub struct DbHostCreate {
     /// A name; defaults to the engine's ("MariaDB").
     #[serde(default)]
     pub name: Option<String>,
-    /// mariadb (the default), postgres or valkey. A Valkey host holds one database.
+    /// mariadb (the default), mysql, postgres or valkey. A Valkey host holds one database.
     #[serde(default)]
     pub engine: DbEngine,
-    /// Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).
+    /// Defaults to the engine's (512 for MariaDB, MySQL and PostgreSQL, 128 for Valkey).
     #[serde(default)]
     pub memory_mb: Option<u32>,
     /// A version ("11.4", "11.8", "17", "18", "8.1", "9.1") or one of its tested
@@ -178,7 +179,8 @@ pub struct DatabaseCreate {
     /// valkey, a host of its own).
     #[serde(default)]
     pub host: Option<String>,
-    /// Which engine when no host is given: mariadb (the default), postgres or valkey.
+    /// Which engine when no host is given: mariadb (the default), mysql, postgres or
+    /// valkey.
     #[serde(default)]
     pub engine: Option<DbEngine>,
     /// What it's for: "luckperms". Letters, digits and _.
@@ -587,7 +589,8 @@ pub struct DbHostReachSet {
     #[serde(default)]
     pub allow: Option<Vec<DbAllowEntry>>,
     /// The port other computers connect to. Empty: the current one, or the next free one
-    /// from Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey).
+    /// from Raptr's range (33306+ for MariaDB, 34306+ for MySQL, 35432+ for PostgreSQL,
+    /// 36379+ for Valkey).
     #[serde(default)]
     pub port: Option<u16>,
     /// Refuse connections that don't use TLS (the default). Always on for internet.

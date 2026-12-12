@@ -1,4 +1,4 @@
-// One database's page: browsing it (tables, SQL and running queries for MariaDB and
+// One database's page: browsing it (tables, SQL and running queries for MariaDB, MySQL and
 // PostgreSQL; keys for Valkey), as its own user or its read-only user, and that
 // read-only user.
 import { useQuery } from "@tanstack/react-query";

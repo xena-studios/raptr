@@ -1,5 +1,5 @@
 //! The database browser (decision 0010, stage 3): a database's tables, rows and
-//! structure, the SQL editor and running queries (MariaDB, PostgreSQL), its keys
+//! structure, the SQL editor and running queries (MariaDB, MySQL, PostgreSQL), its keys
 //! (Valkey), and its read-only user.
 //!
 //! Everything runs as the database's own user or its read-only user, never the admin
@@ -79,7 +79,7 @@ impl Core {
         })
     }
 
-    /// The tables and views of a MariaDB or PostgreSQL database.
+    /// The tables and views of a MariaDB, MySQL or PostgreSQL database.
     pub fn database_tables(
         &self,
         id: &str,

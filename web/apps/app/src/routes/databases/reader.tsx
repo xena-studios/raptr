@@ -19,6 +19,7 @@ export const readerQuery = (id: string) => ({
 
 const READS: Record<Database["engine"], string> = {
   mariadb: "It can read every table of this database (SELECT, SHOW VIEW) and nothing else.",
+  mysql: "It can read every table of this database (SELECT, SHOW VIEW) and nothing else.",
   postgres:
     "It can connect to this database and read its tables, including ones made later, and nothing else.",
   valkey:

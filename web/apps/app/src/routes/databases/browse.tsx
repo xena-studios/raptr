@@ -1,4 +1,4 @@
-// A MariaDB or PostgreSQL database's browser: its tables (rows, sorted, filtered and
+// A MariaDB, MySQL or PostgreSQL database's browser: its tables (rows, sorted, filtered and
 // paged, edited by primary key; their structure), an SQL editor that's read-only until
 // changes are allowed, and the queries its users are running, with Kill. Everything
 // runs as the database's own user, or its read-only user when browsing as it.

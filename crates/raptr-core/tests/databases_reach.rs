@@ -140,31 +140,55 @@ fn reach_port(core: &Core, host: &str) -> u16 {
 
 #[test]
 fn mariadb_from_other_computers() {
-    if !wanted() {
-        return;
+    if wanted() {
+        mysql_like_from_other_computers(DbEngine::Mariadb);
     }
+}
+
+#[test]
+fn mysql_from_other_computers() {
+    if wanted() {
+        mysql_like_from_other_computers(DbEngine::Mysql);
+    }
+}
+
+/// A MariaDB or MySQL host opened to other computers: TLS required and checked against
+/// its CA, the allowlist, restarts, stopping and closing.
+#[allow(clippy::too_many_lines)]
+fn mysql_like_from_other_computers(engine: DbEngine) {
+    let id = engine.id();
+    let program = raptr_core::databases::engines::client(engine);
+    // Each client's own words for TLS checked against the CA, and for no TLS.
+    let ca = format!("--ssl-ca={CA}");
+    let (with_tls, without_tls): (Vec<&str>, &str) = match engine {
+        DbEngine::Mysql => (
+            vec![&ca, "--ssl-mode=VERIFY_IDENTITY"],
+            "--ssl-mode=DISABLED",
+        ),
+        _ => (vec![&ca, "--ssl-verify-server-cert"], "--skip-ssl"),
+    };
     let (dir, core, server) = common::setup();
     let paths = Paths::at(dir.path().to_path_buf());
     let _cleanup = Cleanup(host::scope(&paths));
     let db = core
-        .block_on(core.create_database(None, "lp", Some(server.clone())))
+        .block_on(core.create_database_with(Some(engine), None, "lp", Some(server.clone())))
         .unwrap();
     let c = core.database_connection(&db.id, Some(&server)).unwrap();
-    let name = host::docker_name(&paths, "mariadb");
+    let name = host::docker_name(&paths, id);
     // Off by default: nothing listens, nothing opened on purpose.
-    let view = core.block_on(core.db_host_reach("mariadb")).unwrap();
+    let view = core.block_on(core.db_host_reach(id)).unwrap();
     assert_eq!(view.reach.mode, ReachMode::Off);
     assert!(!view.listening);
-    assert_eq!(core.db_host_opened_on_purpose("mariadb"), None);
+    assert_eq!(core.db_host_opened_on_purpose(id), None);
 
     // Opening a host that started without TLS restarts it with TLS.
-    let said = open(&core, "mariadb", &LOCAL);
+    let said = open(&core, id, &LOCAL);
     assert!(said.contains("restarted to turn TLS on"), "{said}");
-    let port = reach_port(&core, "mariadb");
-    assert!(port >= 33306);
-    assert_eq!(core.db_host_opened_on_purpose("mariadb"), Some(port));
+    let port = reach_port(&core, id);
+    assert!(port >= raptr_core::databases::reach::first_port(engine));
+    assert_eq!(core.db_host_opened_on_purpose(id), Some(port));
     only_on_loopback(&name);
-    put_ca(&core, "mariadb", &name);
+    put_ca(&core, id, &name);
 
     let client = |extra: &[&str]| {
         let mut args = vec![
@@ -172,7 +196,7 @@ fn mariadb_from_other_computers() {
             "-e".into(),
             format!("MYSQL_PWD={}", c.password),
             name.clone(),
-            "mariadb".into(),
+            program.into(),
             format!("--host={OTHER}"),
             format!("--port={port}"),
             format!("--user={}", c.user),
@@ -187,14 +211,13 @@ fn mariadb_from_other_computers() {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         docker(&args)
     };
-    let with_tls = [&format!("--ssl-ca={CA}")[..], "--ssl-verify-server-cert"];
     // With TLS, its certificate checked against the host's CA: in.
     let out = client(&with_tls);
     assert!(out.status.success(), "{}", text(&out));
     let cipher = text(&out);
     assert!(cipher.contains("TLS") || cipher.contains("AES"), "{cipher}");
     // Without TLS: refused, and told why.
-    let out = client(&["--skip-ssl"]);
+    let out = client(&[without_tls]);
     assert!(!out.status.success());
     assert!(text(&out).contains("must use TLS"), "{}", text(&out));
 
@@ -204,10 +227,10 @@ fn mariadb_from_other_computers() {
         "-e",
         &format!("MYSQL_PWD={}", c.password),
         &name,
-        "mariadb",
+        program,
         "-h127.0.0.1",
         "-P3306",
-        "--skip-ssl",
+        without_tls,
         &format!("-u{}", c.user),
         "-N",
         &c.database,
@@ -219,11 +242,11 @@ fn mariadb_from_other_computers() {
     assert!(TcpStream::connect(("127.0.0.1", c.port)).is_ok());
 
     // Not on the list (another computer's address only): refused, and written down.
-    open(&core, "mariadb", &["10.255.255.254"]);
-    assert_eq!(reach_port(&core, "mariadb"), port);
+    open(&core, id, &["10.255.255.254"]);
+    assert_eq!(reach_port(&core, id), port);
     let out = client(&with_tls);
     assert!(!out.status.success(), "{}", text(&out));
-    let view = core.block_on(core.db_host_reach("mariadb")).unwrap();
+    let view = core.block_on(core.db_host_reach(id)).unwrap();
     assert!(view.refused >= 1);
     assert!(
         view.recent
@@ -234,39 +257,38 @@ fn mariadb_from_other_computers() {
     );
 
     // A restart: the forwarder comes back with it, TLS still on.
-    let said = open(&core, "mariadb", &LOCAL);
+    let said = open(&core, id, &LOCAL);
     assert!(!said.contains("restarted"), "{said}");
-    core.block_on(core.db_host_power("mariadb", HostAction::Restart))
+    core.block_on(core.db_host_power(id, HostAction::Restart))
         .unwrap();
-    assert_eq!(reach_port(&core, "mariadb"), port);
-    put_ca(&core, "mariadb", &name);
+    assert_eq!(reach_port(&core, id), port);
+    put_ca(&core, id, &name);
     let out = client(&with_tls);
     assert!(out.status.success(), "{}", text(&out));
 
     // Stopped: nothing listens. Closed: nothing listens when it runs again.
-    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+    core.block_on(core.db_host_power(id, HostAction::Stop))
         .unwrap();
-    let view = core.block_on(core.db_host_reach("mariadb")).unwrap();
+    let view = core.block_on(core.db_host_reach(id)).unwrap();
     assert!(!view.listening);
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
     let closed = ReachChange {
         mode: ReachMode::Off,
         ..ReachChange::default()
     };
-    core.block_on(core.set_db_host_reach("mariadb", closed))
-        .unwrap();
-    core.block_on(core.db_host_power("mariadb", HostAction::Start))
+    core.block_on(core.set_db_host_reach(id, closed)).unwrap();
+    core.block_on(core.db_host_power(id, HostAction::Start))
         .unwrap();
     assert_eq!(core.db_hosts()[0].state, HostState::Running);
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
-    assert_eq!(core.db_host_opened_on_purpose("mariadb"), None);
+    assert_eq!(core.db_host_opened_on_purpose(id), None);
     // Its list is kept for next time.
-    let view = core.block_on(core.db_host_reach("mariadb")).unwrap();
+    let view = core.block_on(core.db_host_reach(id)).unwrap();
     assert_eq!(view.reach.allow.len(), LOCAL.len());
 
     // Deleting the host forgets its CA.
-    core.block_on(core.delete_db_host("mariadb")).unwrap();
-    assert!(!raptr_core::databases::tls::has_ca(&paths, "mariadb"));
+    core.block_on(core.delete_db_host(id)).unwrap();
+    assert!(!raptr_core::databases::tls::has_ca(&paths, id));
 }
 
 #[test]

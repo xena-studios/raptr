@@ -301,12 +301,12 @@ pub static METHODS: &[Method] = &[
     ),
     method::<NoParams, Vec<DbHostView>>(
         "db_hosts_list",
-        "The database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
+        "The database hosts Raptr runs (MariaDB, MySQL, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
     )
     .read_only(),
     method::<DbHostCreate, Option<DbHostView>>(
         "db_host_create",
-        "Make a database host (MariaDB, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+        "Make a database host (MariaDB, MySQL, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
     ),
     method::<DbHostPower, Done>(
         "db_host_power",
@@ -380,7 +380,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseCreate, Option<DatabaseView>>(
         "database_create",
-        "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
+        "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB, MySQL and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), mysql, postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
     ),
     method::<DatabaseDelete, Done>(
         "database_delete",
@@ -460,7 +460,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseTablesQuery, Vec<DbTable>>(
         "database_tables",
-        "The tables and views in a MariaDB or PostgreSQL database, with the engine's estimate of their rows and their size.",
+        "The tables and views in a MariaDB, MySQL or PostgreSQL database, with the engine's estimate of their rows and their size.",
     )
     .read_only(),
     method::<DatabaseTableQuery, DbTableStructure>(
@@ -485,12 +485,12 @@ pub static METHODS: &[Method] = &[
     .destructive(),
     method::<DatabaseQuery, DbQueryOutcome>(
         "database_query",
-        "Run SQL in a MariaDB or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
+        "Run SQL in a MariaDB, MySQL or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<DatabaseQueriesQuery, Vec<DbRunningQuery>>(
         "database_queries",
-        "The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL).",
+        "The connections of a database's users and the queries they're running now (MariaDB, MySQL or PostgreSQL).",
     )
     .read_only(),
     method::<DatabaseQueryKill, Done>(

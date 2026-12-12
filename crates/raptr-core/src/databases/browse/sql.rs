@@ -35,7 +35,7 @@ pub struct Statement {
 /// empty statements. An error for a string, quoted name or comment left open.
 pub fn split(engine: DbEngine, sql: &str) -> Result<Vec<Statement>, String> {
     let chars: Vec<char> = sql.chars().collect();
-    let maria = engine == DbEngine::Mariadb;
+    let maria = engine.mysql_like();
     let mut out = Vec::new();
     let mut start = 0;
     let mut words = Vec::new();
@@ -306,9 +306,10 @@ pub fn check(engine: DbEngine, statements: &[Statement], write: bool) -> Result<
                  or \\copy) aren't run here."
             ));
         }
-        if engine == DbEngine::Mariadb && MARIADB_CLIENT.contains(&first) {
+        if engine.mysql_like() && MARIADB_CLIENT.contains(&first) {
             return Err(format!(
-                "Statement {n} is a command of the mariadb client ({}), which isn't run here.",
+                "Statement {n} is a command of the {} client ({}), which isn't run here.",
+                crate::databases::engines::client(engine),
                 first.to_lowercase()
             ));
         }
@@ -329,7 +330,7 @@ pub fn check(engine: DbEngine, statements: &[Statement], write: bool) -> Result<
         if s.run_comment {
             return read_only("has a /*! … */ comment that runs");
         }
-        if LEAVES_TRANSACTION.contains(&first) || (engine == DbEngine::Mariadb && first == "CALL") {
+        if LEAVES_TRANSACTION.contains(&first) || (engine.mysql_like() && first == "CALL") {
             return read_only(&format!("is {first}"));
         }
         if (first == "SET" || first == "RESET") && s.words.iter().any(|w| changes_transaction(w)) {
@@ -395,13 +396,13 @@ pub fn literal(engine: DbEngine, value: &str) -> Result<String, String> {
     }
 }
 
-/// A value for a column: NULL, a literal, or for a MariaDB binary column given as
+/// A value for a column: NULL, a literal, or for a MariaDB or MySQL binary column given as
 /// `0x…` hex, its bytes.
 pub fn value(engine: DbEngine, value: Option<&str>, binary: bool) -> Result<String, String> {
     let Some(v) = value else {
         return Ok("NULL".into());
     };
-    if engine == DbEngine::Mariadb && binary {
+    if engine.mysql_like() && binary {
         let hex = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X"));
         return match hex {
             Some(h) if h.len() % 2 == 0 && h.chars().all(|c| c.is_ascii_hexdigit()) => {
@@ -565,6 +566,42 @@ mod tests {
         assert!(checked(M, r"SELECT 'a\\b'", true).is_ok());
         // `use` in a string or as a column isn't the command.
         assert!(checked(M, "SELECT `use` FROM t", true).is_ok());
+    }
+
+    #[test]
+    fn mysql_client_commands_are_never_run() {
+        // MySQL's client has no --sandbox (its commands are off when it runs, too), so
+        // its shell and file commands are refused here first, wherever they are.
+        let my = DbEngine::Mysql;
+        for sql in [
+            "system ls",
+            "SYSTEM touch /tmp/x",
+            "select 1;\nsystem touch /tmp/x",
+            "\\! touch /tmp/x",
+            "select 1; \\! touch /tmp/x",
+            "SELECT 1 \\! touch /tmp/x",
+            "source /etc/raptr/root.cnf",
+            "\\. /etc/raptr/root.cnf",
+            "tee /tmp/out",
+            "use mysql",
+            "connect other",
+            "delimiter //",
+        ] {
+            let e = checked(my, sql, true).unwrap_err();
+            assert!(e.contains("client"), "{sql}: {e}");
+        }
+        let e = checked(my, "system ls", true).unwrap_err();
+        assert!(e.contains("mysql client"), "{e}");
+        // As for MariaDB: backticks, backslash escapes and `#` comments.
+        assert_eq!(
+            split(my, "SELECT `a;b`, 'it\\'s;'; # c;\nSELECT 2")
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(checked(my, "SELECT 'system \\! x' FROM t", true).is_ok());
+        assert!(checked(my, "CALL p()", false).is_err());
+        assert_eq!(value(my, Some("0x00ff"), true).unwrap(), "X'00ff'");
     }
 
     #[test]

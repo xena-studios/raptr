@@ -1,7 +1,7 @@
 // A server's Databases tab: the databases it uses, with how it reaches each (its address
 // depends on how the server runs), the variables it gets, the password and Unlink; "New
-// database" (one click: Raptr makes the MariaDB host the first time; PostgreSQL and Valkey
-// a choice away), "Link an existing one", and "Use for a plugin" for plugins whose
+// database" (one click: Raptr makes the MariaDB host the first time; MySQL, PostgreSQL and
+// Valkey a choice away), "Link an existing one", and "Use for a plugin" for plugins whose
 // database settings Raptr can write.
 import type { DatabasePluginsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
