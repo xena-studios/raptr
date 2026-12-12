@@ -88,7 +88,7 @@ does. A network's shared LuckPerms is one block:
 
 ```toml
 [databases.luckperms]
-engine = "mariadb"                # the default; or "postgres", "valkey"
+engine = "mariadb"                # the default; or "postgres", "valkey", "mongodb"
 plugins = ["luckperms"]           # set up to use it on each server that lists it
 
 [servers.survival]
@@ -105,7 +105,9 @@ databases = ["luckperms"]
 - A Valkey database (Redis-compatible) gets a small host of its own. Servers get it as
   `CACHE_REDIS_HOST`, `CACHE_REDIS_PORT`, `CACHE_REDIS_USER`, `CACHE_REDIS_PASSWORD` and
   `CACHE_REDIS_URL`, and templates as `{{db.cache.host}}` and so on (no `.name`).
-  `plugins` sets up MariaDB databases only.
+- A MongoDB database gets the same `DB_*` variables and templates as MariaDB's, and
+  `DOCS_MONGODB_URI` too: `mongodb://user:password@host:port/docs?authSource=docs`.
+- `plugins` sets up MariaDB databases, and MongoDB ones for LuckPerms.
 - A server that already uses a database by that label (linked by hand) keeps it, and it
   becomes the blueprint's.
 - A plugin with data in its own files (LuckPerms' H2) isn't switched by a sync: the preview
