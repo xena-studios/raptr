@@ -105,7 +105,13 @@ pub(crate) fn database_name(server: Option<&str>, label: &str, max: usize) -> Re
         name.insert_str(0, "db_");
     }
     name.truncate(max);
-    checked_name(&name, max)
+    let name = checked_name(&name, max)?;
+    if super::reserved_name(&name) {
+        return Err(Error::InvalidState(format!(
+            "\"{name}\" is a name the database engines keep for themselves. Choose another."
+        )));
+    }
+    Ok(name)
 }
 
 /// The user for database `name`: the same, cut to `max` (the engine's) and given a
@@ -1033,6 +1039,22 @@ mod tests {
         let pg = engines::spec(DbEngine::Postgres).max_name;
         let long = database_name(Some(&"s".repeat(60)), "luckperms", pg).unwrap();
         assert_eq!(long.len(), 63);
+        // The engines' own names are never a database's.
+        for label in [
+            "mysql",
+            "Postgres",
+            "template1",
+            "information-schema",
+            "pg_x",
+        ] {
+            let e = database_name(None, label, 64).unwrap_err().to_string();
+            assert!(e.contains("keep for themselves"), "{label}: {e}");
+        }
+        assert!(database_name(Some("pg"), "lp", 64).is_err());
+        assert_eq!(
+            database_name(Some("survival"), "mysql", 64).unwrap(),
+            "survival_mysql"
+        );
     }
 
     #[test]

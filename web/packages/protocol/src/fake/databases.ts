@@ -141,6 +141,22 @@ function password(): string {
   return out;
 }
 
+/** Names the engines keep for themselves (as the engine's `reserved_name`). */
+const RESERVED = [
+  "mysql",
+  "sys",
+  "information_schema",
+  "performance_schema",
+  "postgres",
+  "template0",
+  "template1",
+  "public",
+  "none",
+  "root",
+  "healthcheck",
+  "default",
+];
+
 /** A blueprint database's name: `network_luckperms`. */
 function dbName(blueprint: string, label: string): string {
   const base = blueprint
@@ -526,6 +542,8 @@ export class FakeDatabases {
     const lower = label.toLowerCase();
     if (server) this.world.server(server);
     const name = server ? `${server}_${lower}` : lower;
+    if (RESERVED.includes(name) || name.startsWith("pg_"))
+      throw failed(`"${name}" is a name the database engines keep for themselves. Choose another.`);
     if (server && this.list({ server }).some((d) => d.links.some((l) => l.label === lower)))
       throw failed(`This server already has a database called ${lower}.`);
     let h: FakeHost | undefined;
