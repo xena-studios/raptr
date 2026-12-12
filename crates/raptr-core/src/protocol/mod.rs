@@ -297,12 +297,12 @@ pub static METHODS: &[Method] = &[
     ),
     method::<NoParams, Vec<DbHostView>>(
         "db_hosts_list",
-        "The database hosts Raptr runs (MariaDB in a container), with their state, port on this computer, memory and how many databases each holds.",
+        "The database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
     )
     .read_only(),
     method::<DbHostCreate, Option<DbHostView>>(
         "db_host_create",
-        "Make a database host (MariaDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+        "Make a database host (MariaDB, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
     ),
     method::<DbHostPower, Done>(
         "db_host_power",
@@ -347,7 +347,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseCreate, Option<DatabaseView>>(
         "database_create",
-        "Make a database with its own user (in a MariaDB host, made the first time), and link it to a server: the server gets its address and password as environment variables and {{db.<label>.*}} in templates from its next start. database_use_plugin puts it in a plugin's settings.",
+        "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
     ),
     method::<DatabaseDelete, Done>(
         "database_delete",

@@ -3767,7 +3767,7 @@
       }
     },
     "db_hosts_list": {
-      "description": "The database hosts Raptr runs (MariaDB in a container), with their state, port on this computer, memory and how many databases each holds.",
+      "description": "The database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -3786,14 +3786,16 @@
               "type": "string"
             },
             "engine": {
-              "description": "A database engine. MariaDB for now.",
+              "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
               "type": "string",
               "enum": [
-                "mariadb"
+                "mariadb",
+                "postgres",
+                "valkey"
               ]
             },
             "version": {
-              "description": "The version line: \"11.4\".",
+              "description": "The version line: \"11.4\", \"17\", \"8.1\".",
               "type": "string"
             },
             "port": {
@@ -3886,7 +3888,7 @@
       }
     },
     "db_host_create": {
-      "description": "Make a database host (MariaDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+      "description": "Make a database host (MariaDB, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -3901,15 +3903,17 @@
             "default": null
           },
           "engine": {
-            "description": "mariadb (the only one so far).",
+            "description": "mariadb (the default), postgres or valkey. A Valkey host holds one database.",
             "type": "string",
             "enum": [
-              "mariadb"
+              "mariadb",
+              "postgres",
+              "valkey"
             ],
             "default": "mariadb"
           },
           "memory_mb": {
-            "description": "Defaults to the engine's (512 for MariaDB).",
+            "description": "Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).",
             "type": [
               "integer",
               "null"
@@ -3944,14 +3948,16 @@
             "type": "string"
           },
           "engine": {
-            "description": "A database engine. MariaDB for now.",
+            "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
             "type": "string",
             "enum": [
-              "mariadb"
+              "mariadb",
+              "postgres",
+              "valkey"
             ]
           },
           "version": {
-            "description": "The version line: \"11.4\".",
+            "description": "The version line: \"11.4\", \"17\", \"8.1\".",
             "type": "string"
           },
           "port": {
@@ -4452,10 +4458,12 @@
               "type": "string"
             },
             "engine": {
-              "description": "A database engine. MariaDB for now.",
+              "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
               "type": "string",
               "enum": [
-                "mariadb"
+                "mariadb",
+                "postgres",
+                "valkey"
               ]
             },
             "name": {
@@ -4527,7 +4535,7 @@
       }
     },
     "database_create": {
-      "description": "Make a database with its own user (in a MariaDB host, made the first time), and link it to a server: the server gets its address and password as environment variables and {{db.<label>.*}} in templates from its next start. database_use_plugin puts it in a plugin's settings.",
+      "description": "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -4538,10 +4546,24 @@
         "type": "object",
         "properties": {
           "host": {
-            "description": "The host to make it in; empty: the MariaDB host, made the first time.",
+            "description": "The host to make it in; empty: the engine's first host, made the first time (for\nvalkey, a host of its own).",
             "type": [
               "string",
               "null"
+            ],
+            "default": null
+          },
+          "engine": {
+            "description": "Which engine when no host is given: mariadb (the default), postgres or valkey.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "mariadb",
+              "postgres",
+              "valkey",
+              null
             ],
             "default": null
           },
@@ -4583,10 +4605,12 @@
             "type": "string"
           },
           "engine": {
-            "description": "A database engine. MariaDB for now.",
+            "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
             "type": "string",
             "enum": [
-              "mariadb"
+              "mariadb",
+              "postgres",
+              "valkey"
             ]
           },
           "name": {
@@ -4813,7 +4837,7 @@
             "type": "string"
           },
           "url": {
-            "description": "`mysql://user@host:port/database`, without the password.",
+            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),\nwithout the password.",
             "type": "string"
           },
           "variables": {

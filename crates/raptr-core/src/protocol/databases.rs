@@ -4,12 +4,15 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A database engine. MariaDB for now.
+/// A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
+/// host).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DbEngine {
     #[default]
     Mariadb,
+    Postgres,
+    Valkey,
 }
 
 /// What a database host is doing.
@@ -33,7 +36,7 @@ pub struct DbHostView {
     pub id: String,
     pub name: String,
     pub engine: DbEngine,
-    /// The version line: "11.4".
+    /// The version line: "11.4", "17", "8.1".
     pub version: String,
     /// Its port on this computer (127.0.0.1 only).
     pub port: u16,
@@ -92,10 +95,10 @@ pub struct DbHostCreate {
     /// A name; defaults to the engine's ("MariaDB").
     #[serde(default)]
     pub name: Option<String>,
-    /// mariadb (the only one so far).
+    /// mariadb (the default), postgres or valkey. A Valkey host holds one database.
     #[serde(default)]
     pub engine: DbEngine,
-    /// Defaults to the engine's (512 for MariaDB).
+    /// Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).
     #[serde(default)]
     pub memory_mb: Option<u32>,
 }
@@ -161,9 +164,13 @@ pub struct DbHostLogs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseCreate {
-    /// The host to make it in; empty: the MariaDB host, made the first time.
+    /// The host to make it in; empty: the engine's first host, made the first time (for
+    /// valkey, a host of its own).
     #[serde(default)]
     pub host: Option<String>,
+    /// Which engine when no host is given: mariadb (the default), postgres or valkey.
+    #[serde(default)]
+    pub engine: Option<DbEngine>,
     /// What it's for: "luckperms". Letters, digits and _.
     pub label: String,
     /// Link it to this server (its name becomes `<server>_<label>`).
@@ -227,7 +234,8 @@ pub struct DatabaseConnection {
     pub port: u16,
     pub database: String,
     pub user: String,
-    /// `mysql://user@host:port/database`, without the password.
+    /// `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
+    /// without the password.
     pub url: String,
     /// The environment variables the server gets (when asked for a server).
     pub variables: Vec<String>,

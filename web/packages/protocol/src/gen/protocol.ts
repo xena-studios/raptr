@@ -1548,7 +1548,7 @@ export interface WorkshopSetResult {
   note: string;
 }
 
-/** The database hosts Raptr runs (MariaDB in a container), with their state, port on this computer, memory and how many databases each holds. */
+/** The database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds. */
 /**
  * No parameters.
  */
@@ -1558,11 +1558,12 @@ export type DbHostsListResult = {
   id: string;
   name: string;
   /**
-   * A database engine. MariaDB for now.
+   * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
+   * host).
    */
-  engine: "mariadb";
+  engine: "mariadb" | "postgres" | "valkey";
   /**
-   * The version line: "11.4".
+   * The version line: "11.4", "17", "8.1".
    */
   version: string;
   /**
@@ -1593,18 +1594,18 @@ export type DbHostsListResult = {
   created: string;
 }[];
 
-/** Make a database host (MariaDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed. */
+/** Make a database host (MariaDB, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed. */
 export interface DbHostCreateParams {
   /**
    * A name; defaults to the engine's ("MariaDB").
    */
   name?: string | null;
   /**
-   * mariadb (the only one so far).
+   * mariadb (the default), postgres or valkey. A Valkey host holds one database.
    */
-  engine?: "mariadb";
+  engine?: "mariadb" | "postgres" | "valkey";
   /**
-   * Defaults to the engine's (512 for MariaDB).
+   * Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).
    */
   memory_mb?: number | null;
 }
@@ -1613,11 +1614,12 @@ export type DbHostCreateResult = {
   id: string;
   name: string;
   /**
-   * A database engine. MariaDB for now.
+   * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
+   * host).
    */
-  engine: "mariadb";
+  engine: "mariadb" | "postgres" | "valkey";
   /**
-   * The version line: "11.4".
+   * The version line: "11.4", "17", "8.1".
    */
   version: string;
   /**
@@ -1859,9 +1861,10 @@ export type DatabasesListResult = {
   host: string;
   host_name: string;
   /**
-   * A database engine. MariaDB for now.
+   * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
+   * host).
    */
-  engine: "mariadb";
+  engine: "mariadb" | "postgres" | "valkey";
   /**
    * Its name in the engine.
    */
@@ -1892,12 +1895,17 @@ export type DatabasesListResult = {
   created: string;
 }[];
 
-/** Make a database with its own user (in a MariaDB host, made the first time), and link it to a server: the server gets its address and password as environment variables and {{db.<label>.*}} in templates from its next start. database_use_plugin puts it in a plugin's settings. */
+/** Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings. */
 export interface DatabaseCreateParams {
   /**
-   * The host to make it in; empty: the MariaDB host, made the first time.
+   * The host to make it in; empty: the engine's first host, made the first time (for
+   * valkey, a host of its own).
    */
   host?: string | null;
+  /**
+   * Which engine when no host is given: mariadb (the default), postgres or valkey.
+   */
+  engine?: "mariadb" | "postgres" | "valkey" | null;
   /**
    * What it's for: "luckperms". Letters, digits and _.
    */
@@ -1916,9 +1924,10 @@ export type DatabaseCreateResult = {
   host: string;
   host_name: string;
   /**
-   * A database engine. MariaDB for now.
+   * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
+   * host).
    */
-  engine: "mariadb";
+  engine: "mariadb" | "postgres" | "valkey";
   /**
    * Its name in the engine.
    */
@@ -2031,7 +2040,8 @@ export interface DatabaseConnectionResult {
   database: string;
   user: string;
   /**
-   * `mysql://user@host:port/database`, without the password.
+   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
+   * without the password.
    */
   url: string;
   /**

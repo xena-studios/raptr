@@ -2,7 +2,8 @@
 //! deleted unless Raptr just made it), a network per linked container server (shared with
 //! that server alone, which reaches the host on it as `db-<id>`), port on 127.0.0.1
 //! from Raptr's range (checked at every start, moved if taken), hardened like server
-//! containers, 60 s to stop before a kill.
+//! containers, 60 s to stop before a kill. The same for every engine: what differs is in
+//! `engines`.
 //!
 //! The container, volume and network are all named `raptr-db-<scope>-<id>`, where the
 //! scope is a short hash of the data folder, so two data folders (and tests) never use
@@ -30,8 +31,6 @@ use crate::server::Inner;
 use crate::storage::paths::Paths;
 use crate::{Error, Event, Result, ServerState};
 
-/// How long a host gets to stop before it's killed.
-pub const STOP_TIMEOUT_SECS: i32 = 60;
 /// How long to wait for a host to answer after starting it.
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long after its last linked server stops a host stops.
@@ -415,7 +414,10 @@ async fn start_inner(
     let name = docker_name(&inner.paths, id);
     if setup == Setup::Normal && docker::is_running(&docker, &name).await {
         // Already running: give it time to answer, but never replace it for not answering.
-        let ready = wait_until_ready(&docker, &host, &name, say, RUNNING_ANSWER_TIMEOUT).await;
+        let users = file_users(inner, &host)?;
+        let auth = auth_of(&users);
+        let ready =
+            wait_until_ready(&docker, &host, &name, say, RUNNING_ANSWER_TIMEOUT, auth).await;
         return match ready {
             Ok(()) => {
                 if host.data_gone {
@@ -460,6 +462,27 @@ fn set_data_gone(inner: &Inner, id: &str, gone: bool) -> Result<()> {
     })
 }
 
+/// The users a host's engine reads from a file Raptr writes (Valkey's), with their
+/// passwords: its databases'. Empty for the other engines.
+pub(crate) fn file_users(inner: &Inner, host: &DbHost) -> Result<Vec<(String, String)>> {
+    if !engines::users_in_file(host.engine) {
+        return Ok(Vec::new());
+    }
+    let state = inner.dbs.snapshot();
+    let mut users = Vec::new();
+    for d in state.databases.iter().filter(|d| d.host == host.id) {
+        let password = secrets::require(&inner.paths, &super::dumps::password_key(&d.id))?;
+        users.push((d.user.clone(), password));
+    }
+    Ok(users)
+}
+
+/// Who Raptr's own commands sign in as, where the engine has no admin (Valkey: its
+/// database's user, when it has one).
+fn auth_of(users: &[(String, String)]) -> Option<(&str, &str)> {
+    users.first().map(|(u, p)| (u.as_str(), p.as_str()))
+}
+
 /// What a host whose data is gone says.
 pub(crate) fn gone_message(host: &DbHost, why: &str) -> String {
     format!(
@@ -484,13 +507,14 @@ async fn data_gone(inner: &Inner, docker: &Docker, host: &DbHost, why: &str) -> 
 async fn volume_holds(
     docker: &Docker,
     name: &str,
-    data_dir: &str,
+    spec: &engines::EngineSpec,
 ) -> Result<(Option<String>, bool)> {
+    let data_dir = spec.data_dir;
     let mark = db::read_file(docker, name, &format!("{data_dir}/{}", engines::MARK_FILE))
         .await?
         .map(|f| String::from_utf8_lossy(&f).trim().to_string());
-    // A small file every MariaDB data folder has.
-    let data = db::read_file(docker, name, &format!("{data_dir}/aria_log_control"))
+    // A small file every data folder of the engine has.
+    let data = db::read_file(docker, name, &format!("{data_dir}/{}", spec.data_file))
         .await?
         .is_some();
     Ok((mark, data))
@@ -555,13 +579,13 @@ async fn start_container(
         port: spec.port,
         host_port: port,
         memory_mb: u64::from(host.memory_mb),
-        stop_timeout_secs: i64::from(STOP_TIMEOUT_SECS),
+        stop_timeout_secs: i64::from(spec.stop_timeout_secs),
     };
     let mut init = made_now;
     if !made_now {
         // Look at what's in it through a container that doesn't start.
         db::create(docker, &make(false, port)).await?;
-        let (mark, data) = volume_holds(docker, &name, spec.data_dir).await?;
+        let (mark, data) = volume_holds(docker, &name, &spec).await?;
         let unfinished = mark.is_some() && mark == host.setup_mark;
         match (&host.volume_mark, setup) {
             (_, Setup::Keep) if mark.is_some() || data => {
@@ -630,18 +654,29 @@ async fn start_container(
             )
             .await?;
         }
-        let options = engines::root_options(host.engine, &password);
-        let mut files: Vec<(&str, &[u8], u32)> =
-            vec![(engines::ROOT_OPTIONS_FILE, options.as_bytes(), 0o600)];
-        if init {
-            files.push((engines::ROOT_PASSWORD_FILE, password.as_bytes(), 0o600));
-        }
+        let secret_files = engines::secret_files(host.engine, &password, init);
+        let secret_files: Vec<(&str, &[u8], u32)> = secret_files
+            .iter()
+            .map(|(f, content)| (*f, content.as_bytes(), 0o600))
+            .collect();
+        let users = file_users(inner, host)?;
+        let config_files = engines::config_files(host.engine, &users);
         let secrets_dir = engines::SECRETS_DIR.trim_start_matches('/');
         let (parent, sub) = secrets_dir.rsplit_once('/').unwrap_or(("", secrets_dir));
         let mut tried = Vec::new();
         loop {
             db::create(docker, &make(init, port)).await?;
-            db::put_files(docker, &name, &format!("/{parent}"), Some(sub), &files).await?;
+            if !secret_files.is_empty() {
+                db::put_files(
+                    docker,
+                    &name,
+                    &format!("/{parent}"),
+                    Some(sub),
+                    &secret_files,
+                )
+                .await?;
+            }
+            put_config(docker, &name, &config_files).await?;
             join_pairs(inner, docker, &host.id).await;
             match db::start(docker, &name).await {
                 Ok(()) => break,
@@ -655,7 +690,7 @@ async fn start_container(
                 Err(e) => return Err(e),
             }
         }
-        wait_until_ready(docker, host, &name, say, READY_TIMEOUT).await?;
+        wait_until_ready(docker, host, &name, say, READY_TIMEOUT, auth_of(&users)).await?;
         // Only now is the volume the host's.
         inner.dbs.modify(paths, |s| {
             if let Some(h) = s.hosts.iter_mut().find(|h| h.id == host.id) {
@@ -681,6 +716,40 @@ async fn start_container(
         });
     }
     result
+}
+
+/// Puts the engine's settings files ([`engines::config_files`]) in the container.
+async fn put_config(docker: &Docker, name: &str, files: &[(&str, String)]) -> Result<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let files: Vec<(&str, &[u8], u32)> = files
+        .iter()
+        .map(|(f, content)| (*f, content.as_bytes(), 0o644))
+        .collect();
+    db::put_files(docker, name, engines::CONFIG_DIR, None, &files).await
+}
+
+/// For what an engine reads only as it starts (Valkey's users, a dump put back): stops
+/// the running host, puts its settings for `users` and `data` (into its data folder) in
+/// its container, starts it again and waits until it answers. The caller holds its lock.
+pub(crate) async fn restart_with(
+    inner: &Inner,
+    host: &DbHost,
+    users: &[(String, String)],
+    data: &[(&str, &[u8])],
+) -> Result<()> {
+    let docker = docker::connect().await?;
+    let name = docker_name(&inner.paths, &host.id);
+    let spec = engines::spec(host.engine);
+    db::stop(&docker, &name, spec.stop_timeout_secs).await?;
+    put_config(&docker, &name, &engines::config_files(host.engine, users)).await?;
+    if !data.is_empty() {
+        let files: Vec<(&str, &[u8], u32)> = data.iter().map(|(f, b)| (*f, *b, 0o644)).collect();
+        db::put_files(&docker, &name, spec.data_dir, None, &files).await?;
+    }
+    db::start(&docker, &name).await?;
+    wait_until_ready(&docker, host, &name, &|_| {}, READY_TIMEOUT, auth_of(users)).await
 }
 
 fn new_mark() -> String {
@@ -746,17 +815,23 @@ fn port_clash(e: &Error) -> bool {
 }
 
 /// Whether the host takes connections (not just the setup's private start).
-async fn answers(docker: &Docker, name: &str, engine: super::DbEngine) -> bool {
+async fn answers(
+    docker: &Docker,
+    name: &str,
+    engine: super::DbEngine,
+    auth: Option<(&str, &str)>,
+) -> bool {
+    let input = engines::admin_input(engine, auth, engines::ready_sql(engine));
     db::exec_within(
         ANSWER_LIMIT,
         docker,
         name,
         &engines::admin_command(engine),
-        Input::Bytes(engines::ready_sql(engine).as_bytes()),
+        Input::Bytes(input.as_bytes()),
         Output::Keep,
     )
     .await
-    .is_ok_and(|out| out.ok() && out.stdout_text().trim() == "0")
+    .is_ok_and(|out| out.ok() && engines::is_ready(engine, auth.is_some(), &out.stdout_text()))
 }
 
 /// Waits up to `limit` for the host to answer, asking again every second.
@@ -766,13 +841,14 @@ async fn wait_until_ready(
     name: &str,
     say: &(dyn Fn(String) + Send + Sync),
     limit: Duration,
+    auth: Option<(&str, &str)>,
 ) -> Result<()> {
     let started = Instant::now();
     let mut said = false;
     loop {
         match db::status(docker, name).await {
             Some((true, _)) => {
-                if answers(docker, name, host.engine).await {
+                if answers(docker, name, host.engine, auth).await {
                     return Ok(());
                 }
             }
@@ -823,7 +899,8 @@ pub(crate) async fn stop_locked(inner: &Arc<Inner>, id: &str) -> Result<()> {
         || host(inner, id).is_ok_and(|h| h.data_gone);
     if docker::is_running(&docker, &name).await {
         set_live(inner, id, HostState::Stopping, None);
-        if let Err(e) = db::stop(&docker, &name, STOP_TIMEOUT_SECS).await {
+        let timeout = host(inner, id).map_or(60, |h| engines::spec(h.engine).stop_timeout_secs);
+        if let Err(e) = db::stop(&docker, &name, timeout).await {
             set_live(inner, id, HostState::Failed, Some(e.to_string()));
             return Err(e);
         }
@@ -836,8 +913,8 @@ pub(crate) async fn stop_locked(inner: &Arc<Inner>, id: &str) -> Result<()> {
 
 // Running SQL ----------------------------------------------------------------------------
 
-/// Runs `sql` as the admin in the running host; its output. `hide` are passwords in the
-/// SQL, never repeated in an error.
+/// Runs `sql` (Valkey: commands) as the admin in the running host; its output. `hide`
+/// are passwords in the SQL, never repeated in an error.
 pub(crate) async fn admin_sql(
     inner: &Inner,
     host: &DbHost,
@@ -846,24 +923,31 @@ pub(crate) async fn admin_sql(
 ) -> Result<String> {
     let docker = docker::connect().await?;
     let name = docker_name(&inner.paths, &host.id);
+    let users = file_users(inner, host)?;
+    let auth = auth_of(&users);
+    let mut hide = hide.to_vec();
+    hide.extend(auth.map(|(_, p)| p));
+    let input = engines::admin_input(host.engine, auth, sql);
     let out = db::exec_within(
         ADMIN_LIMIT,
         &docker,
         &name,
         &engines::admin_command(host.engine),
-        Input::Bytes(sql.as_bytes()),
+        Input::Bytes(input.as_bytes()),
         Output::Keep,
     )
     .await?;
-    if out.ok() {
-        Ok(out.stdout_text())
-    } else {
-        Err(Error::Other(format!(
+    let refused = |text: &str| {
+        Error::Other(format!(
             "{} refused: {}",
             host.name,
-            hidden(&out.stderr, hide)
-        )))
+            hidden(text.trim(), &hide)
+        ))
+    };
+    if !out.ok() {
+        return Err(refused(&out.stderr));
     }
+    engines::admin_output(host.engine, auth.is_some(), &out.stdout_text()).map_err(|e| refused(&e))
 }
 
 /// `text` with each of `secrets` replaced.
@@ -893,8 +977,21 @@ pub(crate) fn sizes(paths: &Paths, host: &str) -> Option<HashMap<String, u64>> {
 /// Asks the running host for its databases' sizes.
 pub(crate) async fn refresh_sizes(inner: &Inner, id: &str) -> Result<()> {
     let host = host(inner, id)?;
-    let output = admin_sql(inner, &host, engines::sizes_sql(host.engine), &[]).await?;
-    let sizes = engines::parse_sizes(&output).into_iter().collect();
+    let state = inner.dbs.snapshot();
+    let names: Vec<&str> = state
+        .databases
+        .iter()
+        .filter(|d| d.host == id)
+        .map(|d| d.name.as_str())
+        .collect();
+    let sizes = if names.is_empty() {
+        HashMap::new()
+    } else {
+        let output = admin_sql(inner, &host, engines::sizes_sql(host.engine), &[]).await?;
+        engines::parse_sizes(host.engine, &output, &names)
+            .into_iter()
+            .collect()
+    };
     SIZES
         .lock()
         .unwrap_or_else(|e| e.into_inner())

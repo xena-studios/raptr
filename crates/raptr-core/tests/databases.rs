@@ -550,3 +550,437 @@ fn a_container_server_reaches_its_database_by_name() {
     }
     docker(&["rm", "-f", "raptr-box", "raptr-box2"]);
 }
+
+/// The image as `docker run` takes it: `name@sha256:…`.
+fn image_of(engine: DbEngine) -> String {
+    let image = engines::spec(engine).image;
+    format!(
+        "{}@{}",
+        image
+            .rsplit_once(':')
+            .map_or(image, |(n, _)| n)
+            .split('@')
+            .next()
+            .unwrap(),
+        image.split('@').nth(1).unwrap()
+    )
+}
+
+/// Runs SQL as a PostgreSQL user over TCP from `container`, with the password in the
+/// client's environment.
+fn psql_as(container: &str, user: &str, password: &str, database: &str, sql: &str) -> Output {
+    docker(&[
+        "exec",
+        "-e",
+        &format!("PGPASSWORD={password}"),
+        container,
+        "psql",
+        "-h",
+        "127.0.0.1",
+        "-U",
+        user,
+        "-d",
+        database,
+        "-X",
+        "-A",
+        "-t",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        sql,
+    ])
+}
+
+#[test]
+fn postgres_hosts_databases_passwords_and_dumps() {
+    if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
+        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
+        return;
+    }
+    let (dir, core, server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+
+    // A PostgreSQL database for a server makes its host the first time.
+    let db = core
+        .block_on(core.create_database_with(
+            Some(DbEngine::Postgres),
+            None,
+            "Plan",
+            Some(server.clone()),
+        ))
+        .unwrap();
+    assert_eq!(db.id, "postgres/fake_plan");
+    assert_eq!(db.user, "fake_plan");
+    let h = core
+        .db_hosts()
+        .into_iter()
+        .find(|h| h.host.id == "postgres")
+        .unwrap();
+    assert_eq!(h.host.engine, DbEngine::Postgres);
+    assert_eq!(h.state, HostState::Running, "{:?}", h.last_error);
+    assert!(h.host.port >= 15432);
+    assert_eq!(h.host.memory_mb, 512);
+    assert_eq!(core.db_host_backups("postgres").unwrap().len(), 1);
+    let name = host::docker_name(&paths, "postgres");
+    let published = text(&docker(&["port", &name]));
+    assert!(
+        published.contains(&format!("127.0.0.1:{}", h.host.port)),
+        "{published}"
+    );
+    assert!(!published.contains("0.0.0.0"), "{published}");
+    assert!(TcpStream::connect(("127.0.0.1", h.host.port)).is_ok());
+
+    // The user signs in over TCP and owns its database.
+    let c = core.database_connection(&db.id, Some(&server)).unwrap();
+    assert_eq!((c.host.as_str(), c.port), ("127.0.0.1", h.host.port));
+    let out = psql_as(
+        &name,
+        &c.user,
+        &c.password,
+        &c.database,
+        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'one');",
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let count = |c: &raptr_core::databases::Connection| {
+        let out = psql_as(
+            &name,
+            &c.user,
+            &c.password,
+            &c.database,
+            "SELECT COUNT(*) FROM t;",
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(count(&c), "1");
+
+    // …and nothing else: not another database, nor the engine's own.
+    let other = core
+        .block_on(core.create_database(Some("postgres".into()), "other", None))
+        .unwrap();
+    let o = core.database_connection(&other.id, None).unwrap();
+    for database in [o.database.as_str(), "postgres", "template1"] {
+        let out = psql_as(&name, &c.user, &c.password, database, "SELECT 1;");
+        assert!(!out.status.success(), "{database}: {}", text(&out));
+        assert!(text(&out).contains("permission denied"), "{}", text(&out));
+    }
+    let out = psql_as(&name, &o.user, &o.password, &c.database, "SELECT 1;");
+    assert!(!out.status.success(), "{}", text(&out));
+
+    // The admin can't sign in from the network, even with its password; the user can,
+    // by the host's name on its network.
+    let pgpass = text(&docker(&[
+        "exec",
+        &name,
+        "cat",
+        &format!("{}/{}", engines::SECRETS_DIR, engines::PG_PASSWORD_FILE),
+    ]));
+    let admin_pw = pgpass
+        .trim()
+        .strip_prefix("*:*:*:postgres:")
+        .expect("the password file has the password")
+        .to_string();
+    let image = image_of(DbEngine::Postgres);
+    let from_network = |user: &str, password: &str, database: &str| {
+        docker(&[
+            "run",
+            "--rm",
+            "--network",
+            &name,
+            "-e",
+            &format!("PGPASSWORD={password}"),
+            "--entrypoint",
+            "psql",
+            &image,
+            "-h",
+            "db-postgres",
+            "-U",
+            user,
+            "-d",
+            database,
+            "-c",
+            "SELECT 1",
+        ])
+    };
+    let admin = from_network("postgres", &admin_pw, "postgres");
+    assert!(
+        !admin.status.success(),
+        "postgres signed in from the network"
+    );
+    assert!(
+        text(&admin).contains("rejects connection"),
+        "{}",
+        text(&admin)
+    );
+    let user = from_network(&c.user, &c.password, &c.database);
+    assert!(user.status.success(), "{}", text(&user));
+    let out = psql_as(&name, "postgres", &admin_pw, "postgres", "SELECT 1");
+    assert!(!out.status.success());
+    let inspect = text(&docker(&["inspect", &name]));
+    assert!(!inspect.contains(&admin_pw) && !inspect.contains(&c.password));
+
+    // A new password: the old one stops working.
+    core.block_on(core.rotate_database_password(&db.id))
+        .unwrap();
+    let rotated = core.database_connection(&db.id, None).unwrap();
+    assert_ne!(rotated.password, c.password);
+    assert!(
+        !psql_as(&name, &c.user, &c.password, &c.database, "SELECT 1")
+            .status
+            .success()
+    );
+    let c = rotated;
+    assert_eq!(count(&c), "1");
+
+    // Dump, lose the table, restore: the row is back, and still the user's.
+    let made = core.block_on(core.backup_db_host("postgres")).unwrap();
+    let out = psql_as(&name, &c.user, &c.password, &c.database, "DROP TABLE t;");
+    assert!(out.status.success(), "{}", text(&out));
+    std::thread::sleep(Duration::from_millis(1100));
+    core.block_on(core.restore_db_host("postgres", &made.name))
+        .unwrap();
+    assert_eq!(count(&c), "1");
+    let out = psql_as(
+        &name,
+        &c.user,
+        &c.password,
+        &c.database,
+        "INSERT INTO t VALUES (2, 'two');",
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        core.db_host_backups("postgres")
+            .unwrap()
+            .iter()
+            .any(|b| b.label.as_deref() == Some("Before restore"))
+    );
+
+    // The volume goes behind Raptr's back: noticed, and a restore brings it back, users
+    // and all.
+    core.block_on(core.db_host_power("postgres", HostAction::Stop))
+        .unwrap();
+    docker(&["rm", "-f", &name]);
+    assert!(docker(&["volume", "rm", &name]).status.success());
+    let err = core
+        .block_on(core.db_host_power("postgres", HostAction::Start))
+        .unwrap_err();
+    assert!(err.to_string().contains("is gone"), "{err}");
+    let state = |core: &raptr_core::Core| {
+        core.db_hosts()
+            .into_iter()
+            .find(|h| h.host.id == "postgres")
+            .unwrap()
+            .state
+    };
+    assert_eq!(state(&core), HostState::DataGone);
+    core.block_on(core.restore_db_host("postgres", &made.name))
+        .unwrap();
+    assert_eq!(state(&core), HostState::Running);
+    assert_eq!(count(&c), "1");
+    assert!(
+        psql_as(&name, &o.user, &o.password, &o.database, "SELECT 1")
+            .status
+            .success()
+    );
+
+    // Deleting the database keeps a dump; deleting the host keeps a final one.
+    core.block_on(core.delete_database(&db.id)).unwrap();
+    assert!(
+        !psql_as(&name, &c.user, &c.password, &c.database, "SELECT 1")
+            .status
+            .success()
+    );
+    core.block_on(core.delete_db_host("postgres")).unwrap();
+    assert!(core.db_hosts().is_empty());
+    let kept = raptr_core::storage::backup::list(&paths, "_db-postgres");
+    assert!(
+        kept.iter()
+            .any(|b| b.label.as_deref() == Some("Final backup"))
+    );
+    assert!(!docker(&["volume", "inspect", &name]).status.success());
+}
+
+/// Runs a command as a Valkey user from `container`, with the password in the client's
+/// environment.
+fn valkey_as(container: &str, user: &str, password: &str, args: &[&str]) -> Output {
+    let mut all = vec![
+        "exec",
+        "-e",
+        "REDISCLI_AUTH",
+        container,
+        "valkey-cli",
+        "--no-auth-warning",
+        "--user",
+        user,
+    ];
+    all.extend_from_slice(args);
+    Command::new("docker")
+        .env("REDISCLI_AUTH", password)
+        .args(&all)
+        .output()
+        .expect("docker runs")
+}
+
+#[test]
+fn valkey_hosts_databases_passwords_and_dumps() {
+    if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
+        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
+        return;
+    }
+    let (dir, core, server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+
+    // A Valkey database gets a small host of its own.
+    let db = core
+        .block_on(core.create_database_with(
+            Some(DbEngine::Valkey),
+            None,
+            "cache",
+            Some(server.clone()),
+        ))
+        .unwrap();
+    assert_eq!(db.id, "valkey-fake-cache/fake_cache");
+    let id = "valkey-fake-cache";
+    let h = core
+        .db_hosts()
+        .into_iter()
+        .find(|h| h.host.id == id)
+        .unwrap();
+    assert_eq!(h.host.engine, DbEngine::Valkey);
+    assert_eq!(h.state, HostState::Running, "{:?}", h.last_error);
+    assert!(h.host.port >= 16379);
+    assert_eq!(h.host.memory_mb, 128);
+    let name = host::docker_name(&paths, id);
+    let published = text(&docker(&["port", &name]));
+    assert!(
+        published.contains(&format!("127.0.0.1:{}", h.host.port)),
+        "{published}"
+    );
+    assert!(!published.contains("0.0.0.0"), "{published}");
+    // A host with a database can't take another.
+    let err = core
+        .block_on(core.create_database(Some(id.into()), "more", None))
+        .unwrap_err();
+    assert!(err.to_string().contains("holds one"), "{err}");
+
+    // The user reads and writes.
+    let c = core.database_connection(&db.id, Some(&server)).unwrap();
+    assert_eq!((c.host.as_str(), c.port), ("127.0.0.1", h.host.port));
+    let out = valkey_as(&name, &c.user, &c.password, &["SET", "k", "v"]);
+    assert_eq!(text(&out).trim(), "OK");
+    let get = |c: &raptr_core::databases::Connection| {
+        text(&valkey_as(&name, &c.user, &c.password, &["GET", "k"]))
+            .trim()
+            .to_string()
+    };
+    assert_eq!(get(&c), "v");
+    // But can't run the server: settings, users, shutting it down.
+    for cmd in [
+        &["CONFIG", "GET", "maxmemory"][..],
+        &["ACL", "SETUSER", "x", "on"],
+        &["SHUTDOWN"],
+    ] {
+        let out = text(&valkey_as(&name, &c.user, &c.password, cmd));
+        assert!(out.contains("NOPERM"), "{cmd:?}: {out}");
+    }
+
+    // `default` is off: nobody gets in without the user, from the network or inside.
+    let image = image_of(DbEngine::Valkey);
+    let alias = format!("db-{id}");
+    let from_network = |args: &[&str]| {
+        let mut all = vec![
+            "run",
+            "--rm",
+            "--network",
+            &name,
+            "--entrypoint",
+            "valkey-cli",
+            &image,
+            "-h",
+            &alias,
+        ];
+        all.extend_from_slice(args);
+        text(&docker(&all))
+    };
+    assert!(from_network(&["PING"]).contains("NOAUTH"));
+    assert!(from_network(&["--user", "default", "--pass", "x", "PING"]).contains("WRONGPASS"));
+    assert!(text(&docker(&["exec", &name, "valkey-cli", "GET", "k"])).contains("NOAUTH"));
+    let user = from_network(&[
+        "--no-auth-warning",
+        "--user",
+        &c.user,
+        "--pass",
+        &c.password,
+        "GET",
+        "k",
+    ]);
+    assert_eq!(user.trim(), "v");
+    // Its password is nowhere in plain: not the users' file, nor the container's settings.
+    let acl = text(&docker(&["exec", &name, "cat", "/etc/raptr-users.acl"]));
+    assert!(acl.starts_with("user default reset off"), "{acl}");
+    assert!(!acl.contains(&c.password));
+    assert!(!text(&docker(&["inspect", &name])).contains(&c.password));
+
+    // Another Valkey database is another host, which this user can't sign in to.
+    let other = core
+        .block_on(core.create_database_with(Some(DbEngine::Valkey), None, "sessions", None))
+        .unwrap();
+    assert_eq!(other.host, "valkey-sessions");
+    let other_name = host::docker_name(&paths, "valkey-sessions");
+    let out = text(&valkey_as(&other_name, &c.user, &c.password, &["GET", "k"]));
+    assert!(out.contains("WRONGPASS"), "{out}");
+
+    // A new password: the old one stops working, the data stays.
+    core.block_on(core.rotate_database_password(&db.id))
+        .unwrap();
+    let rotated = core.database_connection(&db.id, None).unwrap();
+    assert_ne!(rotated.password, c.password);
+    assert!(text(&valkey_as(&name, &c.user, &c.password, &["GET", "k"])).contains("WRONGPASS"));
+    let c = rotated;
+    assert_eq!(get(&c), "v");
+
+    // Dump, lose the key, restore: it's back.
+    let made = core.block_on(core.backup_db_host(id)).unwrap();
+    assert_eq!(
+        text(&valkey_as(&name, &c.user, &c.password, &["DEL", "k"])).trim(),
+        "1"
+    );
+    std::thread::sleep(Duration::from_millis(1100));
+    core.block_on(core.restore_db_host(id, &made.name)).unwrap();
+    assert_eq!(get(&c), "v");
+    let state = |core: &raptr_core::Core| {
+        core.db_hosts()
+            .into_iter()
+            .find(|h| h.host.id == id)
+            .unwrap()
+            .state
+    };
+    assert_eq!(state(&core), HostState::Running);
+
+    // The volume goes behind Raptr's back: noticed, and a restore brings it back.
+    core.block_on(core.db_host_power(id, HostAction::Stop))
+        .unwrap();
+    docker(&["rm", "-f", &name]);
+    assert!(docker(&["volume", "rm", &name]).status.success());
+    let err = core
+        .block_on(core.db_host_power(id, HostAction::Start))
+        .unwrap_err();
+    assert!(err.to_string().contains("is gone"), "{err}");
+    assert_eq!(state(&core), HostState::DataGone);
+    core.block_on(core.restore_db_host(id, &made.name)).unwrap();
+    assert_eq!(state(&core), HostState::Running);
+    assert_eq!(get(&c), "v");
+
+    // Deleting a Valkey database deletes its host, keeping a final backup.
+    core.block_on(core.delete_database(&db.id)).unwrap();
+    assert!(core.db_hosts().iter().all(|h| h.host.id != id));
+    let kept = raptr_core::storage::backup::list(&paths, &format!("_db-{id}"));
+    assert!(
+        kept.iter()
+            .any(|b| b.label.as_deref() == Some("Final backup"))
+    );
+    assert!(!docker(&["volume", "inspect", &name]).status.success());
+    core.block_on(core.delete_database(&other.id)).unwrap();
+    assert!(core.db_hosts().is_empty());
+}

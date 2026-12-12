@@ -44,6 +44,16 @@ fn done(message: impl Into<String>) -> RpcResult {
 fn engine(e: DbEngine) -> p::DbEngine {
     match e {
         DbEngine::Mariadb => p::DbEngine::Mariadb,
+        DbEngine::Postgres => p::DbEngine::Postgres,
+        DbEngine::Valkey => p::DbEngine::Valkey,
+    }
+}
+
+fn from_protocol(e: p::DbEngine) -> DbEngine {
+    match e {
+        p::DbEngine::Mariadb => DbEngine::Mariadb,
+        p::DbEngine::Postgres => DbEngine::Postgres,
+        p::DbEngine::Valkey => DbEngine::Valkey,
     }
 }
 
@@ -126,9 +136,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         ),
         "db_host_create" => {
             let q: p::DbHostCreate = parse(params)?;
-            let engine = match q.engine {
-                p::DbEngine::Mariadb => DbEngine::Mariadb,
-            };
+            let engine = from_protocol(q.engine);
             let host = core.create_db_host(q.name, engine, q.memory_mb).await?;
             let view = core
                 .db_hosts()
@@ -227,7 +235,9 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             if let Some(s) = &q.server {
                 server(core, s)?;
             }
-            let made = core.create_database(q.host, &q.label, q.server).await?;
+            let made = core
+                .create_database_with(q.engine.map(from_protocol), q.host, &q.label, q.server)
+                .await?;
             let view = core
                 .databases(None)
                 .into_iter()
@@ -272,8 +282,13 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 Some(s) => crate::databases::servers::variable_names(core, s, &q.id),
                 None => Vec::new(),
             };
+            let of = core
+                .databases(None)
+                .into_iter()
+                .find(|d| d.database.id == q.id)
+                .map_or(DbEngine::Mariadb, |d| d.engine);
             reply(p::DatabaseConnection {
-                url: format!("mysql://{}@{}:{}/{}", c.user, c.host, c.port, c.database),
+                url: c.url_without_password(of),
                 host: c.host,
                 port: c.port,
                 database: c.database,
