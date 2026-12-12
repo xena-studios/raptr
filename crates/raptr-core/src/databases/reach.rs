@@ -661,7 +661,11 @@ async fn pass(mut client: TcpStream, rules: &Rules) -> std::io::Result<bool> {
     let first = tokio::time::timeout(rules.handshake, first_contact(&mut client, rules)).await;
     let mut upstream = match first {
         Ok(Ok(Some(upstream))) => upstream,
-        Ok(Ok(None)) => return Ok(false),
+        Ok(Ok(None)) => {
+            // Counted as refused now; the close itself ends within a second.
+            tokio::spawn(close_gently(client));
+            return Ok(false);
+        }
         Ok(Err(e)) => return Err(e),
         Err(_) => {
             return Err(std::io::Error::new(
@@ -672,6 +676,24 @@ async fn pass(mut client: TcpStream, rules: &Rules) -> std::io::Result<bool> {
     };
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(true)
+}
+
+/// Closes a refused connection so its client reads why: the write side first, then what
+/// it had already sent is read off (briefly, and only so much). Dropping a socket with
+/// unread data resets it, and on Windows a reset throws away the answer not yet read.
+async fn close_gently(mut client: TcpStream) {
+    let _ = client.shutdown().await;
+    let drain = async {
+        let mut buf = [0u8; 4096];
+        let mut left: usize = 64 * 1024;
+        while left > 0 {
+            match client.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => left = left.saturating_sub(n),
+            }
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(1), drain).await;
 }
 
 async fn connect_to(target: u16) -> std::io::Result<TcpStream> {
