@@ -1177,9 +1177,15 @@ test("blueprints: a server keeps its own database when its blueprint has one", a
   await expect(page.getByText("Saved DB_PASSWORD")).toBeVisible();
   await part.getByRole("button", { name: "Check for changes" }).click();
   preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
-  // It's running.
+  // It's running (asking first once people are playing).
   await preview.getByRole("button", { name: "Sync and restart" }).click();
-  await expect(part.getByTestId("last-sync")).toContainText("a1b2c3d");
+  const restartAnyway = page
+    .getByRole("dialog", { name: /Restart anyway/ })
+    .getByRole("button", { name: "Restart", exact: true });
+  const synced = part.getByTestId("last-sync");
+  await expect(synced.or(restartAnyway)).toBeVisible({ timeout: 10_000 });
+  if (await restartAnyway.isVisible()) await restartAnyway.click();
+  await expect(synced).toContainText("a1b2c3d");
   const dbs = part.getByRole("list", { name: "Blueprint databases" });
   await expect(dbs).toContainText("smp_luckperms");
   await expect(dbs).toContainText("Only this server so far");
