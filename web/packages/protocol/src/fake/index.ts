@@ -7,6 +7,7 @@ import type { Event, MethodName, Methods, SubscribeParams } from "../gen/protoco
 import { ErrorCode, RpcError, type Transport, type Unsubscribe } from "../transport";
 import { FakeAddons } from "./addons";
 import { CATALOG } from "./catalog";
+import { FakeDatabases } from "./databases";
 import {
   type EntryIn,
   fakeDomain,
@@ -416,6 +417,11 @@ export class FakeEngine implements Transport {
   private readonly gameMods = new Map<string, Result<"game_mods_list">>();
   private readonly deletedWorlds = new Set<string>();
   private readonly speed: number;
+  private readonly databases = new FakeDatabases({
+    server: (id) => this.server(id),
+    emit: (e) => this.emit(e),
+    later: (ms, run) => this.later(ms, run),
+  });
 
   constructor(options: FakeOptions = {}) {
     this.speed = options.speed ?? 1;
@@ -1252,11 +1258,18 @@ export class FakeEngine implements Transport {
       if (!confirm) throw new RpcError(ErrorCode.NeedsConfirm, `This deletes the server ${id}.`);
       this.server(id);
       this.servers.delete(id);
+      this.databases.serverDeleted(id);
       this.emit({ type: "server_deleted", id });
       this.emit({ type: "servers_changed" });
       return { deleted: id };
     },
     start: ({ id }) => {
+      const s = this.server(id);
+      if (s.state === "running" || s.state === "starting") return this.summary(s);
+      this.boot(id);
+      return this.summary(s);
+    },
+    start_without_databases: ({ id }) => {
       const s = this.server(id);
       if (s.state === "running" || s.state === "starting") return this.summary(s);
       this.boot(id);
@@ -1434,6 +1447,26 @@ export class FakeEngine implements Transport {
     },
     workshop_list: () => ({ items: [], collection: false, apply: "restart" }),
     workshop_set: ({ items }) => ({ items, note: "Saved. They're downloaded at the next start." }),
+    db_hosts_list: () => this.databases.hostsList(),
+    db_host_create: (p) => this.databases.hostCreate(p),
+    db_host_power: (p) => this.databases.hostPower(p),
+    db_host_settings: (p) => this.databases.hostSettings(p),
+    db_host_delete: (p) => this.databases.hostDelete(p),
+    db_host_logs: (p) => this.databases.hostLogs(p),
+    db_host_backups: (p) => this.databases.hostBackups(p),
+    db_host_backup: (p) => this.databases.hostBackup(p),
+    db_host_restore: (p) => this.databases.hostRestore(p),
+    db_host_keep_data: (p) => this.databases.hostKeepData(p),
+    databases_list: (p) => this.databases.list(p),
+    database_create: (p) => this.databases.create(p),
+    database_delete: (p) => this.databases.delete(p),
+    database_link: (p) => this.databases.link(p),
+    database_unlink: (p) => this.databases.unlink(p),
+    database_connection: (p) => this.databases.connection(p),
+    database_password: (p) => this.databases.password(p),
+    database_password_rotate: (p) => this.databases.rotate(p),
+    database_plugins: (p) => this.databases.plugins(p),
+    database_use_plugin: (p) => this.databases.usePlugin(p),
     backups_list: ({ id }) => this.server(id).backups,
     backup_create: ({ id, label }) => {
       const s = this.server(id);

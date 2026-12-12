@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
+  Database,
   Play,
   Plus,
   Search,
@@ -46,6 +47,7 @@ import { inDesktop, raptr, usingFake } from "@/lib/raptr";
 import { serverLine, sidebarOrder } from "@/lib/servers";
 import { openSettings, useSettingsOpen } from "@/lib/settings-modal";
 import type { ServerSummary } from "@/lib/types";
+import { HostDot, hostStateLabel } from "@/routes/databases/shared";
 
 const LOOSE = "\u0000servers";
 
@@ -157,6 +159,7 @@ export function Sidebar() {
         )}
       </div>
 
+      <DatabasesLink />
       <Footer />
       <Rail />
     </nav>
@@ -381,6 +384,36 @@ function Status({ server: s }: { server: ServerSummary }) {
     default:
       return null;
   }
+}
+
+/** Databases, under the servers, with each host's state. */
+function DatabasesLink() {
+  const hosts = useQuery(q.dbHosts()).data ?? [];
+  return (
+    <div className="border-t border-sidebar-border px-2 pt-2">
+      <Link
+        to="/databases"
+        className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground/90 transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+        activeProps={{ className: "bg-sidebar-row-active! text-sidebar-foreground" }}
+      >
+        <Database className="size-4 shrink-0 text-sidebar-muted" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">Databases</span>
+        {hosts.length > 0 && (
+          <span
+            className="flex items-center gap-1"
+            title={hosts.map((h) => `${h.name}: ${hostStateLabel[h.state]}`).join("\n")}
+          >
+            {hosts.slice(0, 5).map((h) => (
+              <HostDot key={h.id} state={h.state} />
+            ))}
+            <span className="sr-only">
+              {hosts.map((h) => `${h.name}: ${hostStateLabel[h.state]}`).join(", ")}
+            </span>
+          </span>
+        )}
+      </Link>
+    </div>
+  );
 }
 
 function Footer() {

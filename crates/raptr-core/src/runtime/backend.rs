@@ -21,6 +21,8 @@ pub(crate) struct Launch {
     /// Of `ports`, the admin ones (RCON): Docker publishes them on this computer only.
     pub local_ports: Vec<u16>,
     pub memory_mb: Option<u64>,
+    /// Docker: the database hosts' networks to join, besides the default one.
+    pub networks: Vec<String>,
 }
 
 pub(crate) enum Backend {

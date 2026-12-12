@@ -186,6 +186,18 @@ pub(crate) fn snapshot_skipping(
     snapshot_labeled(paths, id, source, skip, false, None)
 }
 
+/// Copies any folder into the store under `id` as a new snapshot (a database host's
+/// dump, under `db-<host>`).
+pub(crate) fn snapshot_folder(
+    paths: &Paths,
+    id: &str,
+    source: &Path,
+    automatic: bool,
+    label: Option<String>,
+) -> Result<BackupInfo> {
+    snapshot_labeled(paths, id, source, &[], automatic, label)
+}
+
 fn snapshot_labeled(
     paths: &Paths,
     id: &str,
@@ -407,7 +419,7 @@ pub(crate) fn snapshot_v1(
 
 /// Deletes the automatic backups `keep` doesn't keep. Manual backups always stay.
 /// Returns the names deleted.
-pub(super) fn prune(paths: &Paths, id: &str, keep: &Retention) -> Vec<String> {
+pub(crate) fn prune(paths: &Paths, id: &str, keep: &Retention) -> Vec<String> {
     let backups = list(paths, id);
     let kept = super::retention::keep(
         backups

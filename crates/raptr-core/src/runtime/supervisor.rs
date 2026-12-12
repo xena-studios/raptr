@@ -8,6 +8,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufRead
 use tokio::sync::{Notify, broadcast, mpsc};
 
 use crate::catalog::recipe::{Recipe, RuntimeKind, StopSignal, TemplateContext};
+use crate::databases::servers::Prepared;
 use crate::model::BackendKind;
 use crate::runtime::backend::{Backend, Launch};
 use crate::server::{Inner, ensure_java};
@@ -37,13 +38,16 @@ pub(crate) struct ProcessHandle {
 }
 
 /// Starts the server and supervises it until it exits. The caller has already moved it
-/// to `Starting`.
-pub(crate) async fn run(inner: Arc<Inner>, id: String) {
-    if let Err(e) = run_inner(&inner, &id).await {
+/// to `Starting`. Without `databases`, its linked databases are left out of this start.
+pub(crate) async fn run(inner: Arc<Inner>, id: String, databases: bool) {
+    if let Err(e) = run_inner(&inner, &id, databases).await {
         inner.attach_process(&id, None);
         inner.say(&id, format!("Couldn't start: {e}"));
         inner.set_state(&id, ServerState::Crashed, Some(e.to_string()));
         inner.diagnose(&id, None);
+    }
+    if databases {
+        crate::databases::servers::release_all(&inner, &id);
     }
 }
 
@@ -82,8 +86,13 @@ async fn prepare(
     id: &str,
     config: &ServerConfig,
     recipe: &Recipe,
+    dbs: Option<Prepared>,
 ) -> Result<Launch> {
     let folder = inner.paths.server(id);
+    let (templates, dbs) = match dbs {
+        Some(p) => (Some(p.templates), Some((p.env, p.networks))),
+        None => (None, None),
+    };
     let installed = config.installed.clone().unwrap_or_default();
     let java = match (recipe.runtime, config.backend) {
         (RuntimeKind::Java, BackendKind::Native) => Some(
@@ -114,6 +123,7 @@ async fn prepare(
             BackendKind::Native => folder.to_string_lossy().into_owned(),
             BackendKind::Docker => crate::runtime::docker::CONTAINER_HOME.to_string(),
         }),
+        db: templates.as_ref(),
     };
 
     for file in &recipe.config_files {
@@ -139,6 +149,21 @@ async fn prepare(
     for (key, value) in &recipe.env {
         env.push((key.clone(), ctx.render(value)?));
     }
+    // Eggs' images fill in `STARTUP` themselves, but not `{{db.…}}`. They also show it
+    // in the console, so a password never goes in it: the environment has it.
+    for (key, value) in &mut env {
+        if key == "STARTUP" {
+            crate::databases::servers::refuse_secrets_in_startup(value)?;
+            *value = ctx.render_db(value)?;
+        }
+    }
+    let networks = match dbs {
+        Some((extra, networks)) => {
+            crate::databases::servers::merge_env(&mut env, extra);
+            networks
+        }
+        None => Vec::new(),
+    };
     // Eggs: the image's entrypoint runs `STARTUP` itself.
     let argv = if recipe.egg.is_some() {
         Vec::new()
@@ -152,16 +177,27 @@ async fn prepare(
         ports: recipe.ports(&config.values),
         local_ports: recipe.admin_ports(&config.values),
         memory_mb: config.values.get("MEMORY").and_then(|m| m.parse().ok()),
+        networks,
     })
 }
 
-async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
+async fn run_inner(inner: &Arc<Inner>, id: &str, databases: bool) -> Result<()> {
     let config = inner.config(id)?;
     let recipe = inner
         .recipe(&config.recipe)
         .ok_or_else(|| Error::Other(format!("the recipe {} isn't installed", config.recipe)))?;
     let folder = inner.paths.server(id);
-    let launch = prepare(inner, id, &config, &recipe).await?;
+    // Its databases first: no point starting a server whose database isn't there.
+    let dbs = if databases {
+        let say = |line: String| inner.say(id, line);
+        Some(crate::databases::servers::prepare(inner, id, &say).await?)
+    } else {
+        if !inner.dbs.snapshot().links_of(id).is_empty() {
+            inner.say(id, "Starting without its databases this time.".into());
+        }
+        None
+    };
+    let launch = prepare(inner, id, &config, &recipe, dbs).await?;
     let backend = match config.backend {
         BackendKind::Native => Backend::Native,
         BackendKind::Docker => {

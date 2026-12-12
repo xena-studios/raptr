@@ -71,6 +71,7 @@ fn argv_never_splits_values() {
         jvm_flags: &flags,
         args_file: None,
         server_dir: None,
+        db: None,
     };
     let argv = ctx.argv(&paper().startup.command).unwrap();
     assert_eq!(
@@ -95,6 +96,7 @@ fn argv_never_splits_values() {
         jvm_flags: &[],
         args_file: None,
         server_dir: None,
+        db: None,
     };
     assert_eq!(
         ctx.argv("run --name {{NAME}}").unwrap(),
@@ -226,4 +228,58 @@ fn console_players_read_each_games_lines() {
         .find(|r| r.id == "standalone-terraria")
         .unwrap();
     assert!(native.console_players.is_some());
+}
+
+#[test]
+fn database_values_fill_templates() {
+    let values = BTreeMap::new();
+    let db = BTreeMap::from([
+        ("db.luckperms.host".to_string(), "db-mariadb".to_string()),
+        ("db.luckperms.port".to_string(), "3306".to_string()),
+    ]);
+    let ctx = TemplateContext {
+        values: &values,
+        java: None,
+        java_major: None,
+        jvm_flags: &[],
+        args_file: None,
+        server_dir: None,
+        db: Some(&db),
+    };
+    assert_eq!(
+        ctx.render("jdbc:mariadb://{{db.luckperms.host}}:{{ db.luckperms.port }}/x")
+            .unwrap(),
+        "jdbc:mariadb://db-mariadb:3306/x"
+    );
+    // A label the server has no link for.
+    assert_eq!(
+        ctx.render("{{db.coreprotect.host}}")
+            .unwrap_err()
+            .to_string(),
+        "Link a database called coreprotect first."
+    );
+    // A linked label, but no such value: a typo.
+    assert!(
+        ctx.render("{{db.luckperms.hots}}")
+            .unwrap_err()
+            .to_string()
+            .contains("unknown value")
+    );
+    // An egg's STARTUP: only the database values are filled in.
+    assert_eq!(
+        ctx.render_db("java -Xmx{{SERVER_MEMORY}}M -Ddb={{db.luckperms.host}} {{")
+            .unwrap(),
+        "java -Xmx{{SERVER_MEMORY}}M -Ddb=db-mariadb {{"
+    );
+    assert!(ctx.render_db("{{db.nope.host}}").is_err());
+
+    // Started without its databases.
+    let ctx = TemplateContext { db: None, ..ctx };
+    assert!(
+        ctx.render("{{db.luckperms.host}}")
+            .unwrap_err()
+            .to_string()
+            .contains("skips databases")
+    );
+    assert_eq!(ctx.render_db("{{X}}").unwrap(), "{{X}}");
 }

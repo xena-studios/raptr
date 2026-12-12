@@ -995,6 +995,7 @@ impl Recipe {
             jvm_flags: &[],
             args_file: None,
             server_dir: None,
+            db: None,
         };
         ctx.render(&spec.image)
     }
@@ -1140,6 +1141,8 @@ pub struct TemplateContext<'a> {
     pub args_file: Option<String>,
     /// The server's folder as the server sees it (`/home/container` in Docker).
     pub server_dir: Option<String>,
+    /// Its databases' values (`db.luckperms.host`); `None` when this start skips them.
+    pub db: Option<&'a BTreeMap<String, String>>,
 }
 
 impl TemplateContext<'_> {
@@ -1154,6 +1157,48 @@ impl TemplateContext<'_> {
         }
     }
 
+    /// `{{db.<label>.<key>}}`: a database's value, or why there's none.
+    fn lookup_db(&self, key: &str, rest: &str) -> Result<String> {
+        let label = rest.split('.').next().unwrap_or_default();
+        let Some(db) = self.db else {
+            return Err(Error::InvalidState(format!(
+                "This start skips databases, but {{{{{key}}}}} needs the {label} database."
+            )));
+        };
+        if let Some(value) = db.get(key) {
+            return Ok(value.clone());
+        }
+        let linked = db.keys().any(|k| k.starts_with(&format!("db.{label}.")));
+        Err(if linked {
+            Error::Other(format!("the recipe uses an unknown value {{{{{key}}}}}"))
+        } else {
+            Error::InvalidState(format!("Link a database called {label} first."))
+        })
+    }
+
+    /// Fills in only `{{db.…}}`, leaving every other `{{KEY}}` as it is: an egg's
+    /// `STARTUP`, which its image fills in from the environment.
+    pub fn render_db(&self, template: &str) -> Result<String> {
+        let mut out = String::with_capacity(template.len());
+        let mut rest = template;
+        while let Some(start) = rest.find("{{") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 2..];
+            let Some(end) = after.find("}}") else {
+                out.push_str(&rest[start..]);
+                return Ok(out);
+            };
+            let key = after[..end].trim();
+            match key.strip_prefix("db.") {
+                Some(db) => out.push_str(&self.lookup_db(key, db)?),
+                None => out.push_str(&rest[start..start + 2 + end + 2]),
+            }
+            rest = &after[end + 2..];
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
     /// Replaces `{{KEY}}` in `template`. Unknown keys are an error, so a typo in a
     /// recipe fails loudly instead of starting a broken server.
     pub fn render(&self, template: &str) -> Result<String> {
@@ -1166,9 +1211,12 @@ impl TemplateContext<'_> {
                 .find("}}")
                 .ok_or_else(|| Error::Other(format!("unclosed {{{{ in {template:?}")))?;
             let key = after[..end].trim();
-            let value = self.lookup(key).ok_or_else(|| {
-                Error::Other(format!("the recipe uses an unknown value {{{{{key}}}}}"))
-            })?;
+            let value = match key.strip_prefix("db.") {
+                Some(rest) => self.lookup_db(key, rest)?,
+                None => self.lookup(key).ok_or_else(|| {
+                    Error::Other(format!("the recipe uses an unknown value {{{{{key}}}}}"))
+                })?,
+            };
             out.push_str(&value);
             rest = &after[end + 2..];
         }

@@ -338,6 +338,19 @@ pub(crate) async fn spawn(
         .create_container(Some(options), body)
         .await
         .map_err(|e| Error::Other(format!("couldn't create the container: {e}")))?;
+    // Its databases' networks, on top of the default one its ports are published from.
+    for network in &launch.networks {
+        let request = bollard::models::NetworkConnectRequest {
+            container: name.to_string(),
+            endpoint_config: None,
+        };
+        if let Err(e) = docker.connect_network(network, request).await {
+            remove_if_exists(&docker, name).await;
+            return Err(Error::Other(format!(
+                "couldn't join the database network {network}: {e}"
+            )));
+        }
+    }
 
     // Attach before starting so no output is missed.
     let attach = AttachContainerOptionsBuilder::default()

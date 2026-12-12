@@ -93,6 +93,7 @@ fn launch(memory_mb: Option<u64>) -> Launch {
         ports: vec![(25565, Protocol::Tcp)],
         local_ports: Vec::new(),
         memory_mb,
+        networks: Vec::new(),
     }
 }
 
