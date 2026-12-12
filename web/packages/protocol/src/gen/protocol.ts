@@ -728,7 +728,7 @@ export interface KillResult {
   group: string | null;
 }
 
-/** Type a command into a running server's console (e.g. "say hi", "op Steve", "whitelist add Alex"). Read the answer with console_tail, passing the returned cursor as since. */
+/** Type a command into a running server's console, in the game's own words (Minecraft: "say hi", "op Steve"; ARK: "ServerChat hi"; Source games: "say hi"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since. */
 export interface SendCommandParams {
   /**
    * The server's id, from list_servers.
@@ -1289,7 +1289,7 @@ export type BackupsListResult = {
   legacy: boolean;
 }[];
 
-/** Back a server up now, optionally with a note. A running Minecraft server keeps running while it's copied. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background. */
+/** Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background. */
 export interface BackupCreateParams {
   /**
    * The server's id, from list_servers.
@@ -2554,7 +2554,7 @@ export interface ChangeVersionResult {
   message: string;
 }
 
-/** Run a stopped server's install again (downloads its files again; worlds and settings stay). */
+/** Run a stopped server's install again (downloads its files again, and a Steam game has every file checked; worlds and settings stay). */
 export interface ReinstallParams {
   /**
    * The server's id, from list_servers.
