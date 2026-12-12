@@ -1319,11 +1319,23 @@ pub fn known_ids() -> Vec<String> {
 }
 
 /// Every settings file a plugin may keep its database password in, relative to the
-/// server's folder (one per platform).
+/// server's folder (each platform's, and its `also` file).
 pub(crate) fn settings_files(id: &str) -> Vec<String> {
-    Plugin::find(id)
-        .map(|p| p.installs.iter().map(|i| i.file.clone()).collect())
-        .unwrap_or_default()
+    let Some(plugin) = Plugin::find(id) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for file in plugin.installs.iter().flat_map(|i| &i.file) {
+        files.push(file.clone());
+        if let Some(also) = &plugin.also {
+            match file.rsplit_once('/') {
+                Some((dir, _)) => files.push(format!("{dir}/{}", also.file)),
+                None => files.push(also.file.clone()),
+            }
+        }
+    }
+    files.dedup();
+    files
 }
 
 /// Whether a plugin can be set up on a server without asking: only writing its
@@ -1335,6 +1347,8 @@ pub(crate) enum Ready {
     NotInstalled,
     /// Its settings are in a format Raptr doesn't write yet.
     CantWrite,
+    /// It has no settings file yet: it makes one on its first start.
+    NoSettings,
     /// It has data in its own files: "Use for …" on the Databases tab moves it.
     HasData,
 }
@@ -1346,7 +1360,8 @@ pub(crate) fn ready(folder: &Path, id: &str) -> Ready {
     match installed(plugin, folder) {
         None => Ready::NotInstalled,
         Some(i) if i.format != Format::Yaml => Ready::CantWrite,
-        Some(i) if has_local_data(plugin, &folder.join(&i.file)) => Ready::HasData,
+        Some(i) if !i.settings(folder).is_file() => Ready::NoSettings,
+        Some(i) if has_local_data(plugin, &i.settings(folder)) => Ready::HasData,
         Some(_) => Ready::Write,
     }
 }
@@ -1367,12 +1382,17 @@ pub(crate) fn connect(inner: &Arc<Inner>, server: &str, database: &str, id: &str
     let install = installed(plugin, &folder)
         .filter(|i| i.format == Format::Yaml)
         .ok_or_else(|| Error::InvalidState(format!("{} isn't installed.", plugin.name)))?;
+    let settings = install.settings(&folder);
+    if !settings.is_file() {
+        return Err(Error::InvalidState(format!(
+            "{} has no settings yet: start the server once, then try again.",
+            plugin.name
+        )));
+    }
     let connection = super::api::connection(inner, database, Some(server))?;
-    let file = folder.join(&install.file);
-    let before = read_settings(&file)?;
-    write_settings(plugin, &file, &connection)?;
+    let before = write_settings(plugin, &settings, &connection, |_| true)?;
     if let Err(e) = links_recorder(inner, server, database, id)(true) {
-        let _ = restore_settings(&file, before.as_deref());
+        let _ = restore_settings(&before);
         return Err(e);
     }
     Ok(())
@@ -1380,22 +1400,37 @@ pub(crate) fn connect(inner: &Arc<Inner>, server: &str, database: &str, id: &str
 
 /// A plugin's settings file with Raptr's values as blueprint templates
 /// (`{{db.luckperms.password}}`), for Save as blueprint: what's in the file stays,
-/// the database's details don't. `None` when `rel` isn't a settings file Raptr writes.
+/// the database's details don't. Only keys already in the file change (a plugin whose
+/// settings span two files has each file's own). `None` when `rel` isn't a settings
+/// file Raptr writes.
 pub(crate) fn templated(id: &str, rel: &str, text: &str, label: &str) -> Option<String> {
     let plugin = Plugin::find(id)?;
-    plugin
+    let is_settings = |f: &str| f.eq_ignore_ascii_case(rel);
+    let ours = plugin
         .installs
         .iter()
-        .find(|i| i.file == rel && i.format == Format::Yaml)?;
+        .any(|i| i.format == Format::Yaml && i.file.iter().any(|f| is_settings(f)))
+        || settings_files(id).iter().any(|f| is_settings(f));
+    if !ours {
+        return None;
+    }
+    let connection = Connection {
+        host: format!("{{{{db.{label}.host}}}}"),
+        port: 0,
+        database: format!("{{{{db.{label}.name}}}}"),
+        user: format!("{{{{db.{label}.user}}}}"),
+        password: format!("{{{{db.{label}.password}}}}"),
+    };
     let mut out = text.to_string();
-    for (key, template) in plugin.set() {
-        let value = template
-            .replace("{host}", &format!("{{{{db.{label}.host}}}}"))
-            .replace("{port}", &format!("{{{{db.{label}.port}}}}"))
-            .replace("{database}", &format!("{{{{db.{label}.name}}}}"))
-            .replace("{user}", &format!("{{{{db.{label}.user}}}}"))
-            .replace("{password}", &format!("{{{{db.{label}.password}}}}"));
-        out = set_yaml(&out, key, &value);
+    for (key, value) in plugin.set() {
+        if yaml_value(&out, key).is_none() {
+            continue;
+        }
+        let written = match value {
+            Value::Port => format!("{{{{db.{label}.port}}}}"),
+            other => written(other, &connection),
+        };
+        out = set_yaml_as(&out, key, &written);
     }
     Some(out)
 }

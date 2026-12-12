@@ -261,6 +261,9 @@ pub(super) fn connect_plugins(inner: &Arc<Inner>, id: &str, steps: &[Step]) {
             Ready::CantWrite => format!(
                 "Raptr can't write {name}'s settings on this platform yet: put the {label} database's details in them yourself."
             ),
+            Ready::NoSettings => format!(
+                "{name} makes its settings on its first start: start the server once, then sync again or use \"Use for {name}\" on the Databases tab."
+            ),
             Ready::HasData => format!(
                 "{name} has data in its own files: use \"Use for {name}\" on the Databases tab to move it to the {label} database."
             ),
