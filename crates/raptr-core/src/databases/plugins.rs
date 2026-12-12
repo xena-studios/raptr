@@ -624,7 +624,9 @@ fn restore_settings(before: &Files) -> Result<()> {
 
 /// Rewrites the settings of every plugin connected to `database`, on every server it's
 /// linked to (after a new password or port). `connection` is how a server reaches the
-/// database. Only the plugin's own keys change; doing it twice changes nothing.
+/// database. Only the plugin's connection keys change (never the ones that pick where
+/// it keeps its data: a plugin switched back to its own files stays so); doing it twice
+/// changes nothing.
 pub(crate) fn rewrite(
     inner: &Arc<Inner>,
     database: &str,
@@ -651,7 +653,7 @@ pub(crate) fn rewrite(
             };
             let settings = install.settings(&folder);
             let written = connection(&link.server)
-                .and_then(|c| write_settings(plugin, &settings, &c, |_| true));
+                .and_then(|c| write_settings(plugin, &settings, &c, |k| !plugin.picks_storage(k)));
             match written {
                 Ok(_) => inner.say(
                     &link.server,

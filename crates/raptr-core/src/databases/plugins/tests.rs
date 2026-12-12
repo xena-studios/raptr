@@ -616,6 +616,9 @@ fn rewrite_updates_connected_plugins() {
     rewrite(&core.inner, "mariadb/s_luckperms", |_| Ok(c.clone())).unwrap();
     let once = std::fs::read_to_string(&file).unwrap();
     assert!(once.contains("password: 's3cret''pw'"));
+    // Only how to connect: where it keeps its data (switched back to its own files
+    // here) stays as it is.
+    assert!(once.contains("storage-method: h2\n"), "{once}");
     c.password = "new".into();
     c.port = 13307;
     rewrite(&core.inner, "mariadb/s_luckperms", |_| Ok(c.clone())).unwrap();
