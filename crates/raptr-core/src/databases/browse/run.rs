@@ -851,7 +851,7 @@ mod tests {
         assert!(pg_fits(&["x".repeat(PG_STATEMENT_MAX + 1)]).is_err());
         let many: Vec<String> = (0..11).map(|_| "x".repeat(PG_STATEMENT_MAX)).collect();
         assert!(pg_fits(&many).is_err());
-        let out = format!("raptr_backend\n4242\nm 1\na\n1\nm 1\nm 0\n");
+        let out = "raptr_backend\n4242\nm 1\na\n1\nm 1\nm 0\n";
         let (statements, pid) = pg_statements(out.as_bytes(), "m", "N");
         assert_eq!(pid, Some(4242));
         assert_eq!(statements.len(), 2);
