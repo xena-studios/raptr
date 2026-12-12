@@ -49,6 +49,9 @@ pub struct DbHostView {
     pub databases: u32,
     /// Bytes on disk, when known.
     pub size_bytes: Option<u64>,
+    /// Who else can connect: off (only this computer and its linked servers), lan or
+    /// internet (see db_host_reach).
+    pub reach: DbReachMode,
     /// RFC 3339.
     pub created: String,
 }
@@ -441,4 +444,134 @@ pub struct DatabaseJobsQuery {
 pub struct DatabaseJobCancel {
     /// The job, from database_jobs.
     pub job: u64,
+}
+
+/// Who can connect to a database host besides this computer and its linked servers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DbReachMode {
+    /// Nobody else (the default).
+    #[default]
+    Off,
+    /// Computers on the local network that are on the list.
+    Lan,
+    /// Computers anywhere that are on the list; TLS always.
+    Internet,
+}
+
+/// An address or network allowed to connect.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbAllowEntry {
+    /// An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).
+    pub address: String,
+    /// What it is: "Alex's laptop".
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostReachSet {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// off, lan (computers on the local network) or internet.
+    pub mode: DbReachMode,
+    /// Who may connect: the whole list, replacing it. Empty: keep the current list.
+    #[serde(default)]
+    pub allow: Option<Vec<DbAllowEntry>>,
+    /// The port other computers connect to. Empty: the current one, or the next free one
+    /// from Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey).
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Refuse connections that don't use TLS (the default). Always on for internet.
+    #[serde(default)]
+    pub require_tls: Option<bool>,
+    /// For internet: forward the port on the router (UPnP) while the host runs.
+    #[serde(default)]
+    pub upnp: Option<bool>,
+    /// Other names clients use for this computer (a DNS name pointing at it), added to
+    /// the host's certificate. The whole list, replacing it.
+    #[serde(default)]
+    pub names: Option<Vec<String>>,
+    /// Must be true to allow every address (0.0.0.0/0 or ::/0) over the internet: then
+    /// anyone can try passwords. Ask the user first, with that warning.
+    #[serde(default)]
+    pub everyone: bool,
+    /// Must be true when an AI tool lets in anything that can't connect now (a wider
+    /// mode, more addresses, TLS off, UPnP). Ask the user first. Closing never needs it.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// How another computer connects to one database (without its password).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbRemoteConnection {
+    pub database: String,
+    pub user: String,
+    /// For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,
+    /// `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.
+    pub url: String,
+    /// The engine's own client, asking for the password.
+    pub command: String,
+}
+
+/// A recent line in the host's activity: a refused connection, a change.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbReachNote {
+    /// RFC 3339.
+    pub time: String,
+    pub text: String,
+    pub detail: Option<String>,
+}
+
+/// A database host's setting for other computers, and how it's going.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostReach {
+    pub id: String,
+    pub mode: DbReachMode,
+    /// The port other computers connect to (0 until it's first opened).
+    pub port: u16,
+    pub allow: Vec<DbAllowEntry>,
+    pub require_tls: bool,
+    pub upnp: bool,
+    pub names: Vec<String>,
+    /// Raptr is listening for other computers now (only while the host runs).
+    pub listening: bool,
+    /// Why other computers can't connect though it's open (its port is taken, it isn't
+    /// running, a firewall).
+    pub problem: Option<String>,
+    /// The router's answer, with UPnP.
+    pub router: Option<String>,
+    /// Connections refused and let through since Raptr started listening.
+    pub refused: u64,
+    pub passed: u64,
+    /// Where other computers connect: `192.168.1.20:33306`.
+    pub addresses: Vec<String>,
+    /// This computer's local network, to allow: `192.168.1.0/24`.
+    pub suggested: Option<String>,
+    /// The host has its CA certificate (db_host_ca).
+    pub has_ca: bool,
+    /// The CA certificate's file name: `raptr-mariadb-ca.pem`.
+    pub ca_file: String,
+    pub connections: Vec<DbRemoteConnection>,
+    /// Refused connections and changes, newest first.
+    pub recent: Vec<DbReachNote>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DbHostReachSaved {
+    /// What happened: "Saved.", "Saved. MariaDB restarted to turn TLS on."
+    pub message: String,
+    pub reach: DbHostReach,
+}
+
+/// A host's CA certificate: what clients on other computers check its certificate
+/// against.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DbHostCa {
+    /// PEM.
+    pub pem: String,
+    /// A name to save it as: `raptr-mariadb-ca.pem`.
+    pub file_name: String,
 }

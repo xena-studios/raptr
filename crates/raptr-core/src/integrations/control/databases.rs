@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::Core;
 use crate::databases::api::{DatabaseView, HostAction, HostView};
+use crate::databases::reach::{AllowEntry, ReachChange, ReachMode, ReachView};
 use crate::databases::{DbEngine, HostState};
 use crate::protocol as p;
 use crate::storage::backup::api::to_protocol;
@@ -20,6 +21,9 @@ pub const METHODS: &[&str] = &[
     "db_host_delete",
     "db_host_logs",
     "db_host_keep_data",
+    "db_host_reach",
+    "db_host_reach_set",
+    "db_host_ca",
     "db_host_backups",
     "db_host_backup",
     "db_host_restore",
@@ -88,7 +92,87 @@ pub(super) fn host_view(h: HostView) -> p::DbHostView {
         last_error: h.last_error,
         databases: u32::try_from(h.databases).unwrap_or(u32::MAX),
         size_bytes: h.size_bytes,
+        reach: reach_mode(h.host.reach.mode),
         created: h.host.created,
+    }
+}
+
+fn reach_mode(m: ReachMode) -> p::DbReachMode {
+    match m {
+        ReachMode::Off => p::DbReachMode::Off,
+        ReachMode::Lan => p::DbReachMode::Lan,
+        ReachMode::Internet => p::DbReachMode::Internet,
+    }
+}
+
+fn reach_view(id: &str, v: ReachView) -> p::DbHostReach {
+    p::DbHostReach {
+        id: id.to_string(),
+        mode: reach_mode(v.reach.mode),
+        port: v.reach.port,
+        allow: v
+            .reach
+            .allow
+            .into_iter()
+            .map(|e| p::DbAllowEntry {
+                address: e.address,
+                note: e.note,
+            })
+            .collect(),
+        require_tls: v.reach.require_tls,
+        upnp: v.reach.upnp,
+        names: v.reach.names,
+        listening: v.listening,
+        problem: v.problem,
+        router: v.router,
+        refused: v.refused,
+        passed: v.passed,
+        addresses: v.addresses,
+        suggested: v.suggested,
+        has_ca: v.has_ca,
+        ca_file: v.ca_file,
+        connections: v
+            .connections
+            .into_iter()
+            .map(|c| p::DbRemoteConnection {
+                database: c.database,
+                user: c.user,
+                url: c.url,
+                command: c.command,
+            })
+            .collect(),
+        recent: v
+            .recent
+            .into_iter()
+            .map(|e| p::DbReachNote {
+                time: e.time.to_rfc3339(),
+                text: e.text,
+                detail: e.detail,
+            })
+            .collect(),
+    }
+}
+
+fn reach_change(q: &p::DbHostReachSet) -> ReachChange {
+    ReachChange {
+        mode: match q.mode {
+            p::DbReachMode::Off => ReachMode::Off,
+            p::DbReachMode::Lan => ReachMode::Lan,
+            p::DbReachMode::Internet => ReachMode::Internet,
+        },
+        allow: q.allow.as_ref().map(|list| {
+            list.iter()
+                .map(|e| AllowEntry {
+                    address: e.address.clone(),
+                    note: e.note.clone(),
+                })
+                .collect()
+        }),
+        port: q.port,
+        require_tls: q.require_tls,
+        upnp: q.upnp,
+        names: q.names.clone(),
+        everyone: q.everyone,
     }
 }
 
@@ -193,6 +277,43 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             host_exists(core, &q.id)?;
             core.keep_db_host_data(&q.id).await?;
             done("Kept its data, and it's running.")
+        }
+        "db_host_reach" => {
+            let q: p::DbHostId = parse(params)?;
+            host_exists(core, &q.id)?;
+            reply(reach_view(&q.id, core.db_host_reach(&q.id).await?))
+        }
+        "db_host_reach_set" => {
+            let q: p::DbHostReachSet = parse(params)?;
+            host_exists(core, &q.id)?;
+            let change = reach_change(&q);
+            if core.db_host_reach_widens(&q.id, &change)? {
+                confirm_if_ai(
+                    q.confirm,
+                    &format!(
+                        "This lets more computers connect to the database host {} from \
+                         the {}.",
+                        q.id,
+                        match q.mode {
+                            p::DbReachMode::Internet => "internet",
+                            _ => "local network",
+                        }
+                    ),
+                )?;
+            }
+            let (view, message) = core.set_db_host_reach(&q.id, change).await?;
+            reply(p::DbHostReachSaved {
+                message,
+                reach: reach_view(&q.id, view),
+            })
+        }
+        "db_host_ca" => {
+            let q: p::DbHostId = parse(params)?;
+            host_exists(core, &q.id)?;
+            reply(p::DbHostCa {
+                pem: core.db_host_ca(&q.id)?,
+                file_name: crate::databases::tls::ca_download_name(&q.id),
+            })
         }
         "db_host_backups" => {
             let q: p::DbHostId = parse(params)?;
