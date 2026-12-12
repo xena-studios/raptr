@@ -241,3 +241,90 @@ mod query_tests {
         assert!(a2s_info_request(Some([1, 2, 3, 4])).ends_with(&[0, 1, 2, 3, 4]));
     }
 }
+
+/// The build of `app_id` installed in `folder`, from SteamCMD's manifest
+/// (`steamapps/appmanifest_<id>.acf`).
+pub fn installed_build(folder: &Path, app_id: u32) -> Option<u64> {
+    let manifest = folder
+        .join("steamapps")
+        .join(format!("appmanifest_{app_id}.acf"));
+    let text = std::fs::read_to_string(manifest).ok()?;
+    manifest_build(&text)
+}
+
+/// `"buildid"  "12345"` in a manifest's text.
+pub(crate) fn manifest_build(text: &str) -> Option<u64> {
+    text.lines().find_map(|line| {
+        let mut parts = line.split('"').filter(|p| !p.trim().is_empty());
+        (parts.next()? == "buildid")
+            .then(|| parts.next()?.trim().parse().ok())
+            .flatten()
+    })
+}
+
+/// Where the newest build of each Steam app is looked up: SteamCMD's app info, served
+/// as JSON (what `app_info_print` says), so no SteamCMD has to run for a check.
+const APP_INFO: &str = "https://api.steamcmd.net/v1/info/";
+
+/// The newest build of `app_id` on `branch` (`public` when `None`).
+pub async fn latest_build(
+    http: &reqwest::Client,
+    app_id: u32,
+    branch: Option<&str>,
+) -> Result<u64> {
+    let url = format!("{APP_INFO}{app_id}");
+    let body: serde_json::Value = http
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| Error::Other(format!("couldn't ask Steam for its newest build: {e}")))?
+        .json()
+        .await
+        .map_err(|e| Error::Other(format!("Steam's build info didn't read: {e}")))?;
+    app_info_build(&body, app_id, branch.unwrap_or("public"))
+        .ok_or_else(|| Error::Other(format!("Steam lists no build of app {app_id}")))
+}
+
+/// The build of `branch` in an app-info answer.
+pub(crate) fn app_info_build(body: &serde_json::Value, app_id: u32, branch: &str) -> Option<u64> {
+    let build = &body["data"][app_id.to_string()]["depots"]["branches"][branch]["buildid"];
+    build
+        .as_str()
+        .and_then(|b| b.parse().ok())
+        .or_else(|| build.as_u64())
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+
+    #[test]
+    fn builds_come_from_the_manifest_and_steams_app_info() {
+        let manifest =
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"896660\"\n\t\"buildid\"\t\t\"20221240\"\n}\n";
+        assert_eq!(manifest_build(manifest), Some(20_221_240));
+        assert_eq!(manifest_build("\"AppState\"\n{\n}\n"), None);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("steamapps")).unwrap();
+        std::fs::write(
+            dir.path().join("steamapps/appmanifest_896660.acf"),
+            manifest,
+        )
+        .unwrap();
+        assert_eq!(installed_build(dir.path(), 896_660), Some(20_221_240));
+        assert_eq!(installed_build(dir.path(), 1), None);
+
+        let info = serde_json::json!({ "data": { "896660": { "depots": { "branches": {
+            "public": { "buildid": "27032955" },
+            "default_old": { "buildid": "26266951" },
+        }}}}, "status": "success" });
+        assert_eq!(app_info_build(&info, 896_660, "public"), Some(27_032_955));
+        assert_eq!(
+            app_info_build(&info, 896_660, "default_old"),
+            Some(26_266_951)
+        );
+        assert_eq!(app_info_build(&info, 896_660, "nope"), None);
+    }
+}

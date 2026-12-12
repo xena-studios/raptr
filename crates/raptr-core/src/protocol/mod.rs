@@ -300,7 +300,7 @@ pub static METHODS: &[Method] = &[
     .destructive(),
     method::<UpdateCheck, UpdateCheckResult>(
         "update_check",
-        "Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true.",
+        "Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock, and Steam games' builds), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true.",
     )
     .read_only(),
     method::<ServerId, UpdateStarted>(

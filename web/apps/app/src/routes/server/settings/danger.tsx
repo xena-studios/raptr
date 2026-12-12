@@ -74,7 +74,7 @@ export function Danger({ server, stopped }: { server: ServerDetails; stopped: bo
           label="Reinstall"
           help={
             stopFirst ??
-            "Downloads its files again, for when something's broken. Worlds and settings stay."
+            "Downloads its files again, for when something's broken (a Steam game has Steam check every file). Worlds and settings stay."
           }
         >
           <Button

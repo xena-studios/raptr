@@ -724,6 +724,26 @@ impl Recipe {
             .ok()
     }
 
+    /// The Steam app it installs and the branch, when SteamCMD installs it: the
+    /// recipe's own `[steam]`, or an egg's `SRCDS_APPID` (and `SRCDS_BETAID`).
+    pub fn steam_app(&self, values: &BTreeMap<String, String>) -> Option<SteamApp> {
+        if let Some(app) = &self.steam {
+            return Some(app.clone());
+        }
+        if !self.uses_steamcmd() {
+            return None;
+        }
+        let value = |key: &str| {
+            let v = self.variables.iter().find(|v| v.key == key)?;
+            let value = values.get(key).unwrap_or(&v.default).trim().to_string();
+            (!value.is_empty()).then_some(value)
+        };
+        Some(SteamApp {
+            app_id: value("SRCDS_APPID")?.parse().ok()?,
+            beta: value("SRCDS_BETAID"),
+        })
+    }
+
     /// Leaves SteamCMD and its downloads out of backups (a reinstall fetches them).
     pub fn skip_steam_files(&mut self) {
         for name in ["steamcmd", "steamapps"] {
