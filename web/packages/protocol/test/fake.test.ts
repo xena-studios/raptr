@@ -158,4 +158,54 @@ describe("the fake engine", () => {
       database: "mariadb/smp_luckperms",
     });
   });
+
+  it("makes PostgreSQL and Valkey databases, Valkey's on a host of its own", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const pg = await raptr.call("database_create", {
+      label: "plan",
+      server: "smp",
+      engine: "postgres",
+    });
+    expect(pg).toMatchObject({ id: "postgres/smp_plan", engine: "postgres" });
+    const pgConn = await raptr.call("database_connection", {
+      id: "postgres/smp_plan",
+      server: "smp",
+    });
+    expect(pgConn).toMatchObject({
+      port: 15432,
+      url: "postgres://smp_plan@127.0.0.1:15432/smp_plan",
+    });
+    expect(pgConn.variables).toContain("PLAN_DATABASE_URL");
+    // MariaDB's LuckPerms came first: it has the unprefixed ones.
+    expect(pgConn.variables).not.toContain("DB_HOST");
+
+    const vk = await raptr.call("database_create", {
+      label: "cache",
+      server: "smp",
+      engine: "valkey",
+    });
+    expect(vk).toMatchObject({ id: "valkey-smp-cache/smp_cache", engine: "valkey" });
+    const hosts = await raptr.call("db_hosts_list");
+    expect(hosts.find((h) => h.id === "valkey-smp-cache")).toMatchObject({
+      engine: "valkey",
+      port: 16379,
+      memory_mb: 128,
+    });
+    const vkConn = await raptr.call("database_connection", {
+      id: "valkey-smp-cache/smp_cache",
+      server: "smp",
+    });
+    expect(vkConn.url).toBe("redis://smp_cache@127.0.0.1:16379");
+    expect(vkConn.variables).toEqual(
+      expect.arrayContaining(["CACHE_REDIS_HOST", "CACHE_REDIS_USER", "REDIS_URL"]),
+    );
+    const full = await raptr
+      .call("database_create", { label: "more", host: "valkey-smp-cache" })
+      .catch((e) => e);
+    expect((full as RpcError).message).toMatch(/holds one/);
+    await raptr.call("database_delete", { id: "valkey-smp-cache/smp_cache", confirm: true });
+    const after = await raptr.call("db_hosts_list");
+    expect(after.some((h) => h.id === "valkey-smp-cache")).toBe(false);
+  });
 });

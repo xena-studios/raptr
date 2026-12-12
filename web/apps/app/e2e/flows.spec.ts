@@ -664,6 +664,60 @@ test("databases: make one from a server, and show its password", async ({ page }
   await expect(card.getByRole("button", { name: "Show password" })).toBeVisible();
 });
 
+test("databases: make a PostgreSQL one and a Valkey one from a server", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/databases");
+  const name = page.getByRole("textbox", { name: "New database's name" });
+  const engine = page.getByRole("combobox", { name: "Engine" });
+
+  await engine.selectOption("postgres");
+  await expect(page.getByText("Raptr sets up PostgreSQL the first time.")).toBeVisible();
+  await name.fill("plan");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const pg = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_plan" }) });
+  await expect(pg.getByText("PostgreSQL", { exact: true }).first()).toBeVisible();
+  await expect(pg.getByRole("button", { name: "Copy PLAN_DATABASE_URL" })).toBeVisible();
+  await expect(pg.getByText("15432")).toBeVisible();
+
+  await engine.selectOption("valkey");
+  await expect(page.getByText("Raptr gives it a small Valkey host of its own.")).toBeVisible();
+  await name.fill("cache");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const vk = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_cache" }) });
+  await expect(vk.getByRole("button", { name: "Copy CACHE_REDIS_URL" })).toBeVisible();
+  await expect(vk.getByRole("button", { name: "Copy CACHE_REDIS_USER" })).toBeVisible();
+  await expect(vk.getByText("16379")).toBeVisible();
+  // One keyspace: no database name to copy.
+  await expect(vk.getByRole("button", { name: "Copy the database" })).toHaveCount(0);
+
+  // Each shows on the Databases page, Valkey's on a host of its own.
+  await page.goto("/#/databases");
+  await expect(page.getByText(/PostgreSQL 17 · port 15432 on this computer/)).toBeVisible();
+  await expect(page.getByText(/Valkey 8\.1 · port 16379 on this computer/)).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: /^Valkey smp_cache/ }).click();
+  await expect(page.getByRole("heading", { name: "Database", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New database", exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("databases: a new host picks its engine", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases");
+  await page.getByRole("button", { name: "New database host" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Engine").selectOption("valkey");
+  await expect(dialog.getByLabel("Memory")).toHaveValue("128");
+  await dialog.getByLabel("Engine").selectOption("postgres");
+  await expect(dialog.getByLabel("Memory")).toHaveValue("512");
+  await dialog.getByRole("button", { name: "Make it" }).click();
+  await expect(page.getByText(/PostgreSQL 17 · port 15432 on this computer/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();

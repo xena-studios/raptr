@@ -1,4 +1,5 @@
-// The Databases page: the database hosts Raptr runs (MariaDB in a container), each with
+// The Databases page: the database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each
+// in a container), each with
 // its state, port on this computer, memory, databases and size, to start, stop or delete,
 // and "New database host" for those who want more than one. Most people never need this
 // page: a server's Databases tab makes the first host by itself.
@@ -24,9 +25,16 @@ import { bytes, megabytes } from "@/lib/format";
 import { q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import { useAction } from "@/lib/use-action";
-import { type DbHost, engineLine, HostBadge, HostNotice, HostPower } from "./shared";
-
-export const MEMORY_CHOICES = [256, 512, 1024, 2048, 4096];
+import {
+  type DbHost,
+  ENGINES,
+  type Engine,
+  engineInfo,
+  engineLine,
+  HostBadge,
+  HostNotice,
+  HostPower,
+} from "./shared";
 
 export function DatabasesPage() {
   const hosts = useQuery(q.dbHosts());
@@ -152,9 +160,12 @@ export function useDeleteHost(h: DbHost, onDone?: () => void) {
 
 function NewHostDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [name, setName] = useState("");
+  const [engine, setEngine] = useState<Engine>("mariadb");
   const [memory, setMemory] = useState(512);
+  const info = engineInfo(engine);
   const create = useAction({
-    run: () => raptr.call("db_host_create", { name: name.trim() || null, memory_mb: memory }),
+    run: () =>
+      raptr.call("db_host_create", { name: name.trim() || null, engine, memory_mb: memory }),
     done: (r) => (r ? `Made ${r.name}` : "Made it"),
     failed: "Couldn't make it",
     refresh: [["db-hosts"]],
@@ -174,14 +185,39 @@ function NewHostDialog({ open, onClose }: { open: boolean; onClose: () => void }
           <DialogHeader>
             <DialogTitle>New database host</DialogTitle>
             <DialogDescription>
-              A MariaDB server of its own, in a container, reachable only from this computer and the
-              servers you link. You rarely need more than one.
+              A database server of its own, in a container, reachable only from this computer and
+              the servers you link. You rarely need more than one of each.
             </DialogDescription>
           </DialogHeader>
+          <Field
+            label="Engine"
+            htmlFor="db-host-engine"
+            help={
+              engine === "valkey"
+                ? `${info.name}: ${info.for}. A Valkey host holds one database.`
+                : `${info.name}: ${info.for}.`
+            }
+          >
+            <Select
+              id="db-host-engine"
+              value={engine}
+              onChange={(e) => {
+                const next = e.target.value as Engine;
+                setEngine(next);
+                setMemory(engineInfo(next).memory);
+              }}
+            >
+              {ENGINES.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label="Name" htmlFor="db-host-name" help="Optional.">
             <Input
               id="db-host-name"
-              placeholder="MariaDB"
+              placeholder={info.name}
               value={name}
               maxLength={40}
               onChange={(e) => setName(e.target.value)}
@@ -193,10 +229,10 @@ function NewHostDialog({ open, onClose }: { open: boolean; onClose: () => void }
               value={memory}
               onChange={(e) => setMemory(Number(e.target.value))}
             >
-              {MEMORY_CHOICES.map((m) => (
+              {info.memoryChoices.map((m) => (
                 <option key={m} value={m}>
                   {megabytes(m)}
-                  {m === 512 ? " (enough for most)" : ""}
+                  {m === info.memory ? " (enough for most)" : ""}
                 </option>
               ))}
             </Select>

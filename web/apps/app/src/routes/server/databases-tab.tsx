@@ -1,7 +1,8 @@
 // A server's Databases tab: the databases it uses, with how it reaches each (its address
 // depends on how the server runs), the variables it gets, the password and Unlink; "New
-// database" (one click: Raptr makes the MariaDB host the first time), "Link an existing
-// one", and "Use for a plugin" for plugins whose database settings Raptr can write.
+// database" (one click: Raptr makes the MariaDB host the first time; PostgreSQL and Valkey
+// a choice away), "Link an existing one", and "Use for a plugin" for plugins whose
+// database settings Raptr can write.
 import type { DatabasePluginsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -19,7 +20,14 @@ import { q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
-import { Connection, type Database, HostNotice } from "../databases/shared";
+import {
+  Connection,
+  type Database,
+  ENGINES,
+  type Engine,
+  engineInfo,
+  HostNotice,
+} from "../databases/shared";
 
 type Plugin = DatabasePluginsResult[number];
 
@@ -74,7 +82,12 @@ export default function DatabasesTab({ server }: { server: ServerDetails }) {
         >
           <ul className="divide-y rounded-lg border bg-card">
             {installed.map((p) => (
-              <PluginRow key={p.id} plugin={p} server={server} linked={list} />
+              <PluginRow
+                key={p.id}
+                plugin={p}
+                server={server}
+                linked={list.filter((d) => d.engine !== "valkey")}
+              />
             ))}
           </ul>
         </Section>
@@ -102,6 +115,7 @@ function Linked({ db, server }: { db: Database; server: ServerDetails }) {
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2">
             <span className="truncate font-mono text-sm font-medium">{db.name}</span>
+            <Badge variant="secondary">{engineInfo(db.engine).name}</Badge>
             {link?.plugins.map((p) => (
               <Badge key={p} variant="ok">
                 {pluginName(p)}
@@ -175,9 +189,11 @@ function NewDatabase({
 }) {
   // null until edited: follows the default as the plugins load.
   const [typed, setTyped] = useState<string | null>(null);
+  const [engine, setEngine] = useState<Engine>("mariadb");
   const label = typed ?? defaultLabel(linked, plugins, server.id);
   const create = useAction({
-    run: (name: string) => raptr.call("database_create", { label: name, server: server.id }),
+    run: (name: string) =>
+      raptr.call("database_create", { label: name, server: server.id, engine }),
     done: (r) => (r ? `Made ${r.name}. ${server.name} gets it from its next start.` : "Made it"),
     failed: "Couldn't make it",
     refresh: [["databases"], ["db-hosts"]],
@@ -199,13 +215,28 @@ function NewDatabase({
           {valid ? (
             <>
               It's called <span className="font-mono">{`${server.id}_${label.toLowerCase()}`}</span>
-              , with its own user and password. Raptr sets up MariaDB the first time.
+              , with its own user and password.{" "}
+              {engine === "valkey"
+                ? "Raptr gives it a small Valkey host of its own."
+                : `Raptr sets up ${engineInfo(engine).name} the first time.`}
             </>
           ) : (
             "Use letters, digits and _."
           )}
         </p>
       </div>
+      <Select
+        aria-label="Engine"
+        value={engine}
+        onChange={(e) => setEngine(e.target.value as Engine)}
+        className="sm:w-36"
+      >
+        {ENGINES.map((e) => (
+          <option key={e.id} value={e.id}>
+            {e.name}
+          </option>
+        ))}
+      </Select>
       <Input
         aria-label="New database's name"
         value={label}
@@ -273,7 +304,7 @@ function LinkExisting({ server, linked }: { server: ServerDetails; linked: Datab
         >
           {free.map((d) => (
             <option key={d.id} value={d.id}>
-              {d.name}
+              {d.name} · {engineInfo(d.engine).name}
               {d.links.length ? ` (${d.links.map((l) => l.server_name).join(", ")})` : ""}
             </option>
           ))}

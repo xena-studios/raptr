@@ -32,6 +32,46 @@ import { useAction } from "@/lib/use-action";
 export type DbHost = DbHostsListResult[number];
 export type Database = DatabasesListResult[number];
 export type HostState = DbHost["state"];
+export type Engine = DbHost["engine"];
+
+interface EngineInfo {
+  name: string;
+  /** A short line on what it's for, in pickers. */
+  for: string;
+  memory: number;
+  memoryChoices: number[];
+}
+
+const ENGINE_INFO: Record<Engine, EngineInfo> = {
+  mariadb: {
+    name: "MariaDB",
+    for: "what most plugins want (MySQL)",
+    memory: 512,
+    memoryChoices: [256, 512, 1024, 2048, 4096],
+  },
+  postgres: {
+    name: "PostgreSQL",
+    for: "for apps, bots and plugins that ask for it",
+    memory: 512,
+    memoryChoices: [256, 512, 1024, 2048, 4096],
+  },
+  valkey: {
+    name: "Valkey",
+    for: "Redis-compatible, for caches and messaging between servers",
+    memory: 128,
+    memoryChoices: [64, 128, 256, 512, 1024],
+  },
+};
+
+/** The engines, in the order they're offered: MariaDB first (what plugins want). */
+export const ENGINES = (["mariadb", "postgres", "valkey"] as const).map((id) => ({
+  id,
+  ...ENGINE_INFO[id],
+}));
+
+export function engineInfo(id: Engine): EngineInfo {
+  return ENGINE_INFO[id];
+}
 
 export const hostStateLabel: Record<HostState, string> = {
   stopped: "Stopped",
@@ -94,7 +134,7 @@ export function HostBadge({ state }: { state: HostState }) {
 
 /** "MariaDB 11.4". */
 export function engineLine(h: Pick<DbHost, "engine" | "version">): string {
-  return `${h.engine === "mariadb" ? "MariaDB" : h.engine} ${h.version}`;
+  return `${engineInfo(h.engine).name} ${h.version}`;
 }
 
 /** Start, Stop and Restart for a host, as fits its state. */
@@ -291,7 +331,8 @@ export function Connection({ db, server }: { db: Database; server?: string }) {
       <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
         <CopyFact label="Host" value={c.host} />
         <CopyFact label="Port" value={String(c.port)} />
-        <CopyFact label="Database" value={c.database} />
+        {/* Valkey has one keyspace: no database to name. */}
+        {db.engine !== "valkey" && <CopyFact label="Database" value={c.database} />}
         <CopyFact label="User" value={c.user} />
       </dl>
       <Password db={db} />

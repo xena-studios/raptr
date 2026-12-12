@@ -1,5 +1,6 @@
-// The fake engine's databases: MariaDB hosts in made-up containers, their databases,
-// links to servers, passwords, logs and backups, all in memory.
+// The fake engine's databases: MariaDB, PostgreSQL and Valkey hosts in made-up
+// containers, their databases, links to servers, passwords, logs and backups, all in
+// memory. Like the real one, each Valkey database gets a host of its own.
 
 import type { Event, MethodName, Methods } from "../gen/protocol";
 import { ErrorCode, RpcError } from "../transport";
@@ -8,6 +9,54 @@ type Result<M extends MethodName> = Methods[M]["result"];
 type Params<M extends MethodName> = Methods[M]["params"];
 type Host = Result<"db_hosts_list">[number];
 type HostState = Host["state"];
+type Engine = Host["engine"];
+
+/** What each engine is like: its name, version, port inside and first port here,
+ *  default memory, URL scheme and variables (the first of its kind also unprefixed). */
+const ENGINES: Record<
+  Engine,
+  {
+    name: string;
+    version: string;
+    port: number;
+    firstPort: number;
+    memory: number;
+    scheme: string;
+    variables: string[];
+    ready: string;
+  }
+> = {
+  mariadb: {
+    name: "MariaDB",
+    version: "11.4",
+    port: 3306,
+    firstPort: 13306,
+    memory: 512,
+    scheme: "mysql",
+    variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
+    ready: "mariadbd: ready for connections.",
+  },
+  postgres: {
+    name: "PostgreSQL",
+    version: "17",
+    port: 5432,
+    firstPort: 15432,
+    memory: 512,
+    scheme: "postgres",
+    variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
+    ready: "database system is ready to accept connections",
+  },
+  valkey: {
+    name: "Valkey",
+    version: "8.1",
+    port: 6379,
+    firstPort: 16379,
+    memory: 128,
+    scheme: "redis",
+    variables: ["REDIS_HOST", "REDIS_PORT", "REDIS_USER", "REDIS_PASSWORD", "REDIS_URL"],
+    ready: "Ready to accept connections tcp",
+  },
+};
 type Backup = Result<"db_host_backups">[number];
 
 interface FakeHost extends Omit<Host, "databases" | "size_bytes"> {
@@ -67,7 +116,7 @@ export class FakeDatabases {
   private readonly installed = new Map<string, Map<string, { local: boolean }>>();
 
   constructor(private readonly world: DatabaseWorld) {
-    const host = this.makeHost("MariaDB", 512);
+    const host = this.makeHost("MariaDB", 512, "mariadb");
     host.state = "running";
     host.created = ago(24 * 9);
     host.logs = [
@@ -114,20 +163,19 @@ export class FakeDatabases {
     } satisfies Backup;
   }
 
-  private makeHost(name: string, memory: number): FakeHost {
-    const base = name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-    let id = base || "mariadb";
-    for (let n = 2; this.hosts.has(id); n++) id = `${base || "mariadb"}-${n}`;
-    const ports = [...this.hosts.values()].map((h) => h.port);
+  private makeHost(name: string, memory: number, engine: Engine, idBase?: string): FakeHost {
+    const spec = ENGINES[engine];
+    // Like the real one: named after the engine, whatever it's called.
+    const base = idBase ?? engine;
+    let id = base;
+    for (let n = 2; this.hosts.has(id); n++) id = `${base}-${n}`;
+    const ports = [...this.hosts.values()].filter((h) => h.engine === engine).map((h) => h.port);
     const host: FakeHost = {
       id,
       name,
-      engine: "mariadb",
-      version: "11.4",
-      port: ports.length ? Math.max(...ports) + 1 : 13306,
+      engine,
+      version: spec.version,
+      port: ports.length ? Math.max(...ports) + 1 : spec.firstPort,
       memory_mb: memory,
       keep_running: false,
       state: "stopped",
@@ -168,7 +216,7 @@ export class FakeDatabases {
       id,
       host: d.host,
       host_name: host.name,
-      engine: "mariadb",
+      engine: host.engine,
       name: d.name,
       user: d.user,
       links: d.links.map((l) => ({
@@ -194,8 +242,7 @@ export class FakeDatabases {
 
   private setState(h: FakeHost, state: HostState): void {
     h.state = state;
-    const line =
-      state === "running" ? "mariadbd: ready for connections." : `[raptr] state: ${state}`;
+    const line = state === "running" ? ENGINES[h.engine].ready : `[raptr] state: ${state}`;
     h.logs.push(`${new Date().toISOString().slice(0, 19).replace("T", " ")} 0 [Note] ${line}`);
     this.changed();
   }
@@ -231,8 +278,9 @@ export class FakeDatabases {
     return [...this.hosts.values()].map((h) => this.view(h));
   }
 
-  hostCreate({ name, memory_mb }: Params<"db_host_create">): Result<"db_host_create"> {
-    const host = this.makeHost(name?.trim() || "MariaDB", memory_mb ?? 512);
+  hostCreate({ name, engine, memory_mb }: Params<"db_host_create">): Result<"db_host_create"> {
+    const e = engine ?? "mariadb";
+    const host = this.makeHost(name?.trim() || ENGINES[e].name, memory_mb ?? ENGINES[e].memory, e);
     host.backups = [];
     this.changed();
     this.start(host);
@@ -255,7 +303,8 @@ export class FakeDatabases {
   }: Params<"db_host_settings">): Result<"db_host_settings"> {
     const h = this.host(id);
     if (memory_mb != null) {
-      if (memory_mb < 256) throw failed("Give it at least 256 MB.");
+      const least = h.engine === "valkey" ? 64 : 256;
+      if (memory_mb < least) throw failed(`Give it at least ${least} MB.`);
       h.memory_mb = memory_mb;
     }
     if (keep_running != null) h.keep_running = keep_running;
@@ -320,18 +369,31 @@ export class FakeDatabases {
       .map(([id, d]) => this.dbView(id, d));
   }
 
-  create({ host, label, server }: Params<"database_create">): Result<"database_create"> {
+  create({ host, engine, label, server }: Params<"database_create">): Result<"database_create"> {
     if (!/^[A-Za-z0-9_]{1,32}$/.test(label))
       throw new RpcError(ErrorCode.InvalidParams, "Use letters, digits and _ in the name.");
     const lower = label.toLowerCase();
     if (server) this.world.server(server);
-    let h = host ? this.host(host) : [...this.hosts.values()].find((x) => x.engine === "mariadb");
-    if (!h) h = this.makeHost("MariaDB", 512);
     const name = server ? `${server}_${lower}` : lower;
-    const id = `${h.id}/${name}`;
-    if (this.dbs.has(id)) throw failed(`There's already a database called ${name}.`);
     if (server && this.list({ server }).some((d) => d.links.some((l) => l.label === lower)))
       throw failed(`This server already has a database called ${lower}.`);
+    let h: FakeHost | undefined;
+    if (host) {
+      h = this.host(host);
+      if (engine && engine !== h.engine)
+        throw failed(`${h.name} is a ${ENGINES[h.engine].name} host, not ${ENGINES[engine].name}.`);
+      if (h.engine === "valkey" && [...this.dbs.values()].some((d) => d.host === h?.id))
+        throw failed(`${h.name} already holds a database, and a Valkey host holds one.`);
+    } else {
+      const e = engine ?? "mariadb";
+      h =
+        e === "valkey"
+          ? this.makeHost(`Valkey ${name}`, 128, e, `valkey-${name.replaceAll("_", "-")}`)
+          : ([...this.hosts.values()].find((x) => x.engine === e) ??
+            this.makeHost(ENGINES[e].name, ENGINES[e].memory, e));
+    }
+    const id = `${h.id}/${name}`;
+    if (this.dbs.has(id)) throw failed(`There's already a database called ${name}.`);
     this.dbs.set(id, {
       host: h.id,
       name,
@@ -350,6 +412,8 @@ export class FakeDatabases {
     const d = this.db(id);
     this.needsConfirm(confirm, `Delete ${d.name} and everything in it?`);
     this.dbs.delete(id);
+    // A Valkey host is its one database's.
+    if (this.host(d.host).engine === "valkey") this.hosts.delete(d.host);
     this.changed();
     return { message: `Deleted ${d.name}. Its host was backed up first.` };
   }
@@ -376,28 +440,34 @@ export class FakeDatabases {
   connection({ id, server }: Params<"database_connection">): Result<"database_connection"> {
     const d = this.db(id);
     const h = this.host(d.host);
+    const spec = ENGINES[h.engine];
     const inContainer = server ? this.world.server(server).runtime === "container" : false;
     const address = inContainer ? `db-${h.id}` : "127.0.0.1";
-    const port = inContainer ? 3306 : h.port;
+    const port = inContainer ? spec.port : h.port;
     let variables: string[] = [];
     if (server) {
       const links = this.list({ server }).flatMap((x) =>
-        x.links.filter((l) => l.server === server).map((l) => ({ id: x.id, label: l.label })),
+        x.links
+          .filter((l) => l.server === server)
+          .map((l) => ({ id: x.id, label: l.label, engine: x.engine })),
       );
       const link = links.find((l) => l.id === id);
-      const keys = ["HOST", "PORT", "DATABASE", "USER", "PASSWORD", "URL"];
       if (link) {
         const prefix = link.label.toUpperCase();
-        variables = keys.map((k) => `${prefix}_DB_${k}`);
-        if (links[0]?.id === id) variables.push(...keys.map((k) => `DB_${k}`));
+        variables = spec.variables.map((k) => `${prefix}_${k}`);
+        // The first of its kind (SQL, or Valkey) also gets them unprefixed.
+        const kind = (e: Engine) => ENGINES[e].variables[0];
+        if (links.find((l) => kind(l.engine) === kind(h.engine))?.id === id)
+          variables.push(...spec.variables);
       }
     }
+    const at = `${d.user}@${address}:${port}`;
     return {
       host: address,
       port,
       database: d.name,
       user: d.user,
-      url: `mysql://${d.user}@${address}:${port}/${d.name}`,
+      url: h.engine === "valkey" ? `redis://${at}` : `${spec.scheme}://${at}/${d.name}`,
       variables,
     };
   }
