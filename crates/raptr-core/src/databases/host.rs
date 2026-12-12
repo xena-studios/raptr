@@ -870,6 +870,37 @@ pub(crate) async fn restart_with(
     wait_until_ready(&docker, host, &name, &|_| {}, READY_TIMEOUT, auth_of(users)).await
 }
 
+/// Puts the host's users file (Valkey's) in its running container for `users` and its
+/// read-only users, and has it read the file again at once (`ACL LOAD`), so nothing
+/// restarts and the file is what its next start reads. A host started before its users
+/// could do that restarts instead, which needs the servers using it stopped (`then`:
+/// what that's for). Raptr signs in as the host's first user, unchanged by this. The
+/// caller holds its lock and has started it.
+pub(crate) async fn reload_users(
+    inner: &Inner,
+    host: &DbHost,
+    users: &[(String, String)],
+    then: &str,
+) -> Result<()> {
+    let docker = docker::connect().await?;
+    let name = docker_name(&inner.paths, &host.id);
+    let readers = super::browse::readers::file_readers(inner, host)?;
+    put_config(
+        &docker,
+        &name,
+        &engines::config_files(host.engine, users, &readers),
+    )
+    .await?;
+    match admin_sql(inner, host, "ACL LOAD\n", &[]).await {
+        Ok(_) => Ok(()),
+        Err(e) if e.to_string().contains("NOPERM") => {
+            require_stopped(&running_of(inner, &servers_of(inner, &host.id)), then)?;
+            restart_with(inner, host, users, &[]).await
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn new_mark() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the system has a random number source");

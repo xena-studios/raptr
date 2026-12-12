@@ -525,7 +525,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseId, DatabaseReader>(
         "database_reader_add",
-        "Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped).",
+        "Give a database a read-only user: it can read that database and nothing else.",
     ),
     method::<DatabaseReaderPasswordQuery, DatabasePassword>(
         "database_reader_password",

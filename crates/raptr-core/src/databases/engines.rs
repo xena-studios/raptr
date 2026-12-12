@@ -17,7 +17,7 @@
 //!   and its only user is the database's, from an ACL file Raptr writes at every start
 //!   (passwords as SHA-256, never in plain). There's no admin: Raptr's own commands sign
 //!   in as that user, with `AUTH` on stdin. A change of user or password is a new ACL
-//!   file and a restart.
+//!   file, read again at once (`ACL LOAD`) where it can be, else with a restart.
 //!
 //! The password is never an environment variable or a command-line argument.
 
@@ -360,8 +360,10 @@ local  all  all             scram-sha-256\n\
 host   all  all       all   scram-sha-256\n";
 
 /// What a Valkey database's user may do: everything with its data, nothing that runs
-/// the server (settings, other users, shutting it down), except what backups need.
-const VALKEY_RIGHTS: &str = "~* &* +@all -@admin +sync +psync +replconf";
+/// the server (settings, other users, shutting it down), except what backups need, and
+/// reading Raptr's users file again (`ACL LOAD`: only Raptr can write that file), so a
+/// change of read-only user needs no restart.
+const VALKEY_RIGHTS: &str = "~* &* +@all -@admin +sync +psync +replconf +acl|load";
 
 /// Valkey's ACL file: `default` off, and each user with the SHA-256 of its password.
 /// Users are checked names (letters, digits and `_`).
@@ -1274,7 +1276,10 @@ mod tests {
         let hash = hex::encode(Sha256::digest(b"pw"));
         assert_eq!(
             lines[1],
-            format!("user smp_cache reset on #{hash} ~* &* +@all -@admin +sync +psync +replconf")
+            format!(
+                "user smp_cache reset on #{hash} ~* &* +@all -@admin +sync +psync +replconf \
+                 +acl|load"
+            )
         );
         assert_eq!(valkey_acl(&[]), "user default reset off\n");
         assert!(users_in_file(DbEngine::Valkey) && !users_in_file(DbEngine::Postgres));

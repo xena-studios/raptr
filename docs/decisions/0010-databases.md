@@ -266,7 +266,7 @@ images** workflow checks every pinned digest is still there and flags newer patc
   PostgreSQL role with `CONNECT`, `USAGE` on its user's schemas, `SELECT` on their tables
   and default privileges for tables made later (a removed one stays as a role that can't
   sign in, so older backups that grant it something still restore); a Valkey ACL user
-  `-@all +@read -@write -@dangerous` on every key (Valkey restarts for it). Passwords
+  `-@all +@read -@write -@dangerous` on every key (read at once with `ACL LOAD`, no restart). Passwords
   sealed like the others (`reader:<database>`), made again after every restore. Methods:
   `database_tables`, `database_table`, `database_rows`, `database_row_save`
   (`ask_first`), `database_row_delete` (destructive), `database_query` (`ask_first` when
