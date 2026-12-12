@@ -28,7 +28,7 @@ export function JavaAndList({ server, s }: { server: ServerDetails; s: Settings 
           <Row
             icon={<Boxes className="size-4" />}
             label="Java"
-            help="Raptr downloads it if it's needed. Newer Minecraft needs newer Java."
+            help="Raptr downloads it if it's needed. Newer game versions need newer Java."
           >
             <Select
               aria-label="Java"

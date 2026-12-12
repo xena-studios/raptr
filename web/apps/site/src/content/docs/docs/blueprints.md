@@ -48,6 +48,52 @@ A server can also **sync before every start**, and when its branch gets new comm
 **History** lists every sync. **Roll back** pins the server to an earlier one; **Use what
 … runs** pins it to exactly what another server (say, your test server) last ran.
 
+## A whole network
+
+A blueprint can describe several servers: a proxy, game servers, a limbo, a backend.
+**New server** → **From a blueprint…** makes them all at once, each linked to it and
+grouped under its name, with free ports. Servers following the same blueprint are a
+**network**:
+
+- they find each other: `${servers.survival.port}` and `${servers.survival.address}` in a
+  `.tmpl` file are that server's port and address here, so a proxy's `velocity.toml` lists
+  its backends without hard-coded ports;
+- a generated secret (`FORWARDING_SECRET = { generate = true }`) is the same on all of them;
+- **Start all**, **Stop all**, **Restart all** and **Sync all** go one server at a time,
+  in the order `after` gives (stopping in reverse), each waiting for the one before;
+- with `[network] proxy = "proxy"` and `fallback = "limbo"`, a server restarting for a sync
+  first has its players sent to the fallback through the proxy.
+
+```toml
+[network]
+proxy = "proxy"
+fallback = "limbo"
+
+[servers.proxy]
+egg = "minecraft/velocity"
+after = ["survival", "limbo"]     # starts after these
+files = { copy = "proxy" }        # proxy/velocity.toml.tmpl uses ${servers.survival.address}
+secrets = ["FORWARDING_SECRET"]
+
+[secrets]
+FORWARDING_SECRET = { generate = true }
+```
+
+## Dev mode
+
+Link a server to your own checkout (a folder on this computer) and turn on **Dev mode**:
+plugins come from where your build writes them (each plugin's `dev` path), and when a
+build finishes, or you change a config in the blueprint, Raptr syncs the server by itself,
+restarting it if it runs.
+
+```toml
+[plugins.our-plugin]
+github = "me/my-network"          # what everyone else gets
+artifact = "plugins"
+inside = "OurPlugin.jar"
+dev = "build/libs/OurPlugin.jar"  # what dev mode uses
+```
+
 ## The file
 
 ```toml

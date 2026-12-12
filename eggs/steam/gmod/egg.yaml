@@ -98,8 +98,14 @@ variables:
 raptr:
   arch:
   - amd64
+  console:
+    announce: say {text}
   players:
     query: source
+  backup:
+    skip:
+    - bin
+    - garrysmod/*.vpk
   workshop:
     app_id: 4000
     variable: WORKSHOP_ID

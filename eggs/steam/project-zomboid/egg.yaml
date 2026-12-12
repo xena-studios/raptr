@@ -64,11 +64,20 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 16261
+    protocol: udp
+  stop_timeout: 2m
+  console:
+    announce: servermsg "{text}"
   backup:
     pre:
     - save
     wait_for: Saving finish
     timeout: 5m
+    skip:
+    - jre64
+    - media
   install:
     timeout: 4h
   source:

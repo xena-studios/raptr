@@ -60,4 +60,14 @@ describe("live events patch the cache", () => {
     onEvent({ type: "lagged", missed: 10 });
     expect(queryClient.getQueryState(["servers"])?.isInvalidated).toBe(true);
   });
+
+  it("a databases change refreshes the hosts and databases, not the logs", () => {
+    queryClient.setQueryData(["db-hosts"], []);
+    queryClient.setQueryData(["databases", "list", "smp"], []);
+    queryClient.setQueryData(["db-logs", "mariadb"], []);
+    onEvent({ type: "databases_changed" });
+    expect(queryClient.getQueryState(["db-hosts"])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["databases", "list", "smp"])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["db-logs", "mariadb"])?.isInvalidated).toBe(false);
+  });
 });

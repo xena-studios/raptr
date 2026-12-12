@@ -43,6 +43,7 @@ export default function Console({
   live,
   offline,
   idle,
+  noCommands,
   toolbar,
   className,
 }: {
@@ -55,6 +56,8 @@ export default function Console({
   offline: boolean;
   /** Shown in place of the output while there's none (a stopped server's console). */
   idle?: string;
+  /** Why the game's console takes no commands: shown in place of the command line's hint. */
+  noCommands?: string;
   /** Extra things for the toolbar (the console tab's figures when the side panel is hidden). */
   toolbar?: React.ReactNode;
   className?: string;
@@ -247,7 +250,7 @@ export default function Console({
         )}
       </div>
 
-      <CommandLine id={id} enabled={canSend} offline={offline} />
+      <CommandLine id={id} enabled={canSend} offline={offline} noCommands={noCommands} />
     </section>
   );
 
@@ -262,7 +265,18 @@ export default function Console({
   }
 }
 
-function CommandLine({ id, enabled, offline }: { id: string; enabled: boolean; offline: boolean }) {
+function CommandLine({
+  id,
+  enabled: running,
+  offline,
+  noCommands,
+}: {
+  id: string;
+  enabled: boolean;
+  offline: boolean;
+  noCommands?: string;
+}) {
+  const enabled = running && !noCommands;
   const power = usePower(id);
   const [command, setCommand] = useState("");
   const [error, setError] = useState("");
@@ -308,7 +322,7 @@ function CommandLine({ id, enabled, offline }: { id: string; enabled: boolean; o
         </span>
         <input
           aria-label="Command"
-          placeholder={enabled ? "Send a command" : "The server isn't running"}
+          placeholder={noCommands ?? (enabled ? "Send a command" : "The server isn't running")}
           disabled={!enabled || sending}
           autoComplete="off"
           spellCheck={false}
