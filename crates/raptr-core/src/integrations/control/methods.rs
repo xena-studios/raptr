@@ -594,7 +594,7 @@ pub(super) fn settings_of(r: &crate::Recipe) -> Vec<p::Setting> {
 
 async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
     let runtime = q.runtime.map(crate::BackendKind::from);
-    // An egg (from eggs_search), or a preset (its egg, run on this computer).
+    // An egg (from eggs_search), or a preset (its egg, with its settings).
     let preset = match &q.preset {
         Some(id) => Some(crate::catalog::presets::get(id).ok_or_else(|| {
             RpcError::params(format!("no preset {id:?}; see eggs_search's \"presets\""))
@@ -606,14 +606,9 @@ async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
         (None, Some(preset)) => preset.egg.clone(),
         (None, None) => return Err(RpcError::params("pass \"egg\" or \"preset\"")),
     };
-    let recipe = match &preset {
-        Some(preset) => core.recipe(&preset.recipe()).ok_or_else(|| {
-            RpcError::params(format!("{} doesn't run on this computer", preset.name))
-        })?,
-        None => core
-            .egg_recipe(&egg, runtime)
-            .map_err(|e| RpcError::params(format!("{e} (call eggs_search)")))?,
-    };
+    let recipe = core
+        .egg_recipe(&egg, runtime)
+        .map_err(|e| RpcError::params(format!("{e} (call eggs_search)")))?;
     let version = match q.version {
         Some(v) => v,
         None if recipe.provider.has_versions() => core

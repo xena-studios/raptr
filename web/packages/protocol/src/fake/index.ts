@@ -1179,6 +1179,14 @@ export class FakeEngine implements Transport {
             egg: "minecraft/paper",
             addons: [],
           },
+          {
+            preset: "valheim-with-friends",
+            name: "Valheim with friends",
+            description:
+              "A private Valheim world for your group, with crossplay, a daily backup and a nightly restart.",
+            egg: "steam/valheim",
+            addons: [],
+          },
         ].filter((p) => words.every((w) => p.name.toLowerCase().includes(w))),
       };
     },

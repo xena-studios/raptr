@@ -1,7 +1,7 @@
 //! Presets: one-click starting points on the New Server page ("Survival with friends",
-//! "Modded: Fabric + performance", "Creative build server"). Each is plain data in
-//! `presets/`: an egg (run on this computer), values for its settings,
-//! `server.properties` lines, Modrinth add-ons and an automatic backup. [`crate::Core::create_from_preset`] makes
+//! "Valheim with friends", "Terraria large world"). Each is plain data in `presets/`:
+//! an egg, values for its settings, `server.properties` lines, Modrinth add-ons, an
+//! automatic backup and a daily restart. [`crate::Core::create_from_preset`] makes
 //! the server with the normal create, then applies the rest.
 
 use std::collections::BTreeMap;
@@ -16,6 +16,9 @@ const BUILT_IN: &[&str] = &[
     include_str!("../../../../presets/survival-with-friends.yaml"),
     include_str!("../../../../presets/modded-fabric.yaml"),
     include_str!("../../../../presets/creative-build.yaml"),
+    include_str!("../../../../presets/valheim-with-friends.yaml"),
+    include_str!("../../../../presets/terraria-large-world.yaml"),
+    include_str!("../../../../presets/palworld-with-friends.yaml"),
 ];
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -25,7 +28,8 @@ pub struct Preset {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// The egg the server is made from (`minecraft/paper`); it runs on this computer.
+    /// The egg the server is made from (`minecraft/paper`, `steam/valheim`): on this
+    /// computer when it runs here, in a container otherwise.
     pub egg: String,
     /// Mods make it hungrier: the memory guide suggests more.
     #[serde(default)]
@@ -43,6 +47,10 @@ pub struct Preset {
     /// An "Automatic backup" schedule every N hours.
     #[serde(default)]
     pub backup_every_hours: Option<u32>,
+    /// A "Daily restart" schedule at this time ("05:00"), warning players first where
+    /// the game can.
+    #[serde(default)]
+    pub restart_daily_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -130,14 +138,17 @@ mod tests {
     #[test]
     fn built_in_presets_parse_and_use_built_in_recipes() {
         let presets = all();
-        assert_eq!(presets.len(), 3);
+        assert_eq!(presets.len(), 6);
         for preset in &presets {
             assert!(
-                crate::catalog::recipe::is_built_in(&preset.recipe()),
+                crate::catalog::library::entry(&preset.egg).is_some(),
                 "{}",
                 preset.id
             );
         }
+        let valheim = get("valheim-with-friends").unwrap();
+        assert_eq!(valheim.restart_daily_at.as_deref(), Some("05:00"));
+        assert_eq!(valheim.values["PUBLIC_SERVER"], "0");
         let survival = get("survival-with-friends").unwrap();
         assert_eq!(survival.recipe(), "minecraft-paper");
         assert_eq!(survival.properties["white-list"], "true");

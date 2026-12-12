@@ -101,11 +101,21 @@ test("make a server from the library", async ({ page }) => {
 
 test("a game's yes/no settings are switches when making a server", async ({ page }) => {
   await page.goto("/#/new");
-  await page.getByRole("button", { name: /^Valheim/ }).click();
+  await page.getByRole("button").filter({ hasText: "The Viking survival game" }).click();
   const listed = page.getByRole("checkbox", { name: /List publicly/ });
   await expect(listed).toBeChecked();
   await listed.click();
   await expect(listed).not.toBeChecked();
+});
+
+test("ready-made setups include other games", async ({ page }) => {
+  await page.goto("/#/new");
+  await expect(page.getByRole("heading", { name: "Ready-made" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Valheim with friends/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Valheim with friends/ }).click();
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(
+    "Valheim with friends",
+  );
 });
 
 test("start and stop from the server page", async ({ page }) => {
