@@ -87,6 +87,12 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 26900
+    protocol: both
+  stop_timeout: 2m
+  console:
+    announce: say "{text}"
   players:
     query: source
   backup:
@@ -94,6 +100,9 @@ raptr:
     - saveworld
     wait_for: World saved
     timeout: 5m
+    skip:
+    - Data
+    - 7DaysToDieServer_Data
   install:
     timeout: 4h
   source:

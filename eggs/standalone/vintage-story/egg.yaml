@@ -46,6 +46,11 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 42420
+    protocol: both
+  console:
+    announce: /announce {text}
   backup:
     pre:
     - /autosavenow

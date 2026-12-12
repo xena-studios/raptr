@@ -44,6 +44,8 @@ Usage:
   raptr schedules <id> [list | templates | add <template number> | run <schedule>
                 | delete <schedule> | enable <schedule> | disable <schedule>]
                                   Multi-step schedules
+  raptr db [ls | create <label> [--server <id>] [--host <host>] | dump <host> | shell <database>]
+                                  Databases for your servers (MariaDB in a container)
   raptr containers [use <engine|auto>]
                                   The container engines here (Docker, OrbStack, Podman, …),
                                   and which one Raptr uses
@@ -144,6 +146,8 @@ fn main() -> Result<()> {
         }
         // Players and worlds go through the owner when one runs.
         Some("players") => return commands::game::players(&paths, &args[1..], json_out),
+        // Databases go through the owner when one runs.
+        Some("db") => return commands::db::db(&paths, &args[1..], json_out),
         Some("worlds") => return commands::game::worlds(&paths, &args[1..], json_out),
         // Editors, terminals and AI tools need no servers loaded.
         Some("tools") => return commands::tools::list(&paths, json_out),

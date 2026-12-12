@@ -71,6 +71,7 @@ fn argv_never_splits_values() {
         jvm_flags: &flags,
         args_file: None,
         server_dir: None,
+        db: None,
     };
     let argv = ctx.argv(&paper().startup.command).unwrap();
     assert_eq!(
@@ -95,6 +96,7 @@ fn argv_never_splits_values() {
         jvm_flags: &[],
         args_file: None,
         server_dir: None,
+        db: None,
     };
     assert_eq!(
         ctx.argv("run --name {{NAME}}").unwrap(),
@@ -125,4 +127,159 @@ fn done_needs_every_part() {
     let recipe = paper();
     assert!(recipe.is_done_line("[12:00:00 INFO]: Done (3.2s)! For help, type \"help\""));
     assert!(!recipe.is_done_line("[12:00:00 INFO]: Done (preparing spawn)"));
+}
+
+#[test]
+fn stops_can_be_signals() {
+    assert_eq!(StopSignal::of("^C"), Some(StopSignal::Interrupt));
+    assert_eq!(StopSignal::of("^SIGTERM"), Some(StopSignal::Terminate));
+    assert_eq!(StopSignal::of("^sigint"), Some(StopSignal::Interrupt));
+    assert_eq!(
+        StopSignal::of("^SIGKILL").map(StopSignal::name),
+        Some("SIGKILL")
+    );
+    assert_eq!(StopSignal::of("stop"), None);
+    assert_eq!(StopSignal::of("^X"), None);
+    assert!(is_admin_port("RCON_PORT") && is_admin_port("VR_RCON_PORT"));
+    assert!(is_admin_port("TELNET_PORT") && !is_admin_port("QUERY_PORT"));
+    assert_eq!(
+        duration_text(std::time::Duration::from_secs(30)),
+        "30 seconds"
+    );
+    assert_eq!(
+        duration_text(std::time::Duration::from_secs(180)),
+        "3 minutes"
+    );
+}
+
+#[test]
+fn console_players_read_each_games_lines() {
+    let of = |id: &str| {
+        crate::catalog::library::recipe(id)
+            .unwrap()
+            .console_players
+            .unwrap()
+            .patterns()
+            .unwrap()
+    };
+    let terraria = of("standalone/terraria");
+    assert_eq!(
+        ConsolePlayers::read(&terraria, "Steve has joined."),
+        Some((true, "Steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(&terraria, ": Steve has left."),
+        Some((false, "Steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(
+            &of("standalone/tshock"),
+            "Big Steve (127.0.0.1) has joined."
+        ),
+        Some((true, "Big Steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(&terraria, "<Steve> lol has joined."),
+        None,
+        "chat isn't a join"
+    );
+    let factorio = of("standalone/factorio");
+    assert_eq!(
+        ConsolePlayers::read(
+            &factorio,
+            "2026-12-12 10:00:00 [JOIN] steve joined the game"
+        ),
+        Some((true, "steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(&factorio, "2026-12-12 10:05:00 [LEAVE] steve left the game"),
+        Some((false, "steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(&factorio, "2026-12-12 [CHAT] steve: joined the game"),
+        None
+    );
+    let luanti = of("standalone/luanti");
+    assert_eq!(
+        ConsolePlayers::read(
+            &luanti,
+            "2026-12-12 10:00:00: ACTION[Server]: sam [127.0.0.1] joins game. List of players: sam"
+        ),
+        Some((true, "sam".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(
+            &luanti,
+            "2026-12-12 10:00:09: ACTION[Server]: sam leaves game. List of players:"
+        ),
+        Some((false, "sam".into()))
+    );
+    let mindustry = of("standalone/mindustry");
+    assert_eq!(
+        ConsolePlayers::read(
+            &mindustry,
+            "[12-12-2026 10:00:00] [I] anuke has connected. [abc123]"
+        ),
+        Some((true, "anuke".into()))
+    );
+    // On this computer too, from the same egg.
+    let native = crate::catalog::library::natives()
+        .iter()
+        .find(|r| r.id == "standalone-terraria")
+        .unwrap();
+    assert!(native.console_players.is_some());
+}
+
+#[test]
+fn database_values_fill_templates() {
+    let values = BTreeMap::new();
+    let db = BTreeMap::from([
+        ("db.luckperms.host".to_string(), "db-mariadb".to_string()),
+        ("db.luckperms.port".to_string(), "3306".to_string()),
+    ]);
+    let ctx = TemplateContext {
+        values: &values,
+        java: None,
+        java_major: None,
+        jvm_flags: &[],
+        args_file: None,
+        server_dir: None,
+        db: Some(&db),
+    };
+    assert_eq!(
+        ctx.render("jdbc:mariadb://{{db.luckperms.host}}:{{ db.luckperms.port }}/x")
+            .unwrap(),
+        "jdbc:mariadb://db-mariadb:3306/x"
+    );
+    // A label the server has no link for.
+    assert_eq!(
+        ctx.render("{{db.coreprotect.host}}")
+            .unwrap_err()
+            .to_string(),
+        "Link a database called coreprotect first."
+    );
+    // A linked label, but no such value: a typo.
+    assert!(
+        ctx.render("{{db.luckperms.hots}}")
+            .unwrap_err()
+            .to_string()
+            .contains("unknown value")
+    );
+    // An egg's STARTUP: only the database values are filled in.
+    assert_eq!(
+        ctx.render_db("java -Xmx{{SERVER_MEMORY}}M -Ddb={{db.luckperms.host}} {{")
+            .unwrap(),
+        "java -Xmx{{SERVER_MEMORY}}M -Ddb=db-mariadb {{"
+    );
+    assert!(ctx.render_db("{{db.nope.host}}").is_err());
+
+    // Started without its databases.
+    let ctx = TemplateContext { db: None, ..ctx };
+    assert!(
+        ctx.render("{{db.luckperms.host}}")
+            .unwrap_err()
+            .to_string()
+            .contains("skips databases")
+    );
+    assert_eq!(ctx.render_db("{{X}}").unwrap(), "{{X}}");
 }

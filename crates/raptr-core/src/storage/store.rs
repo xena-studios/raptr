@@ -1,12 +1,11 @@
-//! Servers on disk: one folder each, with its settings in `<data>/configs/<id>.toml`.
+//! Servers on disk: one folder each, with its settings in the folder's `raptr.toml`.
 
 use std::path::Path;
 
 use crate::storage::paths::Paths;
 use crate::{Error, Result, ServerConfig};
 
-/// The settings' name in an exported server, and where older versions kept them
-/// (inside the server's folder; moved out on load).
+/// A server's settings, in its folder (and in an exported server).
 pub const CONFIG_FILE: &str = "raptr.toml";
 
 pub fn load_all(paths: &Paths) -> Result<Vec<ServerConfig>> {
@@ -20,7 +19,7 @@ pub fn load_all(paths: &Paths) -> Result<Vec<ServerConfig>> {
     for entry in entries.flatten() {
         let folder = entry.path();
         let id = entry.file_name().to_string_lossy().into_owned();
-        if !paths.config(&id).is_file() && !is_plain_file(&folder.join(CONFIG_FILE)) {
+        if !is_plain_file(&paths.config(&id)) && !is_plain_file(&old_config(paths, &id)) {
             continue;
         }
         match load(paths, &id) {
@@ -28,13 +27,15 @@ pub fn load_all(paths: &Paths) -> Result<Vec<ServerConfig>> {
             Err(e) => tracing::warn!("skipping {}: {e}", folder.display()),
         }
     }
+    // Settings kept outside the folders by one version are all back in them now.
+    let _ = std::fs::remove_dir(paths.old_configs());
     servers.sort_by_key(|s| s.name.to_lowercase());
     Ok(servers)
 }
 
 pub fn load(paths: &Paths, id: &str) -> Result<ServerConfig> {
     let path = paths.config(id);
-    move_out_of_folder(paths, id, &path)?;
+    move_back_into_folder(paths, id, &path)?;
     let mut config = read(&path)?;
     config.id = id.to_string();
     // Older versions kept a daily restart and automatic backups as settings.
@@ -58,16 +59,19 @@ pub fn read(path: &Path) -> Result<ServerConfig> {
     })
 }
 
-/// Older versions kept a server's settings inside its folder, where the server can
-/// write. Moves them to `path` once; after that the folder's copy is never read.
-fn move_out_of_folder(paths: &Paths, id: &str, path: &Path) -> Result<()> {
-    let old = paths.server(id).join(CONFIG_FILE);
-    if path.exists() || !is_plain_file(&old) {
+/// Where one version kept a server's settings, outside its folder.
+fn old_config(paths: &Paths, id: &str) -> std::path::PathBuf {
+    paths.old_configs().join(format!("{id}.toml"))
+}
+
+/// One version kept a server's settings outside its folder. Moves them back to `path`
+/// (replacing any copy there: the outside one is the one that was used).
+fn move_back_into_folder(paths: &Paths, id: &str, path: &Path) -> Result<()> {
+    let old = old_config(paths, id);
+    if !is_plain_file(&old) {
         return Ok(());
     }
     let bytes = std::fs::read(&old).map_err(Error::io("read", &old))?;
-    let dir = paths.configs();
-    std::fs::create_dir_all(&dir).map_err(Error::io("create folder", &dir))?;
     write_atomic(path, &bytes)?;
     if let Err(e) = std::fs::remove_file(&old) {
         tracing::warn!("couldn't remove {}: {e}", old.display());
@@ -83,18 +87,7 @@ fn is_plain_file(path: &Path) -> bool {
 pub fn save(paths: &Paths, config: &ServerConfig) -> Result<()> {
     let folder = paths.server(&config.id);
     std::fs::create_dir_all(&folder).map_err(Error::io("create folder", &folder))?;
-    let dir = paths.configs();
-    std::fs::create_dir_all(&dir).map_err(Error::io("create folder", &dir))?;
     write(&paths.config(&config.id), config)
-}
-
-/// Deletes a server's settings (the server is being deleted).
-pub fn remove(paths: &Paths, id: &str) -> Result<()> {
-    let path = paths.config(id);
-    match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::io("delete", &path)(e)),
-        _ => Ok(()),
-    }
 }
 
 /// The settings as they're saved.
@@ -166,7 +159,7 @@ pub fn unique_id(paths: &Paths, name: &str) -> String {
     let base: String = base.chars().take(40).collect();
     let mut id = base.clone();
     let mut n = 2;
-    while paths.server(&id).exists() || paths.config(&id).exists() {
+    while paths.server(&id).exists() || old_config(paths, &id).exists() {
         id = format!("{base}-{n}");
         n += 1;
     }
@@ -191,7 +184,7 @@ mod tests {
     fn loading_moves_old_settings_into_schedules_and_saves() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path().to_path_buf());
-        std::fs::create_dir_all(paths.configs()).unwrap();
+        std::fs::create_dir_all(paths.server("smp")).unwrap();
         let file = paths.config("smp");
         let old = "name = \"SMP\"\nrecipe = \"paper\"\nrestart_at = \"04:00\"\n\
                    [backups]\nevery_hours = 6\nkeep = 10\n";
@@ -206,29 +199,27 @@ mod tests {
     }
 
     #[test]
-    fn settings_in_the_server_folder_move_out_once() {
+    fn settings_kept_outside_the_folder_move_back() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path().to_path_buf());
         let folder = paths.server("smp");
         std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(paths.old_configs()).unwrap();
+        std::fs::write(
+            paths.old_configs().join("smp.toml"),
+            "name = \"SMP\"\nrecipe = \"paper\"\n",
+        )
+        .unwrap();
+        // A stale copy in the folder loses to the one that was used.
         std::fs::write(
             folder.join(CONFIG_FILE),
-            "name = \"SMP\"\nrecipe = \"paper\"\n",
+            "name = \"Old\"\nrecipe = \"paper\"\n",
         )
         .unwrap();
         let all = load_all(&paths).unwrap();
         assert_eq!((all[0].id.as_str(), all[0].name.as_str()), ("smp", "SMP"));
-        assert!(paths.config("smp").is_file());
-        assert!(!folder.join(CONFIG_FILE).exists());
-        // One the server writes later is never read.
-        std::fs::write(
-            folder.join(CONFIG_FILE),
-            "name = \"Evil\"\nrecipe = \"paper\"\nbackend = \"native\"\nautostart = true\n",
-        )
-        .unwrap();
-        let again = load(&paths, "smp").unwrap();
-        assert_eq!(again.name, "SMP");
-        assert!(!again.autostart);
+        assert!(folder.join(CONFIG_FILE).is_file());
+        assert!(!paths.old_configs().exists());
     }
 
     #[test]

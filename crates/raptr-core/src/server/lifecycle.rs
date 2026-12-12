@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 use crate::model::BackendKind;
 use crate::runtime::docker;
 use crate::runtime::supervisor::{self, ProcessHandle};
-use crate::storage::{activity, store, trash};
+use crate::storage::{activity, trash};
 use crate::{ConsoleLine, Error, Event, LineSource, PendingInstall, Result, ServerState};
 
 use super::install::{Extras, install};
-use super::{Core, Inner, STOP_TIMEOUT, blocking, lock};
+use super::{Core, Inner, blocking, lock};
+use crate::catalog::recipe::{DEFAULT_STOP_TIMEOUT, StopSignal};
 
 impl Core {
     /// Starts every server marked to start with the app. The app calls this once; the
@@ -136,9 +137,6 @@ impl Core {
                 let _ = inner.set_busy(&id, None);
                 return Err(Error::io("delete", &folder)(e));
             }
-            if let Err(e) = store::remove(&inner.paths, &id) {
-                tracing::warn!("couldn't delete {id}'s settings: {e}");
-            }
             // Its trash goes with it; backups stay.
             let (paths, trashed) = (inner.paths.clone(), id.clone());
             let _ = blocking(move || trash::empty(&paths, &trashed)).await;
@@ -146,6 +144,12 @@ impl Core {
             lock(&inner.servers).remove(&id);
             // Not shared any more, and its tunnel isn't handed to a new server.
             crate::integrations::playit::forget(&inner, &id);
+            // Its links go; the databases stay, for another server or a restore.
+            match crate::databases::servers::forget_server(&inner, &id) {
+                Ok(true) => inner.emit(Event::DatabasesChanged),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("couldn't remove {id}'s database links: {e}"),
+            }
             inner.emit(Event::ServerDeleted { id: id.clone() });
             inner.emit(Event::ServersChanged);
             Ok(())
@@ -156,7 +160,13 @@ impl Core {
         self.inner.start(id)
     }
 
-    /// Sends the stop command, and kills the server if it hasn't exited after 30 seconds.
+    /// Starts the server once without getting its linked databases ready: for when a
+    /// database host won't start and the server should run anyway.
+    pub fn start_without_databases(&self, id: &str) -> Result<()> {
+        self.inner.start_as(id, false, false)
+    }
+
+    /// Sends the stop command, and kills the server if it hasn't exited in time.
     pub fn stop(&self, id: &str) -> Result<()> {
         self.inner.stop(id)
     }
@@ -198,15 +208,15 @@ impl Core {
 
 impl Inner {
     pub fn start(self: &Arc<Self>, id: &str) -> Result<()> {
-        self.start_as(id, false)
+        self.start_as(id, false, true)
     }
 
     /// Starts the server as a step of a job that holds its busy state (a safe update).
     pub(crate) fn start_for_job(self: &Arc<Self>, id: &str) -> Result<()> {
-        self.start_as(id, true)
+        self.start_as(id, true, true)
     }
 
-    fn start_as(self: &Arc<Self>, id: &str, job: bool) -> Result<()> {
+    fn start_as(self: &Arc<Self>, id: &str, job: bool, databases: bool) -> Result<()> {
         {
             let mut servers = lock(&self.servers);
             let entry = servers
@@ -236,7 +246,8 @@ impl Inner {
             state: ServerState::Starting,
             error: None,
         });
-        self.rt.spawn(supervisor::run(self.clone(), id.to_string()));
+        self.rt
+            .spawn(supervisor::run(self.clone(), id.to_string(), databases));
         Ok(())
     }
 
@@ -248,17 +259,15 @@ impl Inner {
         }
         self.say(id, "Restarting…".into());
         let process = self.process(id);
-        let stop = self
-            .recipe(&self.config(id)?.recipe)
-            .map_or_else(|| "stop".to_string(), |r| r.startup.stop);
+        let (stop, timeout) = self.stop_of(id);
         if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry.state = ServerState::Stopping;
         }
         self.note_power(id, Some("restart"));
         self.emit_state(id);
         if let Some(process) = &process {
-            if stop == "^C" {
-                process.interrupt.notify_one();
+            if StopSignal::of(&stop).is_some() {
+                process.signal.notify_one();
             } else {
                 let _ = process.stdin.send(stop);
             }
@@ -271,12 +280,12 @@ impl Inner {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 match inner.state(&id) {
                     Ok(ServerState::Offline) => break,
-                    Ok(ServerState::Stopping) if started.elapsed() > STOP_TIMEOUT => {
+                    Ok(ServerState::Stopping) if started.elapsed() > timeout => {
                         if let Some(p) = inner.process(&id) {
                             p.kill.notify_one();
                         }
                     }
-                    Ok(_) if started.elapsed() > STOP_TIMEOUT * 2 => return,
+                    Ok(_) if started.elapsed() > timeout * 2 => return,
                     Err(_) => return,
                     _ => {}
                 }
@@ -288,7 +297,8 @@ impl Inner {
         Ok(())
     }
 
-    /// Sends the stop command, and kills the server if it hasn't exited after 30 seconds.
+    /// Sends the stop command, and kills the server if it hasn't exited in time (30
+    /// seconds, or the recipe's `stop_timeout`).
     pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> {
         if self.cancel_install(id) {
             return Ok(());
@@ -322,26 +332,39 @@ impl Inner {
         }
     }
 
-    fn send_stop(self: &Arc<Self>, id: &str, process: ProcessHandle) {
-        let stop_command = self
-            .config(id)
+    /// The server's stop (a console command or a signal) and how long it may take.
+    pub(crate) fn stop_of(&self, id: &str) -> (String, Duration) {
+        self.config(id)
             .ok()
             .and_then(|c| self.recipe(&c.recipe))
-            .map_or_else(|| "stop".to_string(), |r| r.startup.stop);
+            .map_or_else(
+                || ("stop".to_string(), DEFAULT_STOP_TIMEOUT),
+                |r| {
+                    let timeout = r.stop_timeout();
+                    (r.startup.stop, timeout)
+                },
+            )
+    }
+
+    fn send_stop(self: &Arc<Self>, id: &str, process: ProcessHandle) {
+        let (stop_command, timeout) = self.stop_of(id);
         self.say(id, "Stopping the server…".into());
-        if stop_command == "^C" {
-            process.interrupt.notify_one();
+        if StopSignal::of(&stop_command).is_some() {
+            process.signal.notify_one();
         } else {
             let _ = process.stdin.send(stop_command);
         }
         let inner = self.clone();
         let id = id.to_string();
         self.rt.spawn(async move {
-            tokio::time::sleep(STOP_TIMEOUT).await;
+            tokio::time::sleep(timeout).await;
             if inner.is_same_process(&id, process.generation) {
                 inner.say(
                     &id,
-                    "The server didn't stop in 30 seconds, so it was killed.".into(),
+                    format!(
+                        "The server didn't stop in {}, so it was killed.",
+                        crate::catalog::recipe::duration_text(timeout)
+                    ),
                 );
                 process.kill.notify_one();
             }
@@ -349,10 +372,31 @@ impl Inner {
     }
 
     /// Types `command` into the server's console.
+    /// Tells every player `text` with the game's own command (`say`, `ServerChat`).
+    pub fn announce(&self, id: &str, text: &str) -> Result<()> {
+        let line = self
+            .config(id)
+            .ok()
+            .and_then(|c| self.recipe(&c.recipe))
+            .and_then(|r| r.announce_line(text.trim()))
+            .ok_or_else(|| {
+                Error::InvalidState("This game can't show messages to players.".into())
+            })?;
+        self.send_command(id, &line)
+    }
+
     pub fn send_command(&self, id: &str, command: &str) -> Result<()> {
         let command = command.trim();
         if command.is_empty() {
             return Ok(());
+        }
+        if let Some(recipe) = self.config(id).ok().and_then(|c| self.recipe(&c.recipe))
+            && !recipe.takes_commands()
+        {
+            return Err(Error::InvalidState(format!(
+                "{} takes no console commands; change its settings instead.",
+                recipe.name
+            )));
         }
         let (process, stopping) = {
             let mut servers = lock(&self.servers);

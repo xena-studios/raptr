@@ -97,9 +97,18 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 7777
+    protocol: udp
+  stop_timeout: 2m
   players:
     query: source
     port: QUERY_PORT
+  backup:
+    skip:
+    - Engine
+    - ConanSandbox/Binaries
+    - ConanSandbox/Content
   workshop:
     app_id: 440900
     variable: MOD_IDS
