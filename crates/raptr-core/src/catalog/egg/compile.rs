@@ -698,6 +698,12 @@ pub fn compile(
                 .filter(|p| p.query == "source")
                 .map(|p| p.port.clone().unwrap_or_else(|| "PORT".into()))
                 .filter(|key| keys.contains(key) || is_offset(key)),
+            mods: settings.mods.clone(),
+            workshop: settings
+                .workshop
+                .clone()
+                .and_then(|w| serde_json::from_value::<crate::catalog::recipe::Workshop>(w).ok())
+                .filter(|w| keys.contains(&w.variable)),
         }),
     };
     let mut recipe = recipe;

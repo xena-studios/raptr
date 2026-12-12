@@ -193,6 +193,40 @@ export interface ServerStatusResult {
    */
   backup_skip: string[];
   /**
+   * Where its mods come from (Thunderstore, uMod), for games other than Minecraft.
+   */
+  mods: {
+    /**
+     * thunderstore or umod.
+     */
+    source: string;
+    /**
+     * The site's name: "Thunderstore", "uMod".
+     */
+    site: string;
+    /**
+     * Mods can be added now (its mod loader is on).
+     */
+    ready: boolean;
+    /**
+     * Why not, when they can't.
+     */
+    note: string | null;
+  } | null;
+  /**
+   * Its Steam Workshop setting, for games that have one.
+   */
+  workshop: {
+    /**
+     * It takes one collection's id rather than items.
+     */
+    collection: boolean;
+    /**
+     * When a change is used: restart or reinstall.
+     */
+    apply: string;
+  } | null;
+  /**
    * What else Raptr can do for it: what its egg lists that Raptr can do for its
    * game. Each has its own page.
    *
@@ -1247,6 +1281,142 @@ export type AddonsListResult = {
    */
   update: string | null;
 }[];
+
+/** Search a non-Minecraft game's mod site for mods that fit it: Thunderstore (Valheim's BepInEx mods) or uMod (Rust's Oxide and Carbon plugins), 30 at a time, most downloaded first. server_status's mods says which, and whether its mod loader is on. */
+export interface GameModsSearchParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Words to search for; empty lists the most downloaded.
+   */
+  query?: string;
+}
+
+export type GameModsSearchResult = {
+  /**
+   * Pass it to game_mods_install.
+   */
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  icon: string | null;
+  downloads: number;
+  version: string | null;
+  url: string | null;
+}[];
+
+/** The mods in a non-Minecraft game's mod folder (Thunderstore packages, uMod plugins). */
+export interface GameModsListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export type GameModsListResult = {
+  /**
+   * Pass it to game_mods_remove.
+   */
+  id: string;
+  name: string;
+  version: string | null;
+  /**
+   * Its file or folder in the server's folder.
+   */
+  path: string;
+}[];
+
+/** Install a mod from game_mods_search into a non-Minecraft game, with the mods it needs (Thunderstore). Loads at the next start. */
+export interface GameModsInstallParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The mod's id, from game_mods_search or game_mods_list.
+   */
+  mod: string;
+}
+
+export interface GameModsInstallResult {
+  /**
+   * What was added, dependencies included.
+   */
+  installed: string[];
+  note: string;
+}
+
+/** Remove a mod (to the server's trash, restorable for 7 days). Ask the user first. */
+export interface GameModsRemoveParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The mod's id, from game_mods_list.
+   */
+  mod: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface GameModsRemoveResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A game's Steam Workshop items (ARK, CS2, Garry's Mod, Conan, Squad), with their names and pictures from Steam. */
+export interface WorkshopListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface WorkshopListResult {
+  items: {
+    id: string;
+    title: string | null;
+    preview: string | null;
+    /**
+     * It's from another game's Workshop, so it won't load.
+     */
+    other_game: boolean;
+  }[];
+  /**
+   * It takes one collection's id rather than items.
+   */
+  collection: boolean;
+  /**
+   * When a change is used: restart or reinstall.
+   */
+  apply: string;
+}
+
+/** Set a game's Steam Workshop items (ids or links, the whole list). Used at its next restart, or reinstall for some games (workshop_list's apply says). */
+export interface WorkshopSetParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Workshop item ids or links (steamcommunity.com/sharedfiles/filedetails/?id=…), in
+   * load order; the whole list, replacing what's there.
+   */
+  items: string[];
+}
+
+export interface WorkshopSetResult {
+  items: string[];
+  note: string;
+}
 
 /** A server's backups, newest first. */
 export interface BackupsListParams {
@@ -4889,6 +5059,12 @@ export interface Methods {
   addon_categories: { params: AddonCategoriesParams; result: AddonCategoriesResult; readOnly: true; destructive: false };
   addons_install: { params: AddonsInstallParams; result: AddonsInstallResult; readOnly: false; destructive: false };
   addons_list: { params: AddonsListParams; result: AddonsListResult; readOnly: true; destructive: false };
+  game_mods_search: { params: GameModsSearchParams; result: GameModsSearchResult; readOnly: true; destructive: false };
+  game_mods_list: { params: GameModsListParams; result: GameModsListResult; readOnly: true; destructive: false };
+  game_mods_install: { params: GameModsInstallParams; result: GameModsInstallResult; readOnly: false; destructive: false };
+  game_mods_remove: { params: GameModsRemoveParams; result: GameModsRemoveResult; readOnly: false; destructive: true };
+  workshop_list: { params: WorkshopListParams; result: WorkshopListResult; readOnly: true; destructive: false };
+  workshop_set: { params: WorkshopSetParams; result: WorkshopSetResult; readOnly: false; destructive: false };
   backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
   backup_create: { params: BackupCreateParams; result: BackupCreateResult; readOnly: false; destructive: false };
   backup_restore: { params: BackupRestoreParams; result: BackupRestoreResult; readOnly: false; destructive: true };
@@ -4978,4 +5154,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","workshop_list","workshop_set","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];

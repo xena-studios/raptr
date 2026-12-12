@@ -225,9 +225,12 @@ pub struct Settings {
     pub backup: Option<BackupHooks>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install: Option<InstallSettings>,
-    /// Steam Workshop items to fetch at install.
+    /// Steam Workshop items: the setting holding them, and when a change is used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workshop: Option<Value>,
+    /// Where the game's mods come from (Thunderstore, uMod) and where they go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mods: Option<crate::catalog::recipe::GameMods>,
     /// Where the egg is maintained.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,

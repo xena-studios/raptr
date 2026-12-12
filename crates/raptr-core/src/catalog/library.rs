@@ -717,6 +717,43 @@ mod tests {
     }
 
     #[test]
+    fn games_know_where_their_mods_come_from() {
+        use crate::catalog::recipe::ModSource;
+        let valheim = recipe("steam/valheim").unwrap();
+        let mods = valheim.egg.as_ref().unwrap().mods.clone().unwrap();
+        assert_eq!(mods.source, ModSource::Thunderstore);
+        let mut values = valheim.default_values();
+        assert_eq!(mods.dir(&valheim, &values), None, "vanilla: no mods");
+        values.insert("MOD_LOADER".into(), "bepinex".into());
+        assert_eq!(
+            mods.dir(&valheim, &values).as_deref(),
+            Some("BepInEx/plugins")
+        );
+
+        let rust = recipe("steam/rust").unwrap();
+        let mods = rust.egg.as_ref().unwrap().mods.clone().unwrap();
+        assert_eq!(mods.source, ModSource::Umod);
+        let mut values = rust.default_values();
+        values.insert("FRAMEWORK".into(), "carbon".into());
+        assert_eq!(mods.dir(&rust, &values).as_deref(), Some("carbon/plugins"));
+
+        // The Workshop games.
+        for id in [
+            "steam/ark",
+            "steam/conan-exiles",
+            "steam/cs2",
+            "steam/gmod",
+            "steam/squad",
+        ] {
+            let workshop = recipe(id).unwrap().egg.unwrap().workshop;
+            assert!(workshop.is_some(), "{id}");
+        }
+        let cs2 = recipe("steam/cs2").unwrap().egg.unwrap().workshop.unwrap();
+        assert!(cs2.collection);
+        assert_eq!(cs2.app_id, 730);
+    }
+
+    #[test]
     fn consoles_follow_the_game() {
         let native = |id: &str| natives().iter().find(|r| r.id == id).unwrap().clone();
         // Valheim has no console, in a container or not.

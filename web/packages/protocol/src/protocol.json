@@ -240,6 +240,8 @@
           "takes_commands",
           "config_files",
           "backup_skip",
+          "mods",
+          "workshop",
           "features",
           "java_needed",
           "diagnosis"
@@ -470,6 +472,61 @@
             "items": {
               "type": "string"
             }
+          },
+          "mods": {
+            "description": "Where its mods come from (Thunderstore, uMod), for games other than Minecraft.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "source": {
+                "description": "thunderstore or umod.",
+                "type": "string"
+              },
+              "site": {
+                "description": "The site's name: \"Thunderstore\", \"uMod\".",
+                "type": "string"
+              },
+              "ready": {
+                "description": "Mods can be added now (its mod loader is on).",
+                "type": "boolean"
+              },
+              "note": {
+                "description": "Why not, when they can't.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "source",
+              "site",
+              "ready",
+              "note"
+            ]
+          },
+          "workshop": {
+            "description": "Its Steam Workshop setting, for games that have one.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "collection": {
+                "description": "It takes one collection's id rather than items.",
+                "type": "boolean"
+              },
+              "apply": {
+                "description": "When a change is used: restart or reinstall.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "collection",
+              "apply"
+            ]
           },
           "features": {
             "description": "What else Raptr can do for it: what its egg lists that Raptr can do for its\ngame. Each has its own page.",
@@ -3101,6 +3158,328 @@
           ]
         },
         "type": "array"
+      }
+    },
+    "game_mods_search": {
+      "description": "Search a non-Minecraft game's mod site for mods that fit it: Thunderstore (Valheim's BepInEx mods) or uMod (Rust's Oxide and Carbon plugins), 30 at a time, most downloaded first. server_status's mods says which, and whether its mod loader is on.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "query": {
+            "description": "Words to search for; empty lists the most downloaded.",
+            "type": "string",
+            "default": ""
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Pass it to game_mods_install.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "downloads": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "author",
+            "description",
+            "icon",
+            "downloads",
+            "version",
+            "url"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "game_mods_list": {
+      "description": "The mods in a non-Minecraft game's mod folder (Thunderstore packages, uMod plugins).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Pass it to game_mods_remove.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "Its file or folder in the server's folder.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "version",
+            "path"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "game_mods_install": {
+      "description": "Install a mod from game_mods_search into a non-Minecraft game, with the mods it needs (Thunderstore). Loads at the next start.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "mod"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "mod": {
+            "description": "The mod's id, from game_mods_search or game_mods_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "installed",
+          "note"
+        ],
+        "properties": {
+          "installed": {
+            "description": "What was added, dependencies included.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "game_mods_remove": {
+      "description": "Remove a mod (to the server's trash, restorable for 7 days). Ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "mod"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "mod": {
+            "description": "The mod's id, from game_mods_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "workshop_list": {
+      "description": "A game's Steam Workshop items (ARK, CS2, Garry's Mod, Conan, Squad), with their names and pictures from Steam.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "items",
+          "collection",
+          "apply"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "preview": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "other_game": {
+                  "description": "It's from another game's Workshop, so it won't load.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "preview",
+                "other_game"
+              ]
+            }
+          },
+          "collection": {
+            "description": "It takes one collection's id rather than items.",
+            "type": "boolean"
+          },
+          "apply": {
+            "description": "When a change is used: restart or reinstall.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "workshop_set": {
+      "description": "Set a game's Steam Workshop items (ids or links, the whole list). Used at its next restart, or reinstall for some games (workshop_list's apply says).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "items"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "items": {
+            "description": "Workshop item ids or links (steamcommunity.com/sharedfiles/filedetails/?id=…), in\nload order; the whole list, replacing what's there.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "items",
+          "note"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
       }
     },
     "backups_list": {
