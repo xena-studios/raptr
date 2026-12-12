@@ -31,15 +31,19 @@
 //! after as a linked server does.
 //!
 //! A query has a time limit, set in the engine (MariaDB's `max_statement_time`, MySQL's
-//! `max_execution_time` for `SELECT`s, PostgreSQL's `statement_timeout`) and kept by Raptr too: past it, or past
-//! [`OUTPUT_MAX`] of output, the client is left, its connection ended by the admin (by
-//! the connection's id, which the run prints first) and its process in the container
+//! `max_execution_time` for `SELECT`s, PostgreSQL's `statement_timeout`) and kept by
+//! Raptr too. Its output is read as it comes (`stream`), a page of each result kept:
+//! past the time limit, once a later page it asked for is there, or for a single value
+//! too long to read, the client is left, its connection ended by the admin (by the
+//! connection's id, which the run prints first) and its process in the container
 //! ended.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::output::{self, RawSet};
+use super::output;
+pub(crate) use super::stream::StatementOut;
+use super::stream::{Collector, Keep, MariadbReader, PsqlReader, Stop};
 use crate::databases::dumps::password_key;
 use crate::databases::{Database, DbEngine, DbHost, HostState, engines, host, secrets};
 use crate::runtime::docker;
@@ -47,7 +51,7 @@ use crate::runtime::docker::db::{self, Input, Output};
 use crate::server::Inner;
 use crate::{Error, Result};
 
-/// The most output a query may print before it's stopped.
+/// The most output Raptr's own Valkey commands may print before they're stopped.
 pub const OUTPUT_MAX: usize = 32 * 1024 * 1024;
 /// How long Raptr waits past a query's own time limit before ending its connection.
 const GRACE: Duration = Duration::from_secs(5);
@@ -56,6 +60,8 @@ pub const SHORT: Duration = Duration::from_secs(30);
 /// PostgreSQL's statements go as arguments: at most this long each, and in all (Linux
 /// takes 128 KB per argument, about 2 MB in all).
 const PG_STATEMENT_MAX: usize = 100 * 1024;
+/// How many rows `psql` fetches at a time.
+const PG_FETCH: u32 = 100;
 const PG_SQL_MAX: usize = 1024 * 1024;
 
 /// The key a database's read-only user's password is saved under.
@@ -151,6 +157,14 @@ fn token() -> String {
     format!("raptr{}", hex::encode(bytes))
 }
 
+/// A random word short enough for the mariadb client's delimiter (at most 15
+/// characters).
+fn short_token() -> String {
+    let mut bytes = [0u8; 5];
+    getrandom::fill(&mut bytes).expect("the system has a random number source");
+    format!("raptr{}", hex::encode(bytes))
+}
+
 /// The run's folder in the container: made by the run (as `nobody`, so only it can read
 /// it), removed after.
 fn run_folder() -> String {
@@ -227,8 +241,10 @@ fn client(
             engines::sandbox_args(t.host.engine),
             vec![
                 "--local-infile=0".into(),
-                // Each result as soon as it's there (the connection's id first).
+                // Each result as soon as it's there (the connection's id first), its
+                // rows as they come, never all of them held by the client.
                 "--unbuffered".into(),
+                "--quick".into(),
             ],
         ]
         .concat(),
@@ -250,6 +266,8 @@ fn client(
                 "--csv".into(),
                 "--quiet".into(),
                 "--set=ON_ERROR_STOP=1".into(),
+                // Rows a hundred at a time, never all of them held by the client.
+                format!("--set=FETCH_COUNT={PG_FETCH}"),
             ];
             for c in commands {
                 args.push("-c".into());
@@ -278,7 +296,17 @@ fn conninfo(text: &str) -> String {
     format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
-/// Output kept up to [`OUTPUT_MAX`]; past it, the command is left.
+/// Where a client's output goes as it comes: a [`std::io::Write`] that can say it has
+/// had enough (then the client is left) and the connection's id it read.
+trait Sink: std::io::Write + Send {
+    fn stop(&self) -> Option<Stop>;
+    fn connection(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// Output kept whole up to [`OUTPUT_MAX`] (Valkey's replies); past it, the command is
+/// left.
 struct Capped {
     out: Vec<u8>,
     over: bool,
@@ -299,37 +327,82 @@ impl std::io::Write for Capped {
     }
 }
 
+impl Sink for Capped {
+    fn stop(&self) -> Option<Stop> {
+        self.over.then_some(Stop::TooMuch)
+    }
+}
+
+/// An SQL client's output, read as it comes into a [`Collector`].
+enum Reader {
+    Mariadb(MariadbReader),
+    Postgres(PsqlReader),
+}
+
+struct Streamed {
+    reader: Reader,
+    collector: Collector,
+}
+
+impl std::io::Write for Streamed {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match &mut self.reader {
+            Reader::Mariadb(r) => r.feed(buf, &mut self.collector),
+            Reader::Postgres(r) => r.feed(buf, &mut self.collector),
+        }
+        match self.collector.stop {
+            Some(_) => Err(std::io::Error::other("enough output")),
+            None => Ok(buf.len()),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Sink for Streamed {
+    fn stop(&self) -> Option<Stop> {
+        self.collector.stop
+    }
+
+    fn connection(&self) -> Option<u64> {
+        self.collector.connection
+    }
+}
+
 /// How a run ended.
 pub(crate) struct Ran {
-    pub stdout: Vec<u8>,
     pub stderr: String,
     pub ok: bool,
     /// Stopped for taking too long.
     pub timed_out: bool,
-    /// Stopped for printing too much.
-    pub over: bool,
+    /// Its output stopped being taken, and why.
+    pub stop: Option<Stop>,
 }
 
 impl Ran {
     /// The client was left running.
     fn left(&self) -> bool {
-        self.timed_out || self.over
+        self.timed_out || self.stop.is_some()
     }
 }
 
 /// Runs the client (`cmd`, from [`client`] with `folder`) with its sign-in and then
-/// `script` on stdin, within `limit`. Its folder goes after; a client that was left
-/// is ended by [`clean_up`] once `end` (ending its connection) is done.
+/// `script` on stdin, within `limit`, its output into `sink`. Its folder goes after; a
+/// client that was left is ended by [`clean_up`] once `end` (ending its connection, by
+/// the id the sink read) is done.
 async fn run_client<F, Fut>(
     t: &Target,
     cmd: &[String],
     folder: &str,
     script: &str,
     limit: Duration,
+    sink: &mut dyn Sink,
     end: F,
 ) -> Result<Ran>
 where
-    F: FnOnce(Vec<u8>) -> Fut,
+    F: FnOnce(Option<u64>) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
     let docker = docker::connect().await?;
@@ -338,10 +411,6 @@ where
         input.push(b'\n');
     }
     input.extend_from_slice(script.as_bytes());
-    let mut capped = Capped {
-        out: Vec::new(),
-        over: false,
-    };
     let ran = tokio::time::timeout(
         limit,
         db::exec_as(
@@ -350,13 +419,14 @@ where
             Some(engines::UNPRIVILEGED_USER),
             cmd,
             Input::Bytes(&input),
-            Output::Writer(&mut capped),
+            Output::Writer(&mut *sink),
         ),
     )
     .await;
+    let stop = sink.stop();
     let (ok, stderr, timed_out) = match ran {
         Ok(Ok(out)) => (out.ok(), out.stderr, false),
-        Ok(Err(_)) if capped.over => (false, String::new(), false),
+        Ok(Err(_)) if stop.is_some() => (false, String::new(), false),
         Ok(Err(e)) => {
             clean_up(&docker, &t.container, folder, true).await;
             return Err(e);
@@ -364,14 +434,13 @@ where
         Err(_) => (false, String::new(), true),
     };
     let ran = Ran {
-        stdout: capped.out,
         stderr: crate::databases::host::hidden(&stderr, &[&t.password]),
         ok,
         timed_out,
-        over: capped.over,
+        stop,
     };
     if ran.left() {
-        end(ran.stdout.clone()).await;
+        end(sink.connection()).await;
     }
     clean_up(&docker, &t.container, folder, ran.left()).await;
     Ok(ran)
@@ -404,37 +473,33 @@ async fn clean_up(docker: &bollard::Docker, container: &str, folder: &str, kill:
     }
 }
 
-/// What a statement printed: its result sets and the rows it changed (or returned).
-#[derive(Debug, Clone, Default)]
-pub(crate) struct StatementOut {
-    pub sets: Vec<RawSet>,
-    pub rows: Option<i64>,
-}
-
 /// Every statement that finished, in order; with an error, why the next one failed.
 pub(crate) struct SqlRun {
     pub statements: Vec<StatementOut>,
     pub error: Option<String>,
-    /// Output was cut at [`OUTPUT_MAX`].
-    pub cut: bool,
+    /// Output stopped before the client was done: a value too long to read, or the
+    /// page asked for was there.
+    pub stop: Option<Stop>,
     /// The engine refused the user's password.
     pub refused_sign_in: bool,
 }
 
 /// Runs `statements` as the target's user, read-only unless `write`, each within
-/// `timeout`. A read-only user that can't sign in (its own SQL changed its password)
-/// gets its saved password and rights back, and it runs again.
+/// `timeout`, keeping what `keep` says of their results. A read-only user that can't
+/// sign in (its own SQL changed its password) gets its saved password and rights back,
+/// and it runs again.
 pub(crate) async fn sql(
     inner: &Inner,
     t: &Target,
     statements: &[String],
     write: bool,
     timeout: Duration,
+    keep: Keep,
 ) -> Result<SqlRun> {
-    let ran = sql_once(inner, t, statements, write, timeout).await?;
+    let ran = sql_once(inner, t, statements, write, timeout, keep).await?;
     if ran.refused_sign_in && t.user != t.database.user {
         super::readers::restore(inner, &t.host, Some(&t.database.id)).await?;
-        return sql_once(inner, t, statements, write, timeout).await;
+        return sql_once(inner, t, statements, write, timeout, keep).await;
     }
     Ok(ran)
 }
@@ -445,6 +510,7 @@ async fn sql_once(
     statements: &[String],
     write: bool,
     timeout: Duration,
+    keep: Keep,
 ) -> Result<SqlRun> {
     let mark = token();
     let null = token();
@@ -467,10 +533,18 @@ async fn sql_once(
                 script
                     .push_str("SET SESSION TRANSACTION READ ONLY;\nSTART TRANSACTION READ ONLY;\n");
             }
+            // A statement with a `;` in it (a procedure's body) gets a delimiter of its
+            // own: one none of the SQL holds.
+            let delimiter = loop {
+                let d = short_token();
+                if statements.iter().all(|s| !s.contains(&d)) {
+                    break d;
+                }
+            };
             for s in statements {
-                script.push_str(s);
+                script.push_str(&mariadb_statement(s, &delimiter));
                 script.push_str(&format!(
-                    "\n;\nSELECT '{mark}' AS raptr_mark, ROW_COUNT() AS raptr_rows;\n"
+                    "SELECT '{mark}' AS raptr_mark, ROW_COUNT() AS raptr_rows;\n"
                 ));
             }
             if read_only {
@@ -507,30 +581,33 @@ async fn sql_once(
         }
     }
     let cmd = client(t, read_only, &app_name, &folder, &commands);
-    let engine = t.host.engine;
+    let reader = match t.host.engine {
+        DbEngine::Mariadb | DbEngine::Mysql => Reader::Mariadb(MariadbReader::new(&mark)),
+        _ => Reader::Postgres(PsqlReader::new(&mark, &null)),
+    };
+    let mut sink = Streamed {
+        reader,
+        collector: Collector::new(keep),
+    };
     // Left running: its connection ends now, by the id it printed first.
-    let (mark_ref, null_ref, app_ref) = (&mark, &null, &app_name);
-    let end = move |stdout: Vec<u8>| async move {
-        let connection = match engine {
-            DbEngine::Mariadb | DbEngine::Mysql => mariadb_statements(&stdout, mark_ref).1,
-            _ => pg_statements(&stdout, mark_ref, null_ref).1,
-        };
+    let app_ref = &app_name;
+    let end = move |connection: Option<u64>| async move {
         end_connection(inner, t, connection, app_ref).await;
     };
-    let ran = run_client(t, &cmd, &folder, &script, timeout + GRACE, end).await?;
-    let statements = match t.host.engine {
-        DbEngine::Mariadb | DbEngine::Mysql => mariadb_statements(&ran.stdout, &mark).0,
-        _ => pg_statements(&ran.stdout, &mark, &null).0,
-    };
+    let ran = run_client(t, &cmd, &folder, &script, timeout + GRACE, &mut sink, end).await?;
+    let done = sink.collector.statements.len();
+    let statements = sink
+        .collector
+        .into_statements(ran.stop == Some(Stop::Enough));
     let error = if ran.timed_out {
-        Some(timed_out(statements.len(), secs))
-    } else if ran.over || ran.ok {
+        Some(timed_out(done, secs))
+    } else if ran.stop.is_some() || ran.ok {
         None
     } else {
         Some(engine_error(
             t.host.engine,
             &ran.stderr,
-            statements.len(),
+            done,
             secs,
             read_only,
         ))
@@ -541,9 +618,20 @@ async fn sql_once(
     Ok(SqlRun {
         statements,
         error,
-        cut: ran.over,
+        stop: ran.stop,
         refused_sign_in,
     })
+}
+
+/// A statement as the mariadb client reads it: ended by `;` on a line of its own, or,
+/// when it holds a `;` (a procedure's, function's or trigger's body), by `delimiter`
+/// for it alone, as a `DELIMITER` line sets.
+fn mariadb_statement(statement: &str, delimiter: &str) -> String {
+    if statement.contains(';') {
+        format!("DELIMITER {delimiter}\n{statement}\n{delimiter}\nDELIMITER ;\n")
+    } else {
+        format!("{statement}\n;\n")
+    }
 }
 
 /// PostgreSQL's statements go to `psql` as `-c` arguments: none may start with `\`
@@ -639,53 +727,6 @@ fn engine_error(engine: DbEngine, stderr: &str, done: usize, secs: u64, read_onl
     )
 }
 
-/// MariaDB's statements from its output, and the connection's id (the first result).
-fn mariadb_statements(out: &[u8], mark: &str) -> (Vec<StatementOut>, Option<u64>) {
-    let mut sets = output::mariadb_xml(out).into_iter();
-    let connection = sets
-        .next()
-        .and_then(|s| s.rows.first()?.first()?.clone())
-        .and_then(|b| String::from_utf8(b).ok()?.parse().ok());
-    let mut statements = Vec::new();
-    let mut current = StatementOut::default();
-    for set in sets {
-        let is_mark = set.columns.first().is_some_and(|c| c == "raptr_mark")
-            && set
-                .rows
-                .first()
-                .and_then(|r| r.first().cloned().flatten())
-                .is_some_and(|v| v == mark.as_bytes());
-        if is_mark {
-            current.rows = set
-                .rows
-                .first()
-                .and_then(|r| r.get(1).cloned().flatten())
-                .and_then(|b| String::from_utf8(b).ok()?.parse().ok());
-            statements.push(std::mem::take(&mut current));
-        } else {
-            current.sets.push(set);
-        }
-    }
-    (statements, connection)
-}
-
-/// PostgreSQL's statements from its output, and the backend's pid (the first result).
-fn pg_statements(out: &[u8], mark: &str, null: &str) -> (Vec<StatementOut>, Option<u64>) {
-    let text = String::from_utf8_lossy(out);
-    let mut sections = output::psql_sections(&text, mark, null).into_iter();
-    let pid = sections
-        .next()
-        .and_then(|(set, _)| set?.rows.first()?.first()?.clone())
-        .and_then(|b| String::from_utf8(b).ok()?.trim().parse().ok());
-    let statements = sections
-        .map(|(set, count)| StatementOut {
-            sets: set.into_iter().collect(),
-            rows: i64::try_from(count).ok(),
-        })
-        .collect();
-    (statements, pid)
-}
-
 /// Ends a connection the client left (it took too long, or printed too much).
 async fn end_connection(inner: &Inner, t: &Target, connection: Option<u64>, app_name: &str) {
     let sql = match (t.host.engine, connection) {
@@ -727,7 +768,11 @@ pub(crate) async fn valkey(t: &Target, commands: &[String]) -> Result<Vec<output
     let folder = run_folder();
     let cmd = client(t, true, "", &folder, &[]);
     let script: String = commands.iter().map(|c| format!("{c}\n")).collect();
-    let ran = run_client(t, &cmd, &folder, &script, SHORT, |_| async {}).await?;
+    let mut out = Capped {
+        out: Vec::new(),
+        over: false,
+    };
+    let ran = run_client(t, &cmd, &folder, &script, SHORT, &mut out, |_| async {}).await?;
     if ran.timed_out {
         return Err(Error::Other(format!(
             "{} didn't answer within {} seconds.",
@@ -735,10 +780,10 @@ pub(crate) async fn valkey(t: &Target, commands: &[String]) -> Result<Vec<output
             SHORT.as_secs()
         )));
     }
-    if ran.over {
+    if ran.stop.is_some() {
         return Err(Error::Other("The answer was too long to show.".into()));
     }
-    let replies = output::valkey_replies(&ran.stdout);
+    let replies = output::valkey_replies(&out.out);
     if let Some(output::Reply::Error(e)) = replies.first()
         && (e.starts_with("WRONGPASS") || e.starts_with("NOAUTH"))
     {
@@ -810,22 +855,14 @@ mod tests {
     }
 
     #[test]
-    fn statements_are_told_apart_by_their_marks() {
-        let mark = "raptrabc";
-        let xml = format!(
-            "<resultset statement=\"x\"><row><field name=\"raptr_connection\">42</field></row></resultset>\
-             <resultset statement=\"y\"><row><field name=\"a\">1</field></row></resultset>\
-             <resultset statement=\"m\"><row><field name=\"raptr_mark\">{mark}</field><field name=\"raptr_rows\">-1</field></row></resultset>\
-             <resultset statement=\"m\"><row><field name=\"raptr_mark\">{mark}</field><field name=\"raptr_rows\">3</field></row></resultset>\
-             <resultset statement=\"z\"><row><field name=\"raptr_mark\">other</field></row></resultset>"
+    fn mariadb_bodies_with_semicolons_get_a_delimiter_of_their_own() {
+        assert_eq!(mariadb_statement("SELECT 1", "raptrx"), "SELECT 1\n;\n");
+        // The client keeps 15 characters of a delimiter.
+        assert!(short_token().len() <= 15);
+        assert_eq!(
+            mariadb_statement("CREATE PROCEDURE p() BEGIN SELECT 1; END", "raptrx"),
+            "DELIMITER raptrx\nCREATE PROCEDURE p() BEGIN SELECT 1; END\nraptrx\nDELIMITER ;\n"
         );
-        let (statements, connection) = mariadb_statements(xml.as_bytes(), mark);
-        assert_eq!(connection, Some(42));
-        assert_eq!(statements.len(), 2);
-        assert_eq!(statements[0].sets.len(), 1);
-        assert_eq!(statements[0].rows, Some(-1));
-        assert!(statements[1].sets.is_empty());
-        assert_eq!(statements[1].rows, Some(3));
     }
 
     #[test]
@@ -866,13 +903,6 @@ mod tests {
         assert!(pg_fits(&["x".repeat(PG_STATEMENT_MAX + 1)]).is_err());
         let many: Vec<String> = (0..11).map(|_| "x".repeat(PG_STATEMENT_MAX)).collect();
         assert!(pg_fits(&many).is_err());
-        let out = "raptr_backend\n4242\nm 1\na\n1\nm 1\nm 0\n";
-        let (statements, pid) = pg_statements(out.as_bytes(), "m", "N");
-        assert_eq!(pid, Some(4242));
-        assert_eq!(statements.len(), 2);
-        assert_eq!(statements[0].sets[0].columns, ["a"]);
-        assert!(statements[1].sets.is_empty());
-        assert_eq!(pg_statements(b"", "m", "N").1, None);
     }
 
     fn target(engine: DbEngine) -> Target {
@@ -935,6 +965,9 @@ mod tests {
         assert_eq!(maria[6], "--defaults-file=/tmp/r/sign-in");
         assert!(maria.contains(&"--sandbox".to_string()));
         assert!(maria.contains(&"--local-infile=0".to_string()));
+        // Rows stream through the clients, never held whole.
+        assert!(maria.contains(&"--quick".to_string()));
+        assert!(pg.contains(&"--set=FETCH_COUNT=100".to_string()));
         assert!(sign_in(&target(DbEngine::Mariadb)).starts_with("[client]\nuser=a_ro\n"));
     }
 }

@@ -431,12 +431,12 @@ pub static METHODS: &[Method] = &[
     .destructive(),
     method::<DatabaseImport, DatabaseJobStarted>(
         "database_import",
-        "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
+        "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. For Valkey the file is a .rdb snapshot that replaces all its data (checked by Valkey first). Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
     )
     .destructive(),
     method::<DatabaseExport, DatabaseJobStarted>(
         "database_export",
-        "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
+        "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Valkey's is a .rdb snapshot of its keys. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<DatabaseJobsQuery, Vec<DatabaseJob>>(
@@ -525,7 +525,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseId, DatabaseReader>(
         "database_reader_add",
-        "Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped).",
+        "Give a database a read-only user: it can read that database and nothing else.",
     ),
     method::<DatabaseReaderPasswordQuery, DatabasePassword>(
         "database_reader_password",

@@ -8,6 +8,7 @@
 //!
 //! - `sql`: statements split and checked, values and names quoted.
 //! - `output`: the clients' output read exactly (NULL, bytes, line breaks).
+//! - `stream`: the SQL clients' output read as it comes, a page of each result kept.
 //! - `run`: signing in and running, with a time limit and an output cap.
 //! - `tables`: tables, rows, row changes by primary key, the SQL editor, running queries.
 //! - `keys`: Valkey's keys.
@@ -18,6 +19,7 @@ pub mod output;
 pub mod readers;
 pub mod run;
 pub mod sql;
+pub mod stream;
 pub mod tables;
 
 use std::collections::BTreeMap;
@@ -33,7 +35,7 @@ use crate::{Core, Result};
 /// The SQL editor's time limit, by default and at most, in seconds.
 pub const QUERY_TIMEOUT: u32 = 30;
 pub const QUERY_TIMEOUT_MAX: u32 = 300;
-/// Rows per statement, by default and at most.
+/// Rows of each result shown at a time, by default and at most.
 pub const QUERY_ROWS: u32 = 500;
 pub const QUERY_ROWS_MAX: u32 = 5000;
 
@@ -54,6 +56,8 @@ pub struct QueryOptions {
     pub as_reader: bool,
     pub timeout_secs: Option<u32>,
     pub max_rows: Option<u32>,
+    /// A later page of one result (read-only only).
+    pub page: Option<tables::QueryPage>,
 }
 
 impl Core {
@@ -164,8 +168,9 @@ impl Core {
     }
 
     /// Runs SQL as the database's user (or its read-only user), read-only unless
-    /// `write`, with a time limit and a cap on the rows of each statement. Read-only, it
-    /// runs as the read-only user (made, not shown, when there's none).
+    /// `write`, with a time limit, its output read as it comes and a page of each result
+    /// kept (later pages with `page`). Read-only, it runs as the read-only user (made,
+    /// not shown, when there's none).
     pub fn query_database(
         &self,
         id: &str,
@@ -196,6 +201,7 @@ impl Core {
                 options.write,
                 Duration::from_secs(u64::from(timeout)),
                 max_rows as usize,
+                options.page,
             )
             .await
         })

@@ -704,6 +704,8 @@ export function SqlEditor({ db, asReader }: { db: Database; asReader: boolean })
   const [write, setWrite] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<DatabaseQueryResult | null>(null);
+  // The SQL the results are of: later pages run it again.
+  const [ran, setRan] = useState("");
   // Its errors show here, not as a toast: they're the answer.
   const run = useMutation({
     mutationFn: (text: string) =>
@@ -714,11 +716,30 @@ export function SqlEditor({ db, asReader }: { db: Database; asReader: boolean })
         as_reader: asReader,
         confirm: write,
       }),
-    onSuccess: (r) => {
+    onSuccess: (r, text) => {
       setOutcome(r);
+      setRan(text);
       setError(null);
       if (write) void queryClient.invalidateQueries({ queryKey: ["db-browse", db.id] });
     },
+  });
+  // The next rows of one result: the same read-only SQL again, from where it got to.
+  const more = useMutation({
+    mutationFn: (i: number) => {
+      const r = outcome?.results[i];
+      if (!r) throw new Error("That result isn't there any more.");
+      return raptr.call("database_query", {
+        id: db.id,
+        sql: ran,
+        as_reader: asReader,
+        page: { statement: r.statement, result: r.result, offset: r.offset + r.rows.length },
+      });
+    },
+    onSuccess: (page, i) => {
+      const next = page.results[0];
+      if (next) setOutcome((o) => (o ? withMore(o, i, next) : o));
+    },
+    onError: (e) => setError(message(e)),
   });
   async function go() {
     const text = sql.trim();
@@ -791,12 +812,53 @@ export function SqlEditor({ db, asReader }: { db: Database; asReader: boolean })
           {error}
         </div>
       )}
-      {outcome && <Results outcome={outcome} />}
+      {outcome && (
+        <Results
+          outcome={outcome}
+          loading={more.isPending ? (more.variables ?? null) : null}
+          loadMore={(i) => more.mutate(i)}
+        />
+      )}
     </div>
   );
 }
 
-function Results({ outcome }: { outcome: DatabaseQueryResult }) {
+type QueryResult = DatabaseQueryResult["results"][number];
+
+/** The result at `i` with the rows of its next page after its own. */
+function withMore(outcome: DatabaseQueryResult, i: number, page: QueryResult): DatabaseQueryResult {
+  const results = outcome.results.map((r, n) => {
+    if (n !== i) return r;
+    const shift = r.rows.length;
+    return {
+      ...r,
+      rows: [...r.rows, ...page.rows],
+      cells: [...r.cells, ...page.cells.map((c) => ({ ...c, row: c.row + shift }))],
+      more: page.more,
+      total: page.total ?? r.total,
+    };
+  });
+  return { ...outcome, results };
+}
+
+/** "500 rows", "500 of 12,345 rows", "500 rows, and more". */
+function rowCount(r: QueryResult): string {
+  const shown = r.rows.length;
+  const n = (k: number) => k.toLocaleString();
+  if (!r.more) return shown === 1 ? "1 row" : `${n(shown)} rows`;
+  if (r.total != null) return `${n(shown)} of ${n(r.total)} rows`;
+  return `${n(shown)} rows, and more`;
+}
+
+function Results({
+  outcome,
+  loading,
+  loadMore,
+}: {
+  outcome: DatabaseQueryResult;
+  loading: number | null;
+  loadMore: (i: number) => void;
+}) {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-xs text-muted-foreground">
@@ -808,9 +870,10 @@ function Results({ outcome }: { outcome: DatabaseQueryResult }) {
         <div key={i} className="flex flex-col gap-1.5">
           <p className="text-xs text-muted-foreground">
             Statement {r.statement}
+            {r.result > 1 ? ` (result ${r.result})` : ""}
             {r.affected != null
               ? ` · ${r.affected === 1 ? "1 row" : `${r.affected} rows`} changed`
-              : ` · ${r.rows.length === 1 ? "1 row" : `${r.rows.length} rows`}${r.more ? " (more left out)" : ""}`}
+              : ` · ${rowCount(r)}`}
           </p>
           {r.affected == null &&
             (r.columns.length > 0 ? (
@@ -822,6 +885,24 @@ function Results({ outcome }: { outcome: DatabaseQueryResult }) {
               />
             ) : (
               <p className="text-sm text-muted-foreground">No rows.</p>
+            ))}
+          {r.affected == null &&
+            r.more &&
+            (outcome.read_only ? (
+              <div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loading !== null}
+                  onClick={() => loadMore(i)}
+                >
+                  {loading === i ? "Loading…" : "Load more rows"}
+                </Button>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                The rest were left out. Run it again without Allow changes to page through them.
+              </p>
             ))}
         </div>
       ))}

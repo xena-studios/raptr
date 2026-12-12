@@ -6163,7 +6163,7 @@
       }
     },
     "database_import": {
-      "description": "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
+      "description": "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. For Valkey the file is a .rdb snapshot that replaces all its data (checked by Valkey first). Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
       "readOnly": false,
       "destructive": true,
       "params": {
@@ -6179,7 +6179,7 @@
             "type": "string"
           },
           "file": {
-            "description": "A .sql or .sql.gz file on this computer (absolute path).",
+            "description": "A .sql or .sql.gz file on this computer (absolute path); for Valkey, a .rdb\nsnapshot, which replaces all its data.",
             "type": "string"
           },
           "confirm": {
@@ -6206,7 +6206,7 @@
       }
     },
     "database_export": {
-      "description": "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
+      "description": "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Valkey's is a .rdb snapshot of its keys. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -6222,7 +6222,7 @@
             "type": "string"
           },
           "to": {
-            "description": "A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a\nnew file's path ending in .sql.gz. Nothing there is replaced.",
+            "description": "A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in (Valkey:\n`.rdb`), or a new file's path ending in .sql.gz (.rdb). Nothing there is replaced.",
             "type": "string"
           },
           "confirm": {
@@ -7228,7 +7228,7 @@
             "default": null
           },
           "max_rows": {
-            "description": "The most rows to return from each statement (default 500, at most 5000).",
+            "description": "The most rows to return from each result (default 500, at most 5000).",
             "type": [
               "integer",
               "null"
@@ -7236,6 +7236,39 @@
             "format": "uint32",
             "minimum": 0,
             "default": null
+          },
+          "page": {
+            "description": "Only the next rows of one result that had more: the same SQL runs again\n(read-only only), up to that statement, and returns that result's rows from\n`offset`.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "statement": {
+                "description": "The result's statement, from 1.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "result": {
+                "description": "Which of the statement's results, from 1.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "offset": {
+                "description": "Rows to skip: how many of the result were returned already.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "statement",
+              "result",
+              "offset"
+            ]
           },
           "confirm": {
             "description": "Must be true when an AI tool runs it with write: it can change data. Ask the user\nfirst.",
@@ -7257,11 +7290,17 @@
             "description": "One per result, in order: a statement that changed rows has affected, one that\nreturned rows has them.",
             "type": "array",
             "items": {
-              "description": "What one statement returned.",
+              "description": "What one statement returned (one result of it: a procedure can return several).",
               "type": "object",
               "properties": {
                 "statement": {
                   "description": "Which statement it is, from 1.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "result": {
+                  "description": "Which of the statement's results, from 1.",
                   "type": "integer",
                   "format": "uint32",
                   "minimum": 0
@@ -7330,17 +7369,35 @@
                   "minimum": 0
                 },
                 "more": {
-                  "description": "It returned more rows than max_rows (the rest were left out).",
+                  "description": "There are more rows after these: ask for them with page.",
                   "type": "boolean"
+                },
+                "offset": {
+                  "description": "Where these rows start in the whole result (0 for the first page).",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "total": {
+                  "description": "How many rows the result has in all, when every one was read.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
                 }
               },
               "required": [
                 "statement",
+                "result",
                 "columns",
                 "rows",
                 "cells",
                 "affected",
-                "more"
+                "more",
+                "offset",
+                "total"
               ]
             }
           },
@@ -7891,7 +7948,7 @@
       }
     },
     "database_reader_add": {
-      "description": "Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped).",
+      "description": "Give a database a read-only user: it can read that database and nothing else.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -15778,6 +15835,14 @@
           },
           "keep_awake": {
             "description": "Keep the computer awake while a server runs.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "look_up_internet_address": {
+            "description": "Ask public services for this network's internet address (for databases open to\nthe internet). Default on.",
             "type": [
               "boolean",
               "null"

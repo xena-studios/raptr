@@ -98,6 +98,11 @@ pub struct AppSettings {
     /// Stop the computer from going to sleep by itself while a server runs.
     #[serde(default = "yes")]
     pub keep_awake: bool,
+    /// Ask a few public services for this network's internet address, to show it (and put
+    /// it in certificates) for databases open to the internet. Nothing about the person
+    /// is sent.
+    #[serde(default = "yes")]
+    pub look_up_internet_address: bool,
 }
 
 pub const DEFAULT_TEXT_SIZE: u32 = 16;
@@ -136,6 +141,7 @@ impl Default for AppSettings {
             prefer_containers: false,
             container_engine: None,
             keep_awake: true,
+            look_up_internet_address: true,
         }
     }
 }
@@ -253,6 +259,20 @@ mod tests {
         };
         save(&paths, &changed).unwrap();
         assert_eq!(load(&paths), changed);
+    }
+
+    #[test]
+    fn the_internet_address_is_looked_up_unless_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        std::fs::write(path(&paths), "text_size = 16\n").unwrap();
+        assert!(load(&paths).look_up_internet_address);
+        let off = AppSettings {
+            look_up_internet_address: false,
+            ..Default::default()
+        };
+        save(&paths, &off).unwrap();
+        assert!(!load(&paths).look_up_internet_address);
     }
 
     #[test]

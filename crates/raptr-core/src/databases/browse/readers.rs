@@ -6,7 +6,8 @@
 //!   A removed one stays as a role that can't sign in, so older backups that grant it
 //!   something still restore.
 //! - **Valkey**: an ACL user with the read commands only (`+@read -@write -@dangerous`)
-//!   on every key, in the users file the host reads as it starts (so it restarts).
+//!   on every key, in the users file the host reads as it starts, and read again at once
+//!   when it changes (`ACL LOAD`), so the host keeps running.
 //!
 //! Its password is sealed like the others (`reader:<database id>`), and it's made again
 //! after a restore along with the database's own user.
@@ -248,21 +249,10 @@ pub(crate) fn password(inner: &Inner, id: &str) -> Result<String> {
     secrets::require(&inner.paths, &reader_key(id))
 }
 
-/// A Valkey host restarts for a change of its users: its servers must be stopped.
-fn stopped_for_valkey(inner: &Inner, h: &DbHost, then: &str) -> Result<()> {
-    if h.engine == DbEngine::Valkey {
-        host::require_stopped(
-            &host::running_of(inner, &host::servers_of(inner, &h.id)),
-            then,
-        )?;
-    }
-    Ok(())
-}
-
-/// The host's users file again (Valkey), with its read-only users.
-async fn rewrite_users(inner: &Inner, h: &DbHost) -> Result<()> {
+/// The host's users file again (Valkey), with its read-only users, read at once.
+async fn rewrite_users(inner: &Inner, h: &DbHost, then: &str) -> Result<()> {
     let users = host::file_users(inner, h)?;
-    host::restart_with(inner, h, &users, &[]).await
+    host::reload_users(inner, h, &users, &users, then).await
 }
 
 pub(crate) async fn add(inner: &Arc<Inner>, id: &str) -> Result<DatabaseReader> {
@@ -334,7 +324,6 @@ async fn make(inner: &Arc<Inner>, d: &Database, internal: bool) -> Result<()> {
             "Valkey has no SQL to run read-only.".into(),
         ));
     }
-    stopped_for_valkey(inner, &h, "add a read-only user")?;
     host::start_locked(inner, &h.id, &quiet).await?;
     let state = inner.dbs.snapshot();
     // A removed one comes back under its old name.
@@ -371,7 +360,7 @@ async fn make(inner: &Arc<Inner>, d: &Database, internal: bool) -> Result<()> {
             Some(sql) => host::admin_sql(inner, &h, &sql, &[&password])
                 .await
                 .map(|_| ()),
-            None => rewrite_users(inner, &h).await,
+            None => rewrite_users(inner, &h, "add a read-only user").await,
         },
     };
     if let Err(e) = made {
@@ -397,7 +386,6 @@ pub(crate) async fn rotate(inner: &Arc<Inner>, id: &str) -> Result<()> {
             )));
         };
         let h = host::host(inner, &d.host)?;
-        stopped_for_valkey(inner, &h, "set a new password")?;
         host::start_locked(inner, &h.id, &quiet).await?;
         let key = reader_key(id);
         let old = secrets::get(&inner.paths, &key)?;
@@ -407,7 +395,7 @@ pub(crate) async fn rotate(inner: &Arc<Inner>, id: &str) -> Result<()> {
             Some(sql) => host::admin_sql(inner, &h, &sql, &[&password])
                 .await
                 .map(|_| ()),
-            None => rewrite_users(inner, &h).await,
+            None => rewrite_users(inner, &h, "set a new password").await,
         };
         if let Err(e) = set {
             // The engine kept the old one.
@@ -439,7 +427,6 @@ pub(crate) async fn remove(inner: &Arc<Inner>, id: &str) -> Result<()> {
             )));
         };
         let h = host::host(inner, &d.host)?;
-        stopped_for_valkey(inner, &h, "remove the read-only user")?;
         host::start_locked(inner, &h.id, &quiet).await?;
         // PostgreSQL's stays as a role that can't sign in; the others go.
         let keep = h.engine == DbEngine::Postgres;
@@ -465,7 +452,7 @@ pub(crate) async fn remove(inner: &Arc<Inner>, id: &str) -> Result<()> {
                     }
                 }
             }
-            None => rewrite_users(inner, &h).await?,
+            None => rewrite_users(inner, &h, "remove the read-only user").await?,
         }
         secrets::remove(&inner.paths, &reader_key(id))
     }

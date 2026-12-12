@@ -176,6 +176,34 @@ describe("the fake engine", () => {
     expect(used.message).toContain("old data stays");
   });
 
+  it("pages through a big query result, read-only only", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const id = "mariadb/smp_luckperms";
+    const sql = "SELECT * FROM luckperms_actions";
+    const first = await raptr.call("database_query", { id, sql });
+    expect(first.results[0]).toMatchObject({ offset: 0, more: true, total: 1234 });
+    expect(first.results[0]?.rows).toHaveLength(500);
+    const last = await raptr.call("database_query", {
+      id,
+      sql,
+      page: { statement: 1, result: 1, offset: 1000 },
+    });
+    expect(last.results).toHaveLength(1);
+    expect(last.results[0]).toMatchObject({ offset: 1000, more: false, total: 1234 });
+    expect(last.results[0]?.rows).toHaveLength(234);
+    const refused = await raptr
+      .call("database_query", {
+        id,
+        sql,
+        write: true,
+        confirm: true,
+        page: { statement: 1, result: 1, offset: 500 },
+      })
+      .catch((e) => e);
+    expect((refused as RpcError).message).toMatch(/read-only/);
+  });
+
   it("backs databases up with their server, restores, imports and exports them", async () => {
     engine = new FakeEngine({ speed: 0 });
     const raptr = new RaptrClient(engine);
@@ -284,6 +312,17 @@ describe("the fake engine", () => {
       .call("database_create", { label: "more", host: "valkey-smp-cache" })
       .catch((e) => e);
     expect((full as RpcError).message).toMatch(/holds one/);
+    // Its files are .rdb snapshots, not SQL.
+    const sqlFile = await raptr
+      .call("database_import", { id: vk.id, file: "/tmp/dump.sql", confirm: true })
+      .catch((e) => e);
+    expect((sqlFile as RpcError).message).toMatch(/\.rdb/);
+    const exported = await raptr.call("database_export", { id: vk.id, to: "/tmp/exports" });
+    const jobs = await raptr.call("database_jobs", { id: vk.id });
+    expect(jobs.find((j) => j.job === exported.job)?.file).toMatch(
+      /^\/tmp\/exports\/smp_cache-\d{4}-\d{2}-\d{2}\.rdb$/,
+    );
+    await raptr.call("database_job_cancel", { job: exported.job });
     await raptr.call("database_delete", { id: "valkey-smp-cache/smp_cache", confirm: true });
     const after = await raptr.call("db_hosts_list");
     expect(after.some((h) => h.id === "valkey-smp-cache")).toBe(false);

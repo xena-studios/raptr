@@ -23,7 +23,7 @@
 //!   and its only user is the database's, from an ACL file Raptr writes at every start
 //!   (passwords as SHA-256, never in plain). There's no admin: Raptr's own commands sign
 //!   in as that user, with `AUTH` on stdin. A change of user or password is a new ACL
-//!   file and a restart.
+//!   file, read again at once (`ACL LOAD`) where it can be, else with a restart.
 //!
 //! The password is never an environment variable or a command-line argument.
 
@@ -156,7 +156,10 @@ const PG_SOCKET: &str = "/var/run/postgresql";
 ///   protocol, and with `mysql_native_password` on for old drivers.
 /// - PostgreSQL: a quarter for shared buffers, as many connections as MariaDB.
 /// - Valkey: three quarters for data (room to save in the background), never evicting
-///   (a plugin's data isn't a cache), saved every minute something changed and at stop.
+///   (a plugin's data isn't a cache). Every change goes to its append-only file, flushed
+///   to disk every second (so a crash loses about a second at most), which starts with a
+///   snapshot of the data and is rewritten as it grows; a snapshot (`dump.rdb`) is also
+///   saved every minute something changed and at stop.
 pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
     let connections = (memory_mb / 5).clamp(50, 500);
     match engine {
@@ -208,7 +211,9 @@ pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
                 ("--maxmemory", format!("{data}mb")),
                 ("--maxmemory-policy", "noeviction".into()),
                 ("--save", "60 1".into()),
-                ("--appendonly", "no".into()),
+                ("--appendonly", "yes".into()),
+                ("--appendfsync", "everysec".into()),
+                ("--aof-use-rdb-preamble", "yes".into()),
                 // Backups ask for the data as a replica would: written to disk first, so
                 // the copy is exactly the file.
                 ("--repl-diskless-sync", "no".into()),
@@ -219,6 +224,42 @@ pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
             .into_iter()
             .flat_map(|(k, v)| [k.to_string(), v])
             .collect()
+        }
+    }
+}
+
+/// Asks a Valkey host's next start to load its `dump.rdb` (a backup or import just put
+/// there) in place of its append-only file: put in its data folder with the file.
+pub const VALKEY_LOAD_MARK: &str = ".raptr-load-rdb";
+/// Valkey's append-only files (its defaults for `appenddirname` and `appendfilename`).
+const VALKEY_AOF_DIR: &str = "appendonlydir";
+const VALKEY_AOF_FILE: &str = "appendonly.aof";
+
+/// The container's command: the engine's server with `args` (its image's entrypoint
+/// starts it). Valkey's first makes its `dump.rdb` the base of its append-only file when
+/// it has none (a host from before Raptr turned it on) or [`VALKEY_LOAD_MARK`] asks for
+/// it, since with the file on, Valkey reads only it and would start empty. Then its
+/// entrypoint gives the data to its own user and starts it as that user.
+pub fn container_cmd(engine: DbEngine, args: Vec<String>) -> Vec<String> {
+    match engine {
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => args,
+        DbEngine::Valkey => {
+            let (dir, file) = (VALKEY_AOF_DIR, VALKEY_AOF_FILE);
+            let script = format!(
+                "set -e; cd {data}; \
+                 if [ -f {mark} ] || {{ [ ! -f {dir}/{file}.manifest ] && [ -f {dump} ]; }}; then \
+                 rm -rf {dir}.raptr && mkdir {dir}.raptr; \
+                 if [ -f {dump} ]; then cp {dump} {dir}.raptr/{file}.1.base.rdb && \
+                 printf 'file {file}.1.base.rdb seq 1 type b\\n' > {dir}.raptr/{file}.manifest; fi; \
+                 rm -rf {dir} && mv {dir}.raptr {dir} && rm -f {mark}; fi; \
+                 exec docker-entrypoint.sh valkey-server \"$@\"",
+                data = VALKEY.data_dir,
+                mark = VALKEY_LOAD_MARK,
+                dump = VALKEY_DUMP_FILE,
+            );
+            let mut cmd = vec!["sh".to_string(), "-c".into(), script, "raptr".into()];
+            cmd.extend(args);
+            cmd
         }
     }
 }
@@ -368,8 +409,10 @@ local  all  all             scram-sha-256\n\
 host   all  all       all   scram-sha-256\n";
 
 /// What a Valkey database's user may do: everything with its data, nothing that runs
-/// the server (settings, other users, shutting it down), except what backups need.
-const VALKEY_RIGHTS: &str = "~* &* +@all -@admin +sync +psync +replconf";
+/// the server (settings, other users, shutting it down), except what backups need, and
+/// reading Raptr's users file again (`ACL LOAD`: only Raptr can write that file), so a
+/// change of read-only user needs no restart.
+const VALKEY_RIGHTS: &str = "~* &* +@all -@admin +sync +psync +replconf +acl|load";
 
 /// Valkey's ACL file: `default` off, and each user with the SHA-256 of its password.
 /// Users are checked names (letters, digits and `_`).
@@ -869,10 +912,93 @@ pub fn host_dump_file(engine: DbEngine, database: &str) -> (String, bool) {
     }
 }
 
-/// Whether a database of the engine can be imported from and exported to an SQL file.
-/// Valkey's data isn't SQL: its host's backups are how it's kept and put back.
+/// Whether a database of the engine is imported from and exported to an SQL file.
+/// Valkey's data isn't SQL: it's imported and exported as its own snapshot (`.rdb`).
 pub fn has_sql_files(engine: DbEngine) -> bool {
     engine != DbEngine::Valkey
+}
+
+/// The file names an import of the engine takes (lower case).
+pub fn import_extensions(engine: DbEngine) -> &'static [&'static str] {
+    match engine {
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => &[".sql", ".sql.gz", ".gz"],
+        DbEngine::Valkey => &[".rdb"],
+    }
+}
+
+/// What an export of the engine's file name ends with: SQL gzipped by Raptr, Valkey's
+/// snapshot as it is (compressed already).
+pub fn export_extension(engine: DbEngine) -> &'static str {
+    match engine {
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => ".sql.gz",
+        DbEngine::Valkey => ".rdb",
+    }
+}
+
+/// Whether Raptr gzips an export of the engine ([`export_extension`]).
+pub fn export_gzipped(engine: DbEngine) -> bool {
+    export_extension(engine).ends_with(".gz")
+}
+
+/// Whether a file starts as a Valkey snapshot does: `REDIS` and a 4-digit version, or
+/// (newer releases) `VALKEY` and a 3-digit one.
+pub fn is_valkey_snapshot(head: &[u8]) -> bool {
+    let digits = |b: &[u8]| !b.is_empty() && b.iter().all(u8::is_ascii_digit);
+    match (head.get(..5), head.get(..6)) {
+        (Some(b"REDIS"), _) => head.get(5..9).is_some_and(digits),
+        (_, Some(b"VALKEY")) => head.get(6..9).is_some_and(digits),
+        _ => false,
+    }
+}
+
+/// How many bytes [`is_valkey_snapshot`] looks at.
+pub const SNAPSHOT_HEAD: usize = 9;
+
+/// Reads a Valkey snapshot (on stdin) through and checks it the way Valkey would load
+/// it (`valkey-check-rdb`), in a folder of its own that's removed after. Run as
+/// [`UNPRIVILEGED_USER`]; fails for a file this Valkey can't load.
+pub fn check_snapshot_command() -> Vec<String> {
+    vec![
+        "sh".into(),
+        "-c".into(),
+        "umask 077 && d=$(mktemp -d /tmp/raptr-job.XXXXXXXX) || exit 2; \
+         cat > \"$d/import.rdb\" && valkey-check-rdb \"$d/import.rdb\" >&2; r=$?; \
+         rm -rf \"$d\"; exit $r"
+            .into(),
+    ]
+}
+
+/// How an export runs: as the admin (MariaDB's, MySQL's and PostgreSQL's dumps), or as the
+/// database's user from [`UNPRIVILEGED_USER`] reading its password on stdin (Valkey's).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportRun {
+    pub cmd: Vec<String>,
+    pub input: Option<String>,
+    pub unprivileged: bool,
+}
+
+/// [`export_command`], with how it runs. `auth` is Valkey's user.
+pub fn export_run(engine: DbEngine, database: &str, auth: Option<(&str, &str)>) -> ExportRun {
+    match (engine, auth) {
+        (DbEngine::Valkey, Some((user, password))) => ExportRun {
+            cmd: vec![
+                "valkey-cli".into(),
+                "--no-auth-warning".into(),
+                "--user".into(),
+                user.to_string(),
+                "--askpass".into(),
+                "--rdb".into(),
+                "-".into(),
+            ],
+            input: Some(format!("{password}\n")),
+            unprivileged: true,
+        },
+        _ => ExportRun {
+            cmd: export_command(engine, database),
+            input: None,
+            unprivileged: false,
+        },
+    }
 }
 
 /// An export of one database to a file people keep (gzipped by Raptr): its tables,
@@ -1248,6 +1374,29 @@ mod tests {
         assert!(pair("--maxmemory-policy", "noeviction"));
         assert!(pair("--aclfile", "/etc/raptr-users.acl"));
         assert!(pair("--save", "60 1"));
+        // Every change on disk within a second.
+        assert!(pair("--appendonly", "yes"));
+        assert!(pair("--appendfsync", "everysec"));
+        assert!(pair("--aof-use-rdb-preamble", "yes"));
+    }
+
+    #[test]
+    fn valkey_starts_from_its_snapshot_when_it_has_no_append_only_file() {
+        let args = vec!["--maxmemory".to_string(), "96mb".into()];
+        assert_eq!(container_cmd(DbEngine::Mariadb, args.clone()), args);
+        let cmd = container_cmd(DbEngine::Valkey, args.clone());
+        assert_eq!(cmd[..2], ["sh", "-c"]);
+        assert_eq!(cmd[3], "raptr");
+        assert_eq!(cmd[4..], args);
+        let script = &cmd[2];
+        assert!(script.contains("[ -f .raptr-load-rdb ]"), "{script}");
+        assert!(
+            script.contains("[ ! -f appendonlydir/appendonly.aof.manifest ] && [ -f dump.rdb ]")
+        );
+        assert!(script.contains("cp dump.rdb appendonlydir.raptr/appendonly.aof.1.base.rdb"));
+        assert!(script.contains("'file appendonly.aof.1.base.rdb seq 1 type b\\n'"));
+        // Started by the image's entrypoint, so as its own user.
+        assert!(script.ends_with("exec docker-entrypoint.sh valkey-server \"$@\""));
     }
 
     #[test]
@@ -1341,7 +1490,10 @@ mod tests {
         let hash = hex::encode(Sha256::digest(b"pw"));
         assert_eq!(
             lines[1],
-            format!("user smp_cache reset on #{hash} ~* &* +@all -@admin +sync +psync +replconf")
+            format!(
+                "user smp_cache reset on #{hash} ~* &* +@all -@admin +sync +psync +replconf \
+                 +acl|load"
+            )
         );
         assert_eq!(valkey_acl(&[]), "user default reset off\n");
         assert!(users_in_file(DbEngine::Valkey) && !users_in_file(DbEngine::Postgres));
@@ -1471,6 +1623,15 @@ mod tests {
         assert!(restore.contains(&"--skip-commands".to_string()));
         assert!(restore.contains(&"--skip-system-command".to_string()));
         assert_eq!(sandbox_args(DbEngine::Mariadb), ["--sandbox"]);
+        // SQL files like MariaDB's, and its server started as its image does.
+        assert_eq!(import_extensions(e), import_extensions(DbEngine::Mariadb));
+        assert_eq!(export_extension(e), ".sql.gz");
+        assert!(export_gzipped(e));
+        let run = export_run(e, "a", None);
+        assert_eq!(run.cmd[0], "mysqldump");
+        assert!(!run.unprivileged && run.input.is_none());
+        let args = vec!["--x=1".to_string()];
+        assert_eq!(container_cmd(e, args.clone()), args);
     }
 
     #[test]
@@ -1641,6 +1802,29 @@ mod tests {
         assert_eq!(part.input.as_deref(), Some("pw\n"));
         assert_eq!(host_dump_file(vk, "c"), ("dump.rdb".to_string(), false));
         assert!(!has_sql_files(vk) && has_sql_files(pg));
+        // Valkey's files are its snapshots, read and written as its user, as nobody.
+        assert_eq!(import_extensions(vk), [".rdb"]);
+        assert_eq!(export_extension(vk), ".rdb");
+        assert!(!export_gzipped(vk) && export_gzipped(pg));
+        let run = export_run(vk, "c", Some(("c", "pw")));
+        assert!(run.unprivileged);
+        assert_eq!(run.input.as_deref(), Some("pw\n"));
+        assert!(run.cmd.iter().all(|a| a != "pw"));
+        assert!(run.cmd.ends_with(&["--rdb".into(), "-".into()]));
+        assert!(!export_run(pg, "a", None).unprivileged);
+        assert!(is_valkey_snapshot(b"REDIS0011\xfa"));
+        assert!(is_valkey_snapshot(b"VALKEY080"));
+        for bad in [
+            &b"REDIS"[..],
+            b"REDIS00x1",
+            b"VALKEY08",
+            b"SQLite format 3",
+            b"",
+        ] {
+            assert!(!is_valkey_snapshot(bad), "{bad:?}");
+        }
+        let check = check_snapshot_command();
+        assert!(check[2].contains("valkey-check-rdb") && check[2].contains("rm -rf"));
         // Whole files: copied as they are.
         let mut out = Vec::new();
         assert!(extract_one(vk, "c", &mut &b"REDIS0011"[..], &mut out).unwrap());

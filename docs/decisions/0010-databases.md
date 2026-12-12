@@ -277,15 +277,15 @@ images** workflow checks every pinned digest is still there and flags newer patc
   `\copy`) and lexer never see the SQL. Results come in machine-readable form (`mariadb
   --xml --binary-as-hex`, `psql --csv` with a random NULL word and a line of Raptr's
   after each statement, `valkey-cli --json`), so NULL, the text `NULL`, tabs, line
-  breaks and bytes come through exactly; values over 16 KB and results over 32 MB are
-  cut. Queries are read-only unless allowed: they run as the database's read-only user
+  breaks and bytes come through exactly; values over 16 KB are cut, and results are
+  read as they come, a page of each kept (see "Limits lifted" below). Queries are read-only unless allowed: they run as the database's read-only user
   (made, not shown, when it has none), so the engine's rights keep them from changing
   anything whatever their SQL says, in a read-only transaction too; statements that
   would leave it or reach outside the database (`COMMIT`, `SET … TRANSACTION`, `\…`,
   MariaDB's `use`/`source`) are refused before they run, for a clear message. 30
   seconds by default (the engine's own limit, and Raptr ends the connection, by the id
-  the run printed first, and the client if it's still going), 500 rows per
-  statement. Rows are edited by primary key only. Running queries (and Kill) are those
+  the run printed first, and the client if it's still going), 500 rows of each result
+  at a time. Rows are edited by primary key only. Running queries (and Kill) are those
   of the database's own and read-only users. Valkey's keys come a page at a time with
   `SCAN`; only strings are set here.
 
@@ -293,7 +293,7 @@ images** workflow checks every pinned digest is still there and flags newer patc
   PostgreSQL role with `CONNECT`, `USAGE` on its user's schemas, `SELECT` on their tables
   and default privileges for tables made later (a removed one stays as a role that can't
   sign in, so older backups that grant it something still restore); a Valkey ACL user
-  `-@all +@read -@write -@dangerous` on every key (Valkey restarts for it). Passwords
+  `-@all +@read -@write -@dangerous` on every key (read at once with `ACL LOAD`, no restart). Passwords
   sealed like the others (`reader:<database>`), made again after every restore. Methods:
   `database_tables`, `database_table`, `database_rows`, `database_row_save`
   (`ask_first`), `database_row_delete` (destructive), `database_query` (`ask_first` when
@@ -352,6 +352,39 @@ The engine owns all of this, so a remote engine (release 2) has databases the sa
 Decision 0005 gains two grants: `databases` (see, create, link, back up) and
 `databases.secrets` (show and rotate passwords; open to LAN or internet). The audit log
 records database actions, never passwords or query text.
+
+### Limits lifted (as built, after stage 3)
+
+- **Results stream and page.** The SQL clients' output is read as it comes (`mariadb
+  --quick`, `psql` with `FETCH_COUNT`), a page of each result kept and the rest
+  counted, so memory is bounded by the page. Each result says where its rows start and
+  how many it has; `database_query` takes a `page` (statement, result, offset): the
+  same read-only SQL runs again up to that statement, skips to the offset and stops
+  once the page is there. SQL run with changes allowed is never run twice, so it isn't
+  paged. Tables page with `LIMIT`/`OFFSET` as before.
+- **`DELIMITER` and dollar quotes.** The editor reads MariaDB's `DELIMITER` lines as its
+  client does (procedures, functions and triggers) and sends each such statement with a
+  random delimiter of its own; client commands stay refused. PostgreSQL's `$$ … $$` and
+  `$tag$ … $tag$` bodies are one string. Imports go through the clients, which handle
+  both.
+- **Valkey's files.** Exported as a `.rdb` snapshot (`valkey-cli --rdb`, as its user, as
+  `nobody`); imported in place of its data after a dump, once the file starts as a
+  snapshot (`REDIS`/`VALKEY` and a version) and `valkey-check-rdb` (as `nobody`) reads it
+  through; if the host doesn't come up on it, the dump goes back.
+- **Valkey loses a second at most.** `appendonly yes`, `appendfsync everysec`,
+  `aof-use-rdb-preamble yes`. A volume with only `dump.rdb` (hosts from before, or a
+  backup or import just put there, marked `.raptr-load-rdb`) gets it as the base of a
+  new append-only file at start, so no data is lost turning it on.
+- **Valkey users change live.** New, rotated or removed read-only users and new
+  passwords are a new users file read with `ACL LOAD` (database users may run only that
+  of the admin commands; only Raptr writes the file). A host with no user yet, or
+  started before, restarts as before.
+- **Patch updates are journaled** (`patches` in `state.json`, from the dump until the
+  end). One cut short is finished with its check, or its going back done again, at the
+  next launch or before the host's next start: it never runs an unchecked image.
+- **The internet address** (for hosts open to the internet) comes from api.ipify.org,
+  icanhazip.com, ifconfig.me and Cloudflare's trace, asked in turn over IPv4 until two
+  agree, with bare requests; not asked offline, and off with a setting.
 
 ## Stages
 

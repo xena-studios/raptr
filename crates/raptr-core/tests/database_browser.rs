@@ -309,6 +309,54 @@ fn sql_engine(engine: DbEngine) {
     .unwrap();
     assert_eq!(out.results[0].rows.len(), 2);
     assert!(out.results[0].more);
+    // Every row was read and counted; the rest come a page at a time.
+    assert_eq!(out.results[0].total, Some(3));
+    let page = |offset: u64| {
+        run(
+            &core,
+            id,
+            "SELECT id FROM players ORDER BY id",
+            QueryOptions {
+                max_rows: Some(2),
+                page: Some(raptr_core::databases::browse::tables::QueryPage {
+                    statement: 1,
+                    result: 1,
+                    offset,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let all = run(
+        &core,
+        id,
+        "SELECT id FROM players ORDER BY id",
+        Default::default(),
+    )
+    .unwrap();
+    let next = page(2);
+    assert_eq!(next.results[0].rows, all.results[0].rows[2..]);
+    assert_eq!((next.results[0].offset, next.results[0].more), (2, false));
+    assert_eq!(next.results[0].total, Some(3));
+    // Pages are for read-only SQL only: changes would run again.
+    assert!(
+        run(
+            &core,
+            id,
+            "SELECT 1",
+            QueryOptions {
+                write: true,
+                page: Some(raptr_core::databases::browse::tables::QueryPage {
+                    statement: 1,
+                    result: 1,
+                    offset: 0,
+                }),
+                ..Default::default()
+            },
+        )
+        .is_err()
+    );
     // An error says which statement.
     let e = run(
         &core,
@@ -622,17 +670,25 @@ fn read_only_cant_be_escaped(core: &Core, id: &str, engine: DbEngine) {
     run(core, id, "SELECT 1", QueryOptions::default()).unwrap();
 }
 
-/// A client that printed too much is left, and ends: its connection and its process
-/// in the container, with nothing left in the container's /tmp.
+/// A client left once the page it was asked for is there ends: its connection (and the
+/// query still printing rows) and its process in the container, with nothing left in
+/// the container's /tmp.
 fn left_clients_end(core: &Core, paths: &Paths, id: &str, host_id: &str, engine: DbEngine) {
     let container = host::docker_name(paths, host_id);
+    // 40 MB of rows over 20 seconds.
     let sql = match engine {
-        DbEngine::Mariadb => "SELECT REPEAT('x', 1000000) AS x FROM seq_1_to_40; SELECT SLEEP(40)",
-        DbEngine::Mysql => {
-            "WITH RECURSIVE s (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 40) \
-             SELECT REPEAT('x', 1000000) AS x FROM s; SELECT SLEEP(40)"
+        DbEngine::Mariadb => {
+            "SELECT REPEAT('x', 100000) AS x FROM seq_1_to_400 WHERE SLEEP(0.05) = 0; \
+             SELECT SLEEP(40)"
         }
-        _ => "SELECT repeat('x', 1000000) AS x FROM generate_series(1, 40); SELECT pg_sleep(40)",
+        DbEngine::Mysql => {
+            "WITH RECURSIVE s (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 400) \
+             SELECT REPEAT('x', 100000) AS x FROM s WHERE SLEEP(0.05) = 0; SELECT SLEEP(40)"
+        }
+        _ => {
+            "SELECT repeat('x', 100000) AS x FROM generate_series(1, 400) g \
+             WHERE pg_sleep(0.05) IS NOT NULL; SELECT pg_sleep(40)"
+        }
     };
     let started = Instant::now();
     let out = run(
@@ -641,11 +697,26 @@ fn left_clients_end(core: &Core, paths: &Paths, id: &str, host_id: &str, engine:
         sql,
         QueryOptions {
             timeout_secs: Some(120),
+            max_rows: Some(2),
+            page: Some(raptr_core::databases::browse::tables::QueryPage {
+                statement: 1,
+                result: 1,
+                offset: 3,
+            }),
             ..Default::default()
         },
     );
     assert!(out.is_ok(), "{}", said(&out));
-    assert!(started.elapsed() < Duration::from_secs(30));
+    let out = out.unwrap();
+    assert_eq!(out.results.len(), 1);
+    assert_eq!(out.results[0].offset, 3);
+    assert_eq!(out.results[0].rows.len(), 2);
+    assert!(out.results[0].more && out.results[0].total.is_none());
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
     let mut left = String::new();
     for _ in 0..40 {
         let out = docker(&[
@@ -666,10 +737,10 @@ fn left_clients_end(core: &Core, paths: &Paths, id: &str, host_id: &str, engine:
     // Nor is its query still running.
     let running = core.block_on(core.database_queries(id)).unwrap();
     assert!(
-        !running.iter().any(|q| q
-            .query
-            .as_deref()
-            .is_some_and(|t| t.to_lowercase().contains("sleep(40)"))),
+        !running.iter().any(|q| q.query.as_deref().is_some_and(|t| {
+            let t = t.to_lowercase();
+            t.contains("sleep(40)") || t.contains("sleep(0.05)")
+        })),
         "{running:?}"
     );
 }

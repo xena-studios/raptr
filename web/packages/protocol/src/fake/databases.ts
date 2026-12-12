@@ -1419,19 +1419,23 @@ export class FakeDatabases {
     };
   }
 
-  /** Valkey's data isn't SQL: its host's backups keep it. */
-  private sqlFiles(d: FakeDatabase, done: string): void {
-    if (this.host(d.host).engine === "valkey")
-      throw failed(
-        `A Valkey database can't be ${done} as an SQL file. Its host's backups keep its data.`,
-      );
+  /** Valkey's files are its snapshots (.rdb); the others' are SQL (exported gzipped). */
+  private files(d: FakeDatabase): { ext: string; takes: RegExp; pick: string } {
+    return this.host(d.host).engine === "valkey"
+      ? { ext: ".rdb", takes: /\.rdb$/i, pick: "Choose a .rdb file to import." }
+      : { ext: ".sql.gz", takes: /\.(sql|sql\.gz|gz)$/i, pick: "Pick a .sql or .sql.gz file." };
   }
 
   import({ id, file, confirm }: Params<"database_import">): Result<"database_import"> {
     const d = this.db(id);
-    this.sqlFiles(d, "imported");
+    const files = this.files(d);
     if (!file.startsWith("/")) throw failed("Give the file's full path, starting with /.");
-    if (!/\.sql(\.gz)?$/i.test(file)) throw failed("Pick a .sql or .sql.gz file.");
+    if (!files.takes.test(file)) throw failed(files.pick);
+    // A file named like "notes.rdb" isn't a snapshot, as Raptr finds from its first bytes.
+    if (files.ext === ".rdb" && /notes/i.test(file))
+      throw failed(
+        `${file} isn't a Valkey or Redis snapshot (it doesn't start with REDIS or VALKEY and a version).`,
+      );
     this.needsConfirm(confirm, `Run ${file} in ${d.name}?`);
     this.needsStopped(d, "import into it");
     // A file named like "broken.sql" fails halfway, to show what that looks like.
@@ -1440,14 +1444,14 @@ export class FakeDatabases {
 
   export({ id, to }: Params<"database_export">): Result<"database_export"> {
     const d = this.db(id);
-    this.sqlFiles(d, "exported");
+    const { ext } = this.files(d);
     if (!to.startsWith("/")) throw failed("Give the folder's full path, starting with /.");
     let file: string;
-    if (/\.sql\.gz$/i.test(to)) file = to;
+    if (to.toLowerCase().endsWith(ext)) file = to;
     else if (/\.[a-z0-9]+$/i.test(to))
-      throw failed("Give a folder, or a file name ending in .sql.gz.");
+      throw failed(`Give a folder, or a file name ending in ${ext}.`);
     else
-      file = `${to.replace(/\/+$/, "")}/${d.name}-${new Date().toISOString().slice(0, 10)}.sql.gz`;
+      file = `${to.replace(/\/+$/, "")}/${d.name}-${new Date().toISOString().slice(0, 10)}${ext}`;
     return { job: this.run(id, "export", file, null, false) };
   }
 

@@ -9,6 +9,7 @@ use std::time::Duration;
 use super::output::{self, RawSet};
 use super::run::{self, SHORT, Target};
 use super::sql;
+use super::stream::{Keep, PageAt};
 use crate::databases::{DbEngine, engines, host};
 use crate::protocol::{
     DbColumn, DbFilterOp, DbIndex, DbQueryOutcome, DbQueryResult, DbRowFilter, DbRows,
@@ -30,9 +31,12 @@ fn sql_engine(t: &Target) -> Result<DbEngine> {
     }
 }
 
+/// The most rows Raptr's own statements read (a table's columns, a page of its rows).
+const OWN_ROWS: usize = 100_000;
+
 /// Runs Raptr's own read-only statements; each one's first result set.
 async fn read(inner: &Inner, t: &Target, statements: &[String]) -> Result<Vec<RawSet>> {
-    let ran = run::sql(inner, t, statements, false, SHORT).await?;
+    let ran = run::sql(inner, t, statements, false, SHORT, Keep::rows(OWN_ROWS)).await?;
     if let Some(e) = ran.error {
         return Err(Error::Other(e));
     }
@@ -45,7 +49,7 @@ async fn read(inner: &Inner, t: &Target, statements: &[String]) -> Result<Vec<Ra
 
 /// Raptr's own changes; each statement's row count.
 async fn write(inner: &Inner, t: &Target, statements: &[String]) -> Result<Vec<RawSet>> {
-    let ran = run::sql(inner, t, statements, true, SHORT).await?;
+    let ran = run::sql(inner, t, statements, true, SHORT, Keep::rows(OWN_ROWS)).await?;
     if let Some(e) = ran.error {
         return Err(Error::Other(e));
     }
@@ -537,7 +541,18 @@ pub(crate) async fn delete(
     Ok(())
 }
 
-/// The SQL editor: the statements in `text`, checked, then run.
+/// A later page of one result of the SQL editor's statements: the statement and its
+/// result (from 1), and the rows shown already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueryPage {
+    pub statement: u32,
+    pub result: u32,
+    pub offset: u64,
+}
+
+/// The SQL editor: the statements in `text`, checked, then run, their output read as it
+/// comes with `max_rows` of each result kept. With `page`, read-only SQL runs again up
+/// to that statement, for that result's rows from `offset` alone.
 pub(crate) async fn query(
     inner: &Arc<Inner>,
     t: &Target,
@@ -545,6 +560,7 @@ pub(crate) async fn query(
     write: bool,
     timeout: Duration,
     max_rows: usize,
+    page: Option<QueryPage>,
 ) -> Result<DbQueryOutcome> {
     let engine = sql_engine(t)?;
     let statements = sql::split(engine, text).map_err(Error::InvalidState)?;
@@ -552,42 +568,92 @@ pub(crate) async fn query(
         return Err(Error::InvalidState("There's no SQL to run.".into()));
     }
     sql::check(engine, &statements, write).map_err(Error::InvalidState)?;
-    let texts: Vec<String> = statements.into_iter().map(|s| s.text).collect();
+    let mut texts: Vec<String> = statements.into_iter().map(|s| s.text).collect();
+    let count = texts.len();
+    let at = match page {
+        None => None,
+        Some(_) if write => {
+            return Err(Error::InvalidState(
+                "Only read-only SQL is shown a page at a time: it runs again for each page.".into(),
+            ));
+        }
+        Some(p) => {
+            let statement = usize::try_from(p.statement).unwrap_or(usize::MAX);
+            if statement == 0 || statement > count || p.result == 0 {
+                return Err(Error::InvalidState(format!(
+                    "There's no result {} of statement {} to show more of.",
+                    p.result, p.statement
+                )));
+            }
+            // The statements after it aren't needed.
+            texts.truncate(statement);
+            Some(PageAt {
+                statement: statement - 1,
+                set: usize::try_from(p.result - 1).unwrap_or(usize::MAX),
+                offset: p.offset,
+            })
+        }
+    };
+    let keep = Keep {
+        rows: max_rows,
+        page: at,
+    };
     let started = std::time::Instant::now();
-    let ran = run::sql(inner, t, &texts, write, timeout).await?;
+    let ran = run::sql(inner, t, &texts, write, timeout, keep).await?;
     if let Some(e) = ran.error {
         return Err(Error::Other(e));
     }
+    let ran_all = ran.stop.is_none();
     let mut results = Vec::new();
-    let count = ran.statements.len();
     for (n, s) in ran.statements.into_iter().enumerate() {
         let statement = u32::try_from(n + 1).unwrap_or(u32::MAX);
-        if s.sets.is_empty() {
+        if at.is_some_and(|p| p.statement != n) {
+            continue;
+        }
+        if s.sets.is_empty() && at.is_none() {
             results.push(DbQueryResult {
                 statement,
+                result: 1,
                 columns: Vec::new(),
                 rows: Vec::new(),
                 cells: Vec::new(),
                 affected: s.rows.and_then(|r| u64::try_from(r).ok()),
                 more: false,
+                offset: 0,
+                total: None,
             });
         }
-        for set in s.sets {
-            let (rows, cells, more) = output::rows_of(&set, max_rows, &[]);
+        for (k, (set, seen)) in s.sets.into_iter().zip(s.seen).enumerate() {
+            if at.is_some_and(|p| p.set != k) {
+                continue;
+            }
+            let (rows, cells, _) = output::rows_of(&set, max_rows, &[]);
+            let shown = rows.len() as u64;
+            let complete = seen.complete || ran_all;
             results.push(DbQueryResult {
                 statement,
+                result: u32::try_from(k + 1).unwrap_or(u32::MAX),
                 columns: set.columns,
                 rows,
                 cells,
                 affected: None,
-                more,
+                more: seen.rows > seen.skipped + shown || !complete,
+                offset: seen.skipped,
+                total: complete.then_some(seen.rows),
             });
         }
     }
-    if ran.cut
-        && let Some(last) = results.last_mut()
-    {
-        last.more = true;
+    if at.is_some() && results.is_empty() {
+        let p = page.unwrap_or(QueryPage {
+            statement: 0,
+            result: 0,
+            offset: 0,
+        });
+        return Err(Error::InvalidState(format!(
+            "Statement {} has no result {} any more (its rows may have changed). Run it \
+             again.",
+            p.statement, p.result
+        )));
     }
     Ok(DbQueryOutcome {
         results,

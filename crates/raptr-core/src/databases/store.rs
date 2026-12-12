@@ -23,6 +23,10 @@ pub struct DbState {
     /// Databases' read-only users.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub readers: Vec<Reader>,
+    /// Patch updates under way (the journal): one Raptr closed during is finished, or
+    /// rolled back, before the host runs again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patches: Vec<super::updates::PatchUnderWay>,
 }
 
 /// A database's read-only user (its password is in `secrets`, `reader:<database>`).
@@ -50,6 +54,11 @@ impl Reader {
 }
 
 impl DbState {
+    /// The patch update under way for `host`, if any.
+    pub fn patch(&self, host: &str) -> Option<&super::updates::PatchUnderWay> {
+        self.patches.iter().find(|p| p.host == host)
+    }
+
     pub fn host(&self, id: &str) -> Option<&DbHost> {
         self.hosts.iter().find(|h| h.id == id)
     }

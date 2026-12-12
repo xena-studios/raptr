@@ -617,16 +617,27 @@ async fn rotate(inner: &Arc<Inner>, id: &str) -> Result<()> {
 
 /// Saves a new password, then sets it in the engine (tried twice: setting it again is
 /// harmless). If that fails, the engine is asked which password is in effect, and the
-/// saved one follows it. Valkey's goes in its users' file, read at every start, so the
-/// saved one is always the one it gets.
+/// saved one follows it. Valkey's goes in its users' file, read again at once and at
+/// every start, so the saved one is always the one it gets.
 async fn set_password(inner: &Inner, host: &DbHost, database: &Database) -> Result<()> {
     let key = password_key(&database.id);
     let old = secrets::get(&inner.paths, &key)?;
     let password = secrets::new_password();
     secrets::set(&inner.paths, &key, &password)?;
     let Some(sql) = engines::password_sql(host.engine, &database.user, &password) else {
+        // Valkey: its users file again, read at once, signed in with the old password.
         let users = host::file_users(inner, host)?;
-        return host::restart_with(inner, host, &users, &[]).await;
+        let before: Vec<(String, String)> = match &old {
+            Some(old) => users
+                .iter()
+                .map(|(u, p)| {
+                    let p = if *u == database.user { old } else { p };
+                    (u.clone(), p.clone())
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        return host::reload_users(inner, host, &users, &before, "set a new password").await;
     };
     let mut set = host::admin_sql(inner, host, &sql, &[&password]).await;
     if set.is_err() {
