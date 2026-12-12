@@ -63,7 +63,7 @@ fn from_protocol(e: p::DbEngine) -> DbEngine {
     }
 }
 
-fn state(s: HostState) -> p::DbHostState {
+pub(super) fn state(s: HostState) -> p::DbHostState {
     match s {
         HostState::Stopped => p::DbHostState::Stopped,
         HostState::Starting => p::DbHostState::Starting,

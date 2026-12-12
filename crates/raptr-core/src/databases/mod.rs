@@ -10,17 +10,24 @@
 //! - `dumps`: backups of a host, in Raptr's backup store; databases in servers' backups,
 //!   and putting one database back alone.
 //! - `imports`: importing a `.sql` / `.sql.gz` file, exporting one.
-//! - `jobs`: imports' and exports' progress, and cancelling them.
+//! - `jobs`: imports', exports' and host backups' progress, and cancelling them.
+//! - `metrics`: a host's numbers (CPU, memory, disk, connections), while someone looks.
+//! - `alerts`: a host's activity, and alerts when it's down, its disk nearly full, its
+//!   connections near the most, or a scheduled backup failed.
+//! - `doctor`: `raptr doctor`'s database checks.
 //! - `servers`: what a linked server gets (environment, `{{db.*}}`, start order).
 //! - `plugins`: "Use for LuckPerms": writing a plugin's settings, moving its data.
 //! - `api`: the [`crate::Core`] methods the app, CLI and AI tools call.
 
+pub mod alerts;
 pub mod api;
+pub mod doctor;
 pub mod dumps;
 pub mod engines;
 pub mod host;
 pub mod imports;
 pub mod jobs;
+pub mod metrics;
 pub mod plugins;
 pub mod secrets;
 pub mod servers;

@@ -26,6 +26,7 @@ mod blueprints;
 mod client;
 mod console;
 mod databases;
+mod db_health;
 mod eggs;
 mod game;
 mod manage;

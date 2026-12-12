@@ -11,6 +11,7 @@ mod app;
 mod backups;
 mod blueprints;
 mod databases;
+mod db_health;
 mod manage;
 mod mods;
 mod network;
@@ -24,6 +25,7 @@ pub use app::*;
 pub use backups::*;
 pub use blueprints::*;
 pub use databases::*;
+pub use db_health::*;
 pub use manage::*;
 pub use mods::*;
 pub use network::*;
@@ -407,13 +409,23 @@ pub static METHODS: &[Method] = &[
     ),
     method::<DatabaseJobsQuery, Vec<DatabaseJob>>(
         "database_jobs",
-        "Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes).",
+        "Database imports, exports and host backups, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). database_job events follow them as they go.",
     )
     .read_only(),
     method::<DatabaseJobCancel, TransferCancelled>(
         "database_job_cancel",
         "Stop a running database import (the database is put back as it was) or export (the unfinished file is removed).",
     ),
+    method::<DbHostMetricsQuery, DbHostMetrics>(
+        "db_host_metrics",
+        "How a database host is doing: its state and uptime, CPU and memory, what its data takes on disk and the disk's free space, open connections against the most it takes, and each database's size. While the app keeps asking (at least once a minute), db_host_stats events follow every few seconds.",
+    )
+    .read_only(),
+    method::<DbHostActivityQuery, Vec<ActivityEntry>>(
+        "db_host_activity",
+        "What happened to a database host, newest first: starts, stops, crashes, backups and alerts (disk nearly full, connections near the most it takes, a scheduled backup that failed) and their recoveries.",
+    )
+    .read_only(),
     method::<ServerId, Vec<Backup>>("backups_list", "A server's backups, newest first.")
         .read_only(),
     method::<BackupCreate, Backup>(

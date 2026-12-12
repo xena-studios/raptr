@@ -141,6 +141,9 @@ impl Core {
                 }
             }
 
+            // Database hosts.
+            checks.extend(crate::databases::doctor::checks(&core.inner).await);
+
             // Network.
             checks.push(match crate::integrations::network::lan_ip() {
                 Some(ip) => check("Network", Status::Ok, format!("This computer is {ip} on your network."), None),

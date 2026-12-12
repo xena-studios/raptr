@@ -1,6 +1,6 @@
 //! What happens while nobody's looking: system notifications for crashes and failed
-//! installs (always), and "ready" / "installed" when Raptr isn't in front; and the tray
-//! menu kept in step with the servers.
+//! installs (always), database hosts' alerts, and "ready" / "installed" when Raptr isn't
+//! in front; and the tray menu kept in step with the servers.
 
 use std::collections::HashMap;
 
@@ -33,6 +33,7 @@ pub fn watch(app: AppHandle) {
                     crate::tray::refresh(&app);
                     tell(&app, &id, before, state, error.as_deref());
                 }
+                Event::DbAlert { id, text, ok, .. } => tell_db(&app, &id, &text, ok),
                 _ => {}
             }
         }
@@ -71,4 +72,24 @@ fn tell(app: &AppHandle, id: &str, before: Option<State>, state: State, error: O
         _ => return,
     };
     let _ = app.notification().builder().title(title).body(body).show();
+}
+
+/// A database host's alert, or its recovery.
+fn tell_db(app: &AppHandle, id: &str, text: &str, ok: bool) {
+    let engine = app.state::<Engine>();
+    if !engine.core.settings().notifications {
+        return;
+    }
+    let name = engine
+        .core
+        .db_hosts()
+        .into_iter()
+        .find(|h| h.host.id == id)
+        .map_or_else(|| id.to_string(), |h| h.host.name);
+    let title = if ok {
+        format!("{name} (database) is fine again")
+    } else {
+        format!("{name} (database) needs a look")
+    };
+    let _ = app.notification().builder().title(title).body(text).show();
 }

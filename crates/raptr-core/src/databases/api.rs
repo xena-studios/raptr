@@ -541,6 +541,7 @@ async fn delete_host(inner: &Arc<Inner>, id: &str) -> Result<()> {
         let _ = secrets::remove(&inner.paths, &password_key(&d.id));
     }
     let _ = secrets::remove(&inner.paths, &admin_key(id));
+    activity::remove(&inner.paths, &super::alerts::activity_id(id));
     inner.dbs.set_live(id, HostState::Stopped, None);
     inner.emit(Event::DatabasesChanged);
     Ok(())

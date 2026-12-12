@@ -390,6 +390,8 @@ pub struct DatabaseExport {
 pub enum DatabaseJobKind {
     Import,
     Export,
+    /// A backup of a whole host: its database is the host's id.
+    Backup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -406,10 +408,10 @@ pub enum DatabaseJobState {
 pub struct DatabaseJob {
     /// Pass it to database_job_cancel.
     pub job: u64,
-    /// The database's id.
+    /// The database's id (for a backup, the host's).
     pub database: String,
     pub kind: DatabaseJobKind,
-    /// The file it reads (import) or writes (export).
+    /// The file it reads (import) or writes (export); for a backup, its note.
     pub file: String,
     /// What it's doing now: "Backing up first…", "Importing…".
     pub step: String,

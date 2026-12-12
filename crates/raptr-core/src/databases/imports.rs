@@ -235,7 +235,7 @@ pub(crate) fn start_import(inner: &Arc<Inner>, id: &str, file: &str) -> Result<u
         &host::running_of(inner, &users_of(inner, id)),
         "import into it",
     )?;
-    let job = Job::start(id, DatabaseJobKind::Import, &path.to_string_lossy())?;
+    let job = Job::start(id, DatabaseJobKind::Import, &path.to_string_lossy())?.told_to(inner);
     job.update(|j| j.total = Some(total));
     let (task_inner, number) = (inner.clone(), job.job);
     inner.rt.spawn(async move {
@@ -425,7 +425,7 @@ pub(crate) fn start_export(inner: &Arc<Inner>, id: &str, to: &str) -> Result<u64
     sql_files(inner, &d, "exported")?;
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
     let dest = export_target(&d.name, to, &stamp)?;
-    let job = Job::start(id, DatabaseJobKind::Export, &dest.to_string_lossy())?;
+    let job = Job::start(id, DatabaseJobKind::Export, &dest.to_string_lossy())?.told_to(inner);
     let (task_inner, number) = (inner.clone(), job.job);
     inner.rt.spawn(async move {
         let inner = task_inner;

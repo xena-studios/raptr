@@ -716,7 +716,8 @@ pub struct ActivityQuery {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ActivityEntry {
     pub time: String,
-    /// power, crash, install, settings, backup, files, addons, schedule, players or network.
+    /// power, crash, install, settings, backup, files, addons, schedule, players, network
+    /// or alert (database hosts').
     pub kind: String,
     pub text: String,
     /// Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto

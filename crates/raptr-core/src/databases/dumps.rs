@@ -19,7 +19,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 
 use super::{Database, DbHost, engines, host, secrets};
-use crate::protocol::Retention;
+use crate::protocol::{DatabaseJobKind, DatabaseJobState, Retention};
 use crate::runtime::docker;
 use crate::runtime::docker::db::{self, Input, Output};
 use crate::server::Inner;
@@ -69,10 +69,30 @@ pub(crate) async fn dump(
 ) -> Result<BackupInfo> {
     let paths = inner.paths.clone();
     let dir = temp_dir(&paths, &host.id);
+    // Followed by the app as a job (one backup at a time per host: the caller holds its
+    // lock).
+    let note = label
+        .clone()
+        .unwrap_or_else(|| if automatic { "Daily backup" } else { "Backup" }.to_string());
+    let job = super::jobs::Job::start(&host.id, DatabaseJobKind::Backup, &note)
+        .ok()
+        .map(|j| j.told_to(inner));
+    if let Some(j) = &job {
+        j.step(&format!("Backing up {}…", host.name));
+    }
     let result = dump_into(inner, host, &dir, automatic, label).await;
     let _ = std::fs::remove_dir_all(&dir);
+    let result =
+        result.map_err(|e| Error::Other(format!("The backup of {} failed: {e}", host.name)));
+    if let Some(j) = &job {
+        match &result {
+            Ok(_) => j.finish(DatabaseJobState::Done, None),
+            Err(e) => j.finish(DatabaseJobState::Failed, Some(e.to_string())),
+        }
+    }
+    super::alerts::on_backup(inner, host, automatic, result.as_ref().map(|_| ()));
     inner.emit(Event::DatabasesChanged);
-    result.map_err(|e| Error::Other(format!("The backup of {} failed: {e}", host.name)))
+    result
 }
 
 async fn dump_into(
@@ -606,6 +626,7 @@ async fn schedule(inner: Weak<Inner>) {
                 break;
             };
             host::check_alive(&inner).await;
+            super::metrics::check(&inner).await;
             if last_tick.is_none_or(|t| t.elapsed() >= TICK) {
                 last_tick = Some(std::time::Instant::now());
                 tick(&inner).await;

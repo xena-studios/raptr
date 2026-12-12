@@ -287,8 +287,10 @@ impl Inner {
         }
         // The queue is unbounded so a state change is never lost, but the chatty events
         // are dropped if nobody is reading them.
-        if matches!(event, Event::Console { .. } | Event::Stats { .. })
-            && self.events.len() >= MAX_QUEUED_LOSSY
+        if matches!(
+            event,
+            Event::Console { .. } | Event::Stats { .. } | Event::DbHostStats { .. }
+        ) && self.events.len() >= MAX_QUEUED_LOSSY
         {
             return;
         }

@@ -1,5 +1,6 @@
 //! Alerts to a chat webhook (Discord, Slack, or anything that takes the same JSON),
-//! for when a server crashes, starts, or stops. Off until a webhook is set.
+//! for when a server crashes, starts, or stops, and when a database host needs a look
+//! (`databases::alerts`). Off until a webhook is set.
 
 use crate::storage::settings::AppSettings;
 
@@ -44,11 +45,23 @@ pub enum AlertEvent {
     Started,
     Stopped,
     BackupFailed,
+    /// A database host stopped by itself.
+    DbDown,
+    /// The disk a database host's data is on is nearly full.
+    DbDisk,
+    /// A database host's connections stay near the most it takes.
+    DbConnections,
+    /// A database host's scheduled backup failed.
+    DbBackupFailed,
 }
 
 pub fn wanted(settings: &AppSettings, event: AlertEvent) -> bool {
     match event {
         AlertEvent::Crashed | AlertEvent::BackupFailed => true,
         AlertEvent::Started | AlertEvent::Stopped => settings.webhook_power_events,
+        AlertEvent::DbDown => settings.webhook_db_down,
+        AlertEvent::DbDisk => settings.webhook_db_disk,
+        AlertEvent::DbConnections => settings.webhook_db_connections,
+        AlertEvent::DbBackupFailed => settings.webhook_db_backups,
     }
 }

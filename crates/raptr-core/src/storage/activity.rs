@@ -37,6 +37,9 @@ pub enum Kind {
     Schedule,
     Players,
     Network,
+    /// A database host's alert (disk nearly full, connections near the most) and its
+    /// recovery.
+    Alert,
 }
 
 impl Kind {
@@ -52,6 +55,7 @@ impl Kind {
             Kind::Schedule => "SCHEDULE",
             Kind::Players => "PLAYERS",
             Kind::Network => "NETWORK",
+            Kind::Alert => "ALERT",
         }
     }
 
@@ -68,6 +72,7 @@ impl Kind {
             Kind::Schedule => "schedule",
             Kind::Players => "players",
             Kind::Network => "network",
+            Kind::Alert => "alert",
         }
     }
 
@@ -87,10 +92,11 @@ impl Kind {
             Kind::Schedule => "schedules",
             Kind::Players => "players",
             Kind::Network => "network",
+            Kind::Alert => return None,
         })
     }
 
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Power,
         Kind::Crash,
         Kind::Install,
@@ -101,6 +107,7 @@ impl Kind {
         Kind::Schedule,
         Kind::Players,
         Kind::Network,
+        Kind::Alert,
     ];
 }
 

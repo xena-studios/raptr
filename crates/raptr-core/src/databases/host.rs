@@ -93,7 +93,14 @@ pub(crate) fn host(inner: &Inner, id: &str) -> Result<DbHost> {
 }
 
 fn set_live(inner: &Inner, host: &str, state: HostState, error: Option<String>) {
-    inner.dbs.set_live(host, state, error);
+    let before = inner.dbs.live(host).state;
+    inner.dbs.set_live(host, state, error.clone());
+    super::alerts::on_state(inner, host, before, state, error.as_deref());
+    inner.emit(Event::DbHostState {
+        id: host.to_string(),
+        state,
+        error,
+    });
     inner.emit(Event::DatabasesChanged);
 }
 
@@ -816,7 +823,7 @@ fn port_clash(e: &Error) -> bool {
 }
 
 /// Whether the host takes connections (not just the setup's private start).
-async fn answers(
+pub(crate) async fn answers(
     docker: &Docker,
     name: &str,
     engine: super::DbEngine,
@@ -993,12 +1000,15 @@ pub(crate) async fn refresh_sizes(inner: &Inner, id: &str) -> Result<()> {
             .into_iter()
             .collect()
     };
-    SIZES
+    let before = SIZES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
-        .insert(docker_name(&inner.paths, id), sizes);
-    inner.emit(Event::DatabasesChanged);
+        .insert(docker_name(&inner.paths, id), sizes.clone());
+    // Asked again and again while someone watches: tell only of a change.
+    if before.as_ref() != Some(&sizes) {
+        inner.emit(Event::DatabasesChanged);
+    }
     Ok(())
 }
 
@@ -1017,6 +1027,8 @@ pub(crate) async fn remove_all(inner: &Inner, docker: &Docker, id: &str) -> Resu
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
         .remove(&name);
+    super::metrics::forget(inner, id);
+    super::alerts::forget(inner, id);
     Ok(())
 }
 

@@ -218,6 +218,22 @@ pub(super) fn event_tap(
                 diagnosis: diagnosis.as_deref().map(super::methods::diagnosis_view),
             }),
             Event::Activity { id } => send(p::Event::Activity { id: id.clone() }),
+            Event::DbHostState { id, state, error } => send(p::Event::DbHostState {
+                id: id.clone(),
+                state: super::databases::state(*state),
+                error: error.clone(),
+            }),
+            Event::DbHostStats { id, metrics } => send(p::Event::DbHostStats {
+                id: id.clone(),
+                metrics: super::db_health::metrics_view(id, metrics),
+            }),
+            Event::DatabaseJob(job) => send(p::Event::DatabaseJob { job: job.clone() }),
+            Event::DbAlert { id, kind, text, ok } => send(p::Event::DbAlert {
+                id: id.clone(),
+                kind: *kind,
+                text: text.clone(),
+                ok: *ok,
+            }),
         }
     })
 }

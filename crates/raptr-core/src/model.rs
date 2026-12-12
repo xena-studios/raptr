@@ -405,6 +405,27 @@ pub enum Event {
     /// A database host, database or link changed (or a host's state). Re-read
     /// [`crate::Core::db_hosts`] and [`crate::Core::databases`].
     DatabasesChanged,
+    /// A database host's state changed. `DatabasesChanged` follows.
+    DbHostState {
+        id: String,
+        state: crate::databases::HostState,
+        error: Option<String>,
+    },
+    /// A watched, running database host's numbers, every few seconds
+    /// ([`crate::databases::metrics`]).
+    DbHostStats {
+        id: String,
+        metrics: std::sync::Arc<crate::databases::metrics::HostMetrics>,
+    },
+    /// A database import, export or host backup moved on or ended.
+    DatabaseJob(crate::protocol::DatabaseJob),
+    /// A database host alert, or (`ok`) its recovery.
+    DbAlert {
+        id: String,
+        kind: crate::protocol::DbAlertKind,
+        text: String,
+        ok: bool,
+    },
     /// Sent every ~10 seconds for running Minecraft servers; `None` when it stops.
     Players {
         id: String,
