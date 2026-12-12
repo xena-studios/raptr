@@ -176,6 +176,34 @@ describe("the fake engine", () => {
     expect(used.message).toContain("old data stays");
   });
 
+  it("pages through a big query result, read-only only", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const id = "mariadb/smp_luckperms";
+    const sql = "SELECT * FROM luckperms_actions";
+    const first = await raptr.call("database_query", { id, sql });
+    expect(first.results[0]).toMatchObject({ offset: 0, more: true, total: 1234 });
+    expect(first.results[0]?.rows).toHaveLength(500);
+    const last = await raptr.call("database_query", {
+      id,
+      sql,
+      page: { statement: 1, result: 1, offset: 1000 },
+    });
+    expect(last.results).toHaveLength(1);
+    expect(last.results[0]).toMatchObject({ offset: 1000, more: false, total: 1234 });
+    expect(last.results[0]?.rows).toHaveLength(234);
+    const refused = await raptr
+      .call("database_query", {
+        id,
+        sql,
+        write: true,
+        confirm: true,
+        page: { statement: 1, result: 1, offset: 500 },
+      })
+      .catch((e) => e);
+    expect((refused as RpcError).message).toMatch(/read-only/);
+  });
+
   it("backs databases up with their server, restores, imports and exports them", async () => {
     engine = new FakeEngine({ speed: 0 });
     const raptr = new RaptrClient(engine);

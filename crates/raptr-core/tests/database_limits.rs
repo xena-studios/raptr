@@ -160,6 +160,37 @@ fn mariadb_delimiter_in_the_editor_and_imports() {
     assert_eq!(done.state, DatabaseJobState::Done, "{done:?}");
     let out = run(&core, id, "SELECT v FROM t ORDER BY id", Default::default()).unwrap();
     assert_eq!(values(&out), ["A;B,X;Y,Z"]);
+    big_results_come_a_page_at_a_time(&core, id, "SELECT seq FROM seq_1_to_200000");
+}
+
+/// A result far bigger than a page: read through and counted, a page kept, the next
+/// pages asked for one by one.
+fn big_results_come_a_page_at_a_time(core: &Core, id: &str, sql: &str) {
+    use raptr_core::databases::browse::tables::QueryPage;
+    let out = run(core, id, sql, Default::default()).unwrap();
+    let r = &out.results[0];
+    assert_eq!((r.rows.len(), r.offset, r.more), (500, 0, true));
+    assert_eq!(r.total, Some(200_000));
+    assert_eq!(r.rows[499][0].as_deref(), Some("500"));
+    let next = run(
+        core,
+        id,
+        sql,
+        QueryOptions {
+            page: Some(QueryPage {
+                statement: 1,
+                result: 1,
+                offset: 199_000,
+            }),
+            max_rows: Some(5000),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let r = &next.results[0];
+    assert_eq!((r.rows.len(), r.offset, r.more), (1000, 199_000, false));
+    assert_eq!(r.rows[0][0].as_deref(), Some("199001"));
+    assert_eq!(r.total, Some(200_000));
 }
 
 /// Dollar-quoted bodies, with `;` and other quotes inside, from the editor and an import.
@@ -214,6 +245,7 @@ fn postgres_dollar_quotes_in_the_editor_and_imports() {
     )
     .unwrap();
     assert_eq!(values(&out), ["x;y"]);
+    big_results_come_a_page_at_a_time(&core, id, "SELECT g FROM generate_series(1, 200000) g");
 }
 
 /// Valkey: every change on disk within a second (a crash right after a write keeps it),

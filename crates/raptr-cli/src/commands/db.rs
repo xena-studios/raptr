@@ -442,10 +442,10 @@ fn query(paths: &Paths, id: &str, sql: &str, args: &[String], json_out: bool) ->
             .collect();
         print!("{}", table(&columns, &rows));
         let n = rows.len();
-        let more = if r["more"] == true {
-            " (more left out)"
-        } else {
-            ""
+        let more = match (r["more"] == true, r["total"].as_u64()) {
+            (true, Some(total)) => format!(" of {total}; the rest left out"),
+            (true, None) => " (more left out)".into(),
+            _ => String::new(),
         };
         println!("({n} {}{more})", if n == 1 { "row" } else { "rows" });
     }

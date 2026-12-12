@@ -762,6 +762,20 @@ test("databases: a read-only query refuses a write until changes are allowed", a
   await page.getByRole("dialog").getByRole("button", { name: "Run" }).click();
   await expect(page.getByText(/Statement 1 · 1 row changed/)).toBeVisible();
 
+  // A big result comes a page at a time.
+  await page.getByRole("switch", { name: "Allow changes" }).click();
+  await sql.fill("SELECT * FROM luckperms_actions");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText(/Statement 1 · 500 of 1,234 rows/)).toBeVisible();
+  await page.getByRole("button", { name: "Load more rows" }).click();
+  await expect(page.getByText(/Statement 1 · 1,000 of 1,234 rows/)).toBeVisible();
+  await page.getByRole("button", { name: "Load more rows" }).click();
+  await expect(page.getByText(/Statement 1 · 1,234 rows/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load more rows" })).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Result of statement 1" })).toContainText(
+    "luckperms.test.1233",
+  );
+
   // The running queries, one stopped.
   await page.getByRole("tab", { name: "Running queries" }).click();
   await page.getByRole("button", { name: "Kill query 41" }).click();
@@ -792,6 +806,16 @@ test("databases: a Valkey database's keys", async ({ page }) => {
   await page.getByRole("combobox", { name: "Engine" }).selectOption("valkey");
   await page.getByRole("textbox", { name: "New database's name" }).fill("cache");
   await page.getByRole("button", { name: "New database", exact: true }).click();
+
+  // Its data is exported as a Valkey snapshot, not SQL.
+  await page.getByRole("button", { name: "Export smp_cache" }).click();
+  const exporting = page.getByRole("dialog", { name: "Export smp_cache" });
+  await expect(exporting).toContainText("saved as a .rdb snapshot");
+  await exporting.getByLabel("Folder or file", { exact: true }).fill("/tmp/exports");
+  await exporting.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByText(/\/tmp\/exports\/smp_cache-.*\.rdb/)).toBeVisible();
+  await expect(page.getByText("Exported smp_cache")).toBeVisible({ timeout: 10_000 });
+
   await page.getByRole("button", { name: "Browse smp_cache" }).click();
 
   const keys = page.getByRole("list", { name: "Keys" });

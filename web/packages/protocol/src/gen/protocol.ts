@@ -3213,9 +3213,28 @@ export interface DatabaseQueryParams {
    */
   timeout_secs?: number | null;
   /**
-   * The most rows to return from each statement (default 500, at most 5000).
+   * The most rows to return from each result (default 500, at most 5000).
    */
   max_rows?: number | null;
+  /**
+   * Only the next rows of one result that had more: the same SQL runs again
+   * (read-only only), up to that statement, and returns that result's rows from
+   * `offset`.
+   */
+  page?: {
+    /**
+     * The result's statement, from 1.
+     */
+    statement: number;
+    /**
+     * Which of the statement's results, from 1.
+     */
+    result: number;
+    /**
+     * Rows to skip: how many of the result were returned already.
+     */
+    offset: number;
+  } | null;
   /**
    * Must be true when an AI tool runs it with write: it can change data. Ask the user
    * first.
@@ -3228,13 +3247,17 @@ export interface DatabaseQueryResult {
    * One per result, in order: a statement that changed rows has affected, one that
    * returned rows has them.
    *
-   * Items: What one statement returned.
+   * Items: What one statement returned (one result of it: a procedure can return several).
    */
   results: {
     /**
      * Which statement it is, from 1.
      */
     statement: number;
+    /**
+     * Which of the statement's results, from 1.
+     */
+    result: number;
     /**
      * Its columns; empty when it returned no rows (or none came back to name them).
      */
@@ -3265,9 +3288,17 @@ export interface DatabaseQueryResult {
      */
     affected: number | null;
     /**
-     * It returned more rows than max_rows (the rest were left out).
+     * There are more rows after these: ask for them with page.
      */
     more: boolean;
+    /**
+     * Where these rows start in the whole result (0 for the first page).
+     */
+    offset: number;
+    /**
+     * How many rows the result has in all, when every one was read.
+     */
+    total: number | null;
   }[];
   /**
    * How many statements ran.

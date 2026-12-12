@@ -226,20 +226,39 @@ pub struct DatabaseQuery {
     /// Stop it after this many seconds (default 30, at most 300).
     #[serde(default)]
     pub timeout_secs: Option<u32>,
-    /// The most rows to return from each statement (default 500, at most 5000).
+    /// The most rows to return from each result (default 500, at most 5000).
     #[serde(default)]
     pub max_rows: Option<u32>,
+    /// Only the next rows of one result that had more: the same SQL runs again
+    /// (read-only only), up to that statement, and returns that result's rows from
+    /// `offset`.
+    #[serde(default)]
+    pub page: Option<DbQueryPage>,
     /// Must be true when an AI tool runs it with write: it can change data. Ask the user
     /// first.
     #[serde(default)]
     pub confirm: bool,
 }
 
-/// What one statement returned.
+/// Which rows of a query's result to return.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbQueryPage {
+    /// The result's statement, from 1.
+    pub statement: u32,
+    /// Which of the statement's results, from 1.
+    pub result: u32,
+    /// Rows to skip: how many of the result were returned already.
+    pub offset: u64,
+}
+
+/// What one statement returned (one result of it: a procedure can return several).
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct DbQueryResult {
     /// Which statement it is, from 1.
     pub statement: u32,
+    /// Which of the statement's results, from 1.
+    pub result: u32,
     /// Its columns; empty when it returned no rows (or none came back to name them).
     pub columns: Vec<String>,
     /// Each row's values; null is SQL NULL.
@@ -248,8 +267,12 @@ pub struct DbQueryResult {
     pub cells: Vec<DbCellNote>,
     /// Rows it changed, for statements that change rows.
     pub affected: Option<u64>,
-    /// It returned more rows than max_rows (the rest were left out).
+    /// There are more rows after these: ask for them with page.
     pub more: bool,
+    /// Where these rows start in the whole result (0 for the first page).
+    pub offset: u64,
+    /// How many rows the result has in all, when every one was read.
+    pub total: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
