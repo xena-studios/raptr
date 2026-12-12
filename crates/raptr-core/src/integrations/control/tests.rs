@@ -173,3 +173,98 @@ fn ai_tools_read_files_with_database_passwords_hidden() {
     .unwrap();
     assert_eq!(read(Actor::You), "# hi\npassword: 'LpPass123'\n");
 }
+
+/// AI tools must ask before letting more computers reach a database host; closing it
+/// never needs asking, and every address over the internet needs its own yes.
+#[test]
+fn ai_tools_ask_before_opening_a_database_host() {
+    use crate::storage::activity::Actor;
+    let (_dir, core) = crate::databases::plugins::tests::core_with_link(&[]);
+    core.inner
+        .dbs
+        .modify(&core.inner.paths, |s| {
+            s.hosts.push(crate::databases::DbHost {
+                id: "mariadb".into(),
+                name: "MariaDB".into(),
+                engine: crate::databases::DbEngine::Mariadb,
+                version: "11.4".into(),
+                port: 13306,
+                memory_mb: 512,
+                keep_running: false,
+                volume_mark: None,
+                setup_mark: None,
+                data_gone: false,
+                reach: Default::default(),
+                tls_port: None,
+                created: String::new(),
+            });
+            Ok(())
+        })
+        .unwrap();
+    let ctx = Ctx {
+        core: core.clone(),
+        consoles: Arc::new(Consoles::default()),
+        events: broadcast::channel(4).0,
+        token: None,
+        on_show: None,
+    };
+    let call =
+        |actor, params: Value| core.block_on(call_as(&ctx, actor, "db_host_reach_set", &params));
+    let lan = json!({ "id": "mariadb", "mode": "lan", "allow": [{ "address": "192.168.1.0/24" }] });
+    let e = call(Actor::Ai, lan.clone()).unwrap_err();
+    assert_eq!(e.code, RpcError::NEEDS_CONFIRM, "{}", e.message);
+    let mut confirmed = lan.clone();
+    confirmed["confirm"] = json!(true);
+    let saved = call(Actor::Ai, confirmed).unwrap();
+    assert_eq!(saved["reach"]["mode"], "lan");
+    assert!(saved["reach"]["port"].as_u64().unwrap() >= 33306);
+    assert_eq!(saved["reach"]["require_tls"], true);
+    // Raptr listens only while the host runs.
+    assert_eq!(saved["reach"]["listening"], false);
+    assert!(saved["reach"]["has_ca"].as_bool().unwrap());
+    // The same again, or less, needs no asking.
+    assert!(call(Actor::Ai, lan).is_ok());
+    let one = json!({ "id": "mariadb", "mode": "lan", "allow": [{ "address": "192.168.1.7" }] });
+    assert!(call(Actor::Ai, one).is_ok());
+    assert!(call(Actor::Ai, json!({ "id": "mariadb", "mode": "off" })).is_ok());
+    // The app needn't confirm; everyone over the internet needs saying so, whoever asks.
+    let everyone =
+        json!({ "id": "mariadb", "mode": "internet", "allow": [{ "address": "0.0.0.0/0" }] });
+    let e = call(Actor::You, everyone.clone()).unwrap_err();
+    assert!(
+        e.message.contains("lets anyone on the internet"),
+        "{}",
+        e.message
+    );
+    let ca = core
+        .block_on(call_as(
+            &ctx,
+            Actor::You,
+            "db_host_ca",
+            &json!({ "id": "mariadb" }),
+        ))
+        .unwrap();
+    assert!(
+        ca["pem"]
+            .as_str()
+            .unwrap()
+            .starts_with("-----BEGIN CERTIFICATE-----")
+    );
+    assert_eq!(ca["file_name"], "raptr-mariadb-ca.pem");
+    let view = core
+        .block_on(call_as(
+            &ctx,
+            Actor::Ai,
+            "db_host_reach",
+            &json!({ "id": "mariadb" }),
+        ))
+        .unwrap();
+    assert_eq!(view["mode"], "off");
+    assert_eq!(view["allow"][0]["address"], "192.168.1.7");
+    assert!(
+        view["recent"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("closed")
+    );
+}

@@ -2007,12 +2007,17 @@ export interface DbHostReachSetResult {
   };
 }
 
-/** A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against. Made the first time it's asked for. */
+/** A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. Made the first time it's asked for. It's public: no key is in it. */
 export interface DbHostCaParams {
   /**
    * The host's id, from db_hosts_list.
    */
   id: string;
+  /**
+   * Also save it to this new file on this computer (an absolute path ending in .pem
+   * or .crt). Nothing there is replaced.
+   */
+  save_to?: string | null;
 }
 
 /**
@@ -2028,6 +2033,10 @@ export interface DbHostCaResult {
    * A name to save it as: `raptr-mariadb-ca.pem`.
    */
   file_name: string;
+  /**
+   * Where it was saved, when asked to.
+   */
+  saved_to: string | null;
 }
 
 /** A database host's backups (dumps of its databases), newest first. */
@@ -7345,7 +7354,7 @@ export interface Methods {
   db_host_keep_data: { params: DbHostKeepDataParams; result: DbHostKeepDataResult; readOnly: false; destructive: false };
   db_host_reach: { params: DbHostReachParams; result: DbHostReachResult; readOnly: true; destructive: false };
   db_host_reach_set: { params: DbHostReachSetParams; result: DbHostReachSetResult; readOnly: false; destructive: false };
-  db_host_ca: { params: DbHostCaParams; result: DbHostCaResult; readOnly: true; destructive: false };
+  db_host_ca: { params: DbHostCaParams; result: DbHostCaResult; readOnly: false; destructive: false };
   db_host_backups: { params: DbHostBackupsParams; result: DbHostBackupsResult; readOnly: true; destructive: false };
   db_host_backup: { params: DbHostBackupParams; result: DbHostBackupResult; readOnly: false; destructive: false };
   db_host_restore: { params: DbHostRestoreParams; result: DbHostRestoreResult; readOnly: false; destructive: true };

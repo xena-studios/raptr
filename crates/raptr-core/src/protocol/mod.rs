@@ -336,11 +336,10 @@ pub static METHODS: &[Method] = &[
         "Open a database host to other computers on the local network or the internet, change who may connect (addresses and networks), or close it (off). Only listed addresses get in, and TLS is required (always over the internet). Letting more in needs confirm: ask the user first, and never allow every address (0.0.0.0/0) without warning them that anyone could then try passwords. Closing never needs asking.",
     )
     .ask_first(),
-    method::<DbHostId, DbHostCa>(
+    method::<DbHostCaQuery, DbHostCa>(
         "db_host_ca",
-        "A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against. Made the first time it's asked for.",
-    )
-    .read_only(),
+        "A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. Made the first time it's asked for. It's public: no key is in it.",
+    ),
     method::<DbHostId, Vec<Backup>>(
         "db_host_backups",
         "A database host's backups (dumps of its databases), newest first.",

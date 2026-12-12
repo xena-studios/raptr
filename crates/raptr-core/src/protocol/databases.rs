@@ -566,6 +566,17 @@ pub struct DbHostReachSaved {
     pub reach: DbHostReach,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostCaQuery {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// Also save it to this new file on this computer (an absolute path ending in .pem
+    /// or .crt). Nothing there is replaced.
+    #[serde(default)]
+    pub save_to: Option<String>,
+}
+
 /// A host's CA certificate: what clients on other computers check its certificate
 /// against.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -574,4 +585,6 @@ pub struct DbHostCa {
     pub pem: String,
     /// A name to save it as: `raptr-mariadb-ca.pem`.
     pub file_name: String,
+    /// Where it was saved, when asked to.
+    pub saved_to: Option<String>,
 }

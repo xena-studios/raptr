@@ -4811,8 +4811,8 @@
       }
     },
     "db_host_ca": {
-      "description": "A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against. Made the first time it's asked for.",
-      "readOnly": true,
+      "description": "A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. Made the first time it's asked for. It's public: no key is in it.",
+      "readOnly": false,
       "destructive": false,
       "params": {
         "required": [
@@ -4824,13 +4824,22 @@
           "id": {
             "description": "The host's id, from db_hosts_list.",
             "type": "string"
+          },
+          "save_to": {
+            "description": "Also save it to this new file on this computer (an absolute path ending in .pem\nor .crt). Nothing there is replaced.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
       "result": {
         "required": [
           "pem",
-          "file_name"
+          "file_name",
+          "saved_to"
         ],
         "properties": {
           "pem": {
@@ -4840,6 +4849,13 @@
           "file_name": {
             "description": "A name to save it as: `raptr-mariadb-ca.pem`.",
             "type": "string"
+          },
+          "saved_to": {
+            "description": "Where it was saved, when asked to.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "description": "A host's CA certificate: what clients on other computers check its certificate\nagainst.",

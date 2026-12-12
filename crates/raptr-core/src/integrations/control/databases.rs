@@ -153,6 +153,38 @@ fn reach_view(id: &str, v: ReachView) -> p::DbHostReach {
     }
 }
 
+/// Saves a CA certificate to a new `.pem` / `.crt` file; where it went.
+fn save_ca(to: &str, pem: &str) -> Result<String, RpcError> {
+    let path = std::path::Path::new(to.trim());
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_lowercase);
+    if !path.is_absolute() || !matches!(ext.as_deref(), Some("pem" | "crt")) {
+        return Err(RpcError::params(
+            "save_to must be a full path ending in .pem or .crt",
+        ));
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| {
+            RpcError::new(
+                RpcError::FAILED,
+                match e.kind() {
+                    std::io::ErrorKind::AlreadyExists => {
+                        format!("{} is already there; pick another name", path.display())
+                    }
+                    _ => format!("couldn't save {}: {e}", path.display()),
+                },
+            )
+        })?;
+    std::io::Write::write_all(&mut file, pem.as_bytes())
+        .map_err(|e| RpcError::new(RpcError::FAILED, format!("couldn't save it: {e}")))?;
+    Ok(path.display().to_string())
+}
+
 fn reach_change(q: &p::DbHostReachSet) -> ReachChange {
     ReachChange {
         mode: match q.mode {
@@ -308,11 +340,17 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             })
         }
         "db_host_ca" => {
-            let q: p::DbHostId = parse(params)?;
+            let q: p::DbHostCaQuery = parse(params)?;
             host_exists(core, &q.id)?;
+            let pem = core.db_host_ca(&q.id)?;
+            let saved_to = match q.save_to {
+                Some(to) => Some(save_ca(&to, &pem)?),
+                None => None,
+            };
             reply(p::DbHostCa {
-                pem: core.db_host_ca(&q.id)?,
+                pem,
                 file_name: crate::databases::tls::ca_download_name(&q.id),
+                saved_to,
             })
         }
         "db_host_backups" => {
