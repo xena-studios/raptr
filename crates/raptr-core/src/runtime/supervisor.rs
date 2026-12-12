@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::sync::{Notify, broadcast, mpsc};
 
-use crate::catalog::recipe::{Recipe, RuntimeKind, TemplateContext};
+use crate::catalog::recipe::{Recipe, RuntimeKind, StopSignal, TemplateContext};
+use crate::databases::servers::Prepared;
 use crate::model::BackendKind;
 use crate::runtime::backend::{Backend, Launch};
 use crate::server::{Inner, ensure_java};
@@ -25,8 +26,8 @@ pub(crate) struct ProcessHandle {
     /// Lines to type into the console.
     pub stdin: mpsc::UnboundedSender<String>,
     pub kill: Arc<Notify>,
-    /// Sends Ctrl-C (for servers whose stop command is `^C`).
-    pub interrupt: Arc<Notify>,
+    /// Sends the recipe's stop signal (for servers whose stop is `^C`, `^SIGTERM`, …).
+    pub signal: Arc<Notify>,
     /// Tells this run apart from the next one, so a late stop timeout can't kill it.
     pub generation: u64,
     pub pid: Option<u32>,
@@ -37,13 +38,16 @@ pub(crate) struct ProcessHandle {
 }
 
 /// Starts the server and supervises it until it exits. The caller has already moved it
-/// to `Starting`.
-pub(crate) async fn run(inner: Arc<Inner>, id: String) {
-    if let Err(e) = run_inner(&inner, &id).await {
+/// to `Starting`. Without `databases`, its linked databases are left out of this start.
+pub(crate) async fn run(inner: Arc<Inner>, id: String, databases: bool) {
+    if let Err(e) = run_inner(&inner, &id, databases).await {
         inner.attach_process(&id, None);
         inner.say(&id, format!("Couldn't start: {e}"));
         inner.set_state(&id, ServerState::Crashed, Some(e.to_string()));
         inner.diagnose(&id, None);
+    }
+    if databases {
+        crate::databases::servers::release_all(&inner, &id);
     }
 }
 
@@ -82,8 +86,13 @@ async fn prepare(
     id: &str,
     config: &ServerConfig,
     recipe: &Recipe,
+    dbs: Option<Prepared>,
 ) -> Result<Launch> {
     let folder = inner.paths.server(id);
+    let (templates, dbs) = match dbs {
+        Some(p) => (Some(p.templates), Some((p.env, p.networks))),
+        None => (None, None),
+    };
     let installed = config.installed.clone().unwrap_or_default();
     let java = match (recipe.runtime, config.backend) {
         (RuntimeKind::Java, BackendKind::Native) => Some(
@@ -122,6 +131,7 @@ async fn prepare(
             BackendKind::Native => folder.to_string_lossy().into_owned(),
             BackendKind::Docker => crate::runtime::docker::CONTAINER_HOME.to_string(),
         }),
+        db: templates.as_ref(),
     };
 
     for file in &recipe.config_files {
@@ -158,6 +168,21 @@ async fn prepare(
     for (key, value) in &recipe.env {
         env.push((key.clone(), ctx.render(value)?));
     }
+    // Eggs' images fill in `STARTUP` themselves, but not `{{db.…}}`. They also show it
+    // in the console, so a password never goes in it: the environment has it.
+    for (key, value) in &mut env {
+        if key == "STARTUP" {
+            crate::databases::servers::refuse_secrets_in_startup(value)?;
+            *value = ctx.render_db(value)?;
+        }
+    }
+    let networks = match dbs {
+        Some((extra, networks)) => {
+            crate::databases::servers::merge_env(&mut env, extra);
+            networks
+        }
+        None => Vec::new(),
+    };
     // Eggs: the image's entrypoint runs `STARTUP` itself.
     let argv = if recipe.egg.is_some() {
         Vec::new()
@@ -169,17 +194,29 @@ async fn prepare(
         cwd: folder,
         env,
         ports: recipe.ports(&config.values),
+        local_ports: recipe.admin_ports(&config.values),
         memory_mb: config.values.get("MEMORY").and_then(|m| m.parse().ok()),
+        networks,
     })
 }
 
-async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
+async fn run_inner(inner: &Arc<Inner>, id: &str, databases: bool) -> Result<()> {
     let config = inner.config(id)?;
     let recipe = inner
         .recipe(&config.recipe)
         .ok_or_else(|| Error::Other(format!("the recipe {} isn't installed", config.recipe)))?;
     let folder = inner.paths.server(id);
-    let launch = prepare(inner, id, &config, &recipe).await?;
+    // Its databases first: no point starting a server whose database isn't there.
+    let dbs = if databases {
+        let say = |line: String| inner.say(id, line);
+        Some(crate::databases::servers::prepare(inner, id, &say).await?)
+    } else {
+        if !inner.dbs.snapshot().links_of(id).is_empty() {
+            inner.say(id, "Starting without its databases this time.".into());
+        }
+        None
+    };
+    let launch = prepare(inner, id, &config, &recipe, dbs).await?;
     let backend = match config.backend {
         BackendKind::Native => Backend::Native,
         BackendKind::Docker => {
@@ -238,7 +275,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
 
     let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<String>();
     let kill = Arc::new(Notify::new());
-    let interrupt = Arc::new(Notify::new());
+    let signal = Arc::new(Notify::new());
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
     let (lines, _) = broadcast::channel(256);
     let stop_pressed = inner.attach_process(
@@ -246,7 +283,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
         Some(ProcessHandle {
             stdin: stdin_tx,
             kill: kill.clone(),
-            interrupt: interrupt.clone(),
+            signal: signal.clone(),
             generation,
             pid: child.pid(),
             container: child.container(),
@@ -272,6 +309,18 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
             }
         }
     });
+    let stop_signal = StopSignal::of(&recipe.startup.stop).unwrap_or(StopSignal::Interrupt);
+    // Counted from the console: nobody's on until someone joins.
+    if recipe.console_players.is_some() {
+        inner.set_players(
+            id,
+            Some(crate::model::Players {
+                online: 0,
+                max: inner.console_players_max(id),
+                names: Vec::new(),
+            }),
+        );
+    }
     let recipe = Arc::new(recipe);
     let readers = [
         spawn_reader(
@@ -292,7 +341,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
         ),
     ];
     let forwarding = config.upnp.then(|| {
-        let ports = recipe.ports(&config.values);
+        let ports = recipe.public_ports(&config.values);
         tokio::spawn(keep_forwarded(
             inner.clone(),
             id.to_string(),
@@ -327,7 +376,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
                 child.kill_tree();
                 break child.wait().await;
             }
-            _ = interrupt.notified() => child.interrupt(),
+            _ = signal.notified() => child.signal(stop_signal),
         }
     };
     // Anything the server left behind in its process group goes too.
@@ -433,6 +482,7 @@ fn spawn_reader(
 ) -> tokio::task::JoinHandle<()> {
     let id = id.to_string();
     let edition = crate::minecraft::players::Edition::of(&recipe);
+    let console_players = recipe.console_players.as_ref().and_then(|c| c.patterns());
     tokio::spawn(async move {
         let mut reader = BufReader::new(stream);
         let mut buf = Vec::with_capacity(256);
@@ -456,6 +506,23 @@ fn spawn_reader(
                 && let Some(presence) = crate::minecraft::players::presence(edition, &text)
             {
                 note_presence(&inner, &id, presence);
+            }
+            if let Some(patterns) = &console_players
+                && source != LineSource::Raptr
+                && let Some((joined, name)) =
+                    crate::catalog::recipe::ConsolePlayers::read(patterns, &text)
+            {
+                use crate::minecraft::players::Presence;
+                inner.console_player(&id, &name, joined);
+                note_presence(
+                    &inner,
+                    &id,
+                    if joined {
+                        Presence::Joined(name)
+                    } else {
+                        Presence::Left(name)
+                    },
+                );
             }
             let _ = lines.send(text.clone());
             inner.emit(Event::Console {

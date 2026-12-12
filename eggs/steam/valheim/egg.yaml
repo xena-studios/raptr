@@ -99,9 +99,34 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 2456
+    protocol: udp
+  stop_timeout: 90s
+  console:
+    commands: false
   players:
     query: source
     port: '+1'
+  backup:
+    skip:
+    - valheim_server_Data
+  worlds:
+    dirs:
+    - saves/worlds_local
+    - .config/unity3d/IronGate/Valheim/worlds_local
+    files: '*.db'
+    variables:
+    - WORLD
+  mods:
+    source: thunderstore
+    community: valheim
+    variable: MOD_LOADER
+    dirs:
+      bepinex: BepInEx/plugins
+      valheimplus: BepInEx/plugins
+    skip:
+    - denikson-BepInExPack_Valheim
   source:
     repo: xena-studios/raptr
     path: eggs/steam/valheim

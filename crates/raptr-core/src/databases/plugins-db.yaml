@@ -1,0 +1,71 @@
+# Plugins whose database settings Raptr can write: "Use for LuckPerms" on a server's
+# Databases tab (decision 0010). Adding a plugin is a change to this file only, as long
+# as its settings are in a YAML file and its move (if any) is console commands.
+#
+# Each plugin has:
+#
+#   id, name     Its id in Raptr ("luckperms") and what people call it.
+#   installs     How to find it, first match wins: a .jar in `folder` (relative to the
+#                server's folder) whose file name contains `jar` (any case). `file` is its
+#                settings file, `format` how Raptr edits it (`yaml`: in place, keeping
+#                comments and other settings; anything else isn't written yet), and
+#                `command` the plugin's console command on that platform.
+#   set          What Raptr writes. A key is `name` at the top level or `section.name` one
+#                level down. Values may use {host} {port} {database} {user} {password}.
+#   local        How to tell it keeps data in its own files: `key` (top level) is unset,
+#                `default`, or one of `values` (any case), and one of `files` (relative to
+#                the settings file's folder) exists.
+#   move         How Raptr moves that data across (leave it out when it can't): `file` is
+#                written by `export` (in the settings file's folder); Raptr waits for a
+#                console line containing `exported`, switches the settings, restarts the
+#                server, sends `import` and waits for `imported`. A line containing one
+#                of `failed` stops the move. Commands may use {command}.
+
+plugins:
+  - id: luckperms
+    name: LuckPerms
+    installs:
+      - { folder: plugins, jar: luckperms-velocity, file: plugins/luckperms/config.yml, format: yaml, command: lpv }
+      - { folder: plugins, jar: luckperms-bungee, file: plugins/LuckPerms/config.yml, format: yaml, command: lpb }
+      - { folder: plugins, jar: luckperms, file: plugins/LuckPerms/config.yml, format: yaml, command: lp }
+      # Fabric, Forge and NeoForge keep it in HOCON, which Raptr doesn't write yet.
+      - { folder: mods, jar: luckperms, file: config/luckperms/luckperms.conf, format: hocon, command: lp }
+    set:
+      storage-method: MariaDB
+      data.address: "{host}:{port}"
+      data.database: "{database}"
+      data.username: "{user}"
+      data.password: "{password}"
+    local:
+      key: storage-method
+      default: h2
+      values: [h2, sqlite, yaml, json, hocon, toml, yaml-combined, json-combined, hocon-combined, toml-combined]
+      files:
+        - luckperms-h2-v2.mv.db
+        - luckperms-h2.mv.db
+        - luckperms-sqlite.db
+        - yaml-storage
+        - json-storage
+        - hocon-storage
+        - toml-storage
+    move:
+      file: raptr-move.json.gz
+      export: "{command} export raptr-move.json.gz"
+      # "[LP] Successfully exported to …/raptr-move.json.gz"
+      exported: [Successfully exported to]
+      import: "{command} import raptr-move.json.gz"
+      # "[LP] Import > COMPLETED - took 1.2 seconds"
+      imported: [COMPLETED]
+      # LuckPerms' own lines start with [LP]; only those can fail the move.
+      tag: '[LP]'
+      failed:
+        - already running
+        - already exists
+        - is not writable
+        - does not exist
+        - is not readable
+        - unexpected error
+      # The server's answer when LuckPerms isn't there to take the command.
+      refused:
+        - Unknown command
+        - Unknown or incomplete command

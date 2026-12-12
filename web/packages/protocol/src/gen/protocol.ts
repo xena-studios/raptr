@@ -158,6 +158,89 @@ export interface ServerStatusResult {
    */
   addon_kinds: ("plugin" | "mod" | "datapack")[];
   /**
+   * Its game's console takes commands (some, like Valheim's, take none).
+   */
+  takes_commands: boolean;
+  /**
+   * The config files its egg names, and the keys Raptr writes into them before
+   * each start.
+   *
+   * Items: A config file a server's egg names.
+   */
+  config_files: {
+    /**
+     * Relative to the server's folder.
+     */
+    path: string;
+    /**
+     * properties, ini, json, yaml, xml, or file (lines that start with each key).
+     */
+    format: string;
+    /**
+     * Keys Raptr sets before each start: a hand edit to one of these is replaced.
+     */
+    managed: {
+      key: string;
+      /**
+       * The server setting it comes from (its label), when it's one.
+       */
+      setting: string | null;
+    }[];
+  }[];
+  /**
+   * What its backups leave out: the game's own files, which a reinstall puts back
+   * (`ShooterGame/Binaries`, `steamcmd`). A restore leaves them as they are.
+   */
+  backup_skip: string[];
+  /**
+   * Where its mods come from (Thunderstore, uMod), for games other than Minecraft.
+   */
+  mods: {
+    /**
+     * thunderstore or umod.
+     */
+    source: string;
+    /**
+     * The site's name: "Thunderstore", "uMod".
+     */
+    site: string;
+    /**
+     * Mods can be added now (its mod loader is on).
+     */
+    ready: boolean;
+    /**
+     * Why not, when they can't.
+     */
+    note: string | null;
+  } | null;
+  /**
+   * Its Steam Workshop setting, for games that have one.
+   */
+  workshop: {
+    /**
+     * It takes one collection's id rather than items.
+     */
+    collection: boolean;
+    /**
+     * When a change is used: restart or reinstall.
+     */
+    apply: string;
+  } | null;
+  /**
+   * Raptr knows where its game keeps its worlds (game_worlds_list), for games other
+   * than Minecraft.
+   */
+  game_worlds: boolean;
+  /**
+   * What else Raptr can do for it: what its egg lists that Raptr can do for its
+   * game. Each has its own page.
+   *
+   * Items: Something Raptr can do for a server beyond running it, its files, backups and
+   * schedules. An egg lists the ones it has in `features:`, next to Pterodactyl's own
+   * (`eula`, `java_version`), which Pterodactyl ignores.
+   */
+  features: ("players" | "worlds" | "properties" | "tuning")[];
+  /**
    * The Java version it needs, when it's missing.
    */
   java_needed: number | null;
@@ -290,10 +373,20 @@ export interface EggsSearchResult {
       default: string;
       help: string | null;
       /**
-       * The values it takes, when it's a choice.
+       * The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).
        */
       options?: string[];
       required?: boolean;
+      /**
+       * "text", "number" or "port".
+       */
+      kind: string;
+      /**
+       * Shown under Advanced: most people never change it.
+       */
+      advanced?: boolean;
+      min?: number | null;
+      max?: number | null;
     }[];
     imported?: boolean;
   }[];
@@ -387,7 +480,7 @@ export interface CreateServerResult {
   next: string;
 }
 
-/** Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. Its files can run on this computer: ask the user first and pass confirm. */
+/** Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server; Steam games by their Steam app, Terraria, tModLoader, tShock and Factorio, made from their eggs) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. Its files can run on this computer: ask the user first and pass confirm. */
 export interface ImportServerParams {
   /**
    * A server folder on this computer, or a .zip/.tar.gz of one.
@@ -539,7 +632,52 @@ export interface StartResult {
   group: string | null;
 }
 
-/** Stop a server gracefully (saves the world). It's killed if it hasn't exited in 30 seconds. */
+/** Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work. */
+export interface StartWithoutDatabasesParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+/**
+ * A server, briefly.
+ */
+export interface StartWithoutDatabasesResult {
+  id: string;
+  name: string;
+  /**
+   * `Minecraft: Java Edition`, `Valheim`, …
+   */
+  game: string | null;
+  /**
+   * The server type it's made from.
+   */
+  recipe: string;
+  version: string;
+  /**
+   * A server's state.
+   */
+  state: ("installing" | "install_failed" | "starting" | "running" | "stopping" | "crashed") | "stopped";
+  /**
+   * The port players join on.
+   */
+  port: number | null;
+  players: {
+    online: number;
+    max: number;
+    /**
+     * Who's on (in server_status), when the server shares it.
+     */
+    names?: string[] | null;
+  } | null;
+  /**
+   * The sidebar group it's in, if any.
+   */
+  group: string | null;
+}
+
+/** Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it). */
 export interface StopParams {
   /**
    * The server's id, from list_servers.
@@ -674,7 +812,7 @@ export interface KillResult {
   group: string | null;
 }
 
-/** Type a command into a running server's console (e.g. "say hi", "op Steve", "whitelist add Alex"). Read the answer with console_tail, passing the returned cursor as since. */
+/** Type a command into a running server's console, in the game's own words (Minecraft: "say hi", "op Steve"; ARK: "ServerChat hi"; Source games: "say hi"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since. */
 export interface SendCommandParams {
   /**
    * The server's id, from list_servers.
@@ -1194,6 +1332,808 @@ export type AddonsListResult = {
   update: string | null;
 }[];
 
+/** Search a non-Minecraft game's mod site for mods that fit it: Thunderstore (Valheim's BepInEx mods) or uMod (Rust's Oxide and Carbon plugins), 30 at a time, most downloaded first. server_status's mods says which, and whether its mod loader is on. */
+export interface GameModsSearchParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Words to search for; empty lists the most downloaded.
+   */
+  query?: string;
+}
+
+export type GameModsSearchResult = {
+  /**
+   * Pass it to game_mods_install.
+   */
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  icon: string | null;
+  downloads: number;
+  version: string | null;
+  url: string | null;
+}[];
+
+/** The mods in a non-Minecraft game's mod folder (Thunderstore packages, uMod plugins). */
+export interface GameModsListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export type GameModsListResult = {
+  /**
+   * Pass it to game_mods_remove.
+   */
+  id: string;
+  name: string;
+  version: string | null;
+  /**
+   * Its file or folder in the server's folder.
+   */
+  path: string;
+}[];
+
+/** Install a mod from game_mods_search into a non-Minecraft game, with the mods it needs (Thunderstore). Loads at the next start. */
+export interface GameModsInstallParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The mod's id, from game_mods_search or game_mods_list.
+   */
+  mod: string;
+}
+
+export interface GameModsInstallResult {
+  /**
+   * What was added, dependencies included.
+   */
+  installed: string[];
+  note: string;
+}
+
+/** Remove a mod (to the server's trash, restorable for 7 days). Ask the user first. */
+export interface GameModsRemoveParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The mod's id, from game_mods_list.
+   */
+  mod: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface GameModsRemoveResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A non-Minecraft game's worlds (Valheim, Terraria, tModLoader, tShock, Factorio): each world's files, size and last save, and which one the server plays. */
+export interface GameWorldsListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface GameWorldsListResult {
+  worlds: {
+    name: string;
+    /**
+     * Its files, relative to the server's folder.
+     */
+    files: string[];
+    /**
+     * Bytes.
+     */
+    size: number;
+    /**
+     * When it was last saved (RFC 3339).
+     */
+    modified: string | null;
+    /**
+     * The one the server plays.
+     */
+    active: boolean;
+  }[];
+  /**
+   * The setting that picks the world ("World name").
+   */
+  setting: string;
+  /**
+   * The world it's set to, even before it's made.
+   */
+  active: string;
+}
+
+/** Make a non-Minecraft game play another world from its next start; a new name makes a new world. */
+export interface GameWorldSwitchParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * A world from game_worlds_list, or a new name (made at the next start).
+   */
+  name: string;
+}
+
+export interface GameWorldSwitchResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Move one of a stopped non-Minecraft game's worlds to its trash (restorable for 7 days). Destructive: ask the user first. */
+export interface GameWorldDeleteParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The world, from game_worlds_list.
+   */
+  name: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface GameWorldDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A game's Steam Workshop items (ARK, CS2, Garry's Mod, Conan, Squad), with their names and pictures from Steam. */
+export interface WorkshopListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface WorkshopListResult {
+  items: {
+    id: string;
+    title: string | null;
+    preview: string | null;
+    /**
+     * It's from another game's Workshop, so it won't load.
+     */
+    other_game: boolean;
+  }[];
+  /**
+   * It takes one collection's id rather than items.
+   */
+  collection: boolean;
+  /**
+   * When a change is used: restart or reinstall.
+   */
+  apply: string;
+}
+
+/** Set a game's Steam Workshop items (ids or links, the whole list). Used at its next restart, or reinstall for some games (workshop_list's apply says). */
+export interface WorkshopSetParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Workshop item ids or links (steamcommunity.com/sharedfiles/filedetails/?id=…), in
+   * load order; the whole list, replacing what's there.
+   */
+  items: string[];
+}
+
+export interface WorkshopSetResult {
+  items: string[];
+  note: string;
+}
+
+/** The database hosts Raptr runs (MariaDB in a container), with their state, port on this computer, memory and how many databases each holds. */
+/**
+ * No parameters.
+ */
+export interface DbHostsListParams {}
+
+export type DbHostsListResult = {
+  id: string;
+  name: string;
+  /**
+   * A database engine. MariaDB for now.
+   */
+  engine: "mariadb";
+  /**
+   * The version line: "11.4".
+   */
+  version: string;
+  /**
+   * Its port on this computer (127.0.0.1 only).
+   */
+  port: number;
+  memory_mb: number;
+  /**
+   * Stays on when no linked server runs.
+   */
+  keep_running: boolean;
+  /**
+   * What a database host is doing.
+   */
+  state: ("stopped" | "starting" | "running" | "stopping") | "failed" | "data_gone" | "no_engine";
+  last_error: string | null;
+  /**
+   * How many databases it holds.
+   */
+  databases: number;
+  /**
+   * Bytes on disk, when known.
+   */
+  size_bytes: number | null;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+}[];
+
+/** Make a database host (MariaDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed. */
+export interface DbHostCreateParams {
+  /**
+   * A name; defaults to the engine's ("MariaDB").
+   */
+  name?: string | null;
+  /**
+   * mariadb (the only one so far).
+   */
+  engine?: "mariadb";
+  /**
+   * Defaults to the engine's (512 for MariaDB).
+   */
+  memory_mb?: number | null;
+}
+
+export type DbHostCreateResult = {
+  id: string;
+  name: string;
+  /**
+   * A database engine. MariaDB for now.
+   */
+  engine: "mariadb";
+  /**
+   * The version line: "11.4".
+   */
+  version: string;
+  /**
+   * Its port on this computer (127.0.0.1 only).
+   */
+  port: number;
+  memory_mb: number;
+  /**
+   * Stays on when no linked server runs.
+   */
+  keep_running: boolean;
+  /**
+   * What a database host is doing.
+   */
+  state: ("stopped" | "starting" | "running" | "stopping") | "failed" | "data_gone" | "no_engine";
+  last_error: string | null;
+  /**
+   * How many databases it holds.
+   */
+  databases: number;
+  /**
+   * Bytes on disk, when known.
+   */
+  size_bytes: number | null;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+} | null;
+
+/** Start, stop or restart a database host. Hosts also start with the servers linked to their databases. */
+export interface DbHostPowerParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * start, stop or restart.
+   */
+  action: "start" | "stop" | "restart";
+}
+
+export interface DbHostPowerResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A database host's memory (used from its next start) and whether it keeps running when no linked server runs. */
+export interface DbHostSettingsParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * Used from its next start.
+   */
+  memory_mb?: number | null;
+  /**
+   * Stay on when no linked server runs.
+   */
+  keep_running?: boolean | null;
+}
+
+export interface DbHostSettingsResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Delete a database host and every database in it (a final backup is kept for 30 days). Destructive: ask the user first. */
+export interface DbHostDeleteParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DbHostDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A database host's recent log lines, newest last. */
+export interface DbHostLogsParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * How many of the newest lines (default 200).
+   */
+  lines?: number | null;
+}
+
+export type DbHostLogsResult = string[];
+
+/** For a database host whose data is gone: use the data the container engine has for it now (it's back after switching engines back), and start it. */
+export interface DbHostKeepDataParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+}
+
+export interface DbHostKeepDataResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A database host's backups (dumps of its databases), newest first. */
+export interface DbHostBackupsParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+}
+
+export type DbHostBackupsResult = {
+  /**
+   * Pass it to backup_restore.
+   */
+  name: string;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+  /**
+   * The size of everything in it.
+   */
+  size: number;
+  automatic: boolean;
+  /**
+   * How much new data it stored (compressed); the rest it shares with other backups.
+   */
+  added: number;
+  /**
+   * Why Raptr made it, when it says ("Before update to build 130"), or the user's note.
+   */
+  label: string | null;
+  /**
+   * Where it is: "local" and/or destination ids. A backup only at a destination is
+   * downloaded when it's restored.
+   */
+  locations: string[];
+  /**
+   * A .zip from an older version of Raptr: kept on this computer only.
+   */
+  legacy: boolean;
+}[];
+
+/** Back up a database host's databases now. */
+export interface DbHostBackupParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+}
+
+export interface DbHostBackupResult {
+  /**
+   * Pass it to backup_restore.
+   */
+  name: string;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+  /**
+   * The size of everything in it.
+   */
+  size: number;
+  automatic: boolean;
+  /**
+   * How much new data it stored (compressed); the rest it shares with other backups.
+   */
+  added: number;
+  /**
+   * Why Raptr made it, when it says ("Before update to build 130"), or the user's note.
+   */
+  label: string | null;
+  /**
+   * Where it is: "local" and/or destination ids. A backup only at a destination is
+   * downloaded when it's restored.
+   */
+  locations: string[];
+  /**
+   * A .zip from an older version of Raptr: kept on this computer only.
+   */
+  legacy: boolean;
+}
+
+/** Put a database host's databases back as they were in one of its backups (what's there now is backed up first). Destructive: ask the user first. */
+export interface DbHostRestoreParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * The backup's name, from db_host_backups.
+   */
+  backup: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DbHostRestoreResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Databases, or one server's linked databases: their host, name, user, size and the servers they're linked to. Never their passwords. */
+export interface DatabasesListParams {
+  /**
+   * Only this server's linked databases.
+   */
+  server?: string | null;
+}
+
+export type DatabasesListResult = {
+  /**
+   * `<host>/<name>`.
+   */
+  id: string;
+  host: string;
+  host_name: string;
+  /**
+   * A database engine. MariaDB for now.
+   */
+  engine: "mariadb";
+  /**
+   * Its name in the engine.
+   */
+  name: string;
+  /**
+   * Its user in the engine.
+   */
+  user: string;
+  links: {
+    server: string;
+    /**
+     * The server's name in Raptr.
+     */
+    server_name: string;
+    /**
+     * How the server knows it: its variables' prefix and its templates' name.
+     */
+    label: string;
+    /**
+     * Plugins whose settings Raptr writes for it ("luckperms").
+     */
+    plugins: string[];
+  }[];
+  size_bytes: number | null;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+}[];
+
+/** Make a database with its own user (in a MariaDB host, made the first time), and link it to a server: the server gets its address and password as environment variables and {{db.<label>.*}} in templates from its next start. database_use_plugin puts it in a plugin's settings. */
+export interface DatabaseCreateParams {
+  /**
+   * The host to make it in; empty: the MariaDB host, made the first time.
+   */
+  host?: string | null;
+  /**
+   * What it's for: "luckperms". Letters, digits and _.
+   */
+  label: string;
+  /**
+   * Link it to this server (its name becomes `<server>_<label>`).
+   */
+  server?: string | null;
+}
+
+export type DatabaseCreateResult = {
+  /**
+   * `<host>/<name>`.
+   */
+  id: string;
+  host: string;
+  host_name: string;
+  /**
+   * A database engine. MariaDB for now.
+   */
+  engine: "mariadb";
+  /**
+   * Its name in the engine.
+   */
+  name: string;
+  /**
+   * Its user in the engine.
+   */
+  user: string;
+  links: {
+    server: string;
+    /**
+     * The server's name in Raptr.
+     */
+    server_name: string;
+    /**
+     * How the server knows it: its variables' prefix and its templates' name.
+     */
+    label: string;
+    /**
+     * Plugins whose settings Raptr writes for it ("luckperms").
+     */
+    plugins: string[];
+  }[];
+  size_bytes: number | null;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+} | null;
+
+/** Delete a database and everything in it (its host is backed up first). Destructive: ask the user first. */
+export interface DatabaseDeleteParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Link a database to another server (a network sharing one LuckPerms database). Used from the server's next start. */
+export interface DatabaseLinkParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The server's id, from list_servers.
+   */
+  server: string;
+  /**
+   * How the server knows it; defaults to the database's name.
+   */
+  label?: string | null;
+}
+
+export interface DatabaseLinkResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Stop a server using a database; the database stays. */
+export interface DatabaseUnlinkParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The server's id, from list_servers.
+   */
+  server: string;
+}
+
+export interface DatabaseUnlinkResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** How to reach a database, for a server (its address depends on how the server runs) or from this computer, and the variables the server gets. Without its password. */
+export interface DatabaseConnectionParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * For this server (its address depends on how it runs); empty: from this computer.
+   */
+  server?: string | null;
+}
+
+/**
+ * How to reach a database, without its password (database_password has it).
+ */
+export interface DatabaseConnectionResult {
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  /**
+   * `mysql://user@host:port/database`, without the password.
+   */
+  url: string;
+  /**
+   * The environment variables the server gets (when asked for a server).
+   */
+  variables: string[];
+}
+
+/** A database's password. Ask the user first and pass confirm. */
+export interface DatabasePasswordParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabasePasswordResult {
+  password: string;
+}
+
+/** Give a database a new password; linked servers get it from their next start and plugin settings Raptr wrote are updated. */
+export interface DatabasePasswordRotateParams {
+  /**
+   * The database's id (`<host>/<name>`), from databases_list.
+   */
+  id: string;
+}
+
+export interface DatabasePasswordRotateResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** The plugins on a server whose database settings Raptr can write (LuckPerms…), whether each has data of its own, and the database it uses. */
+export interface DatabasePluginsParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  server: string;
+}
+
+/**
+ * Items: A plugin on a server whose database settings Raptr can write.
+ */
+export type DatabasePluginsResult = {
+  /**
+   * "luckperms".
+   */
+  id: string;
+  name: string;
+  /**
+   * It's in the server's plugins or mods.
+   */
+  installed: boolean;
+  /**
+   * It already keeps data in its own files, which would be moved across (or, for
+   * plugins Raptr can't move, left behind).
+   */
+  has_local_data: boolean;
+  /**
+   * Raptr can move its data across.
+   */
+  can_move_data: boolean;
+  /**
+   * The database it uses now, when Raptr set it up.
+   */
+  database: string | null;
+}[];
+
+/** Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Ask the user first and pass confirm. */
+export interface DatabaseUsePluginParams {
+  /**
+   * The database's id, from databases_list (linked to the server).
+   */
+  id: string;
+  /**
+   * The server's id, from list_servers.
+   */
+  server: string;
+  /**
+   * The plugin's id, from database_plugins.
+   */
+  plugin: string;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseUsePluginResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
 /** A server's backups, newest first. */
 export interface BackupsListParams {
   /**
@@ -1235,7 +2175,7 @@ export type BackupsListResult = {
   legacy: boolean;
 }[];
 
-/** Back a server up now, optionally with a note. A running Minecraft server keeps running while it's copied. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background. */
+/** Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background. */
 export interface BackupCreateParams {
   /**
    * The server's id, from list_servers.
@@ -1873,7 +2813,7 @@ export interface BackupDestinationDeleteResult {
   message: string;
 }
 
-/** Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true. */
+/** Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock, and Steam games' builds), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true. */
 export interface UpdateCheckParams {
   /**
    * The server's id, from list_servers.
@@ -1899,6 +2839,11 @@ export interface UpdateCheckResult {
    * A newer game version: the user's call, never installed by update_server.
    */
   new_version: string | null;
+  /**
+   * A Steam game: an update backs up its saves and settings, but if the new build
+   * doesn't run, Steam can't put the older one back.
+   */
+  steam: boolean;
   next: string;
 }
 
@@ -2193,14 +3138,10 @@ export interface ServerSettingsResult {
     default: string;
     help: string | null;
     /**
-     * The values it takes, when it's a choice.
+     * The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).
      */
     options?: string[];
     required?: boolean;
-    /**
-     * The value it has now.
-     */
-    value: string;
     /**
      * "text", "number" or "port".
      */
@@ -2211,6 +3152,10 @@ export interface ServerSettingsResult {
     advanced?: boolean;
     min?: number | null;
     max?: number | null;
+    /**
+     * The value it has now.
+     */
+    value: string;
   }[];
   /**
    * Start it whenever Raptr opens.
@@ -2374,14 +3319,10 @@ export interface ServerSettingsSetResult {
     default: string;
     help: string | null;
     /**
-     * The values it takes, when it's a choice.
+     * The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).
      */
     options?: string[];
     required?: boolean;
-    /**
-     * The value it has now.
-     */
-    value: string;
     /**
      * "text", "number" or "port".
      */
@@ -2392,6 +3333,10 @@ export interface ServerSettingsSetResult {
     advanced?: boolean;
     min?: number | null;
     max?: number | null;
+    /**
+     * The value it has now.
+     */
+    value: string;
   }[];
   /**
    * Start it whenever Raptr opens.
@@ -2495,7 +3440,7 @@ export interface ChangeVersionResult {
   message: string;
 }
 
-/** Run a stopped server's install again (downloads its files again; worlds and settings stay). */
+/** Run a stopped server's install again (downloads its files again, and a Steam game has every file checked; worlds and settings stay). */
 export interface ReinstallParams {
   /**
    * The server's id, from list_servers.
@@ -3201,6 +4146,10 @@ export type SchedulesListResult = {
         text: string;
       }
     | {
+        type: "say";
+        text: string;
+      }
+    | {
         type: "wait";
         seconds: number;
       }
@@ -3375,6 +4324,10 @@ export interface ScheduleTemplatesResult {
       steps: (
         | {
             type: "command";
+            text: string;
+          }
+        | {
+            type: "say";
             text: string;
           }
         | {
@@ -3596,6 +4549,10 @@ export interface ScheduleSaveParams {
           text: string;
         }
       | {
+          type: "say";
+          text: string;
+        }
+      | {
           type: "wait";
           seconds: number;
         }
@@ -3714,6 +4671,10 @@ export interface ScheduleSaveResult {
   steps: (
     | {
         type: "command";
+        text: string;
+      }
+    | {
+        type: "say";
         text: string;
       }
     | {
@@ -5448,6 +6409,9 @@ export type Event =
       id: string;
     }
   | {
+      type: "databases_changed";
+    }
+  | {
       type: "java_hint";
       id: string;
       major: number | null;
@@ -5538,6 +6502,7 @@ export interface Methods {
   egg_export: { params: EggExportParams; result: EggExportResult; readOnly: true; destructive: false };
   delete_server: { params: DeleteServerParams; result: DeleteServerResult; readOnly: false; destructive: true };
   start: { params: StartParams; result: StartResult; readOnly: false; destructive: false };
+  start_without_databases: { params: StartWithoutDatabasesParams; result: StartWithoutDatabasesResult; readOnly: false; destructive: false };
   stop: { params: StopParams; result: StopResult; readOnly: false; destructive: false };
   restart: { params: RestartParams; result: RestartResult; readOnly: false; destructive: false };
   kill: { params: KillParams; result: KillResult; readOnly: false; destructive: false };
@@ -5552,6 +6517,35 @@ export interface Methods {
   addon_categories: { params: AddonCategoriesParams; result: AddonCategoriesResult; readOnly: true; destructive: false };
   addons_install: { params: AddonsInstallParams; result: AddonsInstallResult; readOnly: false; destructive: false };
   addons_list: { params: AddonsListParams; result: AddonsListResult; readOnly: true; destructive: false };
+  game_mods_search: { params: GameModsSearchParams; result: GameModsSearchResult; readOnly: true; destructive: false };
+  game_mods_list: { params: GameModsListParams; result: GameModsListResult; readOnly: true; destructive: false };
+  game_mods_install: { params: GameModsInstallParams; result: GameModsInstallResult; readOnly: false; destructive: false };
+  game_mods_remove: { params: GameModsRemoveParams; result: GameModsRemoveResult; readOnly: false; destructive: true };
+  game_worlds_list: { params: GameWorldsListParams; result: GameWorldsListResult; readOnly: true; destructive: false };
+  game_world_switch: { params: GameWorldSwitchParams; result: GameWorldSwitchResult; readOnly: false; destructive: false };
+  game_world_delete: { params: GameWorldDeleteParams; result: GameWorldDeleteResult; readOnly: false; destructive: true };
+  workshop_list: { params: WorkshopListParams; result: WorkshopListResult; readOnly: true; destructive: false };
+  workshop_set: { params: WorkshopSetParams; result: WorkshopSetResult; readOnly: false; destructive: false };
+  db_hosts_list: { params: DbHostsListParams; result: DbHostsListResult; readOnly: true; destructive: false };
+  db_host_create: { params: DbHostCreateParams; result: DbHostCreateResult; readOnly: false; destructive: false };
+  db_host_power: { params: DbHostPowerParams; result: DbHostPowerResult; readOnly: false; destructive: false };
+  db_host_settings: { params: DbHostSettingsParams; result: DbHostSettingsResult; readOnly: false; destructive: false };
+  db_host_delete: { params: DbHostDeleteParams; result: DbHostDeleteResult; readOnly: false; destructive: true };
+  db_host_logs: { params: DbHostLogsParams; result: DbHostLogsResult; readOnly: true; destructive: false };
+  db_host_keep_data: { params: DbHostKeepDataParams; result: DbHostKeepDataResult; readOnly: false; destructive: false };
+  db_host_backups: { params: DbHostBackupsParams; result: DbHostBackupsResult; readOnly: true; destructive: false };
+  db_host_backup: { params: DbHostBackupParams; result: DbHostBackupResult; readOnly: false; destructive: false };
+  db_host_restore: { params: DbHostRestoreParams; result: DbHostRestoreResult; readOnly: false; destructive: true };
+  databases_list: { params: DatabasesListParams; result: DatabasesListResult; readOnly: true; destructive: false };
+  database_create: { params: DatabaseCreateParams; result: DatabaseCreateResult; readOnly: false; destructive: false };
+  database_delete: { params: DatabaseDeleteParams; result: DatabaseDeleteResult; readOnly: false; destructive: true };
+  database_link: { params: DatabaseLinkParams; result: DatabaseLinkResult; readOnly: false; destructive: false };
+  database_unlink: { params: DatabaseUnlinkParams; result: DatabaseUnlinkResult; readOnly: false; destructive: false };
+  database_connection: { params: DatabaseConnectionParams; result: DatabaseConnectionResult; readOnly: true; destructive: false };
+  database_password: { params: DatabasePasswordParams; result: DatabasePasswordResult; readOnly: false; destructive: false };
+  database_password_rotate: { params: DatabasePasswordRotateParams; result: DatabasePasswordRotateResult; readOnly: false; destructive: false };
+  database_plugins: { params: DatabasePluginsParams; result: DatabasePluginsResult; readOnly: true; destructive: false };
+  database_use_plugin: { params: DatabaseUsePluginParams; result: DatabaseUsePluginResult; readOnly: false; destructive: false };
   backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
   backup_create: { params: BackupCreateParams; result: BackupCreateResult; readOnly: false; destructive: false };
   backup_restore: { params: BackupRestoreParams; result: BackupRestoreResult; readOnly: false; destructive: true };
@@ -5657,4 +6651,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_backups","db_host_backup","db_host_restore","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];

@@ -79,3 +79,8 @@ export function isUp(state: ServerState): boolean {
 export function gameLine(s: Pick<ServerSummary, "game" | "version">): string {
   return [s.game, s.version].filter(Boolean).join(" ");
 }
+
+/** "3/20", or "3" when the game doesn't say how many it takes (a max of 0). */
+export function playerCount(p: { online: number; max: number }): string {
+  return p.max > 0 ? `${p.online}/${p.max}` : `${p.online}`;
+}

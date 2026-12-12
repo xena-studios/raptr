@@ -86,11 +86,19 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 8211
+    protocol: udp
+  stop_timeout: 2m
   backup:
     pre:
     - Save
     wait_for: Complete Save
     timeout: 5m
+    skip:
+    - Engine
+    - Pal/Binaries
+    - Pal/Content
   source:
     repo: xena-studios/raptr
     path: eggs/steam/palworld
@@ -139,3 +147,4 @@ native:
   executables:
   - PalServer.sh
   - Pal/Binaries/Linux/PalServer-Linux-Shipping
+  commands: false

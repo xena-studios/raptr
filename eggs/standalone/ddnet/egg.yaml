@@ -58,6 +58,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 8303
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/ddnet

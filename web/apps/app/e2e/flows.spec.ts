@@ -99,6 +99,52 @@ test("make a server from the library", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a game's yes/no settings are switches when making a server", async ({ page }) => {
+  await page.goto("/#/new");
+  await page.getByRole("button").filter({ hasText: "The Viking survival game" }).click();
+  const listed = page.getByRole("checkbox", { name: /List publicly/ });
+  await expect(listed).toBeChecked();
+  await listed.click();
+  await expect(listed).not.toBeChecked();
+});
+
+test("ready-made setups include other games", async ({ page }) => {
+  await page.goto("/#/new");
+  await expect(page.getByRole("heading", { name: "Ready-made" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Valheim with friends/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Valheim with friends/ }).click();
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(
+    "Valheim with friends",
+  );
+});
+
+test("find, add and remove a game's mods", async ({ page }) => {
+  await page.goto("/#/servers/valheim/mods");
+  await page.getByRole("textbox", { name: "Search mods" }).fill("loot");
+  const hit = page.getByRole("listitem").filter({ hasText: "EpicLoot" });
+  await hit.getByRole("button", { name: "Install" }).click();
+  const installed = page.getByRole("button", { name: "Remove EpicLoot" });
+  await expect(installed).toBeVisible();
+  await expect(hit.getByRole("button", { name: "Installed" })).toBeDisabled();
+  await installed.click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(installed).toHaveCount(0);
+});
+
+test("another game's worlds: switch, make and delete", async ({ page }) => {
+  await page.goto("/#/servers/terraria/worlds");
+  const hardmode = page.getByRole("listitem").filter({ hasText: "Hardmode" });
+  await hardmode.getByRole("button", { name: "Play this" }).click();
+  await expect(hardmode.getByText("Playing")).toBeVisible();
+  await page.getByRole("textbox", { name: "New world's name" }).fill("Fresh");
+  await page.getByRole("button", { name: "Make it" }).click();
+  await expect(page.getByText(/It plays Fresh, which it makes at its next start/)).toBeVisible();
+  const world = page.getByRole("listitem").filter({ hasText: /^World/ });
+  await world.getByRole("button", { name: "Delete World" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Delete World" })).toHaveCount(0);
+});
+
 test("start and stop from the server page", async ({ page }) => {
   await page.goto("/#/servers/valheim/console");
   // The sidebar says the state too, so look in the server's header.
@@ -114,6 +160,29 @@ test("a crash explains itself", async ({ page }) => {
   await page.goto("/#/servers/kuma/console");
   await expect(page.getByRole("alert")).toContainText("The port is already in use");
   await expect(page.getByRole("button", { name: "Ask AI" })).toBeVisible();
+});
+
+test("any game's config files show, with what Raptr writes", async ({ page }) => {
+  await page.goto("/#/servers/terraria/config");
+  const row = page.getByRole("listitem").filter({ hasText: "serverconfig.txt" });
+  await expect(row).toContainText("Raptr writes 3 keys here before each start");
+  await expect(row).toContainText("World name");
+  await row.getByRole("button", { name: "Edit" }).click();
+  await expect(page).toHaveURL(/files.*serverconfig\.txt/);
+});
+
+test("a Steam game's backups say what they leave out", async ({ page }) => {
+  await page.goto("/#/servers/valheim/backups");
+  await expect(page.getByText(/They leave out Valheim's own files/)).toBeVisible();
+  await expect(page.getByText(/valheim_server_Data, steamcmd, steamapps/)).toBeVisible();
+});
+
+test("a game without console commands says so", async ({ page }) => {
+  await page.goto("/#/servers/valheim/console");
+  await expect(page.getByRole("textbox", { name: "Command" })).toHaveAttribute(
+    "placeholder",
+    /takes no console commands/,
+  );
 });
 
 test("save a schedule", async ({ page }) => {
@@ -552,6 +621,49 @@ test("activity: the week, folded repeats, a crash's details, search", async ({ p
   expect(errors).toEqual([]);
 });
 
+test("databases: the host, its databases and settings", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases");
+  await expect(page.getByRole("heading", { name: "Databases", exact: true })).toBeVisible();
+  await expect(page.getByText(/MariaDB 11\.4 · port 13306 on this computer/)).toBeVisible();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^MariaDB Running/ })
+    .click();
+  await expect(page.getByText("smp_luckperms", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Survival SMP" })).toBeVisible();
+  await page.getByRole("button", { name: "Show logs" }).click();
+  await expect(page.getByRole("log")).toContainText("ready for connections");
+  expect(errors).toEqual([]);
+});
+
+test("databases: a server's linked database, with its variables", async ({ page }) => {
+  await page.goto("/#/servers/smp/databases");
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_luckperms" }) });
+  await expect(card.getByText("LuckPerms", { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Copy LUCKPERMS_DB_HOST" })).toBeVisible();
+  await expect(card.getByText("13306")).toBeVisible();
+  await expect(page.getByText("Uses smp_luckperms")).toBeVisible();
+});
+
+test("databases: make one from a server, and show its password", async ({ page }) => {
+  await page.goto("/#/servers/smp/databases");
+  const name = page.getByRole("textbox", { name: "New database's name" });
+  await expect(name).toHaveValue("data");
+  await name.fill("coreprotect");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_coreprotect" }) });
+  await expect(card.getByRole("button", { name: "Copy COREPROTECT_DB_PASSWORD" })).toBeVisible();
+  await card.getByRole("button", { name: "Show password" }).click();
+  await expect(card.locator("code")).toHaveText(/^[A-Za-z0-9]{32}$/);
+  await card.getByRole("button", { name: "Hide" }).click();
+  await expect(card.getByRole("button", { name: "Show password" })).toBeVisible();
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();
@@ -569,6 +681,9 @@ const SCREENS = [
   "/#/servers/smp/worlds",
   "/#/servers/smp/config",
   "/#/servers/smp/backups",
+  "/#/servers/smp/databases",
+  "/#/databases",
+  "/#/databases/mariadb",
   "/#/?settings=backups",
   "/#/servers/smp/schedules",
   "/#/servers/smp/addons",
@@ -577,6 +692,9 @@ const SCREENS = [
   "/#/servers/smp/activity",
   "/#/servers/smp/settings",
   "/#/servers/kuma/console",
+  "/#/servers/terraria/config",
+  "/#/servers/valheim/mods",
+  "/#/servers/terraria/worlds",
   "/#/settings/general",
   "/#/settings/ai",
 ];

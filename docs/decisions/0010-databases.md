@@ -1,0 +1,286 @@
+# 0010: Databases
+
+Status: accepted (2026-12-12); stage 1 in progress
+
+## Context
+
+Plugins and mods want a database as soon as there's more than one server, or a lot of
+data: LuckPerms shared across a network, CoreProtect's block log, LiteBans, Plan, an
+economy plugin, a Discord bot, a web map, a game's own API. Today people run MariaDB by
+hand, paste passwords into five config files, and find out the database was never backed
+up when they need it.
+
+Pterodactyl's answer is "database hosts": an admin points the panel at a MySQL server
+they run themselves, and the panel makes a database and user per server. That's too
+little for Raptr's users (most don't have a MySQL server) and assumes an admin.
+
+Raptr should run the database for you, wire it into the servers that use it, back it up,
+and never lose it.
+
+## Decision
+
+Raptr runs **database hosts**: MariaDB first, then PostgreSQL and Valkey
+(Redis-compatible), each in a container on the container engine game servers use
+(decision 0008). A host holds **databases**, each with its own user and password. A
+database is **linked** to the servers that use it: Raptr hands them the connection
+details and can write them into known plugins' configs, moving the plugin's existing
+data across. Backups, blueprints, the AI tools and (later) remote access cover them.
+
+### Principles
+
+1. **One click for the common case.** "New database" on a server's page is all most
+   people do: Raptr makes a MariaDB host the first time, a database and user in it, links
+   it, and shows what to put in the plugin's config (or puts it there). Hosts, engines and
+   versions are there for those who want them, never in the way.
+2. **Never lost.** Every host is dumped on a schedule from day one, before every
+   update, delete and restore, and Raptr notices when a host's data has gone (a reset
+   container engine) and offers the newest dump.
+3. **Never exposed by default.** Hosts listen on 127.0.0.1 and on private container
+   networks only. Admin users can't sign in from the network at all. Nothing is
+   forwarded on the router or tunnelled. Opening one to the LAN or internet is a
+   separate, explicit step with an allowlist and TLS.
+4. **Least privilege.** Each database has its own user that can reach only it. Each
+   container server can reach only the hosts it's linked to.
+5. **The database is data, not the server.** Deleting a server unlinks its databases,
+   never deletes them. Deleting a database or host takes a final dump first.
+6. **Same habits as servers.** Hosts start, stop, show logs, back up, update safely and
+   roll back the way game servers do, in the same places.
+
+### What runs where
+
+| | Native game server (on this computer) | Container game server |
+| --- | --- | --- |
+| Reaches the host at | `127.0.0.1:<port>` | `db-<host>:<engine port>` on that host's network |
+| Port | Raptr's own range (13306+, 15432+, 16379+), published on 127.0.0.1 only | not published for it |
+
+- **Engines and versions.** MariaDB 11.4 LTS first (what Minecraft plugins want). Then
+  PostgreSQL 17 and Valkey 8 (Valkey rather than Redis: same protocol, BSD licence).
+  Official images, pinned by their multi-arch index digest in a versions table like the
+  yolks', with the patch releases Raptr has tested. MySQL 8.4 and MongoDB only if asked
+  for. MariaDB starts with `utf8mb4` / `utf8mb4_unicode_ci` and the default
+  authentication old Java drivers (bundled in plugins) understand; tested against the
+  MySQL Connector/J and MariaDB Connector/J versions popular plugins ship.
+- **Networks.** Each host has its own container network (`raptr-db-<host>`), and a
+  container server joins the networks of the hosts it's linked to, and no others. So an
+  imported egg can't reach databases it wasn't given. Container servers keep publishing
+  their own ports as now; the networks add only names (`db-<host>`). On rootless
+  Podman, name lookup needs netavark with aardvark-dns: Raptr checks and says so.
+- **Ports.** From Raptr's own range, not 3306/5432/6379, so a MySQL already on the
+  computer (running now or started later, on 127.0.0.1 or 0.0.0.0) never clashes. The
+  port is checked at every start; if it's taken, Raptr names what holds it, picks
+  another, and rewrites connected plugins' files.
+- **Storage.** A named volume per host (`raptr-db-<host>`), not a folder bind mount:
+  bind mounts are slow for databases on macOS engines and break Postgres permissions on
+  rootless Podman. The volume lives inside the container engine, so dumps are what's
+  kept safe (below).
+- **Limits.** Memory (default 512 MB for MariaDB and Postgres, 128 MB for Valkey, with
+  engine settings sized to it), optional CPU share, max connections. Stops get 60
+  seconds before a kill, not Docker's 10.
+- **Valkey** has one keyspace per host, and its ACLs can't fence off numbered
+  databases. So each Valkey database is its own small host.
+- **Without a container engine** the Databases page explains it and offers the same
+  setup help as container servers. No native database engine in this decision: MariaDB
+  and Valkey have no official portable builds for macOS (an open question below).
+
+### Starting and stopping with servers
+
+A desktop isn't a data centre. A host starts when a linked server starts and stops a few
+minutes after the last linked server stops; "Keep running" opts out, for a bot or website
+that uses it too.
+
+When a server with a linked database starts:
+
+1. If the container engine isn't running, Raptr starts it where it can (OrbStack, Docker
+   Desktop, Podman machine) and says so in the console.
+2. It starts the host and waits for it to answer, up to 2 minutes, showing "Waiting for
+   the LuckPerms database…".
+3. If the engine or host doesn't come up, the server doesn't start, with the reason
+   ("Docker isn't running, and LuckPerms' database needs it") and two buttons: try
+   again, or "Start without it" for this start.
+
+### Databases, users and links
+
+- **Names.** A database made from a server is `<server>_<label>` (`survival_luckperms`);
+  one made on a host is just its label. Labels are letters, digits and `_`.
+- **Users.** Each database has one user with full rights on it and nothing else
+  (MariaDB `GRANT ALL ON db.*`; Postgres the database's owner with `PUBLIC` revoked;
+  Valkey its host's only user). A read-only user can be added later, for a dashboard.
+- **Links.** A database can be linked to many servers (a network's LuckPerms), a server
+  to up to 10 databases. Linking from another server is how a network shares one.
+- **Orphans.** A database no server is linked to stays, marked "not used by any
+  server", until deleted (with its final dump kept for 30 days).
+- **What a linked server gets**, at every start:
+  - Environment variables, named by the link's label: `LUCKPERMS_DB_HOST`,
+    `LUCKPERMS_DB_PORT`, `…_DB_NAME`, `…_DB_USER`, `…_DB_PASSWORD`, `…_DATABASE_URL`
+    (Valkey: `…_REDIS_HOST`, `…_REDIS_PORT`, `…_REDIS_PASSWORD`, `…_REDIS_URL`). A
+    server's first database also gets the unprefixed `DB_HOST` … `DATABASE_URL`, except
+    any the server's egg declares itself: an egg's own variables always win. The host and
+    port are the right ones for how the server runs.
+  - The same values in config templates: egg config files and blueprint templates can
+    say `{{db.luckperms.host}}`, `{{db.luckperms.password}}`, …. A template naming a
+    database the server isn't linked to stops the start with "Link a database called
+    luckperms first" (templates already fail on unknown names). The `db.` prefix is
+    Raptr's own and doesn't clash with Pterodactyl's `{{server.…}}` and `{{env.…}}`,
+    which eggs' imports already translate.
+
+### Connect a plugin
+
+For plugins that keep their database settings in a file Raptr knows (LuckPerms first,
+then CoreProtect, LiteBans, Plan, AdvancedBan, CMI), the server's Databases tab offers
+"Use for LuckPerms":
+
+1. **Check what's there.** If the plugin already has data in its own file storage (H2,
+   SQLite), switching would start it empty. Raptr says so, and:
+   - **LuckPerms:** moves it across with LuckPerms' own tools: `/lp export` while it
+     still uses the file, switch, restart, `/lp import`.
+   - **Others** without a migration: asks first, keeps the old files, and links the
+     plugin's own migration notes where it has them.
+2. **Write the settings** (storage type, address, database, user, password) and keep
+   them in step: a new password or port is rewritten into the file.
+
+The list is data (`plugins-db.yaml`: plugin, file, format, keys, how to tell it has local
+data, its migration steps), like eggs, so adding one is a pull request without code.
+
+### Passwords
+
+- 32 random letters and digits, made by the engine, stored in
+  `<data>/databases/secrets.json` (0600, sealed with a 0600 key file next to it; the OS
+  keychain is an extra for later).
+- **Admin users never leave the container**, and are set up so the network can't use
+  them: MariaDB `MARIADB_ROOT_HOST=localhost` with a random root password; Postgres a
+  `pg_hba.conf` that rejects `postgres` from any address; Valkey's `default` user off,
+  with only the database's user. Raptr does admin work by running the engine's own
+  client in the container (`exec`), passing SQL and passwords on stdin, never as
+  command-line arguments (which `exec inspect` and process lists show). Initial
+  passwords go in through `*_FILE` secrets, not environment variables.
+- **Where a database's password does end up**, by design, because the plugin needs it:
+  - the plugin config files Raptr writes, which are inside the server's folder and so in
+    its backups;
+  - a container server's environment, which `docker inspect` shows to anyone who can
+    run Docker on this computer.
+
+  Raptr remembers which files hold one. Save as blueprint and blueprint repos never
+  contain them (rendered files are written to the server, never back into the repo).
+  The AI tools' `read_file` shows those values as `‹password hidden›`.
+- **Never** in `raptr.toml`, logs, the activity log, AI guides, error messages or the
+  database's own dumps' names.
+- Shown in the app on "Show password" and copied with one click; rotated with "New
+  password" (linked servers get it at their next start, connected plugins' files are
+  rewritten). For AI tools, `database_password` needs `"confirm": true`.
+
+### Backups
+
+- **Dumps, from stage 1.** `mariadb-dump --single-transaction --routines --triggers
+  --events` (consistent for InnoDB, which every plugin uses; other tables are flagged),
+  `pg_dump -Fc`, and for Valkey `BGSAVE` then `valkey-cli --rdb -` streamed out. Run in
+  the host's container, stored in Raptr's backup store with the same chunking, retention
+  and destinations as server backups.
+- **A host's own schedule**: daily by default, keep 7, and "Back up now". Always one
+  before an update, a restore, a delete (kept 30 days) and a password-free export.
+- **Lost data noticed.** Each host remembers its volume's identity. If the volume is gone
+  (the engine was reset, or Settings → Containers switched to another engine), the host
+  shows "Its data is gone" with the newest dump and "Restore it". `raptr doctor` checks
+  the same.
+- **With its servers** (stage 2): a server's backup includes dumps of its linked
+  databases, so restoring a server can bring its data back to the same moment; restoring
+  one database alone is a choice in the restore dialog, after a safety dump.
+- **Import and export** (stage 2): run a `.sql` / `.sql.gz` (or Postgres dump) from a
+  file, or export one, as a job with progress and cancel.
+
+### Updates
+
+Patch updates (11.4.x → 11.4.y) are offered like server builds: dump, update (MariaDB
+upgrades its own files, `MARIADB_AUTO_UPGRADE`), start, check it answers and its tables
+check clean, and roll back to the old image and the dump otherwise. Major versions
+(MariaDB 11.4 → 11.8, Postgres 17 → 18) are a separate, explicit move: dump and restore
+into a new volume, the old one kept 7 days for "Go back".
+
+### The app
+
+- **Sidebar**: a "Databases" entry under the servers, with each host's state dot.
+- **Databases page**: the hosts (engine and version, state, port, memory, databases,
+  size), "New database host". A host's page: its databases (size, linked servers,
+  connection details), console and logs, settings (memory, version, keep running),
+  backups.
+- **A server's Databases tab** (every server, Minecraft or not): its linked databases
+  with connection details, the variable names it gets, Show password, New password,
+  Use for a plugin, Unlink; "New database" and "Link an existing one".
+- **Later: a browser.** Tables and rows (edit by primary key), structure, a SQL editor
+  with streamed results and a timeout, running queries with Kill; a key browser for
+  Valkey. Read-only users browse in a read-only transaction.
+
+### Blueprints
+
+A blueprint can declare databases and link them, so a network's shared LuckPerms is one
+block (decision 0009):
+
+```toml
+[databases.luckperms]
+engine = "mariadb"
+
+[servers.survival]
+databases = ["luckperms"]
+```
+
+Linking or creating servers from it makes the host (or reuses the blueprint's), the
+database and the links; templates and plugin connections fill in the rest. Passwords
+never go in the repo.
+
+### The engine, CLI and AI tools
+
+- Protocol methods: `db_hosts_list`, `db_host_create`, `db_host_power`,
+  `db_host_settings`, `db_host_delete` (confirm), `databases_list`,
+  `database_create`, `database_delete` (confirm), `database_link`, `database_unlink`,
+  `database_password` (confirm for AI tools), `database_password_rotate`,
+  `database_use_for_plugin`, `database_backup`, `database_restore` (confirm); later
+  `database_import`, `database_export`, `database_query` (read-only unless confirmed).
+- CLI: `raptr db ls`, `raptr db create`, `raptr db shell <db>` (the engine's own client
+  in the container, signed in as the database's user), `raptr db dump`.
+- Events: host state, database changes, backup progress, like servers'.
+- `raptr doctor`: hosts answer, data is where it should be, disks aren't full, nothing
+  is published beyond 127.0.0.1 unless asked.
+
+### Remote and organisations
+
+The engine owns all of this, so a remote engine (release 2) has databases the same way.
+Decision 0005 gains two grants: `databases` (see, create, link, back up) and
+`databases.secrets` (show and rotate passwords; open to LAN or internet). The audit log
+records database actions, never passwords or query text.
+
+## Stages
+
+1. **MariaDB for Minecraft.** MariaDB hosts (create, start, stop, delete, logs,
+   settings, start with their servers, the engine-not-running path); per-host networks;
+   databases, users and links; environment variables and `{{db.*}}` templates;
+   passwords as above; dumps on a schedule and before every risky step, lost-data
+   detection; Use for LuckPerms, with its data moved across; the Databases page and the
+   server tab; protocol, CLI and AI tools.
+   Tested by: a fake server linked natively and in a container getting the right host
+   and port; a host on a taken port moving; the admin user refused from the network; a
+   password never in logs, activity, guides or a saved blueprint; a deleted volume found
+   and restored from its dump; LuckPerms' H2 data arriving in MariaDB.
+2. **More engines and plugins, backups with servers, blueprints.** PostgreSQL and
+   Valkey; CoreProtect, LiteBans, Plan, AdvancedBan, CMI; linked databases in server
+   backups and restoring one alone; import and export; `[databases]` in blueprints.
+3. **Browser, updates, reach.** The browser; patch and major updates with rollback;
+   metrics and alerts (down, disk, connections); LAN or internet access with an
+   allowlist and TLS (a per-host CA); read-only users; MySQL and MongoDB if wanted.
+
+## Answers (2026-12-12)
+
+1. A container engine is required for now; no native database engine.
+2. MariaDB first, then PostgreSQL and Valkey; MySQL and MongoDB only if asked for.
+3. Hosts start and stop with their servers, with "Keep running" to opt out.
+4. Server backups include their linked databases by default (stage 2).
+5. A "Databases" entry in the sidebar.
+6. Windows: Docker Desktop and Podman first; Docker Engine inside WSL 2 later.
+
+## Consequences
+
+- Most people get a working, backed-up database without knowing what a host is; those
+  who run networks get one shared database and no passwords in config repos.
+- Databases need a container engine, like most non-Minecraft eggs.
+- Container servers start joining container networks (only their hosts'), the first
+  step to container servers reaching each other by name later (a proxy and its
+  backends).
+- The pinned database images join the yolks' release checks.
