@@ -399,3 +399,172 @@ fn valkey_major_move_keeps_its_keys() {
     assert_eq!(updates::running_version(&h.host), "8.1.11");
     assert_eq!(cli(&["GET", "kept"]), "yes");
 }
+
+/// A MariaDB host opened to other computers, with a read-only user: through a patch
+/// update, a major move and Go back, other computers still connect through Raptr's
+/// forwarder with TLS, as the database's user and as its read-only user, and the doctor
+/// finds it healthy on whichever volume it has.
+#[test]
+fn reach_and_read_only_users_last_through_updates() {
+    use raptr_core::databases::reach::{AllowEntry, ReachChange, ReachMode};
+    use raptr_core::server::doctor::Status;
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    if !enabled() {
+        return;
+    }
+    let (dir, core, server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let e = DbEngine::Mariadb;
+    // The "other computer": a client in the host's own container connecting to this
+    // computer through the container engine, from one of its local addresses.
+    const OTHER: &str = "host.docker.internal";
+    const CA: &str = "/tmp/raptr-ca.pem";
+    const LOCAL: [&str; 6] = [
+        "127.0.0.1",
+        "::1",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "fd00::/8",
+    ];
+
+    core.block_on(core.create_db_host(None, e, None, Some("11.4.13".into())))
+        .unwrap();
+    let db = core
+        .block_on(core.create_database(Some("mariadb".into()), "kept", Some(server)))
+        .unwrap();
+    insert(
+        e,
+        &core,
+        "mariadb",
+        &db.id,
+        &paths,
+        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT) ENGINE=InnoDB; INSERT INTO t VALUES (1, 'one');",
+    );
+    let reader = core.block_on(core.add_database_reader(&db.id)).unwrap();
+    let reader_password = core.database_reader_password(&db.id).unwrap();
+    let change = ReachChange {
+        mode: ReachMode::Lan,
+        allow: Some(
+            LOCAL
+                .iter()
+                .map(|a| AllowEntry {
+                    address: a.to_string(),
+                    note: "test".into(),
+                })
+                .collect(),
+        ),
+        names: Some(vec![OTHER.into()]),
+        ..ReachChange::default()
+    };
+    core.block_on(core.set_db_host_reach("mariadb", change))
+        .unwrap();
+    let owner = core.database_connection(&db.id, None).unwrap();
+    let name = host::docker_name(&paths, "mariadb");
+
+    // Both users, from "another computer", with TLS checked against the host's CA.
+    let from_outside = |when: &str| {
+        let view = core.block_on(core.db_host_reach("mariadb")).unwrap();
+        assert!(view.listening, "{when}: {:?}", view.problem);
+        assert_eq!(
+            core.db_host_opened_on_purpose("mariadb"),
+            Some(view.reach.port)
+        );
+        let users: Vec<&str> = view.connections.iter().map(|c| c.user.as_str()).collect();
+        assert_eq!(users, [owner.user.as_str(), reader.user.as_str()], "{when}");
+        let pem = core.db_host_ca("mariadb").unwrap();
+        let mut child = Command::new("docker")
+            .args(["exec", "-i", &name, "sh", "-c", &format!("cat > {CA}")])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(pem.as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        for (user, password, q) in [
+            (&owner.user, &owner.password, "SELECT v FROM t ORDER BY id"),
+            (
+                &reader.user,
+                &reader_password,
+                "SELECT v FROM t ORDER BY id",
+            ),
+        ] {
+            let out = docker(&[
+                "exec",
+                "-e",
+                &format!("MYSQL_PWD={password}"),
+                &name,
+                "mariadb",
+                &format!("--host={OTHER}"),
+                &format!("--port={}", view.reach.port),
+                &format!("--user={user}"),
+                &format!("--ssl-ca={CA}"),
+                "--ssl-verify-server-cert",
+                "-N",
+                &owner.database,
+                "-e",
+                q,
+            ]);
+            assert!(out.status.success(), "{when}, {user}: {}", text(&out));
+            assert!(
+                text(&out).starts_with("one"),
+                "{when}, {user}: {}",
+                text(&out)
+            );
+        }
+        // The reader still only reads.
+        let out = docker(&[
+            "exec",
+            "-e",
+            &format!("MYSQL_PWD={reader_password}"),
+            &name,
+            "mariadb",
+            "-h127.0.0.1",
+            "-P3306",
+            "--skip-ssl",
+            &format!("-u{}", reader.user),
+            &owner.database,
+            "-e",
+            "INSERT INTO t VALUES (9, 'no')",
+        ]);
+        assert!(!out.status.success(), "{when}: the reader wrote");
+        assert!(text(&out).contains("denied"), "{when}: {}", text(&out));
+        // The doctor: its data on the volume it has now, its ports, its reach.
+        let checks = core.block_on(core.doctor());
+        // (Not the disk: this computer's may be nearly full.)
+        for c in checks
+            .iter()
+            .filter(|c| c.title.starts_with("MariaDB: ") && c.title != "MariaDB: disk")
+        {
+            assert_eq!(c.status, Status::Ok, "{when}: {c:?}");
+        }
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.title == "MariaDB: other computers" && c.status == Status::Ok),
+            "{when}: {checks:?}"
+        );
+    };
+    from_outside("opened");
+
+    let (state, message) = update(&core, "mariadb", None);
+    assert_eq!(state, UpdateState::Done, "{message}");
+    from_outside("after the patch update");
+
+    let (state, message) = update(&core, "mariadb", Some("11.8"));
+    assert_eq!(state, UpdateState::Done, "{message}");
+    let h = host_of(&core, "mariadb");
+    assert!(h.host.volume.is_some());
+    from_outside("after the major move");
+
+    core.block_on(core.db_host_go_back("mariadb")).unwrap();
+    assert_eq!(host_of(&core, "mariadb").host.volume, None);
+    from_outside("after going back");
+}

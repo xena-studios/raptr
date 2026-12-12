@@ -838,22 +838,41 @@ test("databases: update a host, move one to a newer version and go back", async 
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Version", exact: true }) });
   await expect(version.getByText("Update available: 11.4.14")).toBeVisible();
+
+  // Any update needs the servers using it stopped; a major move warns first.
   await version.getByRole("button", { name: "Update to 11.4.14" }).click();
   let dialog = page.getByRole("dialog", { name: "Update to 11.4.14?" });
+  await expect(dialog).toContainText("Stop every server using MariaDB first");
   await expect(dialog).toContainText("goes back to 11.4.13 by itself");
   await dialog.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(page.getByText(/Stop Survival SMP first.*update it to/).first()).toBeVisible();
+  await version.getByRole("button", { name: "Move to 11.8" }).click();
+  dialog = page.getByRole("dialog", { name: "Move to MariaDB 11.8?" });
+  await expect(dialog).toContainText("kept for 7 days");
+  await dialog.getByRole("button", { name: "Move to 11.8" }).click();
+  await expect(page.getByText(/Stop Survival SMP first.*move it to/).first()).toBeVisible();
+
+  // With the SMP stopped, the update goes through.
+  await page.goto("/#/servers/smp/console");
+  const header = page.getByRole("main").locator("header").first();
+  await expect(header.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await header.getByRole("button", { name: "Stop", exact: true }).click();
+  const stopAnyway = page.getByRole("dialog").getByRole("button", { name: "Stop", exact: true });
+  const stopped = header.getByText("Stopped", { exact: true });
+  await expect(stopped.or(stopAnyway)).toBeVisible({ timeout: 10_000 });
+  if (await stopAnyway.isVisible()) await stopAnyway.click();
+  await expect(stopped).toBeVisible({ timeout: 10_000 });
+  await page.goto("/#/databases/mariadb");
+  await version.getByRole("button", { name: "Update to 11.4.14" }).click();
+  await page
+    .getByRole("dialog", { name: "Update to 11.4.14?" })
+    .getByRole("button", { name: "Update", exact: true })
+    .click();
   await expect(version.getByText("Starting 11.4.14")).toBeVisible({ timeout: 10_000 });
   await expect(version.getByText("MariaDB updated from 11.4.13 to 11.4.14.")).toBeVisible({
     timeout: 10_000,
   });
   await expect(version.getByText("Update available")).toHaveCount(0);
-
-  // A major move warns first, and needs the servers using it stopped.
-  await version.getByRole("button", { name: "Move to 11.8" }).click();
-  dialog = page.getByRole("dialog", { name: "Move to MariaDB 11.8?" });
-  await expect(dialog).toContainText("kept for 7 days");
-  await dialog.getByRole("button", { name: "Move to 11.8" }).click();
-  await expect(page.getByText(/Stop Survival SMP first/).first()).toBeVisible();
 
   // A host no server uses moves, and goes back.
   await page.goto("/#/databases");

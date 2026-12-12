@@ -861,6 +861,14 @@ mod tests {
         assert!(refused(&core, None).contains("data is gone"));
         let (_d, core) = core_on("11.4.13", |h| h.volume_mark = None);
         assert!(refused(&core, None).contains("isn't set up"));
+        // A patch update, like a major move, with a linked server running.
+        let (_d, core) = core_on("11.4.13", |_| {});
+        core.inner.set_state("s", crate::ServerState::Running, None);
+        let e = refused(&core, None);
+        assert!(e.starts_with("Stop "), "{e}");
+        assert!(e.ends_with("then update it to MariaDB 11.4.14."), "{e}");
+        assert!(refused(&core, Some("11.8")).contains("then move it to MariaDB 11.8"));
+        assert!(progress(&core.inner, "mariadb").is_none());
 
         // A major move while the old volume of the last one is kept.
         let (_d, core) = core_on("11.4.14", |h| {
