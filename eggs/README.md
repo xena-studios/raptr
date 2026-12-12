@@ -73,6 +73,8 @@ raptr:
                                             # `commands: false` when the game takes none
   players: { query: minecraft }             # or `source` (Steam's A2S), with `port`: a
                                             # variable, or `+1` / `-1` next to the game's
+                                            # or `console`, with `join` and `leave`
+                                            # patterns whose `name` group is the player
   addons:                                   # Modrinth add-ons and where they go
     plugins: { loaders: [paper, spigot, bukkit], dir: plugins, version: MINECRAFT_VERSION }
   backup:                                   # around a backup of a running server

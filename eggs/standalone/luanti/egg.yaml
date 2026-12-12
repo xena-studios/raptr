@@ -88,6 +88,10 @@ raptr:
   port:
     default: 30000
     protocol: udp
+  players:
+    query: console
+    join: 'ACTION\[Server\]: (?P<name>[A-Za-z0-9_-]+) \[[^\]]*\] joins game'
+    leave: 'ACTION\[Server\]: (?P<name>[A-Za-z0-9_-]+) leaves game'
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/luanti

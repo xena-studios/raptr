@@ -149,3 +149,81 @@ fn stops_can_be_signals() {
         "3 minutes"
     );
 }
+
+#[test]
+fn console_players_read_each_games_lines() {
+    let of = |id: &str| {
+        crate::catalog::library::recipe(id)
+            .unwrap()
+            .console_players
+            .unwrap()
+            .patterns()
+            .unwrap()
+    };
+    let terraria = of("standalone/terraria");
+    assert_eq!(
+        ConsolePlayers::read(&terraria, "Steve has joined."),
+        Some((true, "Steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(&terraria, ": Steve has left."),
+        Some((false, "Steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(
+            &of("standalone/tshock"),
+            "Big Steve (127.0.0.1) has joined."
+        ),
+        Some((true, "Big Steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(&terraria, "<Steve> lol has joined."),
+        None,
+        "chat isn't a join"
+    );
+    let factorio = of("standalone/factorio");
+    assert_eq!(
+        ConsolePlayers::read(
+            &factorio,
+            "2026-12-12 10:00:00 [JOIN] steve joined the game"
+        ),
+        Some((true, "steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(&factorio, "2026-12-12 10:05:00 [LEAVE] steve left the game"),
+        Some((false, "steve".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(&factorio, "2026-12-12 [CHAT] steve: joined the game"),
+        None
+    );
+    let luanti = of("standalone/luanti");
+    assert_eq!(
+        ConsolePlayers::read(
+            &luanti,
+            "2026-12-12 10:00:00: ACTION[Server]: sam [127.0.0.1] joins game. List of players: sam"
+        ),
+        Some((true, "sam".into()))
+    );
+    assert_eq!(
+        ConsolePlayers::read(
+            &luanti,
+            "2026-12-12 10:00:09: ACTION[Server]: sam leaves game. List of players:"
+        ),
+        Some((false, "sam".into()))
+    );
+    let mindustry = of("standalone/mindustry");
+    assert_eq!(
+        ConsolePlayers::read(
+            &mindustry,
+            "[12-12-2026 10:00:00] [I] anuke has connected. [abc123]"
+        ),
+        Some((true, "anuke".into()))
+    );
+    // On this computer too, from the same egg.
+    let native = crate::catalog::library::natives()
+        .iter()
+        .find(|r| r.id == "standalone-terraria")
+        .unwrap();
+    assert!(native.console_players.is_some());
+}

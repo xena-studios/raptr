@@ -40,7 +40,7 @@ import {
 } from "@/lib/chrome";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
-import { canStart, isUp } from "@/lib/format";
+import { canStart, isUp, playerCount } from "@/lib/format";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr, usingFake } from "@/lib/raptr";
 import { serverLine, sidebarOrder } from "@/lib/servers";
@@ -350,14 +350,20 @@ function Status({ server: s }: { server: ServerSummary }) {
       return (
         <span
           className="inline-flex items-center gap-1 whitespace-nowrap text-ok-text"
-          title={s.players ? `${s.players.online} of ${s.players.max} playing` : undefined}
+          title={
+            s.players
+              ? s.players.max > 0
+                ? `${s.players.online} of ${s.players.max} playing`
+                : `${s.players.online} playing`
+              : undefined
+          }
         >
           Running
           {s.players && (
             <>
               <span aria-hidden="true">·</span>
               <Users className="size-3" aria-label="Players" />
-              {s.players.online}/{s.players.max}
+              {playerCount(s.players)}
             </>
           )}
         </span>
