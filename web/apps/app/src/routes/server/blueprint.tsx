@@ -1,7 +1,7 @@
 // A server linked to a blueprint: what a sync would change (files, plugins, settings,
 // secrets still to fill in), the sync itself, and the small note in the server's header
 // when there's something new.
-import type { BlueprintPreviewResult } from "@raptr/protocol";
+import type { BlueprintPreviewResult, BlueprintStatusResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -49,8 +49,10 @@ export function useBlueprint(id: string) {
   const synced = status.data?.synced?.commit;
   const seen = useRef(synced);
   useEffect(() => {
-    if (seen.current !== synced && seen.current !== undefined)
+    if (seen.current !== synced && seen.current !== undefined) {
       void queryClient.invalidateQueries({ queryKey: ["blueprint", id, "preview"] });
+      void queryClient.invalidateQueries({ queryKey: ["blueprint", id, "releases"] });
+    }
     seen.current = synced;
   }, [id, synced]);
   return { status, linked, preview };
@@ -77,17 +79,33 @@ export function isStopped(server: ServerDetails): boolean {
   );
 }
 
+/** Its branch has news the engine noticed by itself (it looks every 10 minutes), and
+ *  the server follows the branch and wants to hear about it. */
+export function hasNews(b: BlueprintStatusResult | undefined): boolean {
+  return !!b?.linked && b.behind && !b.pinned && b.auto !== "off";
+}
+
+/** Opens the sync preview fresh: the blueprint is looked at again. */
+export function lookAgain(id: string) {
+  void queryClient.invalidateQueries({ queryKey: ["blueprint", id, "preview"] });
+}
+
 /** In the server's header: a quiet button when the blueprint has changes to sync. */
 export function BlueprintChanges({ server }: { server: ServerDetails }) {
-  const { linked, preview } = useBlueprint(server.id);
+  const { status, linked, preview } = useBlueprint(server.id);
   const [open, setOpen] = useState(false);
-  if (!linked || !hasChanges(preview.data)) return null;
+  const news = hasNews(status.data);
+  if (!linked || !(news || hasChanges(preview.data))) return null;
   return (
     <>
       <Button
         variant="ghost"
         size="sm"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          // The preview may be older than the news.
+          if (news && !hasChanges(preview.data)) lookAgain(server.id);
+          setOpen(true);
+        }}
         title="The blueprint has changes this server doesn't have yet"
         className="text-muted-foreground hover:text-foreground"
       >

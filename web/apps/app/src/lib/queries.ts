@@ -193,11 +193,21 @@ export const q = {
   engines: () =>
     queryOptions({ queryKey: ["engines"], queryFn: () => raptr.call("container_engines") }),
   doctor: () => queryOptions({ queryKey: ["doctor"], queryFn: () => raptr.call("doctor") }),
-  /** Whether it's linked to a blueprint, and its last sync. */
+  /** Whether it's linked to a blueprint, and its last sync. The engine looks for new
+   *  changes on its branch every 10 minutes by itself, so this is read again as often
+   *  (it's only the engine's note, no fetch). */
   blueprint: (id: string) =>
     queryOptions({
       queryKey: ["blueprint", id],
       queryFn: () => raptr.call("blueprint_status", { id }),
+      refetchInterval: 10 * 60_000,
+    }),
+  /** Its syncs, newest first. */
+  blueprintReleases: (id: string, linked: boolean) =>
+    queryOptions({
+      queryKey: ["blueprint", id, "releases"],
+      queryFn: () => raptr.call("blueprint_releases", { id }),
+      enabled: linked,
     }),
   /** What a sync would change now. It fetches the blueprint's repo, so it's kept a while;
    *  under ["blueprint", id] so a link, sync or secret refreshes it too. */

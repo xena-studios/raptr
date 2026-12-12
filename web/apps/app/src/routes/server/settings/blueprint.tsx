@@ -1,12 +1,25 @@
 // The server's blueprint: link one (find its servers, pick this one, see what a first
-// sync does), and once linked, where it comes from, its last sync, syncing before each
-// start, its secrets, checking for changes and unlinking.
-import type { BlueprintStatusResult } from "@raptr/protocol";
-import { useMutation } from "@tanstack/react-query";
-import { ChevronRight, GitCommitHorizontal, KeyRound, Layers, RefreshCw } from "lucide-react";
-import { useState } from "react";
+// sync does), and once linked, where it comes from, whether it follows its branch or is
+// pinned, its last sync, what happens on new changes, its secrets, its history (and
+// rolling back), taking what another server runs, and unlinking.
+import type { BlueprintReleasesResult, BlueprintStatusResult } from "@raptr/protocol";
+import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  Bell,
+  ChevronRight,
+  GitBranch,
+  GitCommitHorizontal,
+  KeyRound,
+  Layers,
+  Pin,
+  RefreshCw,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Field, Select } from "@/components/form";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,13 +31,14 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { ago } from "@/lib/format";
 import { q, queryClient } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
-import { SecretInput, SyncDialog, shortCommit, useBlueprint } from "../blueprint";
+import { lookAgain, SecretInput, SyncDialog, shortCommit, useBlueprint } from "../blueprint";
 import { Part, Row } from "./shared";
 
 const UNLINKED: BlueprintStatusResult = {
@@ -55,6 +69,10 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
   const b = status.data;
+  const openSync = () => {
+    lookAgain(id);
+    setSyncing(true);
+  };
 
   return (
     <Part
@@ -63,14 +81,7 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
       description="Keep this server's files and plugins in sync with a blueprint in Git."
       actions={
         b?.linked && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              void queryClient.invalidateQueries({ queryKey: ["blueprint", id, "preview"] });
-              setSyncing(true);
-            }}
-          >
+          <Button variant="outline" size="sm" onClick={openSync}>
             <RefreshCw data-icon="inline-start" /> Check for changes
           </Button>
         )
@@ -79,7 +90,7 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
       {!b ? (
         <div className="h-16 rounded-lg border bg-card" />
       ) : b.linked ? (
-        <Linked server={server} b={b} secrets={preview.data?.secrets ?? []} />
+        <Linked server={server} b={b} secrets={preview.data?.secrets ?? []} onSync={openSync} />
       ) : (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border bg-card px-4 py-3.5">
           <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
@@ -115,21 +126,46 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
   );
 }
 
+type Auto = BlueprintStatusResult["auto"];
+
+const AUTO: { value: Auto; label: string }[] = [
+  { value: "off", label: "Do nothing" },
+  { value: "notify", label: "Let me know" },
+  { value: "next_start", label: "Sync at next start" },
+];
+
+/** How many syncs the history shows before "Show all". */
+const RECENT = 5;
+
 function Linked({
   server,
   b,
   secrets,
+  onSync,
 }: {
   server: ServerDetails;
   b: BlueprintStatusResult;
   secrets: { name: string; ask: string | null; generate: boolean; set: boolean }[];
+  /** Opens the sync preview, looking at the blueprint again. */
+  onSync: () => void;
 }) {
   const id = server.id;
   const { confirm } = useConfirm();
   const settings = useAction({
-    run: (on: boolean) => raptr.call("blueprint_settings", { id, sync_before_start: on }),
+    run: (change: { sync_before_start?: boolean; auto?: Auto }) =>
+      raptr.call("blueprint_settings", { id, ...change }),
     failed: "Couldn't change it",
     onDone: (r) => queryClient.setQueryData(q.blueprint(id).queryKey, r),
+  });
+  // Pinning or following again changes what a sync brings, so the preview opens.
+  const pin = useAction({
+    run: (commit: string | null) => raptr.call("blueprint_pin", { id, commit }),
+    failed: "Couldn't change it",
+    onDone: (r) => {
+      queryClient.setQueryData(q.blueprint(id).queryKey, r);
+      void queryClient.invalidateQueries({ queryKey: ["blueprint", id] });
+      onSync();
+    },
   });
   const unlink = useAction({
     run: () => raptr.call("blueprint_unlink", { id }),
@@ -137,20 +173,39 @@ function Linked({
     failed: "Couldn't unlink it",
     onDone: () => {
       queryClient.removeQueries({ queryKey: ["blueprint", id, "preview"] });
+      queryClient.removeQueries({ queryKey: ["blueprint", id, "releases"] });
       queryClient.setQueryData(q.blueprint(id).queryKey, UNLINKED);
     },
   });
-  const where = [b.ref && `branch ${b.ref}`, b.path, b.server && `server ${b.server}`]
-    .filter(Boolean)
-    .join(" · ");
+  const where = [b.path, b.server && `server ${b.server}`].filter(Boolean).join(" · ");
+  const branch = b.ref ? <span className="font-mono">{b.ref}</span> : "its main branch";
 
   return (
     <>
+      {b.behind && !b.pinned && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-card px-4 py-3"
+        >
+          <span className="size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+          <p className="min-w-48 flex-1 text-sm">
+            New changes on {branch}
+            {b.latest && (
+              <span className="ml-2 font-mono text-xs text-muted-foreground">
+                {shortCommit(b.latest)}
+              </span>
+            )}
+          </p>
+          <Button variant="outline" size="sm" onClick={onSync}>
+            See changes
+          </Button>
+        </div>
+      )}
       <div className="divide-y rounded-lg border bg-card">
         <Row
           icon={<Layers className="size-4" />}
           label={repoName(b.repo ?? "")}
-          help={<span className="font-mono">{where || "default branch"}</span>}
+          help={where && <span className="font-mono">{where}</span>}
         >
           <Button
             variant="ghost"
@@ -168,6 +223,32 @@ function Linked({
             Unlink
           </Button>
         </Row>
+        {b.pinned ? (
+          <Row
+            icon={<Pin className="size-4" />}
+            label={
+              <span data-testid="blueprint-version">
+                Pinned to <span className="font-mono">{shortCommit(b.pinned)}</span>
+              </span>
+            }
+            help="It stays on this release, whatever changes in the blueprint."
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={pin.isPending}
+              onClick={() => pin.mutate(null)}
+            >
+              Follow {b.ref ?? "the branch"} again
+            </Button>
+          </Row>
+        ) : (
+          <Row
+            icon={<GitBranch className="size-4" />}
+            label={<span data-testid="blueprint-version">Following {branch}</span>}
+            help="It gets the blueprint's newest changes when it syncs."
+          />
+        )}
         <Row
           icon={<GitCommitHorizontal className="size-4" />}
           label="Last sync"
@@ -187,6 +268,25 @@ function Linked({
           )}
         </Row>
         <Row
+          icon={<Bell className="size-4" />}
+          label={<label htmlFor={`bp-auto-${id}`}>When it changes</label>}
+          help="What Raptr does when the blueprint gets new changes."
+        >
+          <Select
+            id={`bp-auto-${id}`}
+            className="w-auto"
+            value={b.auto}
+            disabled={settings.isPending}
+            onChange={(e) => settings.mutate({ auto: e.target.value as Auto })}
+          >
+            {AUTO.map((a) => (
+              <option key={a.value} value={a.value}>
+                {a.label}
+              </option>
+            ))}
+          </Select>
+        </Row>
+        <Row
           icon={<RefreshCw className="size-4" />}
           label="Sync before every start"
           help="Gets the blueprint's newest changes each time the server starts."
@@ -194,16 +294,15 @@ function Linked({
           <Switch
             checked={b.sync_before_start}
             disabled={settings.isPending}
-            onCheckedChange={(v) => settings.mutate(v)}
+            onCheckedChange={(v) => settings.mutate({ sync_before_start: v })}
             aria-label="Sync before every start"
           />
         </Row>
+        <Promote id={id} b={b} onSync={onSync} />
       </div>
       {secrets.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <h3 className="mt-2 font-mono text-[0.65rem] tracking-wider text-muted-foreground uppercase">
-            Secrets
-          </h3>
+          <Heading>Secrets</Heading>
           <p className="text-xs text-muted-foreground">
             Passwords and keys the blueprint needs. They stay on this computer.
           </p>
@@ -237,8 +336,193 @@ function Linked({
           </ul>
         </div>
       )}
+      <History
+        id={id}
+        b={b}
+        busy={pin.isPending}
+        onRollBack={async (r) => {
+          const ok = await confirm({
+            title: `Roll back to ${shortCommit(r.commit)}?`,
+            description: (
+              <>
+                The server stays on “{r.subject}” until you follow {branch} again. You'll see what
+                changes before anything syncs.
+              </>
+            ),
+            confirm: "Roll back",
+          });
+          if (ok) pin.mutate(r.commit);
+        }}
+      />
     </>
   );
+}
+
+function Heading({ children }: { children: ReactNode }) {
+  return (
+    <h3 className="mt-2 font-mono text-[0.65rem] tracking-wider text-muted-foreground uppercase">
+      {children}
+    </h3>
+  );
+}
+
+type Release = BlueprintReleasesResult[number];
+
+/** The server's syncs, newest first: which one it runs now, failed ones (undone), and
+ *  rolling back to an older one. */
+function History({
+  id,
+  b,
+  busy,
+  onRollBack,
+}: {
+  id: string;
+  b: BlueprintStatusResult;
+  busy: boolean;
+  onRollBack: (r: Release) => void;
+}) {
+  const releases = useQuery(q.blueprintReleases(id, true));
+  const [all, setAll] = useState(false);
+  const list = releases.data ?? [];
+  if (list.length === 0) return null;
+  const now = list.findIndex((r) => r.ok && r.commit === b.synced?.commit);
+  const shown = all ? list : list.slice(0, RECENT);
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Heading>History</Heading>
+      <ul className="divide-y rounded-lg border bg-card" aria-label="History">
+        {shown.map((r, i) => (
+          <li
+            key={`${r.commit}-${r.at}`}
+            className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
+          >
+            <span
+              className={cn(
+                "grid size-8 shrink-0 place-items-center rounded-md",
+                r.ok ? "bg-muted text-muted-foreground" : "bg-danger-wash text-danger-text",
+              )}
+            >
+              {r.ok ? (
+                <GitCommitHorizontal className="size-4" />
+              ) : (
+                <AlertTriangle className="size-4" aria-hidden="true" />
+              )}
+            </span>
+            <div className="min-w-48 flex-1">
+              <div className="text-sm">
+                <span className="font-mono text-xs text-muted-foreground">
+                  {shortCommit(r.commit)}
+                </span>{" "}
+                {r.subject}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {ago(r.at)} · {r.changed} {plural(r.changed, "change")}
+              </div>
+              {!r.ok && (
+                <details className="group mt-1">
+                  <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-xs text-danger-text select-none">
+                    <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
+                    Why it didn't work
+                  </summary>
+                  <p className="mt-1 text-xs text-pretty text-muted-foreground">{r.message}</p>
+                </details>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {i === now ? (
+                <Badge variant="ok">Now</Badge>
+              ) : !r.ok ? (
+                <Badge variant="destructive" title={r.message}>
+                  Failed
+                </Badge>
+              ) : r.commit === b.synced?.commit ? null : b.pinned === r.commit ? (
+                <Badge variant="secondary">Pinned</Badge>
+              ) : (
+                now >= 0 &&
+                i > now && (
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => onRollBack(r)}>
+                    Roll back to this
+                  </Button>
+                )
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {list.length > RECENT && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="self-start text-muted-foreground"
+          onClick={() => setAll(!all)}
+        >
+          {all ? "Show fewer" : `Show all ${list.length}`}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Other servers following the same blueprint that have synced: this one can take
+ *  what one of them runs (say, from a test server to the real one). Only the engine's
+ *  notes about each link are read, never the repo. */
+function Promote({ id, b, onSync }: { id: string; b: BlueprintStatusResult; onSync: () => void }) {
+  const { confirm } = useConfirm();
+  const servers = useQuery(q.servers());
+  const others = (servers.data ?? []).filter((s) => s.id !== id);
+  const links = useQueries({ queries: others.map((s) => q.blueprint(s.id)) });
+  const same = others.flatMap((s, i) => {
+    const l = links[i]?.data;
+    return l?.linked && l.repo === b.repo && l.synced ? [{ ...s, synced: l.synced }] : [];
+  });
+  const promote = useAction({
+    run: (from: string) => raptr.call("blueprint_promote", { id, from }),
+    failed: "Couldn't change it",
+    onDone: (r) => {
+      queryClient.setQueryData(q.blueprint(id).queryKey, r);
+      void queryClient.invalidateQueries({ queryKey: ["blueprint", id] });
+      onSync();
+    },
+  });
+
+  return same.map((s) => (
+    <Row
+      key={s.id}
+      icon={<ArrowDownToLine className="size-4" />}
+      label={`Use what ${s.name} runs`}
+      help={
+        <>
+          <span className="font-mono">{shortCommit(s.synced.commit)}</span> {s.synced.subject} ·
+          synced {ago(s.synced.at)}
+        </>
+      }
+    >
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={
+          promote.isPending || b.pinned === s.synced.commit || b.synced?.commit === s.synced.commit
+        }
+        onClick={async () => {
+          const ok = await confirm({
+            title: `Use what ${s.name} runs?`,
+            description: (
+              <>
+                This server is held at the release {s.name} last synced (
+                <span className="font-mono">{shortCommit(s.synced.commit)}</span>). You'll see what
+                changes before anything syncs.
+              </>
+            ),
+            confirm: "Use it",
+          });
+          if (ok) promote.mutate(s.id);
+        }}
+      >
+        Use it
+      </Button>
+    </Row>
+  ));
 }
 
 /** Where the blueprint is, which of its servers this one is, then link. */
