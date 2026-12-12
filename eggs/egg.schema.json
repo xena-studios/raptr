@@ -358,8 +358,29 @@
       "type": "object",
       "properties": {
         "query": {
-          "description": "`minecraft` (the server-list ping) or `source` (Steam's A2S query).",
+          "description": "`minecraft` (the server-list ping), `source` (Steam's A2S query) or `console`\n(counted from `join` and `leave` lines).",
           "type": "string"
+        },
+        "join": {
+          "description": "`console`: the pattern of a line that means someone joined; its `name` group (or\nfirst group) is the player.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leave": {
+          "description": "`console`: the same, for leaving.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "description": "`console`: the variable holding the most players it takes.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "port": {
           "description": "The variable holding the port that answers, or `+1` / `-1` for the one next to\nthe game's port; the game's port otherwise.",
@@ -592,6 +613,17 @@
             "type": "string"
           },
           "default": []
+        },
+        "console_players": {
+          "description": "Players counted from console lines, for games with no query to ask.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConsolePlayers"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "announce": {
           "description": "The command that tells every player something, with `{text}` for the message:\n`say {text}`, `ServerChat {text}`. Minecraft has `say` without it.",
@@ -974,6 +1006,31 @@
       "additionalProperties": false,
       "required": [
         "app_id"
+      ]
+    },
+    "ConsolePlayers": {
+      "description": "A game whose players are counted from its console: the lines that mean someone\njoined or left, as patterns whose `name` group (or first group) is the player.",
+      "type": "object",
+      "properties": {
+        "join": {
+          "type": "string"
+        },
+        "leave": {
+          "type": "string"
+        },
+        "max": {
+          "description": "The variable holding the most players it takes (`MAX_PLAYERS`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "join",
+        "leave"
       ]
     }
   }

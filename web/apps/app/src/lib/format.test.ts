@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, bytes, gameLine, isUp, megabytes, stateTone } from "./format";
+import { ago, bytes, gameLine, isUp, megabytes, playerCount, stateTone } from "./format";
 
 describe("format", () => {
   it("sizes", () => {
@@ -28,5 +28,12 @@ describe("format", () => {
     expect(isUp("stopping")).toBe(false);
     expect(gameLine({ game: "Minecraft", version: "1.21.4" })).toBe("Minecraft 1.21.4");
     expect(gameLine({ game: null, version: "" })).toBe("");
+  });
+});
+
+describe("playerCount", () => {
+  it("leaves out a maximum the game doesn't give", () => {
+    expect(playerCount({ online: 3, max: 20 })).toBe("3/20");
+    expect(playerCount({ online: 3, max: 0 })).toBe("3");
   });
 });

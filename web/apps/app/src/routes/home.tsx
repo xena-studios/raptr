@@ -15,7 +15,7 @@ import { Tip } from "@/components/tip";
 import { buttonVariants } from "@/components/ui/button";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
-import { canStart, isUp } from "@/lib/format";
+import { canStart, isUp, playerCount } from "@/lib/format";
 import { q } from "@/lib/queries";
 import { serverLine, sidebarOrder } from "@/lib/servers";
 import type { ServerSummary } from "@/lib/types";
@@ -151,7 +151,7 @@ function ServerCard({ server: s, groups }: { server: ServerSummary; groups: stri
               {s.players && canStop && (
                 <span className="inline-flex items-center gap-1">
                   <Users className="size-3" aria-hidden="true" />
-                  {s.players.online}/{s.players.max}
+                  {playerCount(s.players)}
                 </span>
               )}
               {s.port ? <span>:{s.port}</span> : null}

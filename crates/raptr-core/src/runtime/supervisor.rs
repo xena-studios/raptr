@@ -255,6 +255,17 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
         }
     });
     let stop_signal = StopSignal::of(&recipe.startup.stop).unwrap_or(StopSignal::Interrupt);
+    // Counted from the console: nobody's on until someone joins.
+    if recipe.console_players.is_some() {
+        inner.set_players(
+            id,
+            Some(crate::model::Players {
+                online: 0,
+                max: inner.console_players_max(id),
+                names: Vec::new(),
+            }),
+        );
+    }
     let recipe = Arc::new(recipe);
     let readers = [
         spawn_reader(
@@ -416,6 +427,7 @@ fn spawn_reader(
 ) -> tokio::task::JoinHandle<()> {
     let id = id.to_string();
     let edition = crate::minecraft::players::Edition::of(&recipe);
+    let console_players = recipe.console_players.as_ref().and_then(|c| c.patterns());
     tokio::spawn(async move {
         let mut reader = BufReader::new(stream);
         let mut buf = Vec::with_capacity(256);
@@ -439,6 +451,23 @@ fn spawn_reader(
                 && let Some(presence) = crate::minecraft::players::presence(edition, &text)
             {
                 note_presence(&inner, &id, presence);
+            }
+            if let Some(patterns) = &console_players
+                && source != LineSource::Raptr
+                && let Some((joined, name)) =
+                    crate::catalog::recipe::ConsolePlayers::read(patterns, &text)
+            {
+                use crate::minecraft::players::Presence;
+                inner.console_player(&id, &name, joined);
+                note_presence(
+                    &inner,
+                    &id,
+                    if joined {
+                        Presence::Joined(name)
+                    } else {
+                        Presence::Left(name)
+                    },
+                );
             }
             let _ = lines.send(text.clone());
             inner.emit(Event::Console {
