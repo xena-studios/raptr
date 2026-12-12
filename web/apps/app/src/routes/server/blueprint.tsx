@@ -18,6 +18,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
 import { CheckRow } from "@/components/form";
 import { useAskIfPlaying } from "@/components/power";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -114,6 +115,20 @@ export function BlueprintChanges({ server }: { server: ServerDetails }) {
       </Button>
       <SyncDialog server={server} open={open} onClose={() => setOpen(false)} />
     </>
+  );
+}
+
+/** In the server's header: a small "Dev" badge while dev mode is on. */
+export function BlueprintDev({ id }: { id: string }) {
+  const { status } = useBlueprint(id);
+  if (!status.data?.linked || !status.data.dev) return null;
+  return (
+    <Badge
+      variant="secondary"
+      title="Dev mode: it uses your own plugin builds and syncs when they change"
+    >
+      Dev
+    </Badge>
   );
 }
 

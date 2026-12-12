@@ -209,6 +209,13 @@ export const q = {
       queryFn: () => raptr.call("blueprint_releases", { id }),
       enabled: linked,
     }),
+  /** The servers here following the same blueprint, in start order (its network). */
+  blueprintNetwork: (id: string, linked: boolean) =>
+    queryOptions({
+      queryKey: ["blueprint", id, "network"],
+      queryFn: () => raptr.call("blueprint_network", { id }),
+      enabled: linked,
+    }),
   /** What a sync would change now. It fetches the blueprint's repo, so it's kept a while;
    *  under ["blueprint", id] so a link, sync or secret refreshes it too. */
   blueprintPreview: (id: string, linked: boolean) =>
