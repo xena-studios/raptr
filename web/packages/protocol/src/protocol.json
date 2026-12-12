@@ -238,6 +238,7 @@
           "autostart",
           "addon_kinds",
           "takes_commands",
+          "features",
           "java_needed",
           "diagnosis"
         ],
@@ -414,6 +415,35 @@
           "takes_commands": {
             "description": "Its game's console takes commands (some, like Valheim's, take none).",
             "type": "boolean"
+          },
+          "features": {
+            "description": "What else Raptr can do for it: what its egg lists that Raptr can do for its\ngame. Each has its own page.",
+            "type": "array",
+            "items": {
+              "description": "Something Raptr can do for a server beyond running it, its files, backups and\nschedules. An egg lists the ones it has in `features:`, next to Pterodactyl's own\n(`eula`, `java_version`), which Pterodactyl ignores.",
+              "oneOf": [
+                {
+                  "description": "Who's on, the whitelist, ops and bans (Minecraft Java and Bedrock).",
+                  "type": "string",
+                  "const": "players"
+                },
+                {
+                  "description": "Its worlds: the one it plays, switching, resetting, the seed (Minecraft Java and\nBedrock).",
+                  "type": "string",
+                  "const": "worlds"
+                },
+                {
+                  "description": "`server.properties`, setting by setting.",
+                  "type": "string",
+                  "const": "properties"
+                },
+                {
+                  "description": "The optimizer, which tunes view distance, entities and Paper's settings\n(Minecraft Java).",
+                  "type": "string",
+                  "const": "tuning"
+                }
+              ]
+            }
           },
           "java_needed": {
             "description": "The Java version it needs, when it's missing.",

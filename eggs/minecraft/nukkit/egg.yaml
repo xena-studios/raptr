@@ -7,6 +7,7 @@ description: 'Nukkit, CloudburstMC''s Minecraft: Bedrock Edition server written 
 features:
 - java_version
 - pid_limit
+- properties
 docker_images:
   Java 25: ghcr.io/xena-studios/raptr-yolks:java_25
   Java 21: ghcr.io/xena-studios/raptr-yolks:java_21

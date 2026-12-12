@@ -4,6 +4,8 @@ meta:
 name: 'Minecraft: Endstone'
 author: support@raptr.dev
 description: 'Endstone, Mojang''s own Minecraft: Bedrock Edition server with a plugin loader for Python and C++ plugins. Installs any Endstone release and the Bedrock server it supports, keeping worlds and settings when it updates.'
+features:
+- properties
 docker_images:
   Python 3.13: ghcr.io/xena-studios/raptr-yolks:python_3.13
   Python 3.14: ghcr.io/xena-studios/raptr-yolks:python_3.14
