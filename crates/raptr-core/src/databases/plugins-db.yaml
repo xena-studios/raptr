@@ -13,6 +13,8 @@
 #                `format` is how Raptr edits it (`yaml`: in place, keeping comments and
 #                other settings; anything else isn't written yet), and `command` the
 #                plugin's console command on that platform.
+#   engines      Engines other than MariaDB the plugin takes (`mongodb`), each with the
+#                `set` values that differ for it. Others' databases are refused.
 #   set          What Raptr writes. A key is a path of names (`data.address`,
 #                `Database.MySQL.Host`). Values may use {host} {port} {database} {user}
 #                {password}; a value that is just {port} is written as a number, and
@@ -53,6 +55,11 @@ plugins:
       data.database: "{database}"
       data.username: "{user}"
       data.password: "{password}"
+    # LuckPerms also takes MongoDB, signing in to the database itself (Raptr's users'
+    # authSource).
+    engines:
+      mongodb:
+        storage-method: MongoDB
     local:
       keys: [storage-method]
       default: h2

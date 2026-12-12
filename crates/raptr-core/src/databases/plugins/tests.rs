@@ -327,6 +327,7 @@ fn switch_for<'a>(file: &Path, install: &'a Install) -> Switch<'a> {
         file: file.to_path_buf(),
         label: "luckperms".into(),
         connection: connection(),
+        engine: DbEngine::Mariadb,
         start_empty: false,
         waits: waits(),
     }
@@ -1069,6 +1070,7 @@ fn switch_of<'a>(plugin: &'a Plugin, file: &Path, install: &'a Install) -> Switc
         file: file.to_path_buf(),
         label: "stats".into(),
         connection: connection(),
+        engine: DbEngine::Mariadb,
         start_empty: false,
         waits: waits(),
     }
@@ -1386,4 +1388,50 @@ fn data_is_never_moved_into_a_shared_database() {
         std::fs::read_to_string(folder.join("config.yml")).unwrap(),
         LUCKPERMS
     );
+}
+
+#[test]
+fn luckperms_takes_mongodb_and_no_other_plugin_does() {
+    let lp = luckperms();
+    assert!(lp.takes(DbEngine::Mariadb) && lp.takes(DbEngine::Mongodb));
+    assert!(!lp.takes(DbEngine::Postgres) && !lp.takes(DbEngine::Valkey));
+    let value = |engine: DbEngine, key: &str| {
+        lp.set_for(engine)
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| match v {
+                Value::Text(t) => t.to_string(),
+                _ => String::new(),
+            })
+    };
+    assert_eq!(
+        value(DbEngine::Mongodb, "storage-method").as_deref(),
+        Some("MongoDB")
+    );
+    assert_eq!(
+        value(DbEngine::Mariadb, "storage-method").as_deref(),
+        Some("MariaDB")
+    );
+    // The rest is the same for both.
+    assert_eq!(
+        value(DbEngine::Mongodb, "data.address"),
+        value(DbEngine::Mariadb, "data.address")
+    );
+    for p in catalog().iter().filter(|p| p.id != "luckperms") {
+        assert!(!p.takes(DbEngine::Mongodb), "{}", p.id);
+    }
+    // Written for a MongoDB database, then saved as a blueprint: its storage stays MongoDB.
+    let text = "storage-method: h2\ndata:\n  address: localhost\n";
+    let files = Files(vec![(PathBuf::from("config.yml"), text.to_string())]);
+    let written = files.with_for(lp, &connection(), DbEngine::Mongodb, |_| true);
+    let out = &written.0[0].1;
+    assert!(out.contains("storage-method: 'MongoDB'"), "{out}");
+    let saved = templated(
+        "luckperms",
+        "plugins/LuckPerms/config.yml",
+        out,
+        "luckperms",
+    )
+    .unwrap();
+    assert!(saved.contains("storage-method: 'MongoDB'"), "{saved}");
+    assert!(saved.contains("{{db.luckperms.password}}"), "{saved}");
 }
