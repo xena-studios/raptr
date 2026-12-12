@@ -320,6 +320,99 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                 note: "Add-ons load the next time the server starts.".into(),
             })
         }
+        "game_mods_search" => {
+            let q: p::GameModsSearch = parse(params)?;
+            server(core, &q.id)?;
+            let hits = core.search_game_mods(&q.id, &q.query).await?;
+            reply(
+                hits.into_iter()
+                    .map(|h| p::GameModHit {
+                        id: h.id,
+                        name: h.name,
+                        author: h.author,
+                        description: h.description,
+                        icon: h.icon,
+                        downloads: h.downloads,
+                        version: h.version,
+                        url: h.url,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "game_mods_list" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(
+                core.installed_game_mods(&q.id)?
+                    .into_iter()
+                    .map(|m| p::InstalledGameMod {
+                        id: m.id,
+                        name: m.name,
+                        version: m.version,
+                        path: m.path,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "game_mods_install" => {
+            let q: p::GameModRef = parse(params)?;
+            server(core, &q.id)?;
+            let installed = core.install_game_mod(&q.id, &q.mod_id).await?;
+            reply(p::GameModsInstalled {
+                installed,
+                note: "Mods load the next time the server starts.".into(),
+            })
+        }
+        "game_mods_remove" => {
+            let q: p::GameModRemove = parse(params)?;
+            server(core, &q.id)?;
+            confirm(
+                q.confirm,
+                &format!(
+                    "This moves {} to the server's trash (restorable for 7 days).",
+                    q.mod_id
+                ),
+            )?;
+            core.remove_game_mod(&q.id, &q.mod_id)?;
+            reply(p::Done {
+                message: "Removed. It's gone from the next start.".into(),
+            })
+        }
+        "workshop_list" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            let (workshop, items) = core.workshop_items(&q.id).await?;
+            reply(p::WorkshopList {
+                items: items
+                    .into_iter()
+                    .map(|i| p::WorkshopItemView {
+                        id: i.id,
+                        title: i.title,
+                        preview: i.preview,
+                        other_game: i.other_game,
+                    })
+                    .collect(),
+                collection: workshop.collection,
+                apply: workshop.apply,
+            })
+        }
+        "workshop_set" => {
+            let q: p::WorkshopSet = parse(params)?;
+            server(core, &q.id)?;
+            let items = core.set_workshop_items(&q.id, &q.items)?;
+            let apply = core
+                .workshop_of(&q.id)
+                .map(|w| w.0.apply)
+                .unwrap_or_default();
+            reply(p::WorkshopSaved {
+                items,
+                note: if apply == "reinstall" {
+                    "Saved. Reinstall the server (it keeps its saves) to download them.".into()
+                } else {
+                    "Saved. They're downloaded at the next start.".into()
+                },
+            })
+        }
         "addons_list" => {
             let q: p::AddonsList = parse(params)?;
             server(core, &q.id)?;
@@ -492,6 +585,29 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
             .as_ref()
             .map(|r| r.backup_skip.clone())
             .unwrap_or_default(),
+        mods: core
+            .inner
+            .mods_for(&s.config.id)
+            .map(|(recipe, m)| p::ModsInfo {
+                source: match m.mods.source {
+                    crate::catalog::recipe::ModSource::Thunderstore => "thunderstore",
+                    crate::catalog::recipe::ModSource::Umod => "umod",
+                }
+                .into(),
+                site: match m.mods.source {
+                    crate::catalog::recipe::ModSource::Thunderstore => "Thunderstore",
+                    crate::catalog::recipe::ModSource::Umod => "uMod",
+                }
+                .into(),
+                ready: m.dir.is_some(),
+                note: m.off_reason(&recipe),
+            }),
+        workshop: core
+            .workshop_of(&s.config.id)
+            .map(|(w, _)| p::WorkshopInfo {
+                collection: w.collection,
+                apply: w.apply,
+            }),
         features: recipe.as_ref().map(features).unwrap_or_default(),
         java_needed: s.java_hint,
         diagnosis: s.diagnosis.as_deref().map(diagnosis_view),

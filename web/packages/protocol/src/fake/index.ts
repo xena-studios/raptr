@@ -411,6 +411,7 @@ export class FakeEngine implements Transport {
   private readonly servers = new Map<string, FakeServer>();
   private readonly listeners = new Set<{ filter: SubscribeParams; on: (e: Event) => void }>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly gameMods = new Map<string, Result<"game_mods_list">>();
   private readonly speed: number;
 
   constructor(options: FakeOptions = {}) {
@@ -1157,6 +1158,11 @@ export class FakeEngine implements Transport {
           ? ["valheim_server_Data", "steamcmd", "steamapps"]
           : [],
         features: featuresOf(s.egg),
+        mods:
+          s.egg === "steam/valheim"
+            ? { source: "thunderstore", site: "Thunderstore", ready: true, note: null }
+            : null,
+        workshop: null,
         java_needed: null,
         diagnosis: s.diagnosis,
       };
@@ -1370,6 +1376,33 @@ export class FakeEngine implements Transport {
       return r;
     },
     addons_list: ({ id, kind }) => this.server(id).addons.list(kind),
+    game_mods_search: ({ query }) =>
+      FAKE_MODS.filter((m) =>
+        `${m.name} ${m.description}`.toLowerCase().includes((query ?? "").toLowerCase()),
+      ),
+    game_mods_list: ({ id }) => [...(this.gameMods.get(id) ?? [])],
+    game_mods_install: ({ id, mod }) => {
+      const hit = FAKE_MODS.find((m) => m.id === mod);
+      if (!hit) throw new RpcError(ErrorCode.Failed, `No mod called ${mod}`);
+      const list = this.gameMods.get(id) ?? [];
+      list.push({
+        id: hit.id,
+        name: hit.name,
+        version: hit.version ?? "1.0.0",
+        path: `BepInEx/plugins/${hit.id}`,
+      });
+      this.gameMods.set(id, list);
+      return { installed: [hit.id], note: "Mods load the next time the server starts." };
+    },
+    game_mods_remove: ({ id, mod }) => {
+      this.gameMods.set(
+        id,
+        (this.gameMods.get(id) ?? []).filter((m) => m.id !== mod),
+      );
+      return { message: "Removed. It's gone from the next start." };
+    },
+    workshop_list: () => ({ items: [], collection: false, apply: "restart" }),
+    workshop_set: ({ items }) => ({ items, note: "Saved. They're downloaded at the next start." }),
     backups_list: ({ id }) => this.server(id).backups,
     backup_create: ({ id, label }) => {
       const s = this.server(id);
@@ -2250,6 +2283,30 @@ export class FakeEngine implements Transport {
 
 /** What a server of this egg has besides the basics, as the engine says: players and
  *  worlds for Minecraft servers (not proxies), the optimizer for Java ones. */
+/** Thunderstore packages for the fake Valheim server. */
+const FAKE_MODS: Result<"game_mods_search"> = [
+  {
+    id: "RandyKnapp-EpicLoot",
+    name: "EpicLoot",
+    author: "RandyKnapp",
+    description: "Adds loot drops, magic items, and enchanting to Valheim.",
+    icon: null,
+    downloads: 2_506_383,
+    version: "0.16.2",
+    url: "https://thunderstore.io/c/valheim/p/RandyKnapp/EpicLoot/",
+  },
+  {
+    id: "ValheimModding-Jotunn",
+    name: "Jotunn",
+    author: "ValheimModding",
+    description: "Jötunn, the Valheim Library.",
+    icon: null,
+    downloads: 9_120_000,
+    version: "2.30.3",
+    url: "https://thunderstore.io/c/valheim/p/ValheimModding/Jotunn/",
+  },
+];
+
 /** The config files each fake server's egg names, as the real eggs do. */
 function configFilesOf(egg: string): Result<"server_status">["config_files"] {
   if (egg === "standalone/terraria")

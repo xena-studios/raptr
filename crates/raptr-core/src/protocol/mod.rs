@@ -10,6 +10,7 @@
 mod app;
 mod backups;
 mod manage;
+mod mods;
 mod network;
 mod types;
 
@@ -20,6 +21,7 @@ use serde_json::Value;
 pub use app::*;
 pub use backups::*;
 pub use manage::*;
+pub use mods::*;
 pub use network::*;
 pub use types::*;
 
@@ -243,6 +245,34 @@ pub static METHODS: &[Method] = &[
         "The add-ons installed in a server, as Modrinth knows them, optionally with available updates.",
     )
     .read_only(),
+    method::<GameModsSearch, Vec<GameModHit>>(
+        "game_mods_search",
+        "Search a non-Minecraft game's mod site for mods that fit it: Thunderstore (Valheim's BepInEx mods) or uMod (Rust's Oxide and Carbon plugins), 30 at a time, most downloaded first. server_status's mods says which, and whether its mod loader is on.",
+    )
+    .read_only(),
+    method::<ServerId, Vec<InstalledGameMod>>(
+        "game_mods_list",
+        "The mods in a non-Minecraft game's mod folder (Thunderstore packages, uMod plugins).",
+    )
+    .read_only(),
+    method::<GameModRef, GameModsInstalled>(
+        "game_mods_install",
+        "Install a mod from game_mods_search into a non-Minecraft game, with the mods it needs (Thunderstore). Loads at the next start.",
+    ),
+    method::<GameModRemove, Done>(
+        "game_mods_remove",
+        "Remove a mod (to the server's trash, restorable for 7 days). Ask the user first.",
+    )
+    .destructive(),
+    method::<ServerId, WorkshopList>(
+        "workshop_list",
+        "A game's Steam Workshop items (ARK, CS2, Garry's Mod, Conan, Squad), with their names and pictures from Steam.",
+    )
+    .read_only(),
+    method::<WorkshopSet, WorkshopSaved>(
+        "workshop_set",
+        "Set a game's Steam Workshop items (ids or links, the whole list). Used at its next restart, or reinstall for some games (workshop_list's apply says).",
+    ),
     method::<ServerId, Vec<Backup>>("backups_list", "A server's backups, newest first.")
         .read_only(),
     method::<BackupCreate, Backup>(

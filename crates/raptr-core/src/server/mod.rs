@@ -7,6 +7,7 @@ mod create;
 pub mod diagnose;
 pub mod doctor;
 mod files;
+pub mod game_mods;
 mod idle;
 pub mod import;
 mod install;

@@ -118,6 +118,19 @@ test("ready-made setups include other games", async ({ page }) => {
   );
 });
 
+test("find, add and remove a game's mods", async ({ page }) => {
+  await page.goto("/#/servers/valheim/mods");
+  await page.getByRole("textbox", { name: "Search mods" }).fill("loot");
+  const hit = page.getByRole("listitem").filter({ hasText: "EpicLoot" });
+  await hit.getByRole("button", { name: "Install" }).click();
+  const installed = page.getByRole("button", { name: "Remove EpicLoot" });
+  await expect(installed).toBeVisible();
+  await expect(hit.getByRole("button", { name: "Installed" })).toBeDisabled();
+  await installed.click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(installed).toHaveCount(0);
+});
+
 test("start and stop from the server page", async ({ page }) => {
   await page.goto("/#/servers/valheim/console");
   // The sidebar says the state too, so look in the server's header.
@@ -620,6 +633,7 @@ const SCREENS = [
   "/#/servers/smp/settings",
   "/#/servers/kuma/console",
   "/#/servers/terraria/config",
+  "/#/servers/valheim/mods",
   "/#/settings/general",
   "/#/settings/ai",
 ];

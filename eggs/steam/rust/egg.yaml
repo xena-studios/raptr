@@ -161,6 +161,13 @@ raptr:
     timeout: 5m
     skip:
     - RustDedicated_Data
+  mods:
+    source: umod
+    community: rust
+    variable: FRAMEWORK
+    dirs:
+      carbon: carbon/plugins
+      oxide: oxide/plugins
   source:
     repo: xena-studios/raptr
     path: eggs/steam/rust

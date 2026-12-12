@@ -225,6 +225,77 @@ pub struct EggParts {
     /// eggs whose `raptr:` block has `players: {query: source}`; or `+1` / `-1`, next
     /// to the game's port.
     pub source_query: Option<String>,
+    /// Where its mods come from (Thunderstore, uMod), from `raptr.mods`.
+    pub mods: Option<GameMods>,
+    /// Its Steam Workshop items, from `raptr.workshop`.
+    pub workshop: Option<Workshop>,
+}
+
+/// Where a game's mods come from and where they go.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GameMods {
+    /// `thunderstore` (BepInEx mods, with their dependencies) or `umod` (Oxide plugins).
+    pub source: ModSource,
+    /// Thunderstore's community (`valheim`) or uMod's game (`rust`).
+    pub community: String,
+    /// The setting that picks the mod loader (`MOD_LOADER`, `FRAMEWORK`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variable: Option<String>,
+    /// Where mods go, by that setting's value (`bepinex: BepInEx/plugins`); `*` for
+    /// any value. A value with none means mods are off.
+    pub dirs: BTreeMap<String, String>,
+    /// Packages the egg installs itself, never installed as a dependency
+    /// (`denikson-BepInExPack_Valheim`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModSource {
+    Thunderstore,
+    Umod,
+}
+
+impl GameMods {
+    /// The folder mods go in for these settings, or `None` while the mod loader is off.
+    pub fn dir(&self, recipe: &Recipe, values: &BTreeMap<String, String>) -> Option<String> {
+        let value = self.variable.as_ref().map(|key| {
+            let default = recipe
+                .variables
+                .iter()
+                .find(|v| &v.key == key)
+                .map(|v| v.default.clone())
+                .unwrap_or_default();
+            values.get(key).cloned().unwrap_or(default)
+        });
+        let dir = match value {
+            Some(v) => self.dirs.get(v.trim()).or_else(|| self.dirs.get("*")),
+            None => self.dirs.get("*"),
+        }?;
+        (!dir.contains("..") && !dir.starts_with('/')).then(|| dir.clone())
+    }
+}
+
+/// A game's Steam Workshop items: kept in one setting the egg reads at start or
+/// install.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Workshop {
+    /// The game's Steam app (whose Workshop the items are from).
+    pub app_id: u32,
+    /// The setting holding the item ids.
+    pub variable: String,
+    /// It holds one collection's id rather than a list of items.
+    #[serde(default)]
+    pub collection: bool,
+    /// When a change is used: `restart` (default) or `reinstall`.
+    #[serde(default = "restart")]
+    pub apply: String,
+}
+
+fn restart() -> String {
+    "restart".into()
 }
 
 #[derive(Debug, Clone)]

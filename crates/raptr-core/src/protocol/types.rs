@@ -220,6 +220,10 @@ pub struct ServerDetails {
     /// What its backups leave out: the game's own files, which a reinstall puts back
     /// (`ShooterGame/Binaries`, `steamcmd`). A restore leaves them as they are.
     pub backup_skip: Vec<String>,
+    /// Where its mods come from (Thunderstore, uMod), for games other than Minecraft.
+    pub mods: Option<super::ModsInfo>,
+    /// Its Steam Workshop setting, for games that have one.
+    pub workshop: Option<super::WorkshopInfo>,
     /// What else Raptr can do for it: what its egg lists that Raptr can do for its
     /// game. Each has its own page.
     pub features: Vec<Feature>,
