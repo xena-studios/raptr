@@ -56,6 +56,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 30120
+    protocol: both
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/redm

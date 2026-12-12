@@ -107,6 +107,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 4200
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/steam/jc3mp

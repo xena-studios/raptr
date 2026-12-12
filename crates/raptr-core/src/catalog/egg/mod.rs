@@ -201,6 +201,13 @@ pub struct Settings {
     /// CPU types the server runs on: `amd64`, `arm64`. Empty means any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arch: Vec<String>,
+    /// The port players join on, when it isn't the library's guess for its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<GamePort>,
+    /// How long a stop may take before the server is killed: `90s`, `3m` (30 seconds
+    /// when left out). Games that save a big world on the way out need longer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_timeout: Option<Value>,
     /// How to count players.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub players: Option<PlayerQuery>,
@@ -242,11 +249,22 @@ impl Settings {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GamePort {
+    /// The port a new server suggests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<u16>,
+    /// `tcp`, `udp` or `both` (when left out: `both`, or the library's guess).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<crate::catalog::recipe::Protocol>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PlayerQuery {
     /// `minecraft` (the server-list ping) or `source` (Steam's A2S query).
     pub query: String,
-    /// The variable holding the port that answers; the game's port otherwise.
+    /// The variable holding the port that answers, or `+1` / `-1` for the one next to
+    /// the game's port; the game's port otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<String>,
 }

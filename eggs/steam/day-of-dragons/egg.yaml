@@ -71,6 +71,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 7777
+    protocol: udp
   install:
     timeout: 2h
   source:

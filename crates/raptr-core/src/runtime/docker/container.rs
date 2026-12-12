@@ -102,9 +102,10 @@ pub(super) fn install_memory_mb(env: &[(String, String)]) -> u64 {
 }
 
 /// Publishes the server's own ports, and only those, on every interface (so friends on
-/// the LAN can join).
+/// the LAN can join); admin ports (`local`, RCON) on this computer only.
 pub(super) fn port_config(
     ports: &[(u16, Protocol)],
+    local: &[u16],
 ) -> (Vec<String>, HashMap<String, Option<Vec<PortBinding>>>) {
     let mut keys = BTreeMap::new();
     for (port, protocol) in ports {
@@ -121,8 +122,13 @@ pub(super) fn port_config(
     let bindings = keys
         .into_iter()
         .map(|(key, port)| {
+            let host = if local.contains(&port) {
+                "127.0.0.1"
+            } else {
+                "0.0.0.0"
+            };
             let binding = PortBinding {
-                host_ip: Some("0.0.0.0".into()),
+                host_ip: Some(host.into()),
                 host_port: Some(port.to_string()),
             };
             (key, Some(vec![binding]))
@@ -142,7 +148,7 @@ pub(super) fn server_container(image: &str, name: &str, launch: &Launch) -> Cont
         ),
     ];
     env.extend(launch.env.iter().map(|(k, v)| format!("{k}={v}")));
-    let (exposed, bindings) = port_config(&launch.ports);
+    let (exposed, bindings) = port_config(&launch.ports, &launch.local_ports);
 
     // With an argv we run it directly; otherwise the image's entrypoint runs `STARTUP`.
     let (entrypoint, cmd) = match launch.argv.split_first() {

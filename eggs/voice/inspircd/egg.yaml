@@ -45,6 +45,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 6667
+    protocol: tcp
   source:
     repo: xena-studios/raptr
     path: eggs/voice/inspircd

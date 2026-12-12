@@ -11,7 +11,7 @@ use chrono::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::server::{Inner, STOP_TIMEOUT};
+use crate::server::Inner;
 use crate::storage::activity::Kind;
 use crate::{Error, Result, ServerState};
 

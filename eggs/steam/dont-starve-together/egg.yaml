@@ -106,6 +106,10 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 10999
+    protocol: udp
+  stop_timeout: 90s
   source:
     repo: xena-studios/raptr
     path: eggs/steam/dont-starve-together

@@ -126,3 +126,26 @@ fn done_needs_every_part() {
     assert!(recipe.is_done_line("[12:00:00 INFO]: Done (3.2s)! For help, type \"help\""));
     assert!(!recipe.is_done_line("[12:00:00 INFO]: Done (preparing spawn)"));
 }
+
+#[test]
+fn stops_can_be_signals() {
+    assert_eq!(StopSignal::of("^C"), Some(StopSignal::Interrupt));
+    assert_eq!(StopSignal::of("^SIGTERM"), Some(StopSignal::Terminate));
+    assert_eq!(StopSignal::of("^sigint"), Some(StopSignal::Interrupt));
+    assert_eq!(
+        StopSignal::of("^SIGKILL").map(StopSignal::name),
+        Some("SIGKILL")
+    );
+    assert_eq!(StopSignal::of("stop"), None);
+    assert_eq!(StopSignal::of("^X"), None);
+    assert!(is_admin_port("RCON_PORT") && is_admin_port("VR_RCON_PORT"));
+    assert!(is_admin_port("TELNET_PORT") && !is_admin_port("QUERY_PORT"));
+    assert_eq!(
+        duration_text(std::time::Duration::from_secs(30)),
+        "30 seconds"
+    );
+    assert_eq!(
+        duration_text(std::time::Duration::from_secs(180)),
+        "3 minutes"
+    );
+}

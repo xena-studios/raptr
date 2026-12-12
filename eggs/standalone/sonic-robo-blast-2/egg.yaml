@@ -56,6 +56,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 5029
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/sonic-robo-blast-2

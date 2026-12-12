@@ -59,7 +59,10 @@ variables:
   rules: nullable|string|max:32             # Laravel rules, as on Pterodactyl
 raptr:
   arch: [amd64, arm64]                      # CPU types it runs on
-  players: { query: minecraft }             # or `source` (Steam's A2S), with `port`
+  port: { default: 25565, protocol: tcp }   # the port players join on; tcp, udp or both
+  stop_timeout: 2m                          # how long a stop may take (30s when left out)
+  players: { query: minecraft }             # or `source` (Steam's A2S), with `port`: a
+                                            # variable, or `+1` / `-1` next to the game's
   addons:                                   # Modrinth add-ons and where they go
     plugins: { loaders: [paper, spigot, bukkit], dir: plugins, version: MINECRAFT_VERSION }
   backup:                                   # around a backup of a running server
@@ -76,7 +79,17 @@ raptr:
 ```
 
 Defaults are left out: `user_viewable` and `user_editable` (true), `field_type` (`text`),
-`stop` (`stop`), and anything empty. The first line points editors at
+`stop` (`stop`), and anything empty. A `stop` of `^C` sends Ctrl-C, and `^SIGTERM` (or
+another `^SIG…`) that signal, the way Wings does.
+
+**Ports.** Variables ending in `PORT` are ports the server listens on, and Docker
+publishes them. Those named `…RCON…` or `…TELNET…` are admin ports: published on this
+computer only, never forwarded on the router or tunnelled. The ports of servers an egg
+connects to (`DB_PORT`, `EMAIL_PORT`, `JAVA_PORT`, …) are plain numbers. Give `port.default`
+a port none of the egg's other port variables start on: the library test checks.
+
+**Memory.** A new server gets 2 GB, or the `test.memory_mib` it was tested with when
+that's more. The first line points editors at
 [`egg.schema.json`](egg.schema.json), so VS Code (with the YAML extension) and Zed check
 and complete eggs as you type.
 

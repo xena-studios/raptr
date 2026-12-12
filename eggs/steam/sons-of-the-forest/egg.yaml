@@ -99,6 +99,10 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 8766
+    protocol: udp
+  stop_timeout: 90s
   source:
     repo: xena-studios/raptr
     path: eggs/steam/sons-of-the-forest

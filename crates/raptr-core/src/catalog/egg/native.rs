@@ -108,7 +108,14 @@ pub fn compile(egg: &Egg, id: &str) -> Option<Result<Recipe, String>> {
     Some(
         serde_json::from_value::<Recipe>(Value::Object(fields))
             .map_err(|e| format!("native: {e}"))
-            .and_then(|recipe| {
+            .and_then(|mut recipe| {
+                if recipe.startup.stop_timeout.is_none() {
+                    recipe.startup.stop_timeout = egg
+                        .raptr
+                        .stop_timeout
+                        .as_ref()
+                        .and_then(super::compile::duration_secs);
+                }
                 recipe.validate()?;
                 Ok(recipe)
             }),

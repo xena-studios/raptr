@@ -71,6 +71,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 3979
+    protocol: both
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/openttd

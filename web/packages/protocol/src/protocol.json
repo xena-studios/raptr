@@ -1409,7 +1409,7 @@
       }
     },
     "stop": {
-      "description": "Stop a server gracefully (saves the world). It's killed if it hasn't exited in 30 seconds.",
+      "description": "Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it).",
       "readOnly": false,
       "destructive": false,
       "params": {

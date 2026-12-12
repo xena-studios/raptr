@@ -43,9 +43,6 @@ pub(crate) use config::change_line;
 pub use idle::STOP_WHEN_EMPTY_CHOICES;
 pub(crate) use install::ensure_java;
 
-/// How long a server gets to save and exit after its stop command before it's killed.
-pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// The handle to Raptr's engine. Cheap to clone.
 #[derive(Clone)]
 pub struct Core {

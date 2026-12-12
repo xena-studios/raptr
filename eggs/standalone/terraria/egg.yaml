@@ -78,6 +78,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 7777
+    protocol: tcp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/terraria

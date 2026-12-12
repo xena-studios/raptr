@@ -40,6 +40,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 8005
+    protocol: tcp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/one-hour-one-life

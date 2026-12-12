@@ -99,6 +99,10 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 2456
+    protocol: udp
+  stop_timeout: 90s
   players:
     query: source
     port: '+1'

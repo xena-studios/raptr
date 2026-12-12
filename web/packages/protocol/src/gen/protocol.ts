@@ -539,7 +539,7 @@ export interface StartResult {
   group: string | null;
 }
 
-/** Stop a server gracefully (saves the world). It's killed if it hasn't exited in 30 seconds. */
+/** Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it). */
 export interface StopParams {
   /**
    * The server's id, from list_servers.
