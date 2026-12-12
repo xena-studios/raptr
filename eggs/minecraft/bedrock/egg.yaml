@@ -4,6 +4,10 @@ meta:
 name: 'Minecraft: Bedrock'
 author: support@raptr.dev
 description: 'Mojang''s own server for Minecraft: Bedrock Edition, which players join from phones, consoles, Windows and tablets. Installs any release or preview from Mojang, keeps worlds and settings when it updates, and runs on ARM through Box64.'
+features:
+- players
+- worlds
+- properties
 docker_images:
   Box64: ghcr.io/xena-studios/raptr-yolks:box64
 startup: export LD_LIBRARY_PATH=.; if [ "$(uname -m)" = x86_64 ]; then exec ./bedrock_server; else exec box64 ./bedrock_server; fi

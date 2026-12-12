@@ -14,6 +14,11 @@ fn tunnel_kinds_follow_the_game_and_protocol() {
         TunnelKind::for_game(java, Protocol::Tcp),
         TunnelKind::MinecraftJava
     );
+    // An imported Java egg whose port is marked TCP and UDP still gets a Java tunnel.
+    assert_eq!(
+        TunnelKind::for_game(java, Protocol::Both),
+        TunnelKind::MinecraftJava
+    );
     assert_eq!(
         TunnelKind::for_game("Minecraft: Bedrock Edition", Protocol::Udp),
         TunnelKind::MinecraftBedrock

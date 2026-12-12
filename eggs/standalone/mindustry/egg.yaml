@@ -48,6 +48,15 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 6567
+    protocol: both
+  console:
+    announce: say {text}
+  players:
+    query: console
+    join: \[I\] (?P<name>\S.*?) has connected\.
+    leave: \[I\] (?P<name>\S.*?) has disconnected\.
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/mindustry

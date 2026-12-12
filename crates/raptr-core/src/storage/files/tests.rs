@@ -625,3 +625,23 @@ fn transfers_are_listed_cancelled_and_pruned() {
     reg.finish(other, None, much_later);
     assert_eq!(reg.list("t", much_later)[0].state, TransferState::Done);
 }
+
+#[test]
+fn the_settings_file_isnt_changed_as_a_file() {
+    let (_dir, paths) = server();
+    let root = paths.server("s");
+    std::fs::write(root.join("raptr.toml"), "name = \"S\"\n").unwrap();
+    std::fs::create_dir_all(root.join("plugins")).unwrap();
+    assert!(write_text(&paths, "s", "raptr.toml", "backend = \"native\"").is_err());
+    assert!(write_text(&paths, "s", "./RAPTR.toml", "x").is_err());
+    assert!(rename(&paths, "s", "raptr.toml", "old.toml").is_err());
+    assert!(move_into(&paths, "s", &["raptr.toml".into()], "plugins").is_err());
+    assert!(crate::storage::trash::delete(&paths, "s", &["raptr.toml".into()]).is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.join("raptr.toml")).unwrap(),
+        "name = \"S\"\n"
+    );
+    // Reading it, and a raptr.toml deeper in, are fine.
+    assert!(read(&paths, "s", "raptr.toml", false).is_ok());
+    write_text(&paths, "s", "plugins/raptr.toml", "x").unwrap();
+}

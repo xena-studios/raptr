@@ -54,6 +54,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 28785
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/sauerbraten

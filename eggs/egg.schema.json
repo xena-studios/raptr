@@ -23,7 +23,7 @@
       ]
     },
     "features": {
-      "description": "Pterodactyl's features: `eula`, `java_version`, `pid_limit`, `steam_disk_space`, …",
+      "description": "Pterodactyl's features (`eula`, `java_version`, `pid_limit`, `steam_disk_space`,\n…) and Raptr's, which give a server its pages: `players` and `worlds` (Minecraft\nJava and Bedrock), `properties` (server.properties, setting by setting) and\n`tuning` (the optimizer, Minecraft Java). Pterodactyl ignores Raptr's.",
       "type": "array",
       "items": {
         "type": "string"
@@ -198,6 +198,31 @@
             "type": "string"
           }
         },
+        "port": {
+          "description": "The port players join on, when it isn't the library's guess for its kind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GamePort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stop_timeout": {
+          "description": "How long a stop may take before the server is killed: `90s`, `3m` (30 seconds\nwhen left out). Games that save a big world on the way out need longer."
+        },
+        "console": {
+          "description": "What the game's console takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConsoleSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "players": {
           "description": "How to count players.",
           "anyOf": [
@@ -238,7 +263,29 @@
           ]
         },
         "workshop": {
-          "description": "Steam Workshop items to fetch at install."
+          "description": "Steam Workshop items: the setting holding them, and when a change is used."
+        },
+        "worlds": {
+          "description": "Where the game keeps its worlds and the setting that picks one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GameWorlds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mods": {
+          "description": "Where the game's mods come from (Thunderstore, uMod) and where they go.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GameMods"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "source": {
           "description": "Where the egg is maintained.",
@@ -276,15 +323,89 @@
         }
       }
     },
+    "GamePort": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "The port a new server suggests.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "protocol": {
+          "description": "`tcp`, `udp` or `both` (when left out: `both`, or the library's guess).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Protocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp",
+        "both"
+      ]
+    },
+    "ConsoleSettings": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "description": "`false` when the game takes no console commands (Valheim, Satisfactory).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "announce": {
+          "description": "The command that tells every player something, with `{text}`: `say {text}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "PlayerQuery": {
       "type": "object",
       "properties": {
         "query": {
-          "description": "`minecraft` (the server-list ping) or `source` (Steam's A2S query).",
+          "description": "`minecraft` (the server-list ping), `source` (Steam's A2S query) or `console`\n(counted from `join` and `leave` lines).",
           "type": "string"
         },
+        "join": {
+          "description": "`console`: the pattern of a line that means someone joined; its `name` group (or\nfirst group) is the player.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leave": {
+          "description": "`console`: the same, for leaving.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "description": "`console`: the variable holding the most players it takes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "port": {
-          "description": "The variable holding the port that answers; the game's port otherwise.",
+          "description": "The variable holding the port that answers, or `+1` / `-1` for the one next to\nthe game's port; the game's port otherwise.",
           "type": [
             "string",
             "null"
@@ -347,6 +468,13 @@
         },
         "timeout": {
           "description": "How long to wait for it: `90s`, `5m`."
+        },
+        "skip": {
+          "description": "What backups leave out: the game's own files (`ShooterGame/Binaries`), which a\nreinstall puts back. `*` matches within a name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -357,6 +485,84 @@
           "description": "How long the install script may run: `90s`, `30m`, `2h`, or seconds."
         }
       }
+    },
+    "GameWorlds": {
+      "description": "Where a game keeps its worlds, and the setting that picks the one it plays.",
+      "type": "object",
+      "properties": {
+        "dirs": {
+          "description": "Folders its worlds may be in, relative to the server's folder (`\"\"` is the\nfolder itself).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "description": "A world's main file: `*.wld`, `*.db`. The world is its name without the `.ext`;\nother files with the same name before a dot are part of it.",
+          "type": "string"
+        },
+        "variables": {
+          "description": "The settings that hold the world's name; the first the server has is used.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dirs",
+        "files",
+        "variables"
+      ]
+    },
+    "GameMods": {
+      "description": "Where a game's mods come from and where they go.",
+      "type": "object",
+      "properties": {
+        "source": {
+          "description": "`thunderstore` (BepInEx mods, with their dependencies) or `umod` (Oxide plugins).",
+          "$ref": "#/$defs/ModSource"
+        },
+        "community": {
+          "description": "Thunderstore's community (`valheim`) or uMod's game (`rust`).",
+          "type": "string"
+        },
+        "variable": {
+          "description": "The setting that picks the mod loader (`MOD_LOADER`, `FRAMEWORK`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirs": {
+          "description": "Where mods go, by that setting's value (`bepinex: BepInEx/plugins`); `*` for\nany value. A value with none means mods are off.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "skip": {
+          "description": "Packages the egg installs itself, never installed as a dependency\n(`denikson-BepInExPack_Valheim`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "community",
+        "dirs"
+      ]
+    },
+    "ModSource": {
+      "type": "string",
+      "enum": [
+        "thunderstore",
+        "umod"
+      ]
     },
     "Source": {
       "type": "object",
@@ -491,6 +697,53 @@
             "type": "string"
           },
           "default": []
+        },
+        "commands": {
+          "description": "`false` when the game's console takes no commands (it has none, or it reads\nnone from its input): Raptr says so instead of typing into nothing.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "backup_skip": {
+          "description": "What backups leave out, relative to the server's folder (`*` within a name):\nthe game's own files, which a reinstall puts back. A restore leaves them as they\nare. Steam games also leave out `steamcmd` and `steamapps`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "console_players": {
+          "description": "Players counted from console lines, for games with no query to ask.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConsolePlayers"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "worlds": {
+          "description": "Where its worlds are and the setting that picks one, for games other than\nMinecraft.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GameWorlds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "announce": {
+          "description": "The command that tells every player something, with `{text}` for the message:\n`say {text}`, `ServerChat {text}`. Minecraft has `say` without it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -573,9 +826,19 @@
           "default": []
         },
         "stop": {
-          "description": "Typed into the console to stop the server. `^C` sends Ctrl-C instead.",
+          "description": "Typed into the console to stop the server. `^C` sends Ctrl-C instead, and\n`^SIGTERM` (or another `^SIG…`) that signal.",
           "type": "string",
           "default": "stop"
+        },
+        "stop_timeout": {
+          "description": "How long a stop may take before the server is killed, in seconds (30 when left\nout). Games that save a big world on the way out need longer.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -632,7 +895,8 @@
         },
         "protocol": {
           "description": "For ports: what players' traffic uses. Decides what UPnP forwards.",
-          "$ref": "#/$defs/Protocol"
+          "$ref": "#/$defs/Protocol",
+          "default": "tcp"
         },
         "min": {
           "type": [
@@ -711,14 +975,6 @@
           "type": "string",
           "const": "port"
         }
-      ]
-    },
-    "Protocol": {
-      "type": "string",
-      "enum": [
-        "tcp",
-        "udp",
-        "both"
       ]
     },
     "ConfigFile": {
@@ -862,6 +1118,31 @@
       "additionalProperties": false,
       "required": [
         "app_id"
+      ]
+    },
+    "ConsolePlayers": {
+      "description": "A game whose players are counted from its console: the lines that mean someone\njoined or left, as patterns whose `name` group (or first group) is the player.",
+      "type": "object",
+      "properties": {
+        "join": {
+          "type": "string"
+        },
+        "leave": {
+          "type": "string"
+        },
+        "max": {
+          "description": "The variable holding the most players it takes (`MAX_PLAYERS`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "join",
+        "leave"
       ]
     }
   }

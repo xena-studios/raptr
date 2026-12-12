@@ -33,6 +33,9 @@ impl ImportPlan {
     /// "Paper 1.21.4", "Custom Java server (forge-1.12.2.jar)".
     pub fn summary(&self) -> String {
         let d = &self.detected;
+        if let Some((_, name)) = &d.egg {
+            return name.clone();
+        }
         match (d.kind, &d.version, &d.jar) {
             (Kind::CustomJava, _, Some(jar)) => format!("{} ({jar})", d.kind.label()),
             (_, Some(v), _) => format!("{} {v}", d.kind.label()),
@@ -100,6 +103,7 @@ pub(crate) fn plan(picked: &Path, folder: &Path, staging: Option<PathBuf>) -> Re
             motd: None,
             eula: false,
             notes: Vec::new(),
+            egg: None,
         },
         None => {
             return Err(Error::InvalidState(
@@ -110,11 +114,15 @@ pub(crate) fn plan(picked: &Path, folder: &Path, staging: Option<PathBuf>) -> Re
     };
     let new = NewServer {
         name: name_from(picked),
-        recipe: detected.kind.recipe().to_string(),
+        // Another game: its library egg, resolved to a server type when it's made.
+        recipe: match &detected.egg {
+            Some((egg, _)) => egg.clone(),
+            None => detected.kind.recipe().to_string(),
+        },
         version: detected.version.clone().unwrap_or_default(),
         values: values_from(&detected),
         eula_accepted: detected.eula,
-        backend: Some(BackendKind::Native),
+        backend: detected.egg.is_none().then_some(BackendKind::Native),
         modpack: None,
         loader_version: detected.loader_version.clone(),
     };
@@ -196,7 +204,11 @@ impl Core {
                         "Pick a server folder, or a .zip or .tar.gz of one.".into(),
                     ));
                 };
-                if !plan.raptr_export && !recipes.iter().any(|r| r.id == plan.new.recipe) {
+                let known = match &plan.detected.egg {
+                    Some((egg, _)) => crate::catalog::library::entry(egg).is_some(),
+                    None => recipes.iter().any(|r| r.id == plan.new.recipe),
+                };
+                if !plan.raptr_export && !known {
                     if let Some(staging) = &plan.staging {
                         let _ = std::fs::remove_dir_all(staging);
                     }
@@ -231,6 +243,11 @@ impl Core {
             remove_after: plan.staging.clone(),
             java_major,
             addons: Vec::new(),
+        };
+        // Another game: on this computer when its egg can, else in a container.
+        let new = match &plan.detected.egg {
+            Some((egg, _)) => self.library_new(egg, new)?,
+            None => new,
         };
         let id = self.create_with(new, extras)?;
         self.inner.log(
@@ -277,6 +294,29 @@ impl Core {
                 new.version = version;
             }
             new.eula_accepted |= accept_eula;
+            // Another game that runs here from a version list (Terraria): its newest.
+            if let Some((egg, _)) = &plan.detected.egg
+                && new.version.is_empty()
+            {
+                let resolved = match core.library_new(egg, new.clone()) {
+                    Ok(resolved) => resolved,
+                    Err(e) => {
+                        core.discard_import(&plan);
+                        return Err(e);
+                    }
+                };
+                if core
+                    .recipe(&resolved.recipe)
+                    .is_some_and(|r| r.provider.has_versions())
+                {
+                    new.version = core
+                        .versions(&resolved.recipe)
+                        .await
+                        .ok()
+                        .and_then(|v| v.into_iter().find(|v| v.stable).map(|v| v.id))
+                        .unwrap_or_default();
+                }
+            }
             let has_versions = core
                 .recipe(&new.recipe)
                 .is_some_and(|r| r.provider.has_versions());
@@ -302,6 +342,22 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_games_folder_plans_its_egg() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Vikings");
+        std::fs::create_dir_all(folder.join("steamapps")).unwrap();
+        std::fs::write(folder.join("steamapps/appmanifest_896660.acf"), "x").unwrap();
+        let plan = plan(&folder, &folder, None).unwrap();
+        assert_eq!(plan.new.recipe, "steam/valheim");
+        assert_eq!(
+            plan.new.backend, None,
+            "on this computer or in a container, as it can"
+        );
+        assert_eq!(plan.summary(), "Valheim");
+        assert!(!plan.new.eula_accepted);
+    }
 
     #[test]
     fn plan_fills_the_form_from_the_files() {

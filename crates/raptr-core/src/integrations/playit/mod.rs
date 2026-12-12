@@ -135,9 +135,8 @@ impl TunnelKind {
             if game.contains("bedrock") || protocol == Protocol::Udp {
                 return TunnelKind::MinecraftBedrock;
             }
-            if protocol == Protocol::Tcp {
-                return TunnelKind::MinecraftJava;
-            }
+            // Java servers and proxies, whatever protocol an imported egg gave the port.
+            return TunnelKind::MinecraftJava;
         }
         match protocol {
             Protocol::Tcp => TunnelKind::Tcp,
