@@ -76,6 +76,10 @@ pub struct Recipe {
     /// Players counted from console lines, for games with no query to ask.
     #[serde(default)]
     pub console_players: Option<ConsolePlayers>,
+    /// Where its worlds are and the setting that picks one, for games other than
+    /// Minecraft.
+    #[serde(default)]
+    pub worlds: Option<GameWorlds>,
     /// The command that tells every player something, with `{text}` for the message:
     /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
     #[serde(default)]
@@ -476,6 +480,34 @@ impl ConsolePlayers {
             return name(c).map(|n| (true, n));
         }
         patterns.1.captures(line).and_then(name).map(|n| (false, n))
+    }
+}
+
+/// Where a game keeps its worlds, and the setting that picks the one it plays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GameWorlds {
+    /// Folders its worlds may be in, relative to the server's folder (`""` is the
+    /// folder itself).
+    pub dirs: Vec<String>,
+    /// A world's main file: `*.wld`, `*.db`. The world is its name without the `.ext`;
+    /// other files with the same name before a dot are part of it.
+    pub files: String,
+    /// The settings that hold the world's name; the first the server has is used.
+    pub variables: Vec<String>,
+}
+
+impl GameWorlds {
+    /// The extension of a world's main file (`.wld`).
+    pub fn extension(&self) -> &str {
+        self.files.trim_start_matches('*')
+    }
+
+    /// The setting holding the world's name, of those the recipe has.
+    pub fn variable<'a>(&self, recipe: &'a Recipe) -> Option<&'a Variable> {
+        self.variables
+            .iter()
+            .find_map(|key| recipe.variables.iter().find(|v| &v.key == key))
     }
 }
 

@@ -131,6 +131,20 @@ test("find, add and remove a game's mods", async ({ page }) => {
   await expect(installed).toHaveCount(0);
 });
 
+test("another game's worlds: switch, make and delete", async ({ page }) => {
+  await page.goto("/#/servers/terraria/worlds");
+  const hardmode = page.getByRole("listitem").filter({ hasText: "Hardmode" });
+  await hardmode.getByRole("button", { name: "Play this" }).click();
+  await expect(hardmode.getByText("Playing")).toBeVisible();
+  await page.getByRole("textbox", { name: "New world's name" }).fill("Fresh");
+  await page.getByRole("button", { name: "Make it" }).click();
+  await expect(page.getByText(/It plays Fresh, which it makes at its next start/)).toBeVisible();
+  const world = page.getByRole("listitem").filter({ hasText: /^World/ });
+  await world.getByRole("button", { name: "Delete World" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Delete World" })).toHaveCount(0);
+});
+
 test("start and stop from the server page", async ({ page }) => {
   await page.goto("/#/servers/valheim/console");
   // The sidebar says the state too, so look in the server's header.
@@ -634,6 +648,7 @@ const SCREENS = [
   "/#/servers/kuma/console",
   "/#/servers/terraria/config",
   "/#/servers/valheim/mods",
+  "/#/servers/terraria/worlds",
   "/#/settings/general",
   "/#/settings/ai",
 ];

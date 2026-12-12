@@ -264,6 +264,20 @@ pub static METHODS: &[Method] = &[
         "Remove a mod (to the server's trash, restorable for 7 days). Ask the user first.",
     )
     .destructive(),
+    method::<ServerId, GameWorldsList>(
+        "game_worlds_list",
+        "A non-Minecraft game's worlds (Valheim, Terraria, tModLoader, tShock, Factorio): each world's files, size and last save, and which one the server plays.",
+    )
+    .read_only(),
+    method::<GameWorldSwitch, Done>(
+        "game_world_switch",
+        "Make a non-Minecraft game play another world from its next start; a new name makes a new world.",
+    ),
+    method::<GameWorldDelete, Done>(
+        "game_world_delete",
+        "Move one of a stopped non-Minecraft game's worlds to its trash (restorable for 7 days). Destructive: ask the user first.",
+    )
+    .destructive(),
     method::<ServerId, WorkshopList>(
         "workshop_list",
         "A game's Steam Workshop items (ARK, CS2, Garry's Mod, Conan, Squad), with their names and pictures from Steam.",

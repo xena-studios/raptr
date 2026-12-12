@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::Egg;
 use crate::catalog::recipe::{
-    Addons, BackupCommands, ConfigFile, ConsolePlayers, Eula, Feature, ProviderKind, Recipe,
-    RuntimeKind, Startup, SteamApp, Variable,
+    Addons, BackupCommands, ConfigFile, ConsolePlayers, Eula, Feature, GameWorlds, ProviderKind,
+    Recipe, RuntimeKind, Startup, SteamApp, Variable,
 };
 
 /// The shape of `native:`, for the JSON Schema. The engine reads it as a [`Recipe`].
@@ -76,6 +76,10 @@ pub struct Native {
     /// Players counted from console lines, for games with no query to ask.
     #[serde(default)]
     pub console_players: Option<ConsolePlayers>,
+    /// Where its worlds are and the setting that picks one, for games other than
+    /// Minecraft.
+    #[serde(default)]
+    pub worlds: Option<GameWorlds>,
     /// The command that tells every player something, with `{text}` for the message:
     /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
     #[serde(default)]
@@ -132,6 +136,9 @@ pub fn compile(egg: &Egg, id: &str) -> Option<Result<Recipe, String>> {
                 if recipe.provider == crate::catalog::recipe::ProviderKind::Steamcmd {
                     recipe.skip_steam_files();
                 }
+                if recipe.worlds.is_none() {
+                    recipe.worlds = egg.raptr.worlds.clone();
+                }
                 if recipe.console_players.is_none() {
                     recipe.console_players = egg
                         .raptr
@@ -180,6 +187,7 @@ pub fn canonical(value: &mut Value) {
         "commands",
         "backup_skip",
         "console_players",
+        "worlds",
         "announce",
     ];
     const STARTUP: &[&str] = &["command", "done", "done_any", "stop"];

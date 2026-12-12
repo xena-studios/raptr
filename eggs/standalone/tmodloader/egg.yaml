@@ -75,6 +75,12 @@ raptr:
     query: console
     join: '^(?:: )?(?P<name>[^()<>]+?)(?: \([^)]*\))? has joined\.$'
     leave: '^(?:: )?(?P<name>[^()<>]+?)(?: \([^)]*\))? has left\.$'
+  worlds:
+    dirs:
+    - saves/Worlds
+    files: '*.wld'
+    variables:
+    - WORLD_NAME
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/tmodloader

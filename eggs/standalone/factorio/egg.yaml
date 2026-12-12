@@ -94,6 +94,12 @@ raptr:
     query: console
     join: \[JOIN\] (?P<name>\S+) joined the game
     leave: \[LEAVE\] (?P<name>\S+) left the game
+  worlds:
+    dirs:
+    - saves
+    files: '*.zip'
+    variables:
+    - SAVE_NAME
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/factorio

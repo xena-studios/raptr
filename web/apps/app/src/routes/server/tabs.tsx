@@ -29,7 +29,8 @@ export const TABS: Tab[] = [
     id: "worlds",
     label: "Worlds",
     component: lazy(() => import("./worlds-tab")),
-    shows: (s) => has(s, "worlds"),
+    // Minecraft's worlds page, or another game's worlds by their files.
+    shows: (s) => has(s, "worlds") || s.game_worlds,
   },
   {
     id: "config",

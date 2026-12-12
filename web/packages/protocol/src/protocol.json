@@ -242,6 +242,7 @@
           "backup_skip",
           "mods",
           "workshop",
+          "game_worlds",
           "features",
           "java_needed",
           "diagnosis"
@@ -527,6 +528,10 @@
               "collection",
               "apply"
             ]
+          },
+          "game_worlds": {
+            "description": "Raptr knows where its game keeps its worlds (game_worlds_list), for games other\nthan Minecraft.",
+            "type": "boolean"
           },
           "features": {
             "description": "What else Raptr can do for it: what its egg lists that Raptr can do for its\ngame. Each has its own page.",
@@ -3346,6 +3351,160 @@
           },
           "mod": {
             "description": "The mod's id, from game_mods_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "game_worlds_list": {
+      "description": "A non-Minecraft game's worlds (Valheim, Terraria, tModLoader, tShock, Factorio): each world's files, size and last save, and which one the server plays.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "worlds",
+          "setting",
+          "active"
+        ],
+        "properties": {
+          "worlds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "files": {
+                  "description": "Its files, relative to the server's folder.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "size": {
+                  "description": "Bytes.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "modified": {
+                  "description": "When it was last saved (RFC 3339).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "active": {
+                  "description": "The one the server plays.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "files",
+                "size",
+                "modified",
+                "active"
+              ]
+            }
+          },
+          "setting": {
+            "description": "The setting that picks the world (\"World name\").",
+            "type": "string"
+          },
+          "active": {
+            "description": "The world it's set to, even before it's made.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "game_world_switch": {
+      "description": "Make a non-Minecraft game play another world from its next start; a new name makes a new world.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "A world from game_worlds_list, or a new name (made at the next start).",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "game_world_delete": {
+      "description": "Move one of a stopped non-Minecraft game's worlds to its trash (restorable for 7 days). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The world, from game_worlds_list.",
             "type": "string"
           },
           "confirm": {

@@ -227,6 +227,11 @@ export interface ServerStatusResult {
     apply: string;
   } | null;
   /**
+   * Raptr knows where its game keeps its worlds (game_worlds_list), for games other
+   * than Minecraft.
+   */
+  game_worlds: boolean;
+  /**
    * What else Raptr can do for it: what its egg lists that Raptr can do for its
    * game. Each has its own page.
    *
@@ -1366,6 +1371,86 @@ export interface GameModsRemoveParams {
 }
 
 export interface GameModsRemoveResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A non-Minecraft game's worlds (Valheim, Terraria, tModLoader, tShock, Factorio): each world's files, size and last save, and which one the server plays. */
+export interface GameWorldsListParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+}
+
+export interface GameWorldsListResult {
+  worlds: {
+    name: string;
+    /**
+     * Its files, relative to the server's folder.
+     */
+    files: string[];
+    /**
+     * Bytes.
+     */
+    size: number;
+    /**
+     * When it was last saved (RFC 3339).
+     */
+    modified: string | null;
+    /**
+     * The one the server plays.
+     */
+    active: boolean;
+  }[];
+  /**
+   * The setting that picks the world ("World name").
+   */
+  setting: string;
+  /**
+   * The world it's set to, even before it's made.
+   */
+  active: string;
+}
+
+/** Make a non-Minecraft game play another world from its next start; a new name makes a new world. */
+export interface GameWorldSwitchParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * A world from game_worlds_list, or a new name (made at the next start).
+   */
+  name: string;
+}
+
+export interface GameWorldSwitchResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Move one of a stopped non-Minecraft game's worlds to its trash (restorable for 7 days). Destructive: ask the user first. */
+export interface GameWorldDeleteParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The world, from game_worlds_list.
+   */
+  name: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface GameWorldDeleteResult {
   /**
    * What happened, in a sentence.
    */
@@ -5063,6 +5148,9 @@ export interface Methods {
   game_mods_list: { params: GameModsListParams; result: GameModsListResult; readOnly: true; destructive: false };
   game_mods_install: { params: GameModsInstallParams; result: GameModsInstallResult; readOnly: false; destructive: false };
   game_mods_remove: { params: GameModsRemoveParams; result: GameModsRemoveResult; readOnly: false; destructive: true };
+  game_worlds_list: { params: GameWorldsListParams; result: GameWorldsListResult; readOnly: true; destructive: false };
+  game_world_switch: { params: GameWorldSwitchParams; result: GameWorldSwitchResult; readOnly: false; destructive: false };
+  game_world_delete: { params: GameWorldDeleteParams; result: GameWorldDeleteResult; readOnly: false; destructive: true };
   workshop_list: { params: WorkshopListParams; result: WorkshopListResult; readOnly: true; destructive: false };
   workshop_set: { params: WorkshopSetParams; result: WorkshopSetResult; readOnly: false; destructive: false };
   backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
@@ -5154,4 +5242,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","workshop_list","workshop_set","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss"] as const satisfies readonly MethodName[];

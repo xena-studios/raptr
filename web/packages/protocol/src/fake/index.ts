@@ -33,6 +33,8 @@ type Line = Result<"console_tail">["lines"][number];
 
 interface FakeServer {
   id: string;
+  /** Another game's world setting (game_world_switch). */
+  world?: string;
   name: string;
   egg: string;
   game: string;
@@ -412,6 +414,7 @@ export class FakeEngine implements Transport {
   private readonly listeners = new Set<{ filter: SubscribeParams; on: (e: Event) => void }>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly gameMods = new Map<string, Result<"game_mods_list">>();
+  private readonly deletedWorlds = new Set<string>();
   private readonly speed: number;
 
   constructor(options: FakeOptions = {}) {
@@ -1163,6 +1166,7 @@ export class FakeEngine implements Transport {
             ? { source: "thunderstore", site: "Thunderstore", ready: true, note: null }
             : null,
         workshop: null,
+        game_worlds: s.egg === "standalone/terraria",
         java_needed: null,
         diagnosis: s.diagnosis,
       };
@@ -1400,6 +1404,33 @@ export class FakeEngine implements Transport {
         (this.gameMods.get(id) ?? []).filter((m) => m.id !== mod),
       );
       return { message: "Removed. It's gone from the next start." };
+    },
+    game_worlds_list: ({ id }) => {
+      const s = this.server(id);
+      const active = s.world ?? "World";
+      // A new name has no files until the server starts.
+      const names = ["World", "Hardmode"];
+      return {
+        worlds: names
+          .filter((n) => !this.deletedWorlds.has(`${id}/${n}`))
+          .map((n) => ({
+            name: n,
+            files: [`saves/Worlds/${n}.wld`],
+            size: 4_200_000,
+            modified: new Date(Date.now() - 3_600_000).toISOString(),
+            active: n === active,
+          })),
+        setting: "World name",
+        active,
+      };
+    },
+    game_world_switch: ({ id, name }) => {
+      this.server(id).world = name.trim();
+      return { message: `It plays ${name.trim()} from its next start.` };
+    },
+    game_world_delete: ({ id, name }) => {
+      this.deletedWorlds.add(`${id}/${name}`);
+      return { message: `Deleted ${name}. It's in the server's trash for 7 days.` };
     },
     workshop_list: () => ({ items: [], collection: false, apply: "restart" }),
     workshop_set: ({ items }) => ({ items, note: "Saved. They're downloaded at the next start." }),
