@@ -340,6 +340,18 @@ describe("the fake engine", () => {
     expect(before).toMatchObject({ release: "11.4.13", patch: "11.4.14", majors: ["11.8"] });
     const asked = await raptr.call("db_host_update", { id: "mariadb" }).catch((e) => e);
     expect((asked as RpcError).needsConfirm).toBe(true);
+    // Any update needs the SMP stopped: what it wrote meanwhile would be lost on a rollback.
+    const running = await raptr
+      .call("db_host_update", { id: "mariadb", confirm: true })
+      .catch((e) => e);
+    expect((running as RpcError).message).toMatch(/Stop Survival SMP first.*update it to/);
+    await raptr.call("stop", { id: "smp" });
+    for (
+      let i = 0;
+      i < 100 && (await raptr.call("server_status", { id: "smp" })).state !== "stopped";
+      i++
+    )
+      await settle();
     const started = await raptr.call("db_host_update", { id: "mariadb", confirm: true });
     expect(started).toMatchObject({ from: "11.4.13", to: "11.4.14", major: false });
     const patched = await done();
@@ -349,18 +361,6 @@ describe("the fake engine", () => {
     const backups = await raptr.call("db_host_backups", { id: "mariadb" });
     expect(backups[0]?.label).toBe("Before update to 11.4.14");
 
-    // A major move needs the SMP stopped.
-    const busy = await raptr
-      .call("db_host_update", { id: "mariadb", to: "11.8", confirm: true })
-      .catch((e) => e);
-    expect((busy as RpcError).message).toMatch(/Stop Survival SMP first/);
-    await raptr.call("stop", { id: "smp" });
-    for (
-      let i = 0;
-      i < 100 && (await raptr.call("server_status", { id: "smp" })).state !== "stopped";
-      i++
-    )
-      await settle();
     await raptr.call("db_host_update", { id: "mariadb", to: "11.8", confirm: true });
     const moved = await done();
     expect(moved).toMatchObject({ version: "11.8", release: "11.8.9", majors: [] });

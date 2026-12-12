@@ -50,7 +50,7 @@ export function Version({ host: h }: { host: DbHost }) {
   return (
     <Section
       title="Version"
-      description="Updates are backed up first and checked after; one that doesn't check clean is rolled back by itself."
+      description="Stop the servers using it before updating. Updates are backed up first and checked after; one that doesn't check clean is rolled back by itself."
     >
       <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -74,7 +74,7 @@ export function Version({ host: h }: { host: DbHost }) {
                 if (
                   await confirm({
                     title: `Update to ${u.patch}?`,
-                    description: `${h.name} is backed up, then stops for a moment while ${name} ${u.patch} starts on its data. If it doesn't check clean, it goes back to ${u.release} by itself.`,
+                    description: `Stop every server using ${h.name} first: what they wrote during the update would be lost if it goes back to its backup. ${h.name} is backed up, then stops for a moment while ${name} ${u.patch} starts on its data. If it doesn't check clean, it goes back to ${u.release} by itself.`,
                     confirm: "Update",
                   })
                 )

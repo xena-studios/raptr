@@ -1,7 +1,9 @@
 //! The doctor's database checks: each host that should run answers, its data is where it
-//! should be (its volume, with Raptr's mark in it), the disk it's on has room, nothing is
-//! published beyond 127.0.0.1 unless the host was opened to the network, and the
-//! passwords file can be read. Nothing here changes anything.
+//! should be (its volume, with Raptr's mark in it), the disk it's on has room, its
+//! container is published on 127.0.0.1 only (a host opened to other computers is reached
+//! through Raptr's own forwarder, never the container), a host opened on purpose has a
+//! list of who may connect (and TLS, over the internet), and the passwords file can be
+//! read. Nothing here changes anything.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,11 +27,11 @@ fn check(title: &str, status: Status, detail: impl Into<String>, fix: Option<&st
     }
 }
 
-/// Whether `host` may publish its port on the address `ip`. Raptr publishes on
-/// 127.0.0.1 only; a host opened to the network (its reach setting) allows more, and
-/// says so here.
-pub fn binding_allowed(host: &DbHost, ip: &str) -> bool {
-    let _ = host;
+/// Whether a host's container may publish a port on the address `ip`: 127.0.0.1 (or
+/// ::1) only, always. A host opened to other computers (its reach) is no exception: its
+/// container stays on 127.0.0.1, and Raptr's own forwarder, in Raptr's process, listens
+/// for other computers and checks them against the host's list.
+pub fn binding_allowed(ip: &str) -> bool {
     ip.parse::<std::net::IpAddr>()
         .is_ok_and(|ip| ip.is_loopback())
 }
@@ -227,7 +229,8 @@ async fn host_checks(inner: &Arc<Inner>, docker: &Docker, h: &DbHost, title: &st
 
     // Its data is where it should be.
     let data_title = format!("{title}: data");
-    out.push(data_check(docker, h, &name, spec.data_dir, &data_title).await);
+    let volume = host::volume_of(&inner.paths, h);
+    out.push(data_check(docker, h, &name, &volume, spec.data_dir, &data_title).await);
 
     // The disk has room, and nothing is published beyond this computer (while it runs).
     if running {
@@ -269,23 +272,115 @@ async fn host_checks(inner: &Arc<Inner>, docker: &Docker, h: &DbHost, title: &st
         let ports_title = format!("{title}: ports");
         let beyond = published(docker, &name)
             .await
-            .map(|p| published_beyond(&p, |ip| binding_allowed(h, ip)));
+            .map(|p| published_beyond(&p, binding_allowed));
+        let only_here = match super::reach::opened_on_purpose(inner, &h.id) {
+            Some(port) => format!(
+                "Its container is on 127.0.0.1 only; other computers connect through Raptr on \
+                 port {port}."
+            ),
+            None => "Only this computer can reach it (127.0.0.1).".into(),
+        };
         out.push(match beyond {
-            Some(b) if b.is_empty() => check(&ports_title, Status::Ok, "Only this computer can reach it (127.0.0.1).", None),
+            Some(b) if b.is_empty() => check(&ports_title, Status::Ok, only_here, None),
             Some(b) => check(
                 &ports_title,
                 Status::Fail,
                 format!("It's published beyond this computer, on {}.", b.join(", ")),
-                Some("Restart it from Databases: Raptr makes its container afresh, on 127.0.0.1 only."),
+                Some("Restart it from Databases: Raptr makes its container afresh, on 127.0.0.1 only (other computers connect through Raptr, when it's opened to them)."),
             ),
             None => check(&ports_title, Status::Warn, "Couldn't look at its container's ports.", None),
         });
     }
+    if let Some(c) = reach_check(inner, h, running, title) {
+        out.push(c);
+    }
     out
 }
 
-/// Its volume is there and holds Raptr's mark for it.
-async fn data_check(docker: &Docker, h: &DbHost, name: &str, data_dir: &str, title: &str) -> Check {
+/// A host opened to other computers: who may connect (a list, never empty), TLS over the
+/// internet, and Raptr listening for it while it runs. `None` when it's closed.
+fn reach_check(inner: &Inner, h: &DbHost, running: bool, title: &str) -> Option<Check> {
+    use super::reach::ReachMode;
+    let r = &h.reach;
+    let to = match r.mode {
+        ReachMode::Off => return None,
+        ReachMode::Lan => "the local network",
+        ReachMode::Internet => "the internet",
+    };
+    let title = format!("{title}: other computers");
+    let fix = Some("Open its page in Databases and change Access from other computers.");
+    let list = r.allowlist();
+    if list.is_empty() {
+        return Some(check(
+            &title,
+            Status::Fail,
+            format!("It's open to {to}, but its list of who may connect is empty."),
+            fix,
+        ));
+    }
+    if r.mode == ReachMode::Internet && !r.require_tls {
+        return Some(check(
+            &title,
+            Status::Fail,
+            "It's open to the internet without requiring TLS: passwords could cross it in plain.",
+            fix,
+        ));
+    }
+    if r.require_tls && !super::tls::has_ca(&inner.paths, &h.id) {
+        return Some(check(
+            &title,
+            Status::Fail,
+            "It requires TLS but has no CA certificate, so nobody can connect.",
+            Some("Turn Access from other computers off and on again: Raptr makes its CA."),
+        ));
+    }
+    if running && let Err(e) = super::reach::forwarder(inner, &h.id) {
+        return Some(check(
+            &title,
+            Status::Fail,
+            format!("It's open to {to}, but Raptr can't listen for it: {e}"),
+            fix,
+        ));
+    }
+    let tls = if r.require_tls {
+        "TLS required"
+    } else {
+        "TLS not required"
+    };
+    let n = list.nets().len();
+    let entries = if n == 1 { "entry" } else { "entries" };
+    if list.has_everyone() {
+        return Some(check(
+            &title,
+            Status::Warn,
+            format!(
+                "Open to {to} on port {} for anyone ({tls}): anyone may try its passwords.",
+                r.port
+            ),
+            fix,
+        ));
+    }
+    Some(check(
+        &title,
+        Status::Ok,
+        format!(
+            "Open to {to} on port {} for {n} allowed {entries} ({tls}).",
+            r.port
+        ),
+        None,
+    ))
+}
+
+/// Its volume (`volume`: [`host::volume_of`], another one after a major move) is there
+/// and holds Raptr's mark for it, read through its container `name`.
+async fn data_check(
+    docker: &Docker,
+    h: &DbHost,
+    name: &str,
+    volume: &str,
+    data_dir: &str,
+    title: &str,
+) -> Check {
     let gone_fix = Some(
         "Open it in Databases: restore its newest backup, or keep the data that's there if it's the right one.",
     );
@@ -300,13 +395,13 @@ async fn data_check(docker: &Docker, h: &DbHost, name: &str, data_dir: &str, tit
     let Some(want) = &h.volume_mark else {
         return check(title, Status::Ok, "Not set up yet.", None);
     };
-    match db::volume_exists(docker, name).await {
+    match db::volume_exists(docker, volume).await {
         Ok(false) => {
             return check(
                 title,
                 Status::Fail,
                 format!(
-                    "Its volume ({name}) is gone: the container engine was reset, or another one is in use."
+                    "Its volume ({volume}) is gone: the container engine was reset, or another one is in use."
                 ),
                 gone_fix,
             );
@@ -334,7 +429,7 @@ async fn data_check(docker: &Docker, h: &DbHost, name: &str, data_dir: &str, tit
         Ok(_) => check(
             title,
             Status::Fail,
-            format!("Its volume ({name}) isn't the one it had: it's empty or another one."),
+            format!("Its volume ({volume}) isn't the one it had: it's empty or another one."),
             gone_fix,
         ),
         Err(_) => check(
@@ -358,13 +453,55 @@ mod tests {
     }
 
     #[test]
-    fn only_loopback_is_allowed_for_now() {
-        let h = DbHost::test();
-        assert!(binding_allowed(&h, "127.0.0.1"));
-        assert!(binding_allowed(&h, "::1"));
-        assert!(!binding_allowed(&h, "0.0.0.0"));
-        assert!(!binding_allowed(&h, "192.168.1.20"));
-        assert!(!binding_allowed(&h, ""));
+    fn containers_publish_on_loopback_only() {
+        assert!(binding_allowed("127.0.0.1"));
+        assert!(binding_allowed("::1"));
+        assert!(!binding_allowed("0.0.0.0"));
+        assert!(!binding_allowed("192.168.1.20"));
+        assert!(!binding_allowed(""));
+    }
+
+    #[test]
+    fn a_host_opened_on_purpose_is_checked() {
+        use super::super::reach::{AllowEntry, Reach, ReachMode};
+        let (_dir, core) = super::super::plugins::tests::core_with_link(&[]);
+        let inner = &core.inner;
+        let open = |mode, allow: &[&str], require_tls| DbHost {
+            reach: Reach {
+                mode,
+                port: 33306,
+                allow: allow
+                    .iter()
+                    .map(|a| AllowEntry {
+                        address: a.to_string(),
+                        note: String::new(),
+                    })
+                    .collect(),
+                require_tls,
+                ..Reach::default()
+            },
+            ..DbHost::test()
+        };
+        let status = |h: &DbHost| reach_check(inner, h, false, "MariaDB").map(|c| c.status);
+        assert_eq!(status(&DbHost::test()), None);
+        assert_eq!(status(&open(ReachMode::Lan, &[], true)), Some(Status::Fail));
+        assert_eq!(
+            status(&open(ReachMode::Internet, &["203.0.113.7"], false)),
+            Some(Status::Fail)
+        );
+        // TLS required, but no CA yet.
+        let lan = open(ReachMode::Lan, &["192.168.1.0/24"], true);
+        assert_eq!(status(&lan), Some(Status::Fail));
+        super::super::tls::ensure_ca(&inner.paths, "mariadb").unwrap();
+        assert_eq!(status(&lan), Some(Status::Ok));
+        assert_eq!(
+            status(&open(ReachMode::Lan, &["192.168.1.0/24"], false)),
+            Some(Status::Ok)
+        );
+        assert_eq!(
+            status(&open(ReachMode::Internet, &["0.0.0.0/0"], true)),
+            Some(Status::Warn)
+        );
     }
 
     #[test]

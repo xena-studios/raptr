@@ -233,8 +233,11 @@ function Connect({ host: h, reach: r }: { host: DbHost; reach: Reach }) {
       {r.connections.length > 0 && (
         <ul className="flex flex-col divide-y rounded-lg border bg-card">
           {r.connections.map((c) => (
-            <li key={c.database} className="flex flex-col gap-2 px-4 py-3">
-              <p className="font-mono text-sm font-medium">{c.database}</p>
+            <li key={`${c.database}/${c.user}`} className="flex flex-col gap-2 px-4 py-3">
+              <p className="font-mono text-sm font-medium">
+                {c.database}
+                <span className="font-normal text-muted-foreground"> as {c.user}</span>
+              </p>
               <CopyLine label="URL" value={c.url} />
               <CopyLine label="Command" value={c.command} />
             </li>
@@ -242,8 +245,8 @@ function Connect({ host: h, reach: r }: { host: DbHost; reach: Reach }) {
         </ul>
       )}
       <p className="text-xs text-muted-foreground">
-        The password is the database's own (see it above). Keep the CA certificate next to the
-        client: {r.ca_file}.
+        Each user signs in with its own password: the database's is above, a read-only user's is on
+        its database's page. Keep the CA certificate next to the client: {r.ca_file}.
       </p>
     </div>
   );

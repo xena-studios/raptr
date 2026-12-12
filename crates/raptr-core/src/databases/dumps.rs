@@ -368,7 +368,7 @@ fn databases_of(inner: &Inner, host: &str) -> Vec<super::Database> {
 
 /// Each database of `host` and its user, with its saved password: after a restore, and
 /// into a host set up afresh. (Valkey's users are in the file it reads at every start.)
-async fn restore_users(inner: &Arc<Inner>, host: &DbHost) -> Result<()> {
+pub(crate) async fn restore_users(inner: &Arc<Inner>, host: &DbHost) -> Result<()> {
     for d in databases_of(inner, &host.id) {
         let Some(password) = secrets::get(&inner.paths, &password_key(&d.id))? else {
             continue;

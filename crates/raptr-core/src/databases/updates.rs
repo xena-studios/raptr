@@ -6,7 +6,8 @@
 //!   until it answers and check it (MariaDB `mariadb-check` of every table, PostgreSQL a
 //!   query in each database, Valkey `PING` and `DBSIZE`). Otherwise back to the old image,
 //!   and when the new version changed the volume (or the old one doesn't check clean on
-//!   it), the dump goes back in.
+//!   it), the dump goes back in. Like a major move, it needs every linked server
+//!   stopped: what they wrote during it would be lost if the dump goes back in.
 //! - **Major moves** (11.4 → 11.8, 17 → 18, 8.1 → 9.1), asked for one by one, with every
 //!   linked server stopped: a dump, a new volume, the new version set up on it, the dump
 //!   and the users with their passwords put in, a check, and only then is the new volume
@@ -14,7 +15,8 @@
 //!   fails on the way leaves the host on its old volume, untouched. A move cut short by
 //!   Raptr closing is undone at the next launch.
 //! - **Go back**: a dump of what's there now ("Before going back to 11.4", kept), then the
-//!   old volume and image again. What was written since the move is in that dump only.
+//!   old volume and image again, with the users and read-only users as they are now.
+//!   What was written since the move is in that dump only.
 //!
 //! Each step is reported in the host's update progress (`progress`), shown on its page.
 
@@ -168,8 +170,9 @@ pub(crate) fn start(inner: &Arc<Inner>, id: &str, to: Option<&str>) -> Result<Pr
     }
     let target = versions::target(h.engine, &h.version, &host::image_of(&h), to)
         .map_err(Error::InvalidState)?;
-    if let Target::Major(line, _) = target {
-        check_can_move(inner, &h, &line.line)?;
+    match &target {
+        Target::Major(line, _) => check_can_move(inner, &h, &line.line)?,
+        Target::Patch(r) => check_can_patch(inner, &h, &r.version)?,
     }
     let (to, is_major) = match target {
         Target::Patch(r) => (r.version.clone(), false),
@@ -216,6 +219,15 @@ pub(crate) fn start(inner: &Arc<Inner>, id: &str, to: Option<&str>) -> Result<Pr
         });
     }));
     Ok(started)
+}
+
+/// A patch update needs every linked server stopped too: what they'd write while it runs
+/// would be lost if it rolls back to the backup from before it.
+fn check_can_patch(inner: &Inner, h: &DbHost, version: &str) -> Result<()> {
+    host::require_stopped(
+        &host::running_of(inner, &host::servers_of(inner, &h.id)),
+        &format!("update it to {} {version}", h.engine.name()),
+    )
 }
 
 /// A major move needs every linked server stopped, and no old volume still kept.
@@ -281,6 +293,8 @@ async fn patch(inner: &Arc<Inner>, id: &str, to: &Release) -> std::result::Resul
 
     // Nothing has changed until the old image is replaced.
     let not_started = |e: Error| Undo::RolledBack(format!("{name} wasn't updated: {e}"));
+    // Servers may have started since it was asked for.
+    check_can_patch(inner, &before, &to.version).map_err(not_started)?;
     step(inner, id, format!("Backing up {name}"));
     host::start_locked(inner, id, &say)
         .await
@@ -693,7 +707,13 @@ async fn go_back_locked(inner: &Arc<Inner>, id: &str) -> Result<String> {
     })?;
     inner.emit(Event::DatabasesChanged);
     host::start_locked(inner, id, &quiet).await?;
-    let back = running_version(&host::host(inner, id)?);
+    let h_back = host::host(inner, id)?;
+    // Users and read-only users made or given new passwords since the move, as they are
+    // now (the older data has them as they were).
+    if let Err(e) = dumps::restore_users(inner, &h_back).await {
+        tracing::warn!("database host {id}: couldn't bring its users back after going back: {e}");
+    }
+    let back = running_version(&h_back);
     let old = p.volume.unwrap_or_else(|| name.clone());
     if backed_up && newer != old {
         db::remove_volume(&docker, &newer).await?;

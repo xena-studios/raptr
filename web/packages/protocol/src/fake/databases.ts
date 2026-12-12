@@ -850,7 +850,10 @@ export class FakeDatabases {
 
   hostUpdate({ id, to, confirm }: Params<"db_host_update">): Result<"db_host_update"> {
     const h = this.host(id);
-    this.needsConfirm(confirm, `Update ${h.name}? It's backed up first and stops for a moment.`);
+    this.needsConfirm(
+      confirm,
+      `Update ${h.name}? Stop the servers using it first; it's backed up, then stops for a moment.`,
+    );
     if (h.state === "data_gone") throw failed(`${h.name}'s data is gone: restore a backup first.`);
     if (h.update?.state === "running") throw failed(`${h.name} is updating already.`);
     const options = this.hostUpdates({ id });
@@ -867,10 +870,17 @@ export class FakeDatabases {
     if (!major && !newer(release, h.release)) throw failed(`It already runs ${release} or newer.`);
     if (major && line && !newer(line.line, h.version))
       throw failed(`${ENGINES[h.engine].name} can't go back to an older version.`);
+    // Every update needs the servers stopped: what they'd write during it would be lost if
+    // it goes back to the backup from before.
+    for (const d of this.dbs.values())
+      if (d.host === id)
+        this.needsStopped(
+          d,
+          major
+            ? `move it to ${ENGINES[h.engine].name} ${line?.line}`
+            : `update it to ${ENGINES[h.engine].name} ${release}`,
+        );
     if (major) {
-      for (const d of this.dbs.values())
-        if (d.host === id)
-          this.needsStopped(d, `move it to ${ENGINES[h.engine].name} ${line?.line}`);
       if (h.previous)
         throw failed(`${h.name} still keeps its ${h.previous.version} data. Go back first.`);
     }

@@ -202,7 +202,8 @@ into a new volume, the old one kept 7 days for "Go back".
 As built (stage 3): the versions table is `crates/raptr-core/src/databases/versions.json`
 (per engine its lines, oldest first, the first being what new hosts get, and each line's
 tested releases pinned by digest; only images out two weeks), and a host records the
-exact image it runs. A patch update dumps ("Before update to 11.4.14"), makes the
+exact image it runs. A patch update needs every linked server stopped (what they'd write
+during it would be lost if it rolls back to the dump), dumps ("Before update to 11.4.14"), makes the
 container again on the new image with the same volume, waits until it answers and checks
 it (`mariadb-check` of every table; a query in each PostgreSQL database; Valkey `PING`
 and `DBSIZE`); otherwise it goes back to the old image, and puts the dump back when the

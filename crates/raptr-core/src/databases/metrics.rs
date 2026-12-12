@@ -189,8 +189,9 @@ async fn started_at(docker: &Docker, name: &str) -> Option<String> {
 struct Seen {
     /// The newest sample, and when it was taken.
     latest: Option<(Instant, Arc<HostMetrics>)>,
-    /// What the volume took, and when it was read.
-    volume: Option<(Instant, Option<u64>)>,
+    /// What the volume took, when it was read, and which volume it was (a major move
+    /// gives the host another).
+    volume: Option<(Instant, String, Option<u64>)>,
     /// Watched until then.
     watched_until: Option<Instant>,
 }
@@ -317,8 +318,14 @@ pub(crate) async fn sample(inner: &Arc<Inner>, id: &str) -> Result<Arc<HostMetri
         databases: Vec::new(),
         at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
     };
-    let volume = with(|r| r.hosts.get(&key).and_then(|s| s.volume));
-    m.volume_bytes = volume.and_then(|(_, v)| v);
+    let volume_name = host::volume_of(&inner.paths, &h);
+    let volume = with(|r| {
+        r.hosts
+            .get(&key)
+            .and_then(|s| s.volume.clone())
+            .filter(|(_, name, _)| *name == volume_name)
+    });
+    m.volume_bytes = volume.as_ref().and_then(|(_, _, v)| *v);
     if state == HostState::Running
         && let Ok(docker) = docker::connect().await
     {
@@ -333,11 +340,11 @@ pub(crate) async fn sample(inner: &Arc<Inner>, id: &str) -> Result<Arc<HostMetri
         m.started_at = started;
         m.disk = disk;
         m.connections = connections;
-        if volume.is_none_or(|(at, _)| at.elapsed() >= VOLUME_EVERY) {
+        if volume.is_none_or(|(at, _, _)| at.elapsed() >= VOLUME_EVERY) {
             m.volume_bytes = volume_size(&docker, &key, h.engine).await;
             with(|r| {
                 r.hosts.entry(key.clone()).or_default().volume =
-                    Some((Instant::now(), m.volume_bytes));
+                    Some((Instant::now(), volume_name.clone(), m.volume_bytes));
             });
             let _ = host::refresh_sizes(inner, id).await;
         }

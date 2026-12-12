@@ -121,7 +121,7 @@ impl Reach {
         self.mode != ReachMode::Off && self.port != 0
     }
 
-    fn allowlist(&self) -> Allowlist {
+    pub(crate) fn allowlist(&self) -> Allowlist {
         // Entries are checked when saved; one that no longer reads lets nobody in.
         Allowlist::parse(self.allow.iter().map(|e| e.address.as_str())).unwrap_or_default()
     }
@@ -940,6 +940,20 @@ pub(crate) fn opened_on_purpose(inner: &Inner, host: &str) -> Option<u16> {
     h.reach.is_open().then_some(h.reach.port)
 }
 
+/// Whether Raptr's forwarder listens for `host` now (`Ok(false)`: it isn't meant to,
+/// the host being stopped or closed), or why it can't.
+pub(crate) fn forwarder(inner: &Inner, host: &str) -> std::result::Result<bool, String> {
+    let slots = inner.dbs.reach.0.lock().unwrap_or_else(|e| e.into_inner());
+    match slots.get(host) {
+        Some(slot) if slot.running.is_some() => Ok(true),
+        Some(slot) => Err(slot
+            .error
+            .clone()
+            .unwrap_or_else(|| "it isn't listening".into())),
+        None => Ok(false),
+    }
+}
+
 /// The host is gone: stop listening and forget its CA.
 pub(crate) fn forget(inner: &Inner, host: &str) {
     inner
@@ -1266,22 +1280,28 @@ async fn view(inner: &Inner, id: &str) -> Result<ReachView> {
         .or_else(|| public.or(lan).map(|ip| ip.to_canonical().to_string()))
         .unwrap_or_else(|| "this-computer".into());
     let ca_file = tls::ca_download_name(id);
-    let connections = inner
-        .dbs
-        .snapshot()
+    // Each database's own user, and its read-only user (if it has one): both connect
+    // like any client, through the forwarder, with TLS when it's required.
+    let state = inner.dbs.snapshot();
+    let connections = state
         .databases
         .iter()
         .filter(|d| d.host == id)
-        .map(|d| {
-            remote_connection(
-                h.engine,
-                &address,
-                port,
-                &d.name,
-                &d.user,
-                h.reach.require_tls,
-                &ca_file,
-            )
+        .flat_map(|d| {
+            let reader = state.reader(&d.id).filter(|r| !r.removed);
+            std::iter::once(&d.user)
+                .chain(reader.map(|r| &r.user))
+                .map(|user| {
+                    remote_connection(
+                        h.engine,
+                        &address,
+                        port,
+                        &d.name,
+                        user,
+                        h.reach.require_tls,
+                        &ca_file,
+                    )
+                })
         })
         .collect();
     Ok(ReachView {

@@ -365,7 +365,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DbHostUpdate, DbHostUpdateStarted>(
         "db_host_update",
-        "Update a database host. Without to: its newer patch release, in place (backed up first, checked after, rolled back to the old release and the backup if it doesn't check clean). With to (a newer version from db_host_updates, e.g. \"11.8\"): a major move, with every linked server stopped first, into a new volume, the old one kept 7 days for db_host_go_back. Returns at once; follow it with db_host_updates. Ask the user first and pass confirm.",
+        "Update a database host; every server linked to it must be stopped first. Without to: its newer patch release, in place (backed up first, checked after, rolled back to the old release and the backup if it doesn't check clean). With to (a newer version from db_host_updates, e.g. \"11.8\"): a major move into a new volume, the old one kept 7 days for db_host_go_back. Returns at once; follow it with db_host_updates. Ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<DbHostGoBack, Done>(
