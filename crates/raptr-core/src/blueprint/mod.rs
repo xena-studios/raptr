@@ -28,6 +28,10 @@ pub use lock::{Fit, LOCK_FILE, Lock};
 use crate::catalog::recipe::{AddonKind, Recipe};
 use crate::{Error, Result};
 
+/// Where editors find the blueprint's JSON Schema (`#:schema` at the top of the file).
+pub const SCHEMA_URL: &str =
+    "https://raw.githubusercontent.com/xena-studios/raptr/main/schemas/raptr-blueprint.schema.json";
+
 /// The blueprint's file name.
 pub const FILE: &str = "raptr-blueprint.toml";
 

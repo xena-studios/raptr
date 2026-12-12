@@ -692,9 +692,16 @@ function SaveDialog({ server, onClose }: { server: ServerDetails; onClose: () =>
     .replace(/^-|-$/g, "");
   const [folder, setFolder] = useState(`~/Projects/${slug || "server"}`);
   const [follow, setFollow] = useState(true);
+  const [onlyChanges, setOnlyChanges] = useState(true);
   const save = useMutation({
     mutationFn: () =>
-      raptr.call("blueprint_save", { id, folder: folder.trim(), link: follow, confirm: true }),
+      raptr.call("blueprint_save", {
+        id,
+        folder: folder.trim(),
+        link: follow,
+        overlays: onlyChanges,
+        confirm: true,
+      }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["blueprint", id] }),
   });
   const done = save.data;
@@ -778,6 +785,20 @@ function SaveDialog({ server, onClose }: { server: ServerDetails; onClose: () =>
               />
             </Field>
             <div className="flex items-center justify-between gap-4 text-sm">
+              <span id="bp-only-label">
+                Only what you changed
+                <span className="block text-xs text-muted-foreground">
+                  Keeps just the settings that differ from a fresh server, so updates bring their
+                  new defaults. Takes a minute: Raptr starts a copy once to compare.
+                </span>
+              </span>
+              <Switch
+                checked={onlyChanges}
+                onCheckedChange={setOnlyChanges}
+                aria-labelledby="bp-only-label"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4 text-sm">
               <span id="bp-follow-label">
                 Follow it from now on
                 <span className="block text-xs text-muted-foreground">
@@ -810,7 +831,7 @@ function SaveDialog({ server, onClose }: { server: ServerDetails; onClose: () =>
                 form="save-blueprint"
                 disabled={!folder.trim() || save.isPending}
               >
-                {save.isPending ? "Saving…" : "Save"}
+                {save.isPending ? (onlyChanges ? "Comparing…" : "Saving…") : "Save"}
               </Button>
             </>
           )}

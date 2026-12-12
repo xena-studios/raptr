@@ -274,7 +274,7 @@ fn a_server_saves_as_a_blueprint_and_follows_it() {
 
     let out = dir.path().join("bp");
     let saved = core
-        .block_on(core.blueprint_save(&id, out.clone(), true))
+        .block_on(core.blueprint_save(&id, out.clone(), true, false))
         .unwrap();
     assert_eq!(saved.jars, ["OurOwn.jar"]);
     assert_eq!(saved.secrets.len(), 2, "{:?}", saved.secrets);
@@ -288,7 +288,7 @@ fn a_server_saves_as_a_blueprint_and_follows_it() {
     assert!(out.join("jars/OurOwn.jar").is_file());
     // Not empty any more: a second save there is refused.
     assert!(
-        core.block_on(core.blueprint_save(&id, out.clone(), false))
+        core.block_on(core.blueprint_save(&id, out.clone(), false, false))
             .is_err()
     );
 

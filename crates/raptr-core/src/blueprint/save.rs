@@ -429,3 +429,415 @@ mod tests {
         );
     }
 }
+
+// ---- Overlays: only what changed from the defaults --------------------------------
+
+use super::format::Format;
+use serde_json::Value;
+
+/// An overlay of `server` over `default`: only the keys the server changed or added,
+/// with the comments above them. `None` when it can't be made exactly (keep the whole
+/// file then); `Some("")` when nothing changed.
+pub fn overlay(format: Format, server: &str, default: &str) -> Option<String> {
+    let adopted = adopt_own_values(format, server, default);
+    let default = adopted.as_str();
+    let text = match format {
+        Format::Properties => overlay_lines(server, default, false)?,
+        Format::Ini => overlay_lines(server, default, true)?,
+        Format::Yaml => overlay_yaml(server, default)?,
+        Format::Json => overlay_json(server, default)?,
+        Format::Toml => overlay_toml(server, default)?,
+    };
+    // Merged back onto the defaults, it has to give the server's file exactly.
+    if text.trim().is_empty() {
+        return same_data(format, server, default).then(String::new);
+    }
+    let merged = super::merge::merge(format, default, &text).ok()?;
+    same_data(format, &merged.text, server).then_some(text)
+}
+
+/// Keys whose values belong to the computer or the install, not to a blueprint: ports,
+/// the address to listen on, and ids each install makes up.
+const OWN_KEYS: &[&str] = &[
+    "server-port",
+    "query.port",
+    "rcon.port",
+    "server-ip",
+    "serverUuid",
+    "server-uuid",
+    "server-id",
+];
+
+/// The defaults, with the server's own values for [`OWN_KEYS`] (so they never count as
+/// changes).
+fn adopt_own_values(format: Format, server: &str, default: &str) -> String {
+    match format {
+        Format::Properties => {
+            let pairs: Vec<(String, String)> = line_pairs(server, false)
+                .into_iter()
+                .filter(|((_, k), _)| OWN_KEYS.contains(&k.as_str()))
+                .map(|((_, k), v)| (k, v))
+                .collect();
+            let pairs: Vec<(&str, String)> =
+                pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+            if pairs.is_empty() {
+                default.to_string()
+            } else {
+                crate::minecraft::properties::apply(default, &pairs)
+            }
+        }
+        Format::Yaml => {
+            let Ok(Value::Object(s)) = serde_norway::from_str::<Value>(server) else {
+                return default.to_string();
+            };
+            let own: serde_json::Map<String, Value> = s
+                .into_iter()
+                .filter(|(k, _)| OWN_KEYS.contains(&k.as_str()))
+                .collect();
+            if own.is_empty() {
+                return default.to_string();
+            }
+            let Ok(text) = serde_norway::to_string(&Value::Object(own)) else {
+                return default.to_string();
+            };
+            super::merge::merge(Format::Yaml, default, &text)
+                .map(|m| m.text)
+                .unwrap_or_else(|_| default.to_string())
+        }
+        _ => default.to_string(),
+    }
+}
+
+/// Whether two files hold the same settings.
+fn same_data(format: Format, a: &str, b: &str) -> bool {
+    match format {
+        Format::Properties | Format::Ini => {
+            line_pairs(a, format == Format::Ini) == line_pairs(b, format == Format::Ini)
+        }
+        Format::Yaml => {
+            let pa: Option<Value> = serde_norway::from_str(a).ok();
+            let pb: Option<Value> = serde_norway::from_str(b).ok();
+            pa.is_some() && pa == pb
+        }
+        Format::Json => {
+            let pa: Option<Value> = serde_json::from_str(a).ok();
+            pa.is_some() && pa == serde_json::from_str(b).ok()
+        }
+        Format::Toml => {
+            let pa: Option<toml::Table> = a.parse().ok();
+            pa.is_some() && pa == b.parse().ok()
+        }
+    }
+}
+
+/// `(section, key) → value` of a properties or INI file.
+fn line_pairs(text: &str, sections: bool) -> std::collections::BTreeMap<(String, String), String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut section = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with(['#', '!', ';']) {
+            continue;
+        }
+        if sections && t.starts_with('[') && t.ends_with(']') {
+            section = t[1..t.len() - 1].to_string();
+            continue;
+        }
+        let sep = if sections {
+            t.find('=')
+        } else {
+            t.find(['=', ':'])
+        };
+        if let Some(at) = sep {
+            out.insert(
+                (section.clone(), t[..at].trim().to_string()),
+                t[at + 1..].trim().to_string(),
+            );
+        }
+    }
+    out
+}
+
+/// Properties and INI: the changed lines, with the comments right above them (and
+/// their section headers).
+fn overlay_lines(server: &str, default: &str, sections: bool) -> Option<String> {
+    let defaults = line_pairs(default, sections);
+    let mut out: Vec<String> = Vec::new();
+    let mut comments: Vec<&str> = Vec::new();
+    let mut section = String::new();
+    let mut section_written = String::from("\u{0}");
+    for line in server.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            comments.clear();
+            continue;
+        }
+        if t.starts_with(['#', '!', ';']) {
+            comments.push(line);
+            continue;
+        }
+        if sections && t.starts_with('[') && t.ends_with(']') {
+            section = t[1..t.len() - 1].to_string();
+            comments.clear();
+            continue;
+        }
+        let sep = if sections {
+            t.find('=')
+        } else {
+            t.find(['=', ':'])
+        };
+        if let Some(at) = sep {
+            let key = (section.clone(), t[..at].trim().to_string());
+            let value = t[at + 1..].trim();
+            if defaults.get(&key).map(String::as_str) != Some(value) {
+                if sections && section_written != section {
+                    if !section.is_empty() {
+                        out.push(format!("[{section}]"));
+                    }
+                    section_written = section.clone();
+                }
+                out.extend(comments.iter().map(|c| c.to_string()));
+                out.push(line.to_string());
+            }
+        }
+        comments.clear();
+    }
+    Some(if out.is_empty() {
+        String::new()
+    } else {
+        out.join("\n") + "\n"
+    })
+}
+
+/// JSON: the changed values only (objects merge; anything else is whole).
+fn diff_value(server: &Value, default: &Value) -> Option<Value> {
+    match (server, default) {
+        (Value::Object(s), Value::Object(d)) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in s {
+                match d.get(k) {
+                    Some(dv) => {
+                        if let Some(changed) = diff_value(v, dv) {
+                            out.insert(k.clone(), changed);
+                        }
+                    }
+                    None => {
+                        out.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            (!out.is_empty()).then_some(Value::Object(out))
+        }
+        (s, d) if s == d => None,
+        (s, _) => Some(s.clone()),
+    }
+}
+
+fn overlay_json(server: &str, default: &str) -> Option<String> {
+    let s: Value = serde_json::from_str(server).ok()?;
+    let d: Value = serde_json::from_str(default).ok()?;
+    match diff_value(&s, &d) {
+        None => Some(String::new()),
+        Some(v) => Some(serde_json::to_string_pretty(&v).ok()? + "\n"),
+    }
+}
+
+/// TOML: the changed keys, keeping their comments (`toml_edit` carries them along).
+fn overlay_toml(server: &str, default: &str) -> Option<String> {
+    let s: toml_edit::DocumentMut = server.parse().ok()?;
+    let d: toml_edit::DocumentMut = default.parse().ok()?;
+    fn walk(s: &toml_edit::Table, d: Option<&toml_edit::Table>) -> toml_edit::Table {
+        let mut out = toml_edit::Table::new();
+        out.set_implicit(true);
+        for (k, item) in s.iter() {
+            let dv = d.and_then(|d| d.get(k));
+            match item {
+                toml_edit::Item::Table(t) => {
+                    let sub = walk(t, dv.and_then(|v| v.as_table()));
+                    if !sub.is_empty() {
+                        let mut sub = sub;
+                        sub.decor_mut().clone_from(t.decor());
+                        out.insert(k, toml_edit::Item::Table(sub));
+                    }
+                }
+                other => {
+                    let same = match (other.as_value(), dv.and_then(|v| v.as_value())) {
+                        (Some(a), Some(b)) => a.to_string().trim() == b.to_string().trim(),
+                        _ => false,
+                    };
+                    if !same {
+                        out.insert(k, other.clone());
+                        if let (Some(mut key), Some(orig)) = (out.key_mut(k), s.key(k)) {
+                            key.leaf_decor_mut().clone_from(orig.leaf_decor());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+    let table = walk(s.as_table(), Some(d.as_table()));
+    let doc = toml_edit::DocumentMut::from(table);
+    Some(doc.to_string())
+}
+
+/// YAML: the lines on the way to each changed value (and a changed value's own
+/// block), with the comments right above them. Checked by the caller.
+fn overlay_yaml(server: &str, default: &str) -> Option<String> {
+    let s: Value = serde_norway::from_str(server).ok()?;
+    let d: Value = if default.trim().is_empty() {
+        Value::Object(Default::default())
+    } else {
+        serde_norway::from_str(default).ok()?
+    };
+    let Some(changed) = diff_value(&s, &d) else {
+        return Some(String::new());
+    };
+    // The changed paths.
+    let mut paths: Vec<Vec<String>> = Vec::new();
+    fn collect(v: &Value, path: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+        match v {
+            Value::Object(m) if !m.is_empty() => {
+                for (k, v) in m {
+                    path.push(k.clone());
+                    collect(v, path, out);
+                    path.pop();
+                }
+            }
+            _ => out.push(path.clone()),
+        }
+    }
+    collect(&changed, &mut Vec::new(), &mut paths);
+
+    let lines: Vec<&str> = server.lines().collect();
+    let mut keep = vec![false; lines.len()];
+    // Each line's key path, by indentation.
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut line_path: Vec<Option<Vec<String>>> = vec![None; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim_start();
+        if t.is_empty() || t.starts_with('#') || t.starts_with('-') {
+            continue;
+        }
+        let indent = line.len() - t.len();
+        let Some(colon) = t.find(':') else { continue };
+        let key = t[..colon].trim().trim_matches(['"', '\'']).to_string();
+        while stack.last().is_some_and(|(ind, _)| *ind >= indent) {
+            stack.pop();
+        }
+        stack.push((indent, key));
+        line_path[i] = Some(stack.iter().map(|(_, k)| k.clone()).collect());
+    }
+    for (i, p) in line_path.iter().enumerate() {
+        let Some(p) = p else { continue };
+        let on_the_way = paths.iter().any(|c| c.starts_with(p));
+        if !on_the_way {
+            continue;
+        }
+        keep[i] = true;
+        // A changed value: its own block (lists, nested values) too.
+        if paths.iter().any(|c| c == p) {
+            let indent = lines[i].len() - lines[i].trim_start().len();
+            for j in i + 1..lines.len() {
+                let t = lines[j].trim_start();
+                if t.is_empty() {
+                    continue;
+                }
+                let ind = lines[j].len() - t.len();
+                if ind <= indent && !t.starts_with('-') {
+                    break;
+                }
+                if ind < indent {
+                    break;
+                }
+                keep[j] = true;
+            }
+        }
+        // The comments right above it.
+        let mut j = i;
+        while j > 0 && lines[j - 1].trim_start().starts_with('#') {
+            j -= 1;
+            keep[j] = true;
+        }
+    }
+    let out: Vec<&str> = lines
+        .iter()
+        .zip(&keep)
+        .filter(|(_, k)| **k)
+        .map(|(l, _)| *l)
+        .collect();
+    Some(out.join("\n") + "\n")
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn properties_keep_changed_lines_and_their_comments() {
+        let default = "motd=A Minecraft Server\nview-distance=10\nmax-players=20\n";
+        let server = "# Raptr\nmotd=A Minecraft Server\n# MostWanted: shorter\nview-distance=8\nmax-players=20\nwhite-list=true\n";
+        assert_eq!(
+            overlay(Format::Properties, server, default).unwrap(),
+            "# MostWanted: shorter\nview-distance=8\nwhite-list=true\n"
+        );
+        assert_eq!(overlay(Format::Properties, default, default).unwrap(), "");
+        // Ports and install ids aren't the blueprint's.
+        assert_eq!(
+            overlay(
+                Format::Properties,
+                "server-port=25611\nmotd=x\n",
+                "server-port=25565\nmotd=x\n"
+            )
+            .unwrap(),
+            ""
+        );
+        assert_eq!(
+            overlay(
+                Format::Yaml,
+                "enabled: true\nserverUuid: abc\n",
+                "enabled: true\nserverUuid: def\n"
+            )
+            .unwrap(),
+            ""
+        );
+    }
+
+    #[test]
+    fn yaml_keeps_the_way_to_each_change_with_comments() {
+        let default = "world-settings:\n  default:\n    view-distance: 10\n    mob-spawn-range: 8\nsettings:\n  debug: false\n";
+        let server = "# spigot\nworld-settings:\n  default:\n    # MostWanted: shorter\n    view-distance: 6\n    mob-spawn-range: 8\nsettings:\n  debug: false\n  bungeecord: true\n";
+        let o = overlay(Format::Yaml, server, default).unwrap();
+        assert_eq!(
+            o,
+            "# spigot\nworld-settings:\n  default:\n    # MostWanted: shorter\n    view-distance: 6\nsettings:\n  bungeecord: true\n"
+        );
+    }
+
+    #[test]
+    fn yaml_lists_come_whole() {
+        let default = "worlds:\n- world\nx: 1\n";
+        let server = "worlds:\n- world\n- lobby\nx: 1\n";
+        let o = overlay(Format::Yaml, server, default).unwrap();
+        assert_eq!(o, "worlds:\n- world\n- lobby\n");
+    }
+
+    #[test]
+    fn toml_and_json() {
+        let default = "bind = \"0.0.0.0:25577\"\n[servers]\nlobby = \"127.0.0.1:30066\"\n";
+        let server = "# Velocity\nbind = \"0.0.0.0:25565\" # ours\n[servers]\nlobby = \"127.0.0.1:30066\"\nsurvival = \"127.0.0.1:25566\"\n";
+        let o = overlay(Format::Toml, server, default).unwrap();
+        assert!(o.contains("bind = \"0.0.0.0:25565\""), "{o}");
+        assert!(o.contains("survival") && !o.contains("lobby"), "{o}");
+        let o = overlay(
+            Format::Json,
+            "{\"a\":1,\"b\":{\"c\":2,\"d\":3}}",
+            "{\"a\":1,\"b\":{\"c\":2,\"d\":4}}",
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&o).unwrap(),
+            serde_json::json!({"b": {"d": 3}})
+        );
+    }
+}

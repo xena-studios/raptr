@@ -389,3 +389,21 @@ fn what_is_serialized_for_previews() {
     .unwrap();
     assert_eq!(w["kind"], "plugin");
 }
+
+/// `schemas/raptr-blueprint.schema.json` is generated: `RAPTR_WRITE_SCHEMA=1 cargo test
+/// -p raptr-core schema` rewrites it.
+#[test]
+fn the_published_blueprint_schema_is_current() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/raptr-blueprint.schema.json");
+    let current = schema();
+    if std::env::var_os("RAPTR_WRITE_SCHEMA").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &current).unwrap();
+    }
+    let saved = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        saved == current,
+        "schemas/raptr-blueprint.schema.json is out of date: run RAPTR_WRITE_SCHEMA=1 cargo test -p raptr-core schema"
+    );
+}
