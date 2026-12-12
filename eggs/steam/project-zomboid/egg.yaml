@@ -75,6 +75,9 @@ raptr:
     - save
     wait_for: Saving finish
     timeout: 5m
+    skip:
+    - jre64
+    - media
   install:
     timeout: 4h
   source:

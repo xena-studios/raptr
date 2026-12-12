@@ -425,6 +425,13 @@
         },
         "timeout": {
           "description": "How long to wait for it: `90s`, `5m`."
+        },
+        "skip": {
+          "description": "What backups leave out: the game's own files (`ShooterGame/Binaries`), which a\nreinstall puts back. `*` matches within a name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -577,6 +584,14 @@
             "null"
           ],
           "default": null
+        },
+        "backup_skip": {
+          "description": "What backups leave out, relative to the server's folder (`*` within a name):\nthe game's own files, which a reinstall puts back. A restore leaves them as they\nare. Steam games also leave out `steamcmd` and `steamapps`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         },
         "announce": {
           "description": "The command that tells every player something, with `{text}` for the message:\n`say {text}`, `ServerChat {text}`. Minecraft has `say` without it.",

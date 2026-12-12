@@ -170,6 +170,9 @@ raptr:
   players:
     query: source
     port: VR_QUERY_PORT
+  backup:
+    skip:
+    - VRisingServer_Data
   source:
     repo: xena-studios/raptr
     path: eggs/steam/v-rising

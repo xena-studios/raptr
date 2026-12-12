@@ -76,7 +76,7 @@ fn restore_round_trip_for_both_formats() {
         std::fs::write(server.join("server.properties"), b"motd=new").unwrap();
         std::fs::write(server.join("junk.txt"), b"x").unwrap();
         std::fs::write(server.join("raptr.toml"), b"name = \"current\"").unwrap();
-        restore_all(&paths, "s", &name, &server).unwrap();
+        restore_all(&paths, "s", &name, &server, &[]).unwrap();
 
         assert_eq!(
             std::fs::read(server.join("server.properties")).unwrap(),
@@ -111,7 +111,7 @@ fn a_backup_missing_a_piece_is_refused_before_anything_is_deleted() {
         .find(|e| e.file_type().is_file())
         .unwrap();
     std::fs::remove_file(piece.path()).unwrap();
-    let err = restore_all(&paths, "s", &name, &server).unwrap_err();
+    let err = restore_all(&paths, "s", &name, &server, &[]).unwrap_err();
     assert!(err.to_string().contains("is missing"), "{err}");
     // Nothing was touched.
     assert!(server.join("junk.txt").exists());
@@ -195,7 +195,7 @@ fn deleting_collects_unused_objects() {
     assert_eq!(list(&paths, "s").len(), 1);
     // The second still restores completely.
     std::fs::remove_dir_all(server.join("world")).unwrap();
-    restore_all(&paths, "s", &second.name, &server).unwrap();
+    restore_all(&paths, "s", &second.name, &server, &[]).unwrap();
     assert_eq!(
         std::fs::read(server.join("world/level.dat")).unwrap(),
         b"level"
@@ -452,7 +452,7 @@ fn changing_the_middle_of_a_big_file_stores_only_a_few_chunks() {
         (&first.name, Some(noise(8 * 1024 * 1024, 1))),
     ] {
         let out = tempfile::tempdir().unwrap();
-        restore_all(&paths, "s", name, out.path()).unwrap();
+        restore_all(&paths, "s", name, out.path(), &[]).unwrap();
         let got = std::fs::read(out.path().join("world/region/r.0.0.mca")).unwrap();
         match expected {
             Some(bytes) => assert_eq!(got, bytes),
@@ -485,7 +485,7 @@ fn old_whole_file_backups_still_restore_after_chunked_ones() {
     collect_garbage(&paths, "s").unwrap();
     assert_eq!(list(&paths, "s").len(), 2);
     assert_eq!(entries(&paths, "s", &old.name).unwrap().len(), 6);
-    restore_all(&paths, "s", &old.name, &server).unwrap();
+    restore_all(&paths, "s", &old.name, &server, &[]).unwrap();
     assert_eq!(
         std::fs::read(server.join("server.properties")).unwrap(),
         b"motd=old"
@@ -494,7 +494,7 @@ fn old_whole_file_backups_still_restore_after_chunked_ones() {
         std::fs::read(server.join("world/region/r.0.0.mca")).unwrap(),
         b"chunks"
     );
-    restore_all(&paths, "s", &new.name, &server).unwrap();
+    restore_all(&paths, "s", &new.name, &server, &[]).unwrap();
     assert_eq!(
         std::fs::read(server.join("server.properties")).unwrap(),
         b"motd=v2"
@@ -508,7 +508,7 @@ fn old_whole_file_backups_still_restore_after_chunked_ones() {
             .flatten()
             .all(|e| !e.file_type().is_file())
     );
-    restore_all(&paths, "s", &new.name, &server).unwrap();
+    restore_all(&paths, "s", &new.name, &server, &[]).unwrap();
     assert_eq!(
         std::fs::read(server.join("world/level.dat")).unwrap(),
         b"level"
@@ -535,7 +535,7 @@ fn collecting_never_deletes_chunks_still_used() {
 
     delete(&paths, "s", &first.name).unwrap();
     let out = tempfile::tempdir().unwrap();
-    restore_all(&paths, "s", &second.name, out.path()).unwrap();
+    restore_all(&paths, "s", &second.name, out.path(), &[]).unwrap();
     assert_eq!(std::fs::read(out.path().join("a.dat")).unwrap(), shared);
 
     // Every chunk on disk is used by the remaining backup.
@@ -569,4 +569,90 @@ fn labels_are_set_and_removed() {
     set_label(&paths, "s", &name, "").unwrap();
     assert_eq!(list(&paths, "s")[0].label, None);
     assert!(set_label(&paths, "s", "b.zip", "x").is_err());
+}
+
+/// A game's own files (what its recipe's `backup_skip` names) stay out of its backups,
+/// and a restore leaves them as they are while putting the saves back.
+#[test]
+fn the_games_own_files_are_left_out_and_left_alone() {
+    let (_dir, paths) = paths();
+    let server = paths.server("s");
+    for (file, text) in [
+        ("ShooterGame/Binaries/Linux/server", "binary"),
+        ("ShooterGame/Saved/SavedArks/world.ark", "save 1"),
+        ("steamcmd/steamcmd.sh", "steamcmd"),
+        ("game/csgo/pak01_000.vpk", "pak"),
+        ("game/csgo/cfg/server.cfg", "hostname x"),
+    ] {
+        let path = server.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let skip: Vec<String> = ["ShooterGame/Binaries", "steamcmd", "game/csgo/pak01_*.vpk"]
+        .map(String::from)
+        .to_vec();
+    let made = snapshot_skipping(&paths, "s", &server, &skip).unwrap();
+    let manifest = read_manifest(&manifest_path(&paths, "s", &made.name)).unwrap();
+    let saved: Vec<&str> = manifest.entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(
+        saved.contains(&"ShooterGame/Saved/SavedArks/world.ark"),
+        "{saved:?}"
+    );
+    assert!(saved.contains(&"game/csgo/cfg/server.cfg"), "{saved:?}");
+    for left_out in [
+        "ShooterGame/Binaries",
+        "steamcmd",
+        "game/csgo/pak01_000.vpk",
+    ] {
+        assert!(
+            !saved.iter().any(|p| p.starts_with(left_out)),
+            "{left_out}: {saved:?}"
+        );
+    }
+
+    // Play on, then put the backup back.
+    std::fs::write(
+        server.join("ShooterGame/Saved/SavedArks/world.ark"),
+        "save 2",
+    )
+    .unwrap();
+    std::fs::write(server.join("ShooterGame/Saved/new.txt"), "new").unwrap();
+    std::fs::write(server.join("ShooterGame/Binaries/Linux/server"), "binary 2").unwrap();
+    restore_all(&paths, "s", &made.name, &server, &skip).unwrap();
+    let read = |f: &str| std::fs::read_to_string(server.join(f)).ok();
+    assert_eq!(
+        read("ShooterGame/Saved/SavedArks/world.ark").as_deref(),
+        Some("save 1")
+    );
+    assert_eq!(read("ShooterGame/Saved/new.txt"), None);
+    // The game's files are as they were before the restore, not gone.
+    assert_eq!(
+        read("ShooterGame/Binaries/Linux/server").as_deref(),
+        Some("binary 2")
+    );
+    assert_eq!(read("steamcmd/steamcmd.sh").as_deref(), Some("steamcmd"));
+    assert_eq!(read("game/csgo/pak01_000.vpk").as_deref(), Some("pak"));
+    assert_eq!(
+        read("game/csgo/cfg/server.cfg").as_deref(),
+        Some("hostname x")
+    );
+}
+
+#[test]
+fn skip_patterns_match_names_and_what_is_inside() {
+    let skip: Vec<String> = ["Engine", "Pal/Binaries", "*.vpk", "game/bin*"]
+        .map(String::from)
+        .to_vec();
+    assert!(left_out("Engine", &skip));
+    assert!(left_out("Engine/Binaries/x", &skip));
+    assert!(left_out("Pal/Binaries/Linux", &skip));
+    assert!(!left_out("Pal/Saved", &skip));
+    assert!(!left_out("Pal", &skip));
+    assert!(left_out("pak01.vpk", &skip));
+    assert!(
+        !left_out("maps/pak01.vpk", &skip),
+        "a pattern is from the top"
+    );
+    assert!(left_out("game/bin", &skip) && left_out("game/binaries/x", &skip));
+    assert!(holds_left_out("Pal", &skip) && !holds_left_out("Pal/Saved", &skip));
 }

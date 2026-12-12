@@ -480,6 +480,10 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
         addon_kinds: core.addon_kinds(&s.config.id),
         takes_commands: recipe.as_ref().is_none_or(|r| r.takes_commands()),
         config_files: recipe.as_ref().map(config_files).unwrap_or_default(),
+        backup_skip: recipe
+            .as_ref()
+            .map(|r| r.backup_skip.clone())
+            .unwrap_or_default(),
         features: recipe.as_ref().map(features).unwrap_or_default(),
         java_needed: s.java_hint,
         diagnosis: s.diagnosis.as_deref().map(diagnosis_view),

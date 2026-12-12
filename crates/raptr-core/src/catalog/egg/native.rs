@@ -68,6 +68,11 @@ pub struct Native {
     /// none from its input): Raptr says so instead of typing into nothing.
     #[serde(default)]
     pub commands: Option<bool>,
+    /// What backups leave out, relative to the server's folder (`*` within a name):
+    /// the game's own files, which a reinstall puts back. A restore leaves them as they
+    /// are. Steam games also leave out `steamcmd` and `steamapps`.
+    #[serde(default)]
+    pub backup_skip: Vec<String>,
     /// The command that tells every player something, with `{text}` for the message:
     /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
     #[serde(default)]
@@ -118,6 +123,12 @@ pub fn compile(egg: &Egg, id: &str) -> Option<Result<Recipe, String>> {
             .map_err(|e| format!("native: {e}"))
             .and_then(|mut recipe| {
                 // `raptr.console` holds for both ways of running, unless `native:` says.
+                if let Some(hooks) = &egg.raptr.backup {
+                    recipe.backup_skip.extend(hooks.skip.iter().cloned());
+                }
+                if recipe.provider == crate::catalog::recipe::ProviderKind::Steamcmd {
+                    recipe.skip_steam_files();
+                }
                 if let Some(console) = &egg.raptr.console {
                     recipe.commands = recipe.commands.or(console.commands);
                     recipe.announce = recipe.announce.take().or(console.announce.clone());
@@ -157,6 +168,7 @@ pub fn canonical(value: &mut Value) {
         "keep_files",
         "folders",
         "commands",
+        "backup_skip",
         "announce",
     ];
     const STARTUP: &[&str] = &["command", "done", "done_any", "stop"];

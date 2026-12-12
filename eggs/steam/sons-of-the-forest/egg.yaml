@@ -103,6 +103,9 @@ raptr:
     default: 8766
     protocol: udp
   stop_timeout: 90s
+  backup:
+    skip:
+    - SonsOfTheForestDS_Data
   source:
     repo: xena-studios/raptr
     path: eggs/steam/sons-of-the-forest

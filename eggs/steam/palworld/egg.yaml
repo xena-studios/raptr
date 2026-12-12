@@ -95,6 +95,10 @@ raptr:
     - Save
     wait_for: Complete Save
     timeout: 5m
+    skip:
+    - Engine
+    - Pal/Binaries
+    - Pal/Content
   source:
     repo: xena-studios/raptr
     path: eggs/steam/palworld

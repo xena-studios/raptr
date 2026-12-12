@@ -104,6 +104,11 @@ raptr:
   players:
     query: source
     port: QUERY_PORT
+  backup:
+    skip:
+    - Engine
+    - WS/Binaries
+    - WS/Content
   source:
     repo: xena-studios/raptr
     path: eggs/steam/soulmask

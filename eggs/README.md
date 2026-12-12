@@ -80,6 +80,9 @@ raptr:
     post: [save-on]
     wait_for: 'regex:Saved the (game|world)'
     timeout: 5m
+    skip: [Engine, ShooterGame/Binaries]    # the game's own files: left out of backups
+                                            # and left alone by restores (Steam games
+                                            # also skip steamcmd and steamapps)
   install: { timeout: 30m }
   source: { repo: xena-studios/raptr, path: eggs/minecraft/paper }
   license: MIT

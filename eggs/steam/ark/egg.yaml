@@ -100,6 +100,10 @@ raptr:
     - saveworld
     wait_for: regex:World Saved|Server received, But no response
     timeout: 5m
+    skip:
+    - Engine
+    - ShooterGame/Binaries
+    - ShooterGame/Content
   install:
     timeout: 4h
   workshop:

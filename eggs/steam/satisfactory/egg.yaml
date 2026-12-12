@@ -92,6 +92,11 @@ raptr:
   stop_timeout: 2m
   console:
     commands: false
+  backup:
+    skip:
+    - Engine
+    - FactoryGame/Binaries
+    - FactoryGame/Content
   install:
     timeout: 2h
   source:

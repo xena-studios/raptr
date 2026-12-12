@@ -239,6 +239,7 @@
           "addon_kinds",
           "takes_commands",
           "config_files",
+          "backup_skip",
           "features",
           "java_needed",
           "diagnosis"
@@ -461,6 +462,13 @@
                 "format",
                 "managed"
               ]
+            }
+          },
+          "backup_skip": {
+            "description": "What its backups leave out: the game's own files, which a reinstall puts back\n(`ShooterGame/Binaries`, `steamcmd`). A restore leaves them as they are.",
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           },
           "features": {

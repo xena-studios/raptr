@@ -104,6 +104,11 @@ raptr:
   players:
     query: source
     port: QUERY_PORT
+  backup:
+    skip:
+    - Engine
+    - ConanSandbox/Binaries
+    - ConanSandbox/Content
   workshop:
     app_id: 440900
     variable: MOD_IDS

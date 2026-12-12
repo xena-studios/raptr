@@ -112,6 +112,10 @@ raptr:
     - SaveWorld
     wait_for: World Save Complete
     timeout: 10m
+    skip:
+    - Engine
+    - ShooterGame/Binaries
+    - ShooterGame/Content
   install:
     timeout: 4h
   source:

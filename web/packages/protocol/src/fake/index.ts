@@ -1153,6 +1153,9 @@ export class FakeEngine implements Transport {
         addon_kinds: s.egg.startsWith("minecraft/") ? ["plugin", "datapack"] : [],
         takes_commands: s.egg !== "steam/valheim",
         config_files: configFilesOf(s.egg),
+        backup_skip: s.egg.startsWith("steam/")
+          ? ["valheim_server_Data", "steamcmd", "steamapps"]
+          : [],
         features: featuresOf(s.egg),
         java_needed: null,
         diagnosis: s.diagnosis,

@@ -100,6 +100,9 @@ raptr:
     - saveworld
     wait_for: World saved
     timeout: 5m
+    skip:
+    - Data
+    - 7DaysToDieServer_Data
   install:
     timeout: 4h
   source:

@@ -188,6 +188,11 @@ export interface ServerStatusResult {
     }[];
   }[];
   /**
+   * What its backups leave out: the game's own files, which a reinstall puts back
+   * (`ShooterGame/Binaries`, `steamcmd`). A restore leaves them as they are.
+   */
+  backup_skip: string[];
+  /**
    * What else Raptr can do for it: what its egg lists that Raptr can do for its
    * game. Each has its own page.
    *

@@ -125,6 +125,12 @@ test("any game's config files show, with what Raptr writes", async ({ page }) =>
   await expect(page).toHaveURL(/files.*serverconfig\.txt/);
 });
 
+test("a Steam game's backups say what they leave out", async ({ page }) => {
+  await page.goto("/#/servers/valheim/backups");
+  await expect(page.getByText(/They leave out Valheim's own files/)).toBeVisible();
+  await expect(page.getByText(/valheim_server_Data, steamcmd, steamapps/)).toBeVisible();
+});
+
 test("a game without console commands says so", async ({ page }) => {
   await page.goto("/#/servers/valheim/console");
   await expect(page.getByRole("textbox", { name: "Command" })).toHaveAttribute(

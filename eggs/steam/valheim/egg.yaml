@@ -108,6 +108,9 @@ raptr:
   players:
     query: source
     port: '+1'
+  backup:
+    skip:
+    - valheim_server_Data
   source:
     repo: xena-studios/raptr
     path: eggs/steam/valheim

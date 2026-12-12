@@ -312,6 +312,10 @@ pub struct BackupHooks {
     /// How long to wait for it: `90s`, `5m`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<Value>,
+    /// What backups leave out: the game's own files (`ShooterGame/Binaries`), which a
+    /// reinstall puts back. `*` matches within a name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

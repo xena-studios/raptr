@@ -528,7 +528,8 @@ async fn rollback(
     {
         let (paths, id, name) = (inner.paths.clone(), id.to_string(), backup_name.to_string());
         let folder = inner.paths.server(&id);
-        blocking(move || backup::restore_all(&paths, &id, &name, &folder))
+        let skip = inner.backup_skip(&id);
+        blocking(move || backup::restore_all(&paths, &id, &name, &folder, &skip))
             .await
             .map_err(|e| {
                 Error::Other(format!(
