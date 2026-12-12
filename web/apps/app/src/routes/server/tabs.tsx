@@ -1,5 +1,6 @@
-// The server page's tabs. A tab shows only when it applies to the server (players and
-// worlds for Minecraft, add-ons when the game takes them). Heavy tabs load lazily.
+// The server page's tabs. A tab shows only when the server's egg has it: the engine
+// says which (players and worlds for Minecraft servers, not proxies; add-ons when the
+// game takes them). Heavy tabs load lazily.
 import { type ComponentType, lazy } from "react";
 import type { ServerDetails } from "@/lib/types";
 
@@ -10,8 +11,10 @@ export interface Tab {
   shows?: (s: ServerDetails) => boolean;
 }
 
-const isMinecraft = (s: ServerDetails) =>
-  s.recipe.startsWith("minecraft") || (s.game ?? "").toLowerCase().startsWith("minecraft");
+type Feature = ServerDetails["features"][number];
+
+/** Whether the server's egg has this feature. */
+export const has = (s: ServerDetails, f: Feature) => s.features.includes(f);
 
 export const TABS: Tab[] = [
   { id: "console", label: "Console", component: lazy(() => import("./console-tab")) },
@@ -20,19 +23,19 @@ export const TABS: Tab[] = [
     id: "players",
     label: "Players",
     component: lazy(() => import("./players-tab")),
-    shows: isMinecraft,
+    shows: (s) => has(s, "players"),
   },
   {
     id: "worlds",
     label: "Worlds",
     component: lazy(() => import("./worlds-tab")),
-    shows: isMinecraft,
+    shows: (s) => has(s, "worlds"),
   },
   {
     id: "config",
     label: "Config",
     component: lazy(() => import("./config")),
-    shows: isMinecraft,
+    shows: (s) => has(s, "properties"),
   },
   {
     id: "addons",
@@ -50,5 +53,3 @@ export const TABS: Tab[] = [
 export function tabsFor(server: ServerDetails): Tab[] {
   return TABS.filter((t) => !t.shows || t.shows(server));
 }
-
-export { isMinecraft };

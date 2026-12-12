@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::Egg;
 use crate::catalog::recipe::{
-    Addons, BackupCommands, ConfigFile, Eula, ProviderKind, Recipe, RuntimeKind, Startup, SteamApp,
-    Variable,
+    Addons, BackupCommands, ConfigFile, Eula, Feature, ProviderKind, Recipe, RuntimeKind, Startup,
+    SteamApp, Variable,
 };
 
 /// The shape of `native:`, for the JSON Schema. The engine reads it as a [`Recipe`].
@@ -117,6 +117,7 @@ pub fn compile(egg: &Egg, id: &str) -> Option<Result<Recipe, String>> {
                         .and_then(super::compile::duration_secs);
                 }
                 recipe.validate()?;
+                recipe.features = Feature::listed(&egg.features);
                 Ok(recipe)
             }),
     )

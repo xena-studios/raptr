@@ -8,7 +8,7 @@ import { Stat } from "@/components/stat";
 import { megabytes } from "@/lib/format";
 import { useStats } from "@/lib/live";
 import type { ServerDetails } from "@/lib/types";
-import { isMinecraft } from "./tabs";
+import { has } from "./tabs";
 
 export default function ConsoleTab({ server }: { server: ServerDetails }) {
   const samples = useStats(server.id);
@@ -16,7 +16,7 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
   const latest = samples.at(-1);
   const cpu = running && latest?.cpu != null ? `${Math.round(latest.cpu)}%` : "—";
   const memory = running && latest?.memory != null ? megabytes(latest.memory) : "—";
-  const hasPlayers = server.players != null || isMinecraft(server);
+  const hasPlayers = server.players != null || has(server, "players");
   const players =
     running && server.players ? `${server.players.online}/${server.players.max}` : "—";
 
@@ -91,7 +91,7 @@ function Players({ server }: { server: ServerDetails }) {
           </li>
         )}
       </ul>
-      {isMinecraft(server) && (
+      {has(server, "players") && (
         <Link
           to="/servers/$id/$tab"
           params={{ id: server.id, tab: "players" }}
