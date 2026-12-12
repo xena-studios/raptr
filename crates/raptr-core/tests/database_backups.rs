@@ -882,3 +882,78 @@ fn an_import_cant_reach_the_admins_secrets() {
     let left = as_root(&pname, &["ls", "/tmp"]);
     assert!(!left.contains("raptr-job"), "{left}");
 }
+
+/// A database restore that fails half way (here: its dump gives a table to a role that's
+/// gone) says where its data from just before is, and that puts it back.
+#[test]
+fn a_failed_database_restore_names_the_backup_from_before() {
+    if !enabled() {
+        return;
+    }
+    use raptr_core::databases::DbEngine;
+    let (dir, core, server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let db = core
+        .block_on(core.create_database_with(
+            Some(DbEngine::Postgres),
+            None,
+            "plan",
+            Some(server.clone()),
+        ))
+        .unwrap();
+    let name = host::docker_name(&paths, "postgres");
+    let c = core.database_connection(&db.id, None).unwrap();
+    psql(
+        &name,
+        &c,
+        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'one');",
+    );
+    let admin = |sql: &str| {
+        let out = docker(&[
+            "exec",
+            &name,
+            "psql",
+            &format!(
+                "host=/var/run/postgresql user=postgres dbname={} passfile=/etc/raptr/pgpass",
+                c.database
+            ),
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            sql,
+        ]);
+        assert!(
+            out.status.success(),
+            "{sql}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    admin("CREATE ROLE extra; ALTER TABLE t OWNER TO extra;");
+    let made = core.block_on(core.create_backup(&server)).unwrap();
+    admin(&format!(
+        "ALTER TABLE t OWNER TO {}; DROP ROLE extra;",
+        c.user
+    ));
+    psql(&name, &c, "INSERT INTO t VALUES (2, 'two');");
+    next_second();
+    let err = core
+        .block_on(core.restore_database(&db.id, Some(server.clone()), &made.name))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("\"Before restoring fake_plan\"") && err.contains("PostgreSQL"),
+        "{err}"
+    );
+    let before = core
+        .db_host_backups("postgres")
+        .unwrap()
+        .into_iter()
+        .find(|b| b.label.as_deref() == Some("Before restoring fake_plan"))
+        .expect("the backup from before");
+    next_second();
+    core.block_on(core.restore_database(&db.id, None, &before.name))
+        .unwrap();
+    assert_eq!(pg_rows(&name, &c), "1:one,2:two");
+}

@@ -881,6 +881,15 @@ pub fn restore_command(engine: DbEngine, database: &str) -> Vec<String> {
     }
 }
 
+/// Reads a dump of one database (on stdin) without restoring it: fails when the engine
+/// can't read it. PostgreSQL's `pg_restore --list`; nothing to run for the others.
+pub fn check_dump_command(engine: DbEngine) -> Vec<String> {
+    match engine {
+        DbEngine::Postgres => vec!["pg_restore".into(), "--list".into()],
+        DbEngine::Mariadb | DbEngine::Valkey => vec!["true".into()],
+    }
+}
+
 /// Before a database's dump goes back in: it's dropped (its connections closed), to be
 /// made again empty.
 pub fn drop_for_restore_sql(engine: DbEngine, name: &str) -> String {
@@ -1179,6 +1188,8 @@ mod tests {
             export.contains(&"--no-owner".to_string())
                 && export.contains(&"--format=plain".to_string())
         );
+        // A dump is read before the database is dropped for it.
+        assert_eq!(check_dump_command(pg), ["pg_restore", "--list"]);
         let import = import_command(pg, "a", "a_user", "/tmp/raptr-job.x/user-a_user.pgpass");
         assert_eq!(import[0], "psql");
         assert_eq!(
