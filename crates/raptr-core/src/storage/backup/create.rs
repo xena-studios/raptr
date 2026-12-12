@@ -134,8 +134,9 @@ async fn create_inner(
     let made = {
         let (paths, id) = (inner.paths.clone(), id.to_string());
         let source = inner.paths.server(&id);
+        let skip = recipe.map(|r| r.backup_skip).unwrap_or_default();
         tokio::task::spawn_blocking(move || {
-            snapshot_labeled(&paths, &id, &source, automatic, label)
+            snapshot_labeled(&paths, &id, &source, &skip, automatic, label)
         })
         .await
         .map_err(|e| Error::Other(format!("backup task failed: {e}")))
@@ -171,13 +172,25 @@ pub(crate) fn snapshot(
     source: &Path,
     automatic: bool,
 ) -> Result<BackupInfo> {
-    snapshot_labeled(paths, id, source, automatic, None)
+    snapshot_labeled(paths, id, source, &[], automatic, None)
+}
+
+/// [`snapshot`], leaving out the game's own files (`skip`, from its recipe).
+#[cfg(test)]
+pub(crate) fn snapshot_skipping(
+    paths: &Paths,
+    id: &str,
+    source: &Path,
+    skip: &[String],
+) -> Result<BackupInfo> {
+    snapshot_labeled(paths, id, source, skip, false, None)
 }
 
 fn snapshot_labeled(
     paths: &Paths,
     id: &str,
     source: &Path,
+    skip: &[String],
     automatic: bool,
     label: Option<String>,
 ) -> Result<BackupInfo> {
@@ -198,7 +211,7 @@ fn snapshot_labeled(
 
     let lock = store_lock(id);
     let _lock = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let (entries, size, new_bytes) = walk(source, |rel_name, path, meta| {
+    let (entries, size, new_bytes) = walk(source, skip, |rel_name, path, meta| {
         let mtime = mtime_nanos(meta);
         let reused = previous.get(rel_name).and_then(|prev| {
             let names = prev.chunks.as_ref()?;
@@ -242,13 +255,22 @@ enum FileContent {
 /// bytes added).
 fn walk(
     source: &Path,
+    skip: &[String],
     mut store: impl FnMut(&str, &Path, &std::fs::Metadata) -> Result<(FileContent, u64, u64)>,
 ) -> Result<(Vec<ManifestEntry>, u64, u64)> {
     let mut entries = Vec::new();
     let (mut size, mut new_bytes) = (0u64, 0u64);
+    let rel_of = |path: &Path| {
+        path.strip_prefix(source)
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default()
+    };
     for entry in walkdir::WalkDir::new(source)
         .min_depth(1)
         .sort_by_file_name()
+        .into_iter()
+        // The game's own files: not into them at all.
+        .filter_entry(|e| !super::left_out(&rel_of(e.path()), skip))
     {
         let entry =
             entry.map_err(|e| Error::Other(format!("couldn't read the server's files: {e}")))?;
@@ -366,7 +388,7 @@ pub(crate) fn snapshot_v1(
     let objects = super::objects_dir(paths, id);
     std::fs::create_dir_all(snapshots_dir(paths, id)).unwrap();
     std::fs::create_dir_all(&objects).unwrap();
-    let (entries, size, new_bytes) = walk(source, |_, path, _| {
+    let (entries, size, new_bytes) = walk(source, &[], |_, path, _| {
         use sha2::{Digest, Sha256};
         let data = std::fs::read(path).map_err(Error::io("read", path))?;
         let hash = hex::encode(Sha256::digest(&data));

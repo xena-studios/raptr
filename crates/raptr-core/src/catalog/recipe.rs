@@ -68,6 +68,11 @@ pub struct Recipe {
     /// none from its input): Raptr says so instead of typing into nothing.
     #[serde(default)]
     pub commands: Option<bool>,
+    /// What backups leave out, relative to the server's folder (`*` within a name):
+    /// the game's own files, which a reinstall puts back. A restore leaves them as they
+    /// are. Steam games also leave out `steamcmd` and `steamapps`.
+    #[serde(default)]
+    pub backup_skip: Vec<String>,
     /// The command that tells every player something, with `{text}` for the message:
     /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
     #[serde(default)]
@@ -673,6 +678,15 @@ impl Recipe {
             .trim()
             .parse()
             .ok()
+    }
+
+    /// Leaves SteamCMD and its downloads out of backups (a reinstall fetches them).
+    pub fn skip_steam_files(&mut self) {
+        for name in ["steamcmd", "steamapps"] {
+            if !self.backup_skip.iter().any(|s| s == name) {
+                self.backup_skip.push(name.into());
+            }
+        }
     }
 
     /// Whether the game's console takes commands.

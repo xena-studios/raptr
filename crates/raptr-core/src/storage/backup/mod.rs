@@ -57,6 +57,47 @@ pub(crate) fn install_tls_provider() {
 /// Never backed up or restored: the server's own settings and PID file (and Raptr
 /// Desktop's names for them, in servers imported from it).
 pub(crate) const SKIP: &[&str] = &["raptr.toml", "raptr.pid"];
+
+/// Whether `rel` (`a/b/c`, from the server's folder) is one of the game's own files a
+/// recipe's `backup_skip` leaves out, or inside one. `*` matches within a name.
+pub(crate) fn left_out(rel: &str, skip: &[String]) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    skip.iter().any(|pattern| {
+        let want: Vec<&str> = pattern.trim_matches('/').split('/').collect();
+        want.len() <= parts.len() && want.iter().zip(&parts).all(|(w, p)| name_matches(w, p))
+    })
+}
+
+/// Whether some of `skip` lies inside the folder `rel`, so a restore must go into it
+/// rather than replace it whole.
+pub(super) fn holds_left_out(rel: &str, skip: &[String]) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    skip.iter().any(|pattern| {
+        let want: Vec<&str> = pattern.trim_matches('/').split('/').collect();
+        want.len() > parts.len() && want.iter().zip(&parts).all(|(w, p)| name_matches(w, p))
+    })
+}
+
+/// `*` matches any run of characters within one name.
+fn name_matches(pattern: &str, name: &str) -> bool {
+    let Some((head, rest)) = pattern.split_once('*') else {
+        return pattern == name;
+    };
+    let Some(mut left) = name.strip_prefix(head) else {
+        return false;
+    };
+    let pieces: Vec<&str> = rest.split('*').collect();
+    let (last, middle) = pieces
+        .split_last()
+        .expect("split yields one piece at least");
+    for piece in middle {
+        match left.find(piece) {
+            Some(i) => left = &left[i + piece.len()..],
+            None => return false,
+        }
+    }
+    left.len() >= last.len() && left.ends_with(last)
+}
 /// 1: whole files in `objects/`. 2: chunks in `chunks/`.
 const MANIFEST_VERSION: u32 = 2;
 const ZSTD_LEVEL: i32 = 3;

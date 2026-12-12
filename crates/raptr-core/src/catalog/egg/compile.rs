@@ -669,6 +669,11 @@ pub fn compile(
         folders: Vec::new(),
         arch: settings.arch.iter().map(|a| normal_arch(a)).collect(),
         commands: settings.console.as_ref().and_then(|c| c.commands),
+        backup_skip: settings
+            .backup
+            .as_ref()
+            .map(|b| b.skip.clone())
+            .unwrap_or_default(),
         announce: settings.console.as_ref().and_then(|c| c.announce.clone()),
         egg: Some(EggParts {
             install,
@@ -684,6 +689,10 @@ pub fn compile(
                 .filter(|key| keys.contains(key) || is_offset(key)),
         }),
     };
+    let mut recipe = recipe;
+    if recipe.uses_steamcmd() {
+        recipe.skip_steam_files();
+    }
     recipe.validate()?;
     Ok(recipe)
 }

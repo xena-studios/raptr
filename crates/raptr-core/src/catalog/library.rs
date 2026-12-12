@@ -637,6 +637,34 @@ mod tests {
     }
 
     #[test]
+    fn backups_leave_out_the_games_own_files() {
+        let native = |id: &str| natives().iter().find(|r| r.id == id).unwrap().clone();
+        let ark = recipe("steam/ark").unwrap();
+        for skip in ["ShooterGame/Binaries", "Engine", "steamcmd", "steamapps"] {
+            assert!(ark.backup_skip.iter().any(|s| s == skip), "{skip}");
+        }
+        // On this computer too, from the same egg.
+        let valheim = native("steam-valheim");
+        assert!(
+            valheim
+                .backup_skip
+                .iter()
+                .any(|s| s == "valheim_server_Data")
+        );
+        assert!(valheim.backup_skip.iter().any(|s| s == "steamapps"));
+        // Every Steam game skips SteamCMD's files; Minecraft keeps everything.
+        assert!(
+            recipe("steam/cs2")
+                .unwrap()
+                .backup_skip
+                .iter()
+                .any(|s| s == "steamcmd")
+        );
+        assert!(native("minecraft-paper").backup_skip.is_empty());
+        assert!(recipe("minecraft/quilt").unwrap().backup_skip.is_empty());
+    }
+
+    #[test]
     fn consoles_follow_the_game() {
         let native = |id: &str| natives().iter().find(|r| r.id == id).unwrap().clone();
         // Valheim has no console, in a container or not.

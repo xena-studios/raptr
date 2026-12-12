@@ -110,6 +110,11 @@ raptr:
   players:
     query: source
     port: QUERY_PORT
+  backup:
+    skip:
+    - Engine
+    - Icarus/Binaries
+    - Icarus/Content
   install:
     timeout: 4h
   source:
