@@ -435,12 +435,15 @@ pub(crate) async fn check(inner: &Inner, id: &str) -> Result<String> {
                 .lines()
                 .filter(|l| l.trim_end().ends_with("OK"))
                 .count();
-            format!("{tables} tables check clean")
+            let s = if tables == 1 { "" } else { "s" };
+            format!("{tables} table{s} check clean")
         }
+        DbEngine::Postgres if databases.len() == 1 => "its database answers".into(),
         DbEngine::Postgres => format!("{} databases answer", databases.len()),
         DbEngine::Valkey => {
             let keys = output.lines().last().unwrap_or("0").trim().to_string();
-            format!("it answers, with {keys} keys")
+            let s = if keys == "1" { "" } else { "s" };
+            format!("it answers, with {keys} key{s}")
         }
     })
 }
