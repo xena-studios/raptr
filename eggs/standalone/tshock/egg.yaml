@@ -46,6 +46,8 @@ raptr:
   port:
     default: 7777
     protocol: tcp
+  console:
+    announce: say {text}
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/tshock

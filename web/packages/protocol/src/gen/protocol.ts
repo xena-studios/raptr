@@ -158,6 +158,10 @@ export interface ServerStatusResult {
    */
   addon_kinds: ("plugin" | "mod" | "datapack")[];
   /**
+   * Its game's console takes commands (some, like Valheim's, take none).
+   */
+  takes_commands: boolean;
+  /**
    * What else Raptr can do for it: what its egg lists that Raptr can do for its
    * game. Each has its own page.
    *
@@ -3210,6 +3214,10 @@ export type SchedulesListResult = {
         text: string;
       }
     | {
+        type: "say";
+        text: string;
+      }
+    | {
         type: "wait";
         seconds: number;
       }
@@ -3384,6 +3392,10 @@ export interface ScheduleTemplatesResult {
       steps: (
         | {
             type: "command";
+            text: string;
+          }
+        | {
+            type: "say";
             text: string;
           }
         | {
@@ -3605,6 +3617,10 @@ export interface ScheduleSaveParams {
           text: string;
         }
       | {
+          type: "say";
+          text: string;
+        }
+      | {
           type: "wait";
           seconds: number;
         }
@@ -3723,6 +3739,10 @@ export interface ScheduleSaveResult {
   steps: (
     | {
         type: "command";
+        text: string;
+      }
+    | {
+        type: "say";
         text: string;
       }
     | {

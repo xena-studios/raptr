@@ -478,6 +478,7 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
         auto_restart: s.config.auto_restart,
         autostart: s.config.autostart,
         addon_kinds: core.addon_kinds(&s.config.id),
+        takes_commands: recipe.as_ref().is_none_or(|r| r.takes_commands()),
         features: recipe.as_ref().map(features).unwrap_or_default(),
         java_needed: s.java_hint,
         diagnosis: s.diagnosis.as_deref().map(diagnosis_view),

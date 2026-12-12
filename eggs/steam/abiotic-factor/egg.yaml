@@ -88,6 +88,8 @@ raptr:
   port:
     default: 7777
     protocol: udp
+  console:
+    commands: false
   players:
     query: source
     port: QUERY_PORT

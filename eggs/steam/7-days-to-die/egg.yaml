@@ -91,6 +91,8 @@ raptr:
     default: 26900
     protocol: both
   stop_timeout: 2m
+  console:
+    announce: say "{text}"
   players:
     query: source
   backup:

@@ -51,6 +51,8 @@ raptr:
   port:
     default: 6567
     protocol: both
+  console:
+    announce: say {text}
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/mindustry

@@ -212,6 +212,17 @@
         "stop_timeout": {
           "description": "How long a stop may take before the server is killed: `90s`, `3m` (30 seconds\nwhen left out). Games that save a big world on the way out need longer."
         },
+        "console": {
+          "description": "What the game's console takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConsoleSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "players": {
           "description": "How to count players.",
           "anyOf": [
@@ -323,6 +334,25 @@
         "udp",
         "both"
       ]
+    },
+    "ConsoleSettings": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "description": "`false` when the game takes no console commands (Valheim, Satisfactory).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "announce": {
+          "description": "The command that tells every player something, with `{text}`: `say {text}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "PlayerQuery": {
       "type": "object",
@@ -539,6 +569,22 @@
             "type": "string"
           },
           "default": []
+        },
+        "commands": {
+          "description": "`false` when the game's console takes no commands (it has none, or it reads\nnone from its input): Raptr says so instead of typing into nothing.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "announce": {
+          "description": "The command that tells every player something, with `{text}` for the message:\n`say {text}`, `ServerChat {text}`. Minecraft has `say` without it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         }
       },
       "additionalProperties": false,

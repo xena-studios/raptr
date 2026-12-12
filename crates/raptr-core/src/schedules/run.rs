@@ -286,6 +286,7 @@ async fn run(inner: &Arc<Inner>, id: &str, schedule: &Schedule) -> std::result::
 async fn run_step(inner: &Arc<Inner>, id: &str, step: &Step) -> Result<()> {
     match step {
         Step::Command { text } => inner.send_command(id, text),
+        Step::Say { text } => inner.announce(id, text),
         Step::Wait { seconds } => {
             tokio::time::sleep(Duration::from_secs((*seconds).into())).await;
             Ok(())
@@ -294,7 +295,7 @@ async fn run_step(inner: &Arc<Inner>, id: &str, step: &Step) -> Result<()> {
             for (wait, text) in warn_plan(*minutes, about) {
                 tokio::time::sleep(wait).await;
                 if let Some(text) = text {
-                    inner.send_command(id, &format!("say {text}"))?;
+                    inner.announce(id, &text)?;
                 }
             }
             Ok(())

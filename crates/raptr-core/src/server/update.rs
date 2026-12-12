@@ -316,9 +316,9 @@ async fn update_claimed(
     if was_running {
         let announce = inner
             .recipe(&before.recipe)
-            .is_some_and(|r| super::tools::is_minecraft(&r));
+            .is_some_and(|r| r.announce_line("").is_some());
         if announce && inner.state(id)? == ServerState::Running {
-            let _ = inner.send_command(id, "say The server restarts in 10 seconds to update.");
+            let _ = inner.announce(id, "The server restarts in 10 seconds to update.");
             tokio::time::sleep(Duration::from_secs(10)).await;
         }
         stop_and_wait(inner, id).await?;

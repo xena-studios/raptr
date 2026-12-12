@@ -72,6 +72,8 @@ raptr:
   port:
     default: 27015
     protocol: both
+  console:
+    announce: say {text}
   backup:
     pre:
     - save

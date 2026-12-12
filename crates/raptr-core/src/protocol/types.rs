@@ -212,6 +212,8 @@ pub struct ServerDetails {
     pub autostart: bool,
     /// The add-on kinds it takes.
     pub addon_kinds: Vec<AddonKind>,
+    /// Its game's console takes commands (some, like Valheim's, take none).
+    pub takes_commands: bool,
     /// What else Raptr can do for it: what its egg lists that Raptr can do for its
     /// game. Each has its own page.
     pub features: Vec<Feature>,

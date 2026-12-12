@@ -237,6 +237,7 @@
           "auto_restart",
           "autostart",
           "addon_kinds",
+          "takes_commands",
           "features",
           "java_needed",
           "diagnosis"
@@ -410,6 +411,10 @@
                 "datapack"
               ]
             }
+          },
+          "takes_commands": {
+            "description": "Its game's console takes commands (some, like Valheim's, take none).",
+            "type": "boolean"
           },
           "features": {
             "description": "What else Raptr can do for it: what its egg lists that Raptr can do for its\ngame. Each has its own page.",
@@ -7342,6 +7347,23 @@
                     ]
                   },
                   {
+                    "description": "Tell every player something, with the game's own command. Only for games that\ncan announce.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "say"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "text"
+                    ]
+                  },
+                  {
                     "type": "object",
                     "properties": {
                       "type": {
@@ -7360,7 +7382,7 @@
                     ]
                   },
                   {
-                    "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                    "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce.",
                     "type": "object",
                     "properties": {
                       "type": {
@@ -7846,6 +7868,23 @@
                             ]
                           },
                           {
+                            "description": "Tell every player something, with the game's own command. Only for games that\ncan announce.",
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "say"
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "text"
+                            ]
+                          },
+                          {
                             "type": "object",
                             "properties": {
                               "type": {
@@ -7864,7 +7903,7 @@
                             ]
                           },
                           {
-                            "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                            "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce.",
                             "type": "object",
                             "properties": {
                               "type": {
@@ -8540,6 +8579,23 @@
                       ]
                     },
                     {
+                      "description": "Tell every player something, with the game's own command. Only for games that\ncan announce.",
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "say"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "text"
+                      ]
+                    },
+                    {
                       "type": "object",
                       "properties": {
                         "type": {
@@ -8558,7 +8614,7 @@
                       ]
                     },
                     {
-                      "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                      "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce.",
                       "type": "object",
                       "properties": {
                         "type": {
@@ -8959,6 +9015,23 @@
                   ]
                 },
                 {
+                  "description": "Tell every player something, with the game's own command. Only for games that\ncan announce.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "say"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ]
+                },
+                {
                   "type": "object",
                   "properties": {
                     "type": {
@@ -8977,7 +9050,7 @@
                   ]
                 },
                 {
-                  "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                  "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce.",
                   "type": "object",
                   "properties": {
                     "type": {
