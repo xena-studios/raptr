@@ -30,8 +30,8 @@ export const DAYS: Day[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 export const WEEKDAYS: Day[] = DAYS.slice(0, 5);
 export const WEEKEND: Day[] = DAYS.slice(5);
 
-/** A step as the app offers it. "say" is a command that starts with `say `. */
-export type StepKey = Step["type"] | "say";
+/** A step as the app offers it. */
+export type StepKey = Step["type"];
 
 export type StepInfo = {
   label: string;
@@ -88,14 +88,14 @@ export const STEP_ORDER: StepKey[] = [
 ];
 
 export function stepKey(step: Step): StepKey {
-  return step.type === "command" && /^say\s/i.test(step.text) ? "say" : step.type;
+  return step.type;
 }
 
 /** A new step of a kind, with a sensible start. */
 export function newStep(key: StepKey, steps: Step[]): Step {
   switch (key) {
     case "say":
-      return { type: "command", text: "say " };
+      return { type: "say", text: "" };
     case "command":
       return { type: "command", text: "" };
     case "wait":

@@ -11,7 +11,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { q } from "@/lib/queries";
 import type { ServerDetails } from "@/lib/types";
+import { has } from "../tabs";
 import { GROUPS, SETTINGS, type Setting, settingFor } from "./catalog";
+import GameConfig from "./game-config";
 import { PropertyRow, SaveBar, useDraft } from "./properties-form";
 import { type Mode, Optimizer } from "./tuning/optimizer";
 import { describeAnswers } from "./tuning/plan";
@@ -19,6 +21,14 @@ import { useAnswers } from "./tuning/store";
 import { useServerProperties } from "./use-config";
 
 export default function ConfigTab({ server }: { server: ServerDetails }) {
+  return has(server, "properties") ? (
+    <MinecraftConfig server={server} />
+  ) : (
+    <GameConfig server={server} />
+  );
+}
+
+function MinecraftConfig({ server }: { server: ServerDetails }) {
   const props = useServerProperties(server);
   const draft = useDraft(props.values);
   const [needle, setNeedle] = useState("");
@@ -64,7 +74,7 @@ export default function ConfigTab({ server }: { server: ServerDetails }) {
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
-      <OptimizeCard server={server} onOpen={setOptimizing} />
+      {has(server, "tuning") && <OptimizeCard server={server} onOpen={setOptimizing} />}
 
       <Section
         title="Server settings"

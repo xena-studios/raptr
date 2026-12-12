@@ -48,6 +48,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 7777
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/open-mp

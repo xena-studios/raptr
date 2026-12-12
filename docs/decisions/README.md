@@ -10,5 +10,7 @@ Short records of decisions that shape Raptr: why, not just what.
 - [0006: Naming](0006-naming.md)
 - [0007: Stack](0007-stack.md)
 - [0008: Eggs and runtimes](0008-eggs-and-runtimes.md)
+- [0009: Server blueprints (servers from Git)](0009-server-blueprints.md)
+- [0010: Databases](0010-databases.md)
 
 New decision: copy the shape of an existing one, take the next number, status `proposed`.

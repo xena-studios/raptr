@@ -273,3 +273,45 @@ fn java_for_minecraft_versions() {
     assert_eq!(java_for("1.21.4"), 21);
     assert_eq!(java_for("26.1"), 25);
 }
+
+/// Other games are found by their files and made from their library eggs.
+#[test]
+fn other_games_are_found_by_their_files() {
+    let found = |files: &[&str]| {
+        let dir = tempfile::tempdir().unwrap();
+        for f in files {
+            let path = dir.path().join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let d = detect(dir.path()).unwrap();
+        assert_eq!(d.kind, Kind::Game);
+        d.egg.unwrap().0
+    };
+    // A Steam game: its manifest names the app (the Steamworks redist doesn't count).
+    assert_eq!(
+        found(&[
+            "steamapps/appmanifest_1007.acf",
+            "steamapps/appmanifest_896660.acf",
+            "valheim_server.x86_64"
+        ]),
+        "steam/valheim"
+    );
+    assert_eq!(
+        found(&["TerrariaServer.exe", "serverconfig.txt"]),
+        "standalone/terraria"
+    );
+    assert_eq!(
+        found(&["TerrariaServer.exe", "ServerPlugins/TShockAPI.dll"]),
+        "standalone/tshock"
+    );
+    assert_eq!(
+        found(&["bin/x64/factorio", "data/base/info.json"]),
+        "standalone/factorio"
+    );
+    // A Steam app no egg installs isn't a server Raptr knows.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("steamapps")).unwrap();
+    std::fs::write(dir.path().join("steamapps/appmanifest_1.acf"), "x").unwrap();
+    assert!(detect(dir.path()).is_none());
+}

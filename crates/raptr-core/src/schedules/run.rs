@@ -286,6 +286,7 @@ async fn run(inner: &Arc<Inner>, id: &str, schedule: &Schedule) -> std::result::
 async fn run_step(inner: &Arc<Inner>, id: &str, step: &Step) -> Result<()> {
     match step {
         Step::Command { text } => inner.send_command(id, text),
+        Step::Say { text } => inner.announce(id, text),
         Step::Wait { seconds } => {
             tokio::time::sleep(Duration::from_secs((*seconds).into())).await;
             Ok(())
@@ -294,7 +295,7 @@ async fn run_step(inner: &Arc<Inner>, id: &str, step: &Step) -> Result<()> {
             for (wait, text) in warn_plan(*minutes, about) {
                 tokio::time::sleep(wait).await;
                 if let Some(text) = text {
-                    inner.send_command(id, &format!("say {text}"))?;
+                    inner.announce(id, &text)?;
                 }
             }
             Ok(())
@@ -308,13 +309,16 @@ async fn run_step(inner: &Arc<Inner>, id: &str, step: &Step) -> Result<()> {
             .map(|_| ()),
         Step::Restart => {
             inner.restart(id)?;
-            wait_until_started(inner, id, STOP_TIMEOUT * 2 + START_TIMEOUT).await
+            wait_until_started(inner, id, inner.stop_of(id).1 * 2 + START_TIMEOUT).await
         }
         Step::Stop => stop(inner, id).await,
         Step::UpdateServer => {
             use crate::server::update::{self, UpdateOutcome};
             match update::run(inner, id, update::WATCH).await? {
-                UpdateOutcome::UpToDate | UpdateOutcome::Updated { .. } => Ok(()),
+                // Already said in the console; not a failure of the schedule.
+                UpdateOutcome::UpToDate
+                | UpdateOutcome::Updated { .. }
+                | UpdateOutcome::CantCheck { .. } => Ok(()),
                 failed => Err(Error::InvalidState(failed.message())),
             }
         }
@@ -425,12 +429,13 @@ async fn stop(inner: &Arc<Inner>, id: &str) -> Result<()> {
         return Ok(());
     }
     let began = Instant::now();
+    let timeout = inner.stop_of(id).1;
     loop {
         match inner.state(id)? {
             ServerState::Offline | ServerState::Crashed | ServerState::InstallFailed => {
                 return Ok(());
             }
-            _ if began.elapsed() > STOP_TIMEOUT + Duration::from_secs(15) => {
+            _ if began.elapsed() > timeout + Duration::from_secs(15) => {
                 return Err(Error::InvalidState("The server didn't stop.".into()));
             }
             _ => {}

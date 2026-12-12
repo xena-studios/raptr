@@ -19,15 +19,6 @@ pub struct SettingValue {
     pub setting: Setting,
     /// The value it has now.
     pub value: String,
-    /// "text", "number" or "port".
-    pub kind: String,
-    /// Shown under Advanced: most people never change it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub advanced: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub min: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max: Option<i64>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -537,12 +528,17 @@ pub enum ScheduleStep {
     Command {
         text: String,
     },
+    /// Tell every player something, with the game's own command. Only for games that
+    /// can announce.
+    Say {
+        text: String,
+    },
     Wait {
         seconds: u32,
     },
     /// Count down to what comes next, telling players: "<about> in 5 minutes", then at
     /// 1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can
-    /// announce (Minecraft).
+    /// announce.
     Warn {
         minutes: u32,
         /// What's coming, as the start of a sentence: "The server restarts".

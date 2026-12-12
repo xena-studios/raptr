@@ -30,8 +30,10 @@ export function UpdateBanner({ server }: { server: ServerDetails }) {
     <div className="flex shrink-0 items-center gap-3 border-b bg-sunken/60 px-6 py-1.5 text-sm">
       <ArrowUpCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate">
-        An update for {serverLine(server)} is ready. Raptr backs it up first and undoes it if the
-        server won't start.{" "}
+        An update for {serverLine(server)} is ready.{" "}
+        {check.data?.steam
+          ? "Raptr backs up its saves first, and puts them back if it won't start."
+          : "Raptr backs it up first and undoes it if the server won't start."}{" "}
         <span className="text-xs text-muted-foreground">
           {/^\d+$/.test(next) ? `build ${next}` : next}
         </span>

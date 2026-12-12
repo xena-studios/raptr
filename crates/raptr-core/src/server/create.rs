@@ -266,14 +266,21 @@ impl Core {
     /// Makes a server from a library entry, on this computer or in a container
     /// (`new.backend`, or the way [`Core::library_backend`] picks). Returns the new id
     /// at once, like [`Core::create`].
-    pub fn create_from_library(&self, id: &str, mut new: NewServer) -> Result<String> {
+    pub fn create_from_library(&self, id: &str, new: NewServer) -> Result<String> {
+        let new = self.library_new(id, new)?;
+        self.create(new)
+    }
+
+    /// `new` for library entry `id`: its server type on this computer or in a container
+    /// (as [`Core::library_backend`] picks), with the container's recipe saved.
+    pub(crate) fn library_new(&self, id: &str, mut new: NewServer) -> Result<NewServer> {
         let entry = crate::catalog::library::entry(id)
             .ok_or_else(|| Error::InvalidState(format!("{id} isn't in the server library.")))?;
         let backend = self.library_backend(entry, new.backend)?;
         if let (BackendKind::Native, Some(native)) = (backend, &entry.native) {
             new.recipe = native.clone();
             new.backend = Some(BackendKind::Native);
-            return self.create(new);
+            return Ok(new);
         }
         if let (false, Some(note)) = (entry.arch_fit().can_run(), entry.arch_fit().note()) {
             return Err(Error::InvalidState(format!(
@@ -295,7 +302,7 @@ impl Core {
         let recipe = self.inner.save_library_stub(recipe, id)?;
         new.recipe = recipe.id;
         new.backend = Some(BackendKind::Docker);
-        self.create(new)
+        Ok(new)
     }
 
     /// The versions a recipe offers, newest first.

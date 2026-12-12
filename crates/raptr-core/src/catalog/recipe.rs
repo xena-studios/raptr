@@ -64,9 +64,79 @@ pub struct Recipe {
     /// CPU types the server runs on (`amd64`, `arm64`); empty means any.
     #[serde(default)]
     pub arch: Vec<String>,
+    /// `false` when the game's console takes no commands (it has none, or it reads
+    /// none from its input): Raptr says so instead of typing into nothing.
+    #[serde(default)]
+    pub commands: Option<bool>,
+    /// What backups leave out, relative to the server's folder (`*` within a name):
+    /// the game's own files, which a reinstall puts back. A restore leaves them as they
+    /// are. Steam games also leave out `steamcmd` and `steamapps`.
+    #[serde(default)]
+    pub backup_skip: Vec<String>,
+    /// Players counted from console lines, for games with no query to ask.
+    #[serde(default)]
+    pub console_players: Option<ConsolePlayers>,
+    /// Where its worlds are and the setting that picks one, for games other than
+    /// Minecraft.
+    #[serde(default)]
+    pub worlds: Option<GameWorlds>,
+    /// The command that tells every player something, with `{text}` for the message:
+    /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
+    #[serde(default)]
+    pub announce: Option<String>,
     /// Set for recipes imported from Pterodactyl eggs.
     #[serde(skip)]
     pub egg: Option<EggParts>,
+    /// The Raptr features the egg lists in `features:`; empty when it lists none (an
+    /// egg from Pterodactyl), and then they're worked out from the game.
+    #[serde(skip)]
+    pub features: Vec<Feature>,
+}
+
+/// Something Raptr can do for a server beyond running it, its files, backups and
+/// schedules. An egg lists the ones it has in `features:`, next to Pterodactyl's own
+/// (`eula`, `java_version`), which Pterodactyl ignores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Feature {
+    /// Who's on, the whitelist, ops and bans (Minecraft Java and Bedrock).
+    Players,
+    /// Its worlds: the one it plays, switching, resetting, the seed (Minecraft Java and
+    /// Bedrock).
+    Worlds,
+    /// `server.properties`, setting by setting.
+    Properties,
+    /// The optimizer, which tunes view distance, entities and Paper's settings
+    /// (Minecraft Java).
+    Tuning,
+}
+
+impl Feature {
+    pub const ALL: [Feature; 4] = [
+        Feature::Players,
+        Feature::Worlds,
+        Feature::Properties,
+        Feature::Tuning,
+    ];
+
+    /// Its name in an egg's `features:`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Feature::Players => "players",
+            Feature::Worlds => "worlds",
+            Feature::Properties => "properties",
+            Feature::Tuning => "tuning",
+        }
+    }
+
+    /// The Raptr features in an egg's `features:` list, in Raptr's order; other
+    /// names (Pterodactyl's) are skipped.
+    pub fn listed(names: &[String]) -> Vec<Feature> {
+        Feature::ALL
+            .into_iter()
+            .filter(|f| names.iter().any(|n| n == f.name()))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -156,8 +226,80 @@ pub struct EggParts {
     /// The variable holding the game version add-ons must fit (`MINECRAFT_VERSION`).
     pub version_variable: Option<String>,
     /// The variable holding the port that answers Steam's player query (A2S), for
-    /// eggs whose `raptr:` block has `players: {query: source}`.
+    /// eggs whose `raptr:` block has `players: {query: source}`; or `+1` / `-1`, next
+    /// to the game's port.
     pub source_query: Option<String>,
+    /// Where its mods come from (Thunderstore, uMod), from `raptr.mods`.
+    pub mods: Option<GameMods>,
+    /// Its Steam Workshop items, from `raptr.workshop`.
+    pub workshop: Option<Workshop>,
+}
+
+/// Where a game's mods come from and where they go.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GameMods {
+    /// `thunderstore` (BepInEx mods, with their dependencies) or `umod` (Oxide plugins).
+    pub source: ModSource,
+    /// Thunderstore's community (`valheim`) or uMod's game (`rust`).
+    pub community: String,
+    /// The setting that picks the mod loader (`MOD_LOADER`, `FRAMEWORK`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variable: Option<String>,
+    /// Where mods go, by that setting's value (`bepinex: BepInEx/plugins`); `*` for
+    /// any value. A value with none means mods are off.
+    pub dirs: BTreeMap<String, String>,
+    /// Packages the egg installs itself, never installed as a dependency
+    /// (`denikson-BepInExPack_Valheim`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModSource {
+    Thunderstore,
+    Umod,
+}
+
+impl GameMods {
+    /// The folder mods go in for these settings, or `None` while the mod loader is off.
+    pub fn dir(&self, recipe: &Recipe, values: &BTreeMap<String, String>) -> Option<String> {
+        let value = self.variable.as_ref().map(|key| {
+            let default = recipe
+                .variables
+                .iter()
+                .find(|v| &v.key == key)
+                .map(|v| v.default.clone())
+                .unwrap_or_default();
+            values.get(key).cloned().unwrap_or(default)
+        });
+        let dir = match value {
+            Some(v) => self.dirs.get(v.trim()).or_else(|| self.dirs.get("*")),
+            None => self.dirs.get("*"),
+        }?;
+        (!dir.contains("..") && !dir.starts_with('/')).then(|| dir.clone())
+    }
+}
+
+/// A game's Steam Workshop items: kept in one setting the egg reads at start or
+/// install.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Workshop {
+    /// The game's Steam app (whose Workshop the items are from).
+    pub app_id: u32,
+    /// The setting holding the item ids.
+    pub variable: String,
+    /// It holds one collection's id rather than a list of items.
+    #[serde(default)]
+    pub collection: bool,
+    /// When a change is used: `restart` (default) or `reinstall`.
+    #[serde(default = "restart")]
+    pub apply: String,
+}
+
+fn restart() -> String {
+    "restart".into()
 }
 
 #[derive(Debug, Clone)]
@@ -295,9 +437,148 @@ pub struct Startup {
     #[serde(skip)]
     #[schemars(skip)]
     pub done_regex: Vec<regex::Regex>,
-    /// Typed into the console to stop the server. `^C` sends Ctrl-C instead.
+    /// Typed into the console to stop the server. `^C` sends Ctrl-C instead, and
+    /// `^SIGTERM` (or another `^SIG…`) that signal.
     #[serde(default = "default_stop")]
     pub stop: String,
+    /// How long a stop may take before the server is killed, in seconds (30 when left
+    /// out). Games that save a big world on the way out need longer.
+    #[serde(default)]
+    pub stop_timeout: Option<u64>,
+}
+
+/// A game whose players are counted from its console: the lines that mean someone
+/// joined or left, as patterns whose `name` group (or first group) is the player.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConsolePlayers {
+    pub join: String,
+    pub leave: String,
+    /// The variable holding the most players it takes (`MAX_PLAYERS`).
+    #[serde(default)]
+    pub max: Option<String>,
+}
+
+impl ConsolePlayers {
+    /// The join and leave patterns, compiled; `None` when one doesn't compile.
+    pub fn patterns(&self) -> Option<(regex::Regex, regex::Regex)> {
+        Some((
+            regex::Regex::new(&self.join).ok()?,
+            regex::Regex::new(&self.leave).ok()?,
+        ))
+    }
+
+    /// `Some((true, name))` for a join, `Some((false, name))` for a leave.
+    pub fn read(patterns: &(regex::Regex, regex::Regex), line: &str) -> Option<(bool, String)> {
+        let name = |c: regex::Captures| {
+            c.name("name")
+                .or_else(|| c.get(1))
+                .map(|m| m.as_str().trim().to_string())
+                .filter(|n| !n.is_empty())
+        };
+        if let Some(c) = patterns.0.captures(line) {
+            return name(c).map(|n| (true, n));
+        }
+        patterns.1.captures(line).and_then(name).map(|n| (false, n))
+    }
+}
+
+/// Where a game keeps its worlds, and the setting that picks the one it plays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GameWorlds {
+    /// Folders its worlds may be in, relative to the server's folder (`""` is the
+    /// folder itself).
+    pub dirs: Vec<String>,
+    /// A world's main file: `*.wld`, `*.db`. The world is its name without the `.ext`;
+    /// other files with the same name before a dot are part of it.
+    pub files: String,
+    /// The settings that hold the world's name; the first the server has is used.
+    pub variables: Vec<String>,
+}
+
+impl GameWorlds {
+    /// The extension of a world's main file (`.wld`).
+    pub fn extension(&self) -> &str {
+        self.files.trim_start_matches('*')
+    }
+
+    /// The setting holding the world's name, of those the recipe has.
+    pub fn variable<'a>(&self, recipe: &'a Recipe) -> Option<&'a Variable> {
+        self.variables
+            .iter()
+            .find_map(|key| recipe.variables.iter().find(|v| &v.key == key))
+    }
+}
+
+/// How long a stop may take when the recipe doesn't say.
+pub const DEFAULT_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// "30 seconds", "3 minutes".
+pub fn duration_text(d: std::time::Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 120 || !secs.is_multiple_of(60) {
+        format!("{secs} seconds")
+    } else {
+        format!("{} minutes", secs / 60)
+    }
+}
+
+/// A stop that is a signal rather than a console line (`^C`, `^SIGTERM`, …), the way
+/// Pterodactyl's Wings reads an egg's stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopSignal {
+    Interrupt,
+    Terminate,
+    Quit,
+    Hangup,
+    Kill,
+}
+
+impl StopSignal {
+    /// `None` for a console command.
+    pub fn of(stop: &str) -> Option<Self> {
+        let s = stop.trim().strip_prefix('^')?.to_ascii_uppercase();
+        let s = s.strip_prefix("SIG").unwrap_or(&s);
+        Some(match s {
+            "C" | "INT" => StopSignal::Interrupt,
+            "TERM" => StopSignal::Terminate,
+            "QUIT" => StopSignal::Quit,
+            "HUP" => StopSignal::Hangup,
+            "KILL" => StopSignal::Kill,
+            _ => return None,
+        })
+    }
+
+    /// Its name, as Docker takes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            StopSignal::Interrupt => "SIGINT",
+            StopSignal::Terminate => "SIGTERM",
+            StopSignal::Quit => "SIGQUIT",
+            StopSignal::Hangup => "SIGHUP",
+            StopSignal::Kill => "SIGKILL",
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn number(self) -> i32 {
+        match self {
+            StopSignal::Interrupt => libc::SIGINT,
+            StopSignal::Terminate => libc::SIGTERM,
+            StopSignal::Quit => libc::SIGQUIT,
+            StopSignal::Hangup => libc::SIGHUP,
+            StopSignal::Kill => libc::SIGKILL,
+        }
+    }
+}
+
+/// Ports that only admin tools use (RCON, telnet). Their password is often the admin
+/// password, or there is none, so they're never forwarded or opened beyond this
+/// computer.
+pub fn is_admin_port(key: &str) -> bool {
+    let key = key.to_ascii_uppercase();
+    key.contains("RCON") || key.contains("TELNET")
 }
 
 fn default_stop() -> String {
@@ -344,7 +625,7 @@ pub struct Variable {
     pub max_len: Option<usize>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Protocol {
     #[default]
@@ -389,6 +670,19 @@ pub enum ConfigFormat {
     Xml,
 }
 
+impl ConfigFormat {
+    pub fn name(self) -> &'static str {
+        match self {
+            ConfigFormat::Properties => "properties",
+            ConfigFormat::File => "file",
+            ConfigFormat::Ini => "ini",
+            ConfigFormat::Json => "json",
+            ConfigFormat::Yaml => "yaml",
+            ConfigFormat::Xml => "xml",
+        }
+    }
+}
+
 impl Recipe {
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.id.is_empty()
@@ -407,6 +701,11 @@ impl Recipe {
                 "startup.command has nothing for {}",
                 std::env::consts::OS
             ));
+        }
+        if let Some(players) = &self.console_players
+            && players.patterns().is_none()
+        {
+            return Err("console_players: join and leave must be valid patterns".into());
         }
         if self.provider == ProviderKind::Steamcmd && self.steam.is_none() {
             return Err("provider = \"steamcmd\" needs [steam] app_id".into());
@@ -463,16 +762,143 @@ impl Recipe {
             .collect()
     }
 
-    /// Every port variable's value and protocol.
+    /// Every port the server listens on and its protocol: each port variable's value,
+    /// and a player-query port that sits next to the game's (`+1`).
     pub fn ports(&self, values: &BTreeMap<String, String>) -> Vec<(u16, Protocol)> {
-        self.variables
+        let mut ports: Vec<(u16, Protocol)> = self
+            .variables
             .iter()
             .filter(|v| v.kind == VariableKind::Port)
             .filter_map(|v| {
                 let value = values.get(&v.key).unwrap_or(&v.default);
                 Some((value.parse().ok()?, v.protocol))
             })
+            .collect();
+        if self.query_offset().is_some()
+            && let Some(port) = self.source_query_port(values)
+            && !ports.iter().any(|(p, _)| *p == port)
+        {
+            ports.push((port, Protocol::Udp));
+        }
+        ports
+    }
+
+    /// [`Self::ports`] without the admin ones ([`is_admin_port`]): what may be
+    /// forwarded on the router.
+    pub fn public_ports(&self, values: &BTreeMap<String, String>) -> Vec<(u16, Protocol)> {
+        let admin = self.admin_ports(values);
+        self.ports(values)
+            .into_iter()
+            .filter(|(p, _)| !admin.contains(p))
             .collect()
+    }
+
+    /// The admin ports' values ([`is_admin_port`]).
+    pub fn admin_ports(&self, values: &BTreeMap<String, String>) -> Vec<u16> {
+        self.variables
+            .iter()
+            .filter(|v| v.kind == VariableKind::Port && is_admin_port(&v.key))
+            .filter_map(|v| values.get(&v.key).unwrap_or(&v.default).parse().ok())
+            .collect()
+    }
+
+    /// `+1` / `-1` when the player-query port sits next to the game's port.
+    fn query_offset(&self) -> Option<i32> {
+        let key = self.egg.as_ref()?.source_query.as_deref()?;
+        if !key.starts_with(['+', '-']) {
+            return None;
+        }
+        key.parse().ok()
+    }
+
+    /// The port that answers Steam's player query (A2S), for eggs that have one.
+    pub fn source_query_port(&self, values: &BTreeMap<String, String>) -> Option<u16> {
+        let key = self.egg.as_ref()?.source_query.as_deref()?;
+        if let Some(offset) = self.query_offset() {
+            let port = i32::from(self.main_port(values)?) + offset;
+            return u16::try_from(port).ok().filter(|p| *p > 0);
+        }
+        let default = self.variables.iter().find(|v| v.key == key)?;
+        values
+            .get(key)
+            .unwrap_or(&default.default)
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// The Steam app it installs and the branch, when SteamCMD installs it: the
+    /// recipe's own `[steam]`, or an egg's `SRCDS_APPID` (and `SRCDS_BETAID`).
+    pub fn steam_app(&self, values: &BTreeMap<String, String>) -> Option<SteamApp> {
+        if let Some(app) = &self.steam {
+            return Some(app.clone());
+        }
+        if !self.uses_steamcmd() {
+            return None;
+        }
+        let value = |key: &str| {
+            let v = self.variables.iter().find(|v| v.key == key)?;
+            let value = values.get(key).unwrap_or(&v.default).trim().to_string();
+            (!value.is_empty()).then_some(value)
+        };
+        Some(SteamApp {
+            app_id: value("SRCDS_APPID")?.parse().ok()?,
+            beta: value("SRCDS_BETAID"),
+        })
+    }
+
+    /// Leaves SteamCMD and its downloads out of backups (a reinstall fetches them).
+    pub fn skip_steam_files(&mut self) {
+        for name in ["steamcmd", "steamapps"] {
+            if !self.backup_skip.iter().any(|s| s == name) {
+                self.backup_skip.push(name.into());
+            }
+        }
+    }
+
+    /// Whether the game's console takes commands.
+    pub fn takes_commands(&self) -> bool {
+        self.commands.unwrap_or(true)
+    }
+
+    /// The console line that tells every player `text`, when the game has one:
+    /// the recipe's `announce`, or `say` on Minecraft.
+    pub fn announce_line(&self, text: &str) -> Option<String> {
+        if !self.takes_commands() {
+            return None;
+        }
+        let template = match &self.announce {
+            Some(t) => t.clone(),
+            None if self.game.starts_with("Minecraft") && !self.is_proxy() => {
+                "say {text}".to_string()
+            }
+            None => return None,
+        };
+        Some(template.replace("{text}", text))
+    }
+
+    /// A Minecraft proxy (Velocity, BungeeCord, …): it has no `say`.
+    fn is_proxy(&self) -> bool {
+        let id = self.id.to_lowercase();
+        [
+            "velocity",
+            "bungeecord",
+            "waterfall",
+            "travertine",
+            "gate",
+            "viaproxy",
+            "viaaas",
+            "waterdog",
+        ]
+        .iter()
+        .any(|p| id.contains(p))
+    }
+
+    /// How long a stop may take before the server is killed.
+    pub fn stop_timeout(&self) -> std::time::Duration {
+        self.startup
+            .stop_timeout
+            .map_or(DEFAULT_STOP_TIMEOUT, std::time::Duration::from_secs)
     }
 
     /// The first port variable's value: the address players use.
@@ -569,6 +995,7 @@ impl Recipe {
             jvm_flags: &[],
             args_file: None,
             server_dir: None,
+            db: None,
         };
         ctx.render(&spec.image)
     }
@@ -714,6 +1141,8 @@ pub struct TemplateContext<'a> {
     pub args_file: Option<String>,
     /// The server's folder as the server sees it (`/home/container` in Docker).
     pub server_dir: Option<String>,
+    /// Its databases' values (`db.luckperms.host`); `None` when this start skips them.
+    pub db: Option<&'a BTreeMap<String, String>>,
 }
 
 impl TemplateContext<'_> {
@@ -728,6 +1157,48 @@ impl TemplateContext<'_> {
         }
     }
 
+    /// `{{db.<label>.<key>}}`: a database's value, or why there's none.
+    fn lookup_db(&self, key: &str, rest: &str) -> Result<String> {
+        let label = rest.split('.').next().unwrap_or_default();
+        let Some(db) = self.db else {
+            return Err(Error::InvalidState(format!(
+                "This start skips databases, but {{{{{key}}}}} needs the {label} database."
+            )));
+        };
+        if let Some(value) = db.get(key) {
+            return Ok(value.clone());
+        }
+        let linked = db.keys().any(|k| k.starts_with(&format!("db.{label}.")));
+        Err(if linked {
+            Error::Other(format!("the recipe uses an unknown value {{{{{key}}}}}"))
+        } else {
+            Error::InvalidState(format!("Link a database called {label} first."))
+        })
+    }
+
+    /// Fills in only `{{db.…}}`, leaving every other `{{KEY}}` as it is: an egg's
+    /// `STARTUP`, which its image fills in from the environment.
+    pub fn render_db(&self, template: &str) -> Result<String> {
+        let mut out = String::with_capacity(template.len());
+        let mut rest = template;
+        while let Some(start) = rest.find("{{") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 2..];
+            let Some(end) = after.find("}}") else {
+                out.push_str(&rest[start..]);
+                return Ok(out);
+            };
+            let key = after[..end].trim();
+            match key.strip_prefix("db.") {
+                Some(db) => out.push_str(&self.lookup_db(key, db)?),
+                None => out.push_str(&rest[start..start + 2 + end + 2]),
+            }
+            rest = &after[end + 2..];
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
     /// Replaces `{{KEY}}` in `template`. Unknown keys are an error, so a typo in a
     /// recipe fails loudly instead of starting a broken server.
     pub fn render(&self, template: &str) -> Result<String> {
@@ -740,9 +1211,12 @@ impl TemplateContext<'_> {
                 .find("}}")
                 .ok_or_else(|| Error::Other(format!("unclosed {{{{ in {template:?}")))?;
             let key = after[..end].trim();
-            let value = self.lookup(key).ok_or_else(|| {
-                Error::Other(format!("the recipe uses an unknown value {{{{{key}}}}}"))
-            })?;
+            let value = match key.strip_prefix("db.") {
+                Some(rest) => self.lookup_db(key, rest)?,
+                None => self.lookup(key).ok_or_else(|| {
+                    Error::Other(format!("the recipe uses an unknown value {{{{{key}}}}}"))
+                })?,
+            };
             out.push_str(&value);
             rest = &after[end + 2..];
         }

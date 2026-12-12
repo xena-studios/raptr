@@ -21,6 +21,8 @@ pub enum Kind {
     Bedrock,
     /// A server jar of some other kind: run as it is.
     CustomJava,
+    /// Another game, made from its library egg ([`Detected::egg`]).
+    Game,
 }
 
 impl Kind {
@@ -37,6 +39,7 @@ impl Kind {
             Kind::Velocity => "Velocity",
             Kind::Bedrock => "Bedrock",
             Kind::CustomJava => "Custom Java server",
+            Kind::Game => "Game server",
         }
     }
 
@@ -53,6 +56,8 @@ impl Kind {
             Kind::Velocity => "minecraft-velocity",
             Kind::Bedrock => "minecraft-bedrock",
             Kind::CustomJava => "minecraft-custom-java",
+            // Made from its egg: see `Detected::egg`.
+            Kind::Game => "",
         }
     }
 }
@@ -76,10 +81,14 @@ pub struct Detected {
     pub eula: bool,
     /// Things to tell the person ("Spigot runs on Paper here").
     pub notes: Vec<String>,
+    /// Another game: the library egg that runs it (`steam/valheim`) and its name.
+    pub egg: Option<(String, String)>,
 }
 
 /// Folders inside a server, never a wrapper around one.
 const SERVER_FOLDERS: &[&str] = &[
+    "steamapps",
+    "bin",
     "libraries",
     "world",
     "worlds",
@@ -141,7 +150,19 @@ pub fn detect(dir: &Path) -> Option<Detected> {
         eula: read(&root.join("eula.txt"))
             .is_some_and(|t| property(&t, "eula") == Some("true".into())),
         notes: Vec::new(),
+        egg: None,
     };
+    if let Some(game) = other_game(&root) {
+        detected.kind = Kind::Game;
+        detected.memory_mb = None;
+        detected.notes.push(format!(
+            "Raptr makes it from its {} server type, then has Steam check its files where \
+             it's a Steam game.",
+            game.1
+        ));
+        detected.egg = Some(game);
+        return Some(detected);
+    }
     let named = |prefix: &str| {
         jars.iter()
             .find(|j| j.to_lowercase().starts_with(prefix))
@@ -440,3 +461,45 @@ pub fn java_for(mc: &str) -> u32 {
 
 #[cfg(test)]
 mod tests;
+
+/// A game other than Minecraft, by its files: a Steam game by SteamCMD's manifest
+/// (matched to the library egg with that app), Terraria, tModLoader, tShock and
+/// Factorio by their programs. Its library egg id and name.
+fn other_game(root: &Path) -> Option<(String, String)> {
+    let has = |rel: &str| root.join(rel).exists();
+    let id = if has("ServerPlugins/TShockAPI.dll")
+        || has("TShock.Server")
+        || has("TShock.Server.dll")
+    {
+        Some("standalone/tshock".to_string())
+    } else if has("tModLoader.dll") || has("tModLoaderServer") || has("start-tModLoaderServer.sh") {
+        Some("standalone/tmodloader".to_string())
+    } else if has("TerrariaServer.exe") || has("TerrariaServer.bin.x86_64") || has("TerrariaServer")
+    {
+        Some("standalone/terraria".to_string())
+    } else if has("bin/x64/factorio") || has("bin/x64/factorio.exe") {
+        Some("standalone/factorio".to_string())
+    } else {
+        steam_app(root)
+            .and_then(crate::catalog::library::by_steam_app)
+            .map(str::to_string)
+    }?;
+    let name = crate::catalog::library::entry(&id)?.name.clone();
+    Some((id, name))
+}
+
+/// The Steam app a folder holds, from SteamCMD's `steamapps/appmanifest_<id>.acf`.
+fn steam_app(root: &Path) -> Option<u32> {
+    std::fs::read_dir(root.join("steamapps"))
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.strip_prefix("appmanifest_")?
+                .strip_suffix(".acf")?
+                .parse()
+                .ok()
+        })
+        // Steamworks SDK Redist (1007) rides along with many games.
+        .find(|id| *id != 1007)
+}

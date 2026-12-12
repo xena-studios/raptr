@@ -25,6 +25,7 @@ mod backups;
 mod blueprints;
 mod client;
 mod console;
+mod databases;
 mod eggs;
 mod game;
 mod manage;
@@ -48,6 +49,7 @@ use console::{Consoles, event_tap};
 use methods::dispatch;
 
 pub use client::{Client, Tail, TailLine};
+pub use databases::call as call_databases;
 pub use game::call as call_game;
 pub use methods::{details, method_names, server_json, state_word, summary};
 

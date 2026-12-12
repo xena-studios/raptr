@@ -237,6 +237,13 @@
           "auto_restart",
           "autostart",
           "addon_kinds",
+          "takes_commands",
+          "config_files",
+          "backup_skip",
+          "mods",
+          "workshop",
+          "game_worlds",
+          "features",
           "java_needed",
           "diagnosis"
         ],
@@ -407,6 +414,151 @@
                 "plugin",
                 "mod",
                 "datapack"
+              ]
+            }
+          },
+          "takes_commands": {
+            "description": "Its game's console takes commands (some, like Valheim's, take none).",
+            "type": "boolean"
+          },
+          "config_files": {
+            "description": "The config files its egg names, and the keys Raptr writes into them before\neach start.",
+            "type": "array",
+            "items": {
+              "description": "A config file a server's egg names.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "Relative to the server's folder.",
+                  "type": "string"
+                },
+                "format": {
+                  "description": "properties, ini, json, yaml, xml, or file (lines that start with each key).",
+                  "type": "string"
+                },
+                "managed": {
+                  "description": "Keys Raptr sets before each start: a hand edit to one of these is replaced.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "setting": {
+                        "description": "The server setting it comes from (its label), when it's one.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "setting"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "path",
+                "format",
+                "managed"
+              ]
+            }
+          },
+          "backup_skip": {
+            "description": "What its backups leave out: the game's own files, which a reinstall puts back\n(`ShooterGame/Binaries`, `steamcmd`). A restore leaves them as they are.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mods": {
+            "description": "Where its mods come from (Thunderstore, uMod), for games other than Minecraft.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "source": {
+                "description": "thunderstore or umod.",
+                "type": "string"
+              },
+              "site": {
+                "description": "The site's name: \"Thunderstore\", \"uMod\".",
+                "type": "string"
+              },
+              "ready": {
+                "description": "Mods can be added now (its mod loader is on).",
+                "type": "boolean"
+              },
+              "note": {
+                "description": "Why not, when they can't.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "source",
+              "site",
+              "ready",
+              "note"
+            ]
+          },
+          "workshop": {
+            "description": "Its Steam Workshop setting, for games that have one.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "collection": {
+                "description": "It takes one collection's id rather than items.",
+                "type": "boolean"
+              },
+              "apply": {
+                "description": "When a change is used: restart or reinstall.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "collection",
+              "apply"
+            ]
+          },
+          "game_worlds": {
+            "description": "Raptr knows where its game keeps its worlds (game_worlds_list), for games other\nthan Minecraft.",
+            "type": "boolean"
+          },
+          "features": {
+            "description": "What else Raptr can do for it: what its egg lists that Raptr can do for its\ngame. Each has its own page.",
+            "type": "array",
+            "items": {
+              "description": "Something Raptr can do for a server beyond running it, its files, backups and\nschedules. An egg lists the ones it has in `features:`, next to Pterodactyl's own\n(`eula`, `java_version`), which Pterodactyl ignores.",
+              "oneOf": [
+                {
+                  "description": "Who's on, the whitelist, ops and bans (Minecraft Java and Bedrock).",
+                  "type": "string",
+                  "const": "players"
+                },
+                {
+                  "description": "Its worlds: the one it plays, switching, resetting, the seed (Minecraft Java and\nBedrock).",
+                  "type": "string",
+                  "const": "worlds"
+                },
+                {
+                  "description": "`server.properties`, setting by setting.",
+                  "type": "string",
+                  "const": "properties"
+                },
+                {
+                  "description": "The optimizer, which tunes view distance, entities and Paper's settings\n(Minecraft Java).",
+                  "type": "string",
+                  "const": "tuning"
+                }
               ]
             }
           },
@@ -805,7 +957,7 @@
                         ]
                       },
                       "options": {
-                        "description": "The values it takes, when it's a choice.",
+                        "description": "The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).",
                         "type": "array",
                         "items": {
                           "type": "string"
@@ -813,13 +965,36 @@
                       },
                       "required": {
                         "type": "boolean"
+                      },
+                      "kind": {
+                        "description": "\"text\", \"number\" or \"port\".",
+                        "type": "string"
+                      },
+                      "advanced": {
+                        "description": "Shown under Advanced: most people never change it.",
+                        "type": "boolean"
+                      },
+                      "min": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "int64"
+                      },
+                      "max": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "int64"
                       }
                     },
                     "required": [
                       "key",
                       "label",
                       "default",
-                      "help"
+                      "help",
+                      "kind"
                     ]
                   }
                 },
@@ -1052,7 +1227,7 @@
       }
     },
     "import_server": {
-      "description": "Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. Its files can run on this computer: ask the user first and pass confirm.",
+      "description": "Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server; Steam games by their Steam app, Terraria, tModLoader, tShock and Factorio, made from their eggs) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. Its files can run on this computer: ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -1408,8 +1583,133 @@
         "type": "object"
       }
     },
+    "start_without_databases": {
+      "description": "Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "game",
+          "recipe",
+          "version",
+          "state",
+          "port",
+          "players",
+          "group"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "description": "`Minecraft: Java Edition`, `Valheim`, …",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipe": {
+            "description": "The server type it's made from.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "port": {
+            "description": "The port players join on.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "players": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "online": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "names": {
+                "description": "Who's on (in server_status), when the server shares it.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "online",
+              "max"
+            ]
+          },
+          "group": {
+            "description": "The sidebar group it's in, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "A server, briefly.",
+        "type": "object"
+      }
+    },
     "stop": {
-      "description": "Stop a server gracefully (saves the world). It's killed if it hasn't exited in 30 seconds.",
+      "description": "Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it).",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -1784,7 +2084,7 @@
       }
     },
     "send_command": {
-      "description": "Type a command into a running server's console (e.g. \"say hi\", \"op Steve\", \"whitelist add Alex\"). Read the answer with console_tail, passing the returned cursor as since.",
+      "description": "Type a command into a running server's console, in the game's own words (Minecraft: \"say hi\", \"op Steve\"; ARK: \"ServerChat hi\"; Source games: \"say hi\"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -2990,6 +3290,1714 @@
         "type": "array"
       }
     },
+    "game_mods_search": {
+      "description": "Search a non-Minecraft game's mod site for mods that fit it: Thunderstore (Valheim's BepInEx mods) or uMod (Rust's Oxide and Carbon plugins), 30 at a time, most downloaded first. server_status's mods says which, and whether its mod loader is on.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "query": {
+            "description": "Words to search for; empty lists the most downloaded.",
+            "type": "string",
+            "default": ""
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Pass it to game_mods_install.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "downloads": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "author",
+            "description",
+            "icon",
+            "downloads",
+            "version",
+            "url"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "game_mods_list": {
+      "description": "The mods in a non-Minecraft game's mod folder (Thunderstore packages, uMod plugins).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Pass it to game_mods_remove.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "Its file or folder in the server's folder.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "version",
+            "path"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "game_mods_install": {
+      "description": "Install a mod from game_mods_search into a non-Minecraft game, with the mods it needs (Thunderstore). Loads at the next start.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "mod"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "mod": {
+            "description": "The mod's id, from game_mods_search or game_mods_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "installed",
+          "note"
+        ],
+        "properties": {
+          "installed": {
+            "description": "What was added, dependencies included.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "game_mods_remove": {
+      "description": "Remove a mod (to the server's trash, restorable for 7 days). Ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "mod"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "mod": {
+            "description": "The mod's id, from game_mods_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "game_worlds_list": {
+      "description": "A non-Minecraft game's worlds (Valheim, Terraria, tModLoader, tShock, Factorio): each world's files, size and last save, and which one the server plays.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "worlds",
+          "setting",
+          "active"
+        ],
+        "properties": {
+          "worlds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "files": {
+                  "description": "Its files, relative to the server's folder.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "size": {
+                  "description": "Bytes.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "modified": {
+                  "description": "When it was last saved (RFC 3339).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "active": {
+                  "description": "The one the server plays.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "files",
+                "size",
+                "modified",
+                "active"
+              ]
+            }
+          },
+          "setting": {
+            "description": "The setting that picks the world (\"World name\").",
+            "type": "string"
+          },
+          "active": {
+            "description": "The world it's set to, even before it's made.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "game_world_switch": {
+      "description": "Make a non-Minecraft game play another world from its next start; a new name makes a new world.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "A world from game_worlds_list, or a new name (made at the next start).",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "game_world_delete": {
+      "description": "Move one of a stopped non-Minecraft game's worlds to its trash (restorable for 7 days). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The world, from game_worlds_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "workshop_list": {
+      "description": "A game's Steam Workshop items (ARK, CS2, Garry's Mod, Conan, Squad), with their names and pictures from Steam.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "items",
+          "collection",
+          "apply"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "preview": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "other_game": {
+                  "description": "It's from another game's Workshop, so it won't load.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "preview",
+                "other_game"
+              ]
+            }
+          },
+          "collection": {
+            "description": "It takes one collection's id rather than items.",
+            "type": "boolean"
+          },
+          "apply": {
+            "description": "When a change is used: restart or reinstall.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "workshop_set": {
+      "description": "Set a game's Steam Workshop items (ids or links, the whole list). Used at its next restart, or reinstall for some games (workshop_list's apply says).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "items"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "items": {
+            "description": "Workshop item ids or links (steamcommunity.com/sharedfiles/filedetails/?id=…), in\nload order; the whole list, replacing what's there.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "items",
+          "note"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_hosts_list": {
+      "description": "The database hosts Raptr runs (MariaDB in a container), with their state, port on this computer, memory and how many databases each holds.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "engine": {
+              "description": "A database engine. MariaDB for now.",
+              "type": "string",
+              "enum": [
+                "mariadb"
+              ]
+            },
+            "version": {
+              "description": "The version line: \"11.4\".",
+              "type": "string"
+            },
+            "port": {
+              "description": "Its port on this computer (127.0.0.1 only).",
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "memory_mb": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "keep_running": {
+              "description": "Stays on when no linked server runs.",
+              "type": "boolean"
+            },
+            "state": {
+              "description": "What a database host is doing.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "stopped",
+                    "starting",
+                    "running",
+                    "stopping"
+                  ]
+                },
+                {
+                  "description": "It didn't start, or stopped by itself (see last_error).",
+                  "type": "string",
+                  "const": "failed"
+                },
+                {
+                  "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                  "type": "string",
+                  "const": "data_gone"
+                },
+                {
+                  "description": "No container engine is running.",
+                  "type": "string",
+                  "const": "no_engine"
+                }
+              ]
+            },
+            "last_error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "databases": {
+              "description": "How many databases it holds.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "size_bytes": {
+              "description": "Bytes on disk, when known.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "created": {
+              "description": "RFC 3339.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "engine",
+            "version",
+            "port",
+            "memory_mb",
+            "keep_running",
+            "state",
+            "last_error",
+            "databases",
+            "size_bytes",
+            "created"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "db_host_create": {
+      "description": "Make a database host (MariaDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "A name; defaults to the engine's (\"MariaDB\").",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "engine": {
+            "description": "mariadb (the only one so far).",
+            "type": "string",
+            "enum": [
+              "mariadb"
+            ],
+            "default": "mariadb"
+          },
+          "memory_mb": {
+            "description": "Defaults to the engine's (512 for MariaDB).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "engine",
+          "version",
+          "port",
+          "memory_mb",
+          "keep_running",
+          "state",
+          "last_error",
+          "databases",
+          "size_bytes",
+          "created"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "engine": {
+            "description": "A database engine. MariaDB for now.",
+            "type": "string",
+            "enum": [
+              "mariadb"
+            ]
+          },
+          "version": {
+            "description": "The version line: \"11.4\".",
+            "type": "string"
+          },
+          "port": {
+            "description": "Its port on this computer (127.0.0.1 only).",
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "keep_running": {
+            "description": "Stays on when no linked server runs.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "What a database host is doing.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "starting",
+                  "running",
+                  "stopping"
+                ]
+              },
+              {
+                "description": "It didn't start, or stopped by itself (see last_error).",
+                "type": "string",
+                "const": "failed"
+              },
+              {
+                "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                "type": "string",
+                "const": "data_gone"
+              },
+              {
+                "description": "No container engine is running.",
+                "type": "string",
+                "const": "no_engine"
+              }
+            ]
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "databases": {
+            "description": "How many databases it holds.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "size_bytes": {
+            "description": "Bytes on disk, when known.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          }
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "db_host_power": {
+      "description": "Start, stop or restart a database host. Hosts also start with the servers linked to their databases.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "action"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "action": {
+            "description": "start, stop or restart.",
+            "type": "string",
+            "enum": [
+              "start",
+              "stop",
+              "restart"
+            ]
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_settings": {
+      "description": "A database host's memory (used from its next start) and whether it keeps running when no linked server runs.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "memory_mb": {
+            "description": "Used from its next start.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "keep_running": {
+            "description": "Stay on when no linked server runs.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_delete": {
+      "description": "Delete a database host and every database in it (a final backup is kept for 30 days). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_logs": {
+      "description": "A database host's recent log lines, newest last.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "lines": {
+            "description": "How many of the newest lines (default 200).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "db_host_keep_data": {
+      "description": "For a database host whose data is gone: use the data the container engine has for it now (it's back after switching engines back), and start it.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_backups": {
+      "description": "A database host's backups (dumps of its databases), newest first.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "description": "Pass it to backup_restore.",
+              "type": "string"
+            },
+            "created": {
+              "description": "RFC 3339.",
+              "type": "string"
+            },
+            "size": {
+              "description": "The size of everything in it.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "automatic": {
+              "type": "boolean"
+            },
+            "added": {
+              "description": "How much new data it stored (compressed); the rest it shares with other backups.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "default": 0
+            },
+            "label": {
+              "description": "Why Raptr made it, when it says (\"Before update to build 130\"), or the user's note.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "locations": {
+              "description": "Where it is: \"local\" and/or destination ids. A backup only at a destination is\ndownloaded when it's restored.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
+            },
+            "legacy": {
+              "description": "A .zip from an older version of Raptr: kept on this computer only.",
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "name",
+            "created",
+            "size",
+            "automatic",
+            "added",
+            "label",
+            "locations",
+            "legacy"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "db_host_backup": {
+      "description": "Back up a database host's databases now.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "name",
+          "created",
+          "size",
+          "automatic",
+          "added",
+          "label",
+          "locations",
+          "legacy"
+        ],
+        "properties": {
+          "name": {
+            "description": "Pass it to backup_restore.",
+            "type": "string"
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The size of everything in it.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "automatic": {
+            "type": "boolean"
+          },
+          "added": {
+            "description": "How much new data it stored (compressed); the rest it shares with other backups.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "default": 0
+          },
+          "label": {
+            "description": "Why Raptr made it, when it says (\"Before update to build 130\"), or the user's note.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "locations": {
+            "description": "Where it is: \"local\" and/or destination ids. A backup only at a destination is\ndownloaded when it's restored.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "legacy": {
+            "description": "A .zip from an older version of Raptr: kept on this computer only.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_restore": {
+      "description": "Put a database host's databases back as they were in one of its backups (what's there now is backed up first). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "backup"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "backup": {
+            "description": "The backup's name, from db_host_backups.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "databases_list": {
+      "description": "Databases, or one server's linked databases: their host, name, user, size and the servers they're linked to. Never their passwords.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "description": "Only this server's linked databases.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "`<host>/<name>`.",
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "host_name": {
+              "type": "string"
+            },
+            "engine": {
+              "description": "A database engine. MariaDB for now.",
+              "type": "string",
+              "enum": [
+                "mariadb"
+              ]
+            },
+            "name": {
+              "description": "Its name in the engine.",
+              "type": "string"
+            },
+            "user": {
+              "description": "Its user in the engine.",
+              "type": "string"
+            },
+            "links": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "type": "string"
+                  },
+                  "server_name": {
+                    "description": "The server's name in Raptr.",
+                    "type": "string"
+                  },
+                  "label": {
+                    "description": "How the server knows it: its variables' prefix and its templates' name.",
+                    "type": "string"
+                  },
+                  "plugins": {
+                    "description": "Plugins whose settings Raptr writes for it (\"luckperms\").",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "server",
+                  "server_name",
+                  "label",
+                  "plugins"
+                ]
+              }
+            },
+            "size_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "created": {
+              "description": "RFC 3339.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "host",
+            "host_name",
+            "engine",
+            "name",
+            "user",
+            "links",
+            "size_bytes",
+            "created"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_create": {
+      "description": "Make a database with its own user (in a MariaDB host, made the first time), and link it to a server: the server gets its address and password as environment variables and {{db.<label>.*}} in templates from its next start. database_use_plugin puts it in a plugin's settings.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "label"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "host": {
+            "description": "The host to make it in; empty: the MariaDB host, made the first time.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "label": {
+            "description": "What it's for: \"luckperms\". Letters, digits and _.",
+            "type": "string"
+          },
+          "server": {
+            "description": "Link it to this server (its name becomes `<server>_<label>`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "host",
+          "host_name",
+          "engine",
+          "name",
+          "user",
+          "links",
+          "size_bytes",
+          "created"
+        ],
+        "properties": {
+          "id": {
+            "description": "`<host>/<name>`.",
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "host_name": {
+            "type": "string"
+          },
+          "engine": {
+            "description": "A database engine. MariaDB for now.",
+            "type": "string",
+            "enum": [
+              "mariadb"
+            ]
+          },
+          "name": {
+            "description": "Its name in the engine.",
+            "type": "string"
+          },
+          "user": {
+            "description": "Its user in the engine.",
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "server": {
+                  "type": "string"
+                },
+                "server_name": {
+                  "description": "The server's name in Raptr.",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "How the server knows it: its variables' prefix and its templates' name.",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins whose settings Raptr writes for it (\"luckperms\").",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "server",
+                "server_name",
+                "label",
+                "plugins"
+              ]
+            }
+          },
+          "size_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          }
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "database_delete": {
+      "description": "Delete a database and everything in it (its host is backed up first). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_link": {
+      "description": "Link a database to another server (a network sharing one LuckPerms database). Used from the server's next start.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "server"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "server": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "label": {
+            "description": "How the server knows it; defaults to the database's name.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_unlink": {
+      "description": "Stop a server using a database; the database stays.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "server"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "server": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_connection": {
+      "description": "How to reach a database, for a server (its address depends on how the server runs) or from this computer, and the variables the server gets. Without its password.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "server": {
+            "description": "For this server (its address depends on how it runs); empty: from this computer.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "host",
+          "port",
+          "database",
+          "user",
+          "url",
+          "variables"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "database": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "url": {
+            "description": "`mysql://user@host:port/database`, without the password.",
+            "type": "string"
+          },
+          "variables": {
+            "description": "The environment variables the server gets (when asked for a server).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "How to reach a database, without its password (database_password has it).",
+        "type": "object"
+      }
+    },
+    "database_password": {
+      "description": "A database's password. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_password_rotate": {
+      "description": "Give a database a new password; linked servers get it from their next start and plugin settings Raptr wrote are updated.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_plugins": {
+      "description": "The plugins on a server whose database settings Raptr can write (LuckPerms…), whether each has data of its own, and the database it uses.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "server"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "server": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A plugin on a server whose database settings Raptr can write.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "\"luckperms\".",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "installed": {
+              "description": "It's in the server's plugins or mods.",
+              "type": "boolean"
+            },
+            "has_local_data": {
+              "description": "It already keeps data in its own files, which would be moved across (or, for\nplugins Raptr can't move, left behind).",
+              "type": "boolean"
+            },
+            "can_move_data": {
+              "description": "Raptr can move its data across.",
+              "type": "boolean"
+            },
+            "database": {
+              "description": "The database it uses now, when Raptr set it up.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "installed",
+            "has_local_data",
+            "can_move_data",
+            "database"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_use_plugin": {
+      "description": "Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "server",
+          "plugin"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (linked to the server).",
+            "type": "string"
+          },
+          "server": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "plugin": {
+            "description": "The plugin's id, from database_plugins.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
     "backups_list": {
       "description": "A server's backups, newest first.",
       "readOnly": true,
@@ -3072,7 +5080,7 @@
       }
     },
     "backup_create": {
-      "description": "Back a server up now, optionally with a note. A running Minecraft server keeps running while it's copied. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
+      "description": "Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -4438,7 +6446,7 @@
       }
     },
     "update_check": {
-      "description": "Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true.",
+      "description": "Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock, and Steam games' builds), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -4465,6 +6473,7 @@
           "build",
           "new_build",
           "new_version",
+          "steam",
           "next"
         ],
         "properties": {
@@ -4491,6 +6500,10 @@
               "string",
               "null"
             ]
+          },
+          "steam": {
+            "description": "A Steam game: an update backs up its saves and settings, but if the new build\ndoesn't run, Steam can't put the older one back.",
+            "type": "boolean"
           },
           "next": {
             "type": "string"
@@ -5185,7 +7198,7 @@
                   ]
                 },
                 "options": {
-                  "description": "The values it takes, when it's a choice.",
+                  "description": "The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -5193,10 +7206,6 @@
                 },
                 "required": {
                   "type": "boolean"
-                },
-                "value": {
-                  "description": "The value it has now.",
-                  "type": "string"
                 },
                 "kind": {
                   "description": "\"text\", \"number\" or \"port\".",
@@ -5219,6 +7228,10 @@
                     "null"
                   ],
                   "format": "int64"
+                },
+                "value": {
+                  "description": "The value it has now.",
+                  "type": "string"
                 }
               },
               "required": [
@@ -5226,8 +7239,8 @@
                 "label",
                 "default",
                 "help",
-                "value",
-                "kind"
+                "kind",
+                "value"
               ]
             }
           },
@@ -5569,7 +7582,7 @@
                   ]
                 },
                 "options": {
-                  "description": "The values it takes, when it's a choice.",
+                  "description": "The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -5577,10 +7590,6 @@
                 },
                 "required": {
                   "type": "boolean"
-                },
-                "value": {
-                  "description": "The value it has now.",
-                  "type": "string"
                 },
                 "kind": {
                   "description": "\"text\", \"number\" or \"port\".",
@@ -5603,6 +7612,10 @@
                     "null"
                   ],
                   "format": "int64"
+                },
+                "value": {
+                  "description": "The value it has now.",
+                  "type": "string"
                 }
               },
               "required": [
@@ -5610,8 +7623,8 @@
                 "label",
                 "default",
                 "help",
-                "value",
-                "kind"
+                "kind",
+                "value"
               ]
             }
           },
@@ -5804,7 +7817,7 @@
       }
     },
     "reinstall": {
-      "description": "Run a stopped server's install again (downloads its files again; worlds and settings stay).",
+      "description": "Run a stopped server's install again (downloads its files again, and a Steam game has every file checked; worlds and settings stay).",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -7312,6 +9325,23 @@
                     ]
                   },
                   {
+                    "description": "Tell every player something, with the game's own command. Only for games that\ncan announce.",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "say"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "text"
+                    ]
+                  },
+                  {
                     "type": "object",
                     "properties": {
                       "type": {
@@ -7330,7 +9360,7 @@
                     ]
                   },
                   {
-                    "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                    "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce.",
                     "type": "object",
                     "properties": {
                       "type": {
@@ -7816,6 +9846,23 @@
                             ]
                           },
                           {
+                            "description": "Tell every player something, with the game's own command. Only for games that\ncan announce.",
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "say"
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "text"
+                            ]
+                          },
+                          {
                             "type": "object",
                             "properties": {
                               "type": {
@@ -7834,7 +9881,7 @@
                             ]
                           },
                           {
-                            "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                            "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce.",
                             "type": "object",
                             "properties": {
                               "type": {
@@ -8510,6 +10557,23 @@
                       ]
                     },
                     {
+                      "description": "Tell every player something, with the game's own command. Only for games that\ncan announce.",
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "say"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "text"
+                      ]
+                    },
+                    {
                       "type": "object",
                       "properties": {
                         "type": {
@@ -8528,7 +10592,7 @@
                       ]
                     },
                     {
-                      "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                      "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce.",
                       "type": "object",
                       "properties": {
                         "type": {
@@ -8929,6 +10993,23 @@
                   ]
                 },
                 {
+                  "description": "Tell every player something, with the game's own command. Only for games that\ncan announce.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "say"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ]
+                },
+                {
                   "type": "object",
                   "properties": {
                     "type": {
@@ -8947,7 +11028,7 @@
                   ]
                 },
                 {
-                  "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce (Minecraft).",
+                  "description": "Count down to what comes next, telling players: \"<about> in 5 minutes\", then at\n1 minute and 10 seconds. Takes `minutes` (1 to 60). Only for games that can\nannounce.",
                   "type": "object",
                   "properties": {
                     "type": {
@@ -12331,6 +14412,19 @@
         "required": [
           "type",
           "id"
+        ]
+      },
+      {
+        "description": "A database host, database or link changed (or a host's state): re-read\ndb_hosts_list and databases_list.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "databases_changed"
+          }
+        },
+        "required": [
+          "type"
         ]
       },
       {
