@@ -72,6 +72,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 30814
+    protocol: both
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/beammp

@@ -68,6 +68,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 8800
+    protocol: udp
   backup:
     pre:
     - /backup now

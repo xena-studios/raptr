@@ -42,6 +42,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 5556
+    protocol: tcp
   backup:
     pre:
     - save

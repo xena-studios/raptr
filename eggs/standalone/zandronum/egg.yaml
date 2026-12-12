@@ -90,6 +90,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 10666
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/zandronum

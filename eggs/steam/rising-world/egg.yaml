@@ -96,6 +96,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 4255
+    protocol: both
   players:
     query: source
     port: '-1'

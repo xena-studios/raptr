@@ -105,6 +105,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 7787
+    protocol: udp
   players:
     query: source
     port: QUERY_PORT

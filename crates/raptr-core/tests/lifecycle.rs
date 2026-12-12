@@ -29,6 +29,33 @@ fn start_command_stop() {
     assert!(props.contains(&format!("server-port={port}")), "{props}");
 }
 
+/// Eggs whose stop is a signal (`^SIGTERM`) get that signal, not the text typed in.
+#[cfg(unix)]
+#[test]
+fn a_signal_stop_is_sent_as_a_signal() {
+    let (_dir, core, id) = setup_with_egg(|egg| {
+        egg.replace(
+            "    stop: stop\n",
+            "    stop: ^SIGTERM\n    stop_timeout: 120\n",
+        )
+    });
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, ServerState::Running, &mut console);
+    let began = std::time::Instant::now();
+    core.stop(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+    assert!(began.elapsed().as_secs() < 10, "{:?}", began.elapsed());
+    assert!(
+        !console.iter().any(|l| l.contains("^SIGTERM")),
+        "{console:#?}"
+    );
+    assert!(
+        !console.iter().any(|l| l.contains("killed")),
+        "{console:#?}"
+    );
+}
+
 #[test]
 fn typing_stop_is_not_a_crash() {
     let (_dir, core, id) = setup();

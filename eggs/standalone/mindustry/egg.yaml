@@ -48,6 +48,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 6567
+    protocol: both
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/mindustry

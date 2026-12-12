@@ -114,6 +114,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 27000
+    protocol: both
   players:
     query: source
     port: STEAM_QUERY_PORT

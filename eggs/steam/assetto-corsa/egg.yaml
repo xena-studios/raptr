@@ -60,6 +60,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 9600
+    protocol: both
   source:
     repo: xena-studios/raptr
     path: eggs/steam/assetto-corsa

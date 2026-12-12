@@ -153,6 +153,10 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 30000
+    protocol: udp
+  stop_timeout: 2m
   install:
     timeout: 4h
   source:

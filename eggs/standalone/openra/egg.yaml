@@ -65,6 +65,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 1234
+    protocol: tcp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/openra

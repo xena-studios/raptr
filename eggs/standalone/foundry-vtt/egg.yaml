@@ -26,6 +26,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 30000
+    protocol: tcp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/foundry-vtt

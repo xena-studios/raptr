@@ -43,6 +43,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 14004
+    protocol: tcp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/veloren

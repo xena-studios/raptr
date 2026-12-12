@@ -156,7 +156,8 @@ pub struct EggParts {
     /// The variable holding the game version add-ons must fit (`MINECRAFT_VERSION`).
     pub version_variable: Option<String>,
     /// The variable holding the port that answers Steam's player query (A2S), for
-    /// eggs whose `raptr:` block has `players: {query: source}`.
+    /// eggs whose `raptr:` block has `players: {query: source}`; or `+1` / `-1`, next
+    /// to the game's port.
     pub source_query: Option<String>,
 }
 
@@ -295,9 +296,84 @@ pub struct Startup {
     #[serde(skip)]
     #[schemars(skip)]
     pub done_regex: Vec<regex::Regex>,
-    /// Typed into the console to stop the server. `^C` sends Ctrl-C instead.
+    /// Typed into the console to stop the server. `^C` sends Ctrl-C instead, and
+    /// `^SIGTERM` (or another `^SIG…`) that signal.
     #[serde(default = "default_stop")]
     pub stop: String,
+    /// How long a stop may take before the server is killed, in seconds (30 when left
+    /// out). Games that save a big world on the way out need longer.
+    #[serde(default)]
+    pub stop_timeout: Option<u64>,
+}
+
+/// How long a stop may take when the recipe doesn't say.
+pub const DEFAULT_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// "30 seconds", "3 minutes".
+pub fn duration_text(d: std::time::Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 120 || !secs.is_multiple_of(60) {
+        format!("{secs} seconds")
+    } else {
+        format!("{} minutes", secs / 60)
+    }
+}
+
+/// A stop that is a signal rather than a console line (`^C`, `^SIGTERM`, …), the way
+/// Pterodactyl's Wings reads an egg's stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopSignal {
+    Interrupt,
+    Terminate,
+    Quit,
+    Hangup,
+    Kill,
+}
+
+impl StopSignal {
+    /// `None` for a console command.
+    pub fn of(stop: &str) -> Option<Self> {
+        let s = stop.trim().strip_prefix('^')?.to_ascii_uppercase();
+        let s = s.strip_prefix("SIG").unwrap_or(&s);
+        Some(match s {
+            "C" | "INT" => StopSignal::Interrupt,
+            "TERM" => StopSignal::Terminate,
+            "QUIT" => StopSignal::Quit,
+            "HUP" => StopSignal::Hangup,
+            "KILL" => StopSignal::Kill,
+            _ => return None,
+        })
+    }
+
+    /// Its name, as Docker takes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            StopSignal::Interrupt => "SIGINT",
+            StopSignal::Terminate => "SIGTERM",
+            StopSignal::Quit => "SIGQUIT",
+            StopSignal::Hangup => "SIGHUP",
+            StopSignal::Kill => "SIGKILL",
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn number(self) -> i32 {
+        match self {
+            StopSignal::Interrupt => libc::SIGINT,
+            StopSignal::Terminate => libc::SIGTERM,
+            StopSignal::Quit => libc::SIGQUIT,
+            StopSignal::Hangup => libc::SIGHUP,
+            StopSignal::Kill => libc::SIGKILL,
+        }
+    }
+}
+
+/// Ports that only admin tools use (RCON, telnet). Their password is often the admin
+/// password, or there is none, so they're never forwarded or opened beyond this
+/// computer.
+pub fn is_admin_port(key: &str) -> bool {
+    let key = key.to_ascii_uppercase();
+    key.contains("RCON") || key.contains("TELNET")
 }
 
 fn default_stop() -> String {
@@ -344,7 +420,7 @@ pub struct Variable {
     pub max_len: Option<usize>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Protocol {
     #[default]
@@ -463,16 +539,76 @@ impl Recipe {
             .collect()
     }
 
-    /// Every port variable's value and protocol.
+    /// Every port the server listens on and its protocol: each port variable's value,
+    /// and a player-query port that sits next to the game's (`+1`).
     pub fn ports(&self, values: &BTreeMap<String, String>) -> Vec<(u16, Protocol)> {
-        self.variables
+        let mut ports: Vec<(u16, Protocol)> = self
+            .variables
             .iter()
             .filter(|v| v.kind == VariableKind::Port)
             .filter_map(|v| {
                 let value = values.get(&v.key).unwrap_or(&v.default);
                 Some((value.parse().ok()?, v.protocol))
             })
+            .collect();
+        if self.query_offset().is_some()
+            && let Some(port) = self.source_query_port(values)
+            && !ports.iter().any(|(p, _)| *p == port)
+        {
+            ports.push((port, Protocol::Udp));
+        }
+        ports
+    }
+
+    /// [`Self::ports`] without the admin ones ([`is_admin_port`]): what may be
+    /// forwarded on the router.
+    pub fn public_ports(&self, values: &BTreeMap<String, String>) -> Vec<(u16, Protocol)> {
+        let admin = self.admin_ports(values);
+        self.ports(values)
+            .into_iter()
+            .filter(|(p, _)| !admin.contains(p))
             .collect()
+    }
+
+    /// The admin ports' values ([`is_admin_port`]).
+    pub fn admin_ports(&self, values: &BTreeMap<String, String>) -> Vec<u16> {
+        self.variables
+            .iter()
+            .filter(|v| v.kind == VariableKind::Port && is_admin_port(&v.key))
+            .filter_map(|v| values.get(&v.key).unwrap_or(&v.default).parse().ok())
+            .collect()
+    }
+
+    /// `+1` / `-1` when the player-query port sits next to the game's port.
+    fn query_offset(&self) -> Option<i32> {
+        let key = self.egg.as_ref()?.source_query.as_deref()?;
+        if !key.starts_with(['+', '-']) {
+            return None;
+        }
+        key.parse().ok()
+    }
+
+    /// The port that answers Steam's player query (A2S), for eggs that have one.
+    pub fn source_query_port(&self, values: &BTreeMap<String, String>) -> Option<u16> {
+        let key = self.egg.as_ref()?.source_query.as_deref()?;
+        if let Some(offset) = self.query_offset() {
+            let port = i32::from(self.main_port(values)?) + offset;
+            return u16::try_from(port).ok().filter(|p| *p > 0);
+        }
+        let default = self.variables.iter().find(|v| v.key == key)?;
+        values
+            .get(key)
+            .unwrap_or(&default.default)
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// How long a stop may take before the server is killed.
+    pub fn stop_timeout(&self) -> std::time::Duration {
+        self.startup
+            .stop_timeout
+            .map_or(DEFAULT_STOP_TIMEOUT, std::time::Duration::from_secs)
     }
 
     /// The first port variable's value: the address players use.

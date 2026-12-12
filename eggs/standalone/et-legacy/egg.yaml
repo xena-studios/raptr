@@ -71,6 +71,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 27960
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/et-legacy

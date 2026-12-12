@@ -50,5 +50,8 @@ variables:
   env_variable: ADMIN_PASSWORD
   rules: nullable|string|max:60|regex:/^[^"]*$/
 raptr:
+  port:
+    default: 28801
+    protocol: udp
   credits:
   - Written for Raptr.

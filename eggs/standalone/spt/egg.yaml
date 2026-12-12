@@ -43,6 +43,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 6969
+    protocol: tcp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/spt

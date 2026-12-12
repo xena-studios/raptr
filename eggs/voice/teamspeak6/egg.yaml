@@ -104,6 +104,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 9987
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/voice/teamspeak6

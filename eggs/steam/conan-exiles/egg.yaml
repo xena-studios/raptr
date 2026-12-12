@@ -97,6 +97,10 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 7777
+    protocol: udp
+  stop_timeout: 2m
   players:
     query: source
     port: QUERY_PORT
