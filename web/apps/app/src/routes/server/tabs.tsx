@@ -53,6 +53,8 @@ export const TABS: Tab[] = [
     shows: (s) => s.addon_kinds.length > 0,
   },
   { id: "backups", label: "Backups", component: lazy(() => import("./backups")) },
+  // Every server, Minecraft or not: anything can use a database.
+  { id: "databases", label: "Databases", component: lazy(() => import("./databases-tab")) },
   { id: "schedules", label: "Schedules", component: lazy(() => import("./schedules")) },
   { id: "network", label: "Network", component: lazy(() => import("./network")) },
   { id: "activity", label: "Activity", component: lazy(() => import("./activity-tab")) },

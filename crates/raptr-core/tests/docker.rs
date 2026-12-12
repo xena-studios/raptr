@@ -62,7 +62,8 @@ config:
         name: "Box".into(),
         recipe: "box".into(),
         version: String::new(),
-        values: BTreeMap::new(),
+        // A free port: something on this computer may already have the default 25565.
+        values: BTreeMap::from([("PORT".to_string(), free_port().to_string())]),
         eula_accepted: false,
         installed: Some(Installed::default()),
         auto_restart: false,

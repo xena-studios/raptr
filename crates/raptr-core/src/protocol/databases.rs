@@ -1,0 +1,300 @@
+//! Databases (decision 0010): database hosts, the databases in them, and their links to
+//! servers.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// A database engine. MariaDB for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DbEngine {
+    #[default]
+    Mariadb,
+}
+
+/// What a database host is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DbHostState {
+    Stopped,
+    Starting,
+    Running,
+    Stopping,
+    /// It didn't start, or stopped by itself (see last_error).
+    Failed,
+    /// Its data is gone (the container engine was reset or switched): restore a backup.
+    DataGone,
+    /// No container engine is running.
+    NoEngine,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostView {
+    pub id: String,
+    pub name: String,
+    pub engine: DbEngine,
+    /// The version line: "11.4".
+    pub version: String,
+    /// Its port on this computer (127.0.0.1 only).
+    pub port: u16,
+    pub memory_mb: u32,
+    /// Stays on when no linked server runs.
+    pub keep_running: bool,
+    pub state: DbHostState,
+    pub last_error: Option<String>,
+    /// How many databases it holds.
+    pub databases: u32,
+    /// Bytes on disk, when known.
+    pub size_bytes: Option<u64>,
+    /// RFC 3339.
+    pub created: String,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DatabaseLinkView {
+    pub server: String,
+    /// The server's name in Raptr.
+    pub server_name: String,
+    /// How the server knows it: its variables' prefix and its templates' name.
+    pub label: String,
+    /// Plugins whose settings Raptr writes for it ("luckperms").
+    pub plugins: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DatabaseView {
+    /// `<host>/<name>`.
+    pub id: String,
+    pub host: String,
+    pub host_name: String,
+    pub engine: DbEngine,
+    /// Its name in the engine.
+    pub name: String,
+    /// Its user in the engine.
+    pub user: String,
+    pub links: Vec<DatabaseLinkView>,
+    pub size_bytes: Option<u64>,
+    /// RFC 3339.
+    pub created: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabasesList {
+    /// Only this server's linked databases.
+    #[serde(default)]
+    pub server: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostCreate {
+    /// A name; defaults to the engine's ("MariaDB").
+    #[serde(default)]
+    pub name: Option<String>,
+    /// mariadb (the only one so far).
+    #[serde(default)]
+    pub engine: DbEngine,
+    /// Defaults to the engine's (512 for MariaDB).
+    #[serde(default)]
+    pub memory_mb: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostId {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DbHostAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostPower {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// start, stop or restart.
+    pub action: DbHostAction,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostSettings {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// Used from its next start.
+    #[serde(default)]
+    pub memory_mb: Option<u32>,
+    /// Stay on when no linked server runs.
+    #[serde(default)]
+    pub keep_running: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostDelete {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostLogs {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// How many of the newest lines (default 200).
+    #[serde(default)]
+    pub lines: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseCreate {
+    /// The host to make it in; empty: the MariaDB host, made the first time.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// What it's for: "luckperms". Letters, digits and _.
+    pub label: String,
+    /// Link it to this server (its name becomes `<server>_<label>`).
+    #[serde(default)]
+    pub server: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseId {
+    /// The database's id (`<host>/<name>`), from databases_list.
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseDelete {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseLink {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// The server's id, from list_servers.
+    pub server: String,
+    /// How the server knows it; defaults to the database's name.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseUnlink {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// The server's id, from list_servers.
+    pub server: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseConnectionQuery {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// For this server (its address depends on how it runs); empty: from this computer.
+    #[serde(default)]
+    pub server: Option<String>,
+}
+
+/// How to reach a database, without its password (database_password has it).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DatabaseConnection {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    /// `mysql://user@host:port/database`, without the password.
+    pub url: String,
+    /// The environment variables the server gets (when asked for a server).
+    pub variables: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabasePasswordQuery {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DatabasePassword {
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabasePluginsQuery {
+    /// The server's id, from list_servers.
+    pub server: String,
+}
+
+/// A plugin on a server whose database settings Raptr can write.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DatabasePlugin {
+    /// "luckperms".
+    pub id: String,
+    pub name: String,
+    /// It's in the server's plugins or mods.
+    pub installed: bool,
+    /// It already keeps data in its own files, which would be moved across (or, for
+    /// plugins Raptr can't move, left behind).
+    pub has_local_data: bool,
+    /// Raptr can move its data across.
+    pub can_move_data: bool,
+    /// The database it uses now, when Raptr set it up.
+    pub database: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseUsePlugin {
+    /// The database's id, from databases_list (linked to the server).
+    pub id: String,
+    /// The server's id, from list_servers.
+    pub server: String,
+    /// The plugin's id, from database_plugins.
+    pub plugin: String,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostRestore {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// The backup's name, from db_host_backups.
+    pub backup: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}

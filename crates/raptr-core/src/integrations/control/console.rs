@@ -190,6 +190,7 @@ pub(super) fn event_tap(
                 });
             }
             Event::ServersChanged => send(p::Event::ServersChanged),
+            Event::DatabasesChanged => send(p::Event::DatabasesChanged),
             Event::Stats { id, stats } => send(p::Event::Stats {
                 id: id.clone(),
                 cpu_percent: stats.map(|s| (f64::from(s.cpu_percent) * 10.0).round() / 10.0),

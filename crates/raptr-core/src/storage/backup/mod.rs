@@ -38,7 +38,9 @@ use serde::{Deserialize, Serialize};
 use crate::storage::paths::Paths;
 use crate::{Error, Result};
 
-pub(crate) use create::{create, create_labeled, run_backup_labeled, zip_folder};
+pub(crate) use create::{
+    create, create_labeled, prune, run_backup_labeled, snapshot_folder, zip_folder,
+};
 #[cfg(feature = "fuzzing")]
 pub(crate) use restore::clean_entry_path;
 pub use restore::{BackupEntry, entries};

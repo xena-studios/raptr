@@ -621,6 +621,49 @@ test("activity: the week, folded repeats, a crash's details, search", async ({ p
   expect(errors).toEqual([]);
 });
 
+test("databases: the host, its databases and settings", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases");
+  await expect(page.getByRole("heading", { name: "Databases", exact: true })).toBeVisible();
+  await expect(page.getByText(/MariaDB 11\.4 · port 13306 on this computer/)).toBeVisible();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^MariaDB Running/ })
+    .click();
+  await expect(page.getByText("smp_luckperms", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Survival SMP" })).toBeVisible();
+  await page.getByRole("button", { name: "Show logs" }).click();
+  await expect(page.getByRole("log")).toContainText("ready for connections");
+  expect(errors).toEqual([]);
+});
+
+test("databases: a server's linked database, with its variables", async ({ page }) => {
+  await page.goto("/#/servers/smp/databases");
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_luckperms" }) });
+  await expect(card.getByText("LuckPerms", { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Copy LUCKPERMS_DB_HOST" })).toBeVisible();
+  await expect(card.getByText("13306")).toBeVisible();
+  await expect(page.getByText("Uses smp_luckperms")).toBeVisible();
+});
+
+test("databases: make one from a server, and show its password", async ({ page }) => {
+  await page.goto("/#/servers/smp/databases");
+  const name = page.getByRole("textbox", { name: "New database's name" });
+  await expect(name).toHaveValue("data");
+  await name.fill("coreprotect");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_coreprotect" }) });
+  await expect(card.getByRole("button", { name: "Copy COREPROTECT_DB_PASSWORD" })).toBeVisible();
+  await card.getByRole("button", { name: "Show password" }).click();
+  await expect(card.locator("code")).toHaveText(/^[A-Za-z0-9]{32}$/);
+  await card.getByRole("button", { name: "Hide" }).click();
+  await expect(card.getByRole("button", { name: "Show password" })).toBeVisible();
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();
@@ -638,6 +681,9 @@ const SCREENS = [
   "/#/servers/smp/worlds",
   "/#/servers/smp/config",
   "/#/servers/smp/backups",
+  "/#/servers/smp/databases",
+  "/#/databases",
+  "/#/databases/mariadb",
   "/#/?settings=backups",
   "/#/servers/smp/schedules",
   "/#/servers/smp/addons",

@@ -185,11 +185,12 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             core.delete(&q.id).await?;
             reply(p::Deleted { deleted: q.id })
         }
-        "start" | "stop" | "restart" | "kill" => {
+        "start" | "start_without_databases" | "stop" | "restart" | "kill" => {
             let q: p::ServerId = parse(params)?;
             server(core, &q.id)?;
             match method {
                 "start" => core.start(&q.id)?,
+                "start_without_databases" => core.start_without_databases(&q.id)?,
                 "stop" => core.stop(&q.id)?,
                 "restart" => core.restart(&q.id)?,
                 _ => core.kill(&q.id)?,
@@ -545,6 +546,9 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         m if super::game::METHODS.contains(&m) => super::game::dispatch(core, m, params).await,
         m if super::eggs::METHODS.contains(&m) => super::eggs::dispatch(core, m, params).await,
         m if super::manage::METHODS.contains(&m) => super::manage::dispatch(core, m, params).await,
+        m if super::databases::METHODS.contains(&m) => {
+            super::databases::dispatch(core, m, params).await
+        }
         m if super::backups::METHODS.contains(&m) => {
             super::backups::dispatch(core, m, params).await
         }

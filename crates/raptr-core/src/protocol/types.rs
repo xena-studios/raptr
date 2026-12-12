@@ -1143,6 +1143,9 @@ pub enum Event {
     BackupsChanged {
         id: String,
     },
+    /// A database host, database or link changed (or a host's state): re-read
+    /// db_hosts_list and databases_list.
+    DatabasesChanged,
     /// The console showed it needs a newer Java.
     JavaHint {
         id: String,
@@ -1167,7 +1170,7 @@ impl Event {
     /// The server it's about, if it's about one.
     pub fn server(&self) -> Option<&str> {
         match self {
-            Event::ServersChanged | Event::Lagged { .. } => None,
+            Event::ServersChanged | Event::DatabasesChanged | Event::Lagged { .. } => None,
             Event::ServerDeleted { id }
             | Event::State { id, .. }
             | Event::Console { id, .. }

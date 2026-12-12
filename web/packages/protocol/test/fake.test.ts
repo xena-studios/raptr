@@ -125,4 +125,37 @@ describe("the fake engine", () => {
     const files = await raptr.call("list_files", { id: "smp", path: "old-smp" });
     expect(files.map((f) => f.name)).toContain("world");
   });
+
+  it("keeps databases: one for the SMP, a new one, its password and a plugin", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const events: Event[] = [];
+    raptr.subscribe((e) => events.push(e), {});
+    const [host] = await raptr.call("db_hosts_list");
+    expect(host).toMatchObject({ id: "mariadb", port: 13306, state: "running", databases: 1 });
+    const linked = await raptr.call("databases_list", { server: "smp" });
+    expect(linked.map((d) => d.name)).toEqual(["smp_luckperms"]);
+    const made = await raptr.call("database_create", { label: "coreprotect", server: "smp" });
+    expect(made?.id).toBe("mariadb/smp_coreprotect");
+    expect(events.some((e) => e.type === "databases_changed")).toBe(true);
+    const conn = await raptr.call("database_connection", {
+      id: "mariadb/smp_coreprotect",
+      server: "smp",
+    });
+    expect(conn).toMatchObject({ host: "127.0.0.1", port: 13306, database: "smp_coreprotect" });
+    expect(conn.variables).toContain("COREPROTECT_DB_PASSWORD");
+    const refused = await raptr.call("database_password", { id: made?.id ?? "" }).catch((e) => e);
+    expect((refused as RpcError).needsConfirm).toBe(true);
+    const { password } = await raptr.call("database_password", {
+      id: made?.id ?? "",
+      confirm: true,
+    });
+    expect(password).toHaveLength(32);
+    const plugins = await raptr.call("database_plugins", { server: "smp" });
+    expect(plugins.find((p) => p.id === "luckperms")).toMatchObject({
+      installed: true,
+      has_local_data: false,
+      database: "mariadb/smp_luckperms",
+    });
+  });
 });
