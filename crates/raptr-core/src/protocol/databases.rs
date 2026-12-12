@@ -38,6 +38,9 @@ pub struct DbHostView {
     pub engine: DbEngine,
     /// The version line: "11.4", "17", "8.1".
     pub version: String,
+    /// The release it runs: "11.4.14" (its line, when Raptr's versions table doesn't
+    /// have its image).
+    pub release: String,
     /// Its port on this computer (127.0.0.1 only).
     pub port: u16,
     pub memory_mb: u32,
@@ -101,6 +104,10 @@ pub struct DbHostCreate {
     /// Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).
     #[serde(default)]
     pub memory_mb: Option<u32>,
+    /// A version ("11.4", "11.8", "17", "18", "8.1", "9.1") or one of its tested
+    /// releases; defaults to the engine's first version, newest release.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -309,6 +316,99 @@ pub struct DbHostRestore {
     pub id: String,
     /// The backup's name, from db_host_backups.
     pub backup: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+/// How a host's update is going.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DbUpdateState {
+    Running,
+    Done,
+    /// It didn't work, and the host is back as it was.
+    RolledBack,
+    /// It didn't work, and going back didn't either: see message.
+    Failed,
+}
+
+/// A host's latest update since Raptr started.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostUpdateProgress {
+    /// The release it ran: "11.4.13".
+    pub from: String,
+    /// The release it's going to: "11.4.14".
+    pub to: String,
+    /// A move to another version, into a new volume.
+    pub major: bool,
+    pub state: DbUpdateState,
+    /// What it did so far, oldest first.
+    pub steps: Vec<String>,
+    /// What it's doing right now (a download's progress).
+    pub detail: Option<String>,
+    /// How it ended, in a sentence.
+    pub message: Option<String>,
+}
+
+/// What a host can go back to after a major move.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostGoBackView {
+    /// The version it ran before: "11.4".
+    pub version: String,
+    /// Until when its old data is kept (RFC 3339).
+    pub until: String,
+}
+
+/// What a database host can update to.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostUpdates {
+    pub id: String,
+    /// The version line: "11.4".
+    pub version: String,
+    /// The release it runs: "11.4.13".
+    pub release: String,
+    /// A newer release of its version, which db_host_update installs in place (backed up
+    /// first, rolled back if it doesn't check clean).
+    pub patch: Option<String>,
+    /// Newer versions ("11.8"): each a major move with db_host_update's to, into a new
+    /// volume, with every linked server stopped first.
+    pub majors: Vec<String>,
+    /// After a major move: the version db_host_go_back returns to, for 7 days.
+    pub go_back: Option<DbHostGoBackView>,
+    /// Its latest update since Raptr started.
+    pub progress: Option<DbHostUpdateProgress>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostUpdate {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// Empty: its newer patch release. Or a version from db_host_updates' majors ("11.8")
+    /// for a major move, or one of its releases.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostUpdateStarted {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub major: bool,
+    pub next: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostGoBack {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
     /// Must be true. Ask the user first.
     #[serde(default)]
     #[schemars(extend("const" = true))]

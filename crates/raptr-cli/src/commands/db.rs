@@ -137,7 +137,104 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
                 json_out,
             )
         }
-        Some(other) => bail!("no `db {other}`: try ls, create, dump, shell, import or export"),
+        Some("update") => {
+            let host = args.get(1).context("which host? see `raptr db ls`")?;
+            update(
+                paths,
+                host,
+                flag(args, "--to"),
+                args.iter().any(|a| a == "--yes"),
+                json_out,
+            )
+        }
+        Some("go-back") => {
+            let host = args.get(1).context("which host? see `raptr db ls`")?;
+            if !args.iter().any(|a| a == "--yes") {
+                bail!(
+                    "this puts {host} back on the version it had before its move; what was \
+                     written since is backed up, then left behind. Add --yes to go ahead"
+                );
+            }
+            let said = call(
+                paths,
+                "db_host_go_back",
+                json!({ "id": host, "confirm": true }),
+            )?;
+            if json_out {
+                return print_json(&said);
+            }
+            println!("{}", s(&said["message"]));
+            Ok(())
+        }
+        Some(other) => {
+            bail!("no `db {other}`: try ls, create, dump, shell, import, export, update or go-back")
+        }
+    }
+}
+
+/// Updates a host to its newer patch release, or (with `to`, after --yes) moves it to
+/// another version, and follows it until it ends. Uses the app when it's open, else an
+/// engine in this process kept for the whole update.
+fn update(paths: &Paths, host: &str, to: Option<&str>, yes: bool, json_out: bool) -> Result<()> {
+    let mut app = try_connect(paths)?;
+    let here = match app {
+        Some(_) => None,
+        None => Some(Core::new(paths.clone())?),
+    };
+    let mut call = |method: &str, params: Value| -> Result<Value> {
+        match (&mut app, &here) {
+            (Some(client), _) => Ok(client.call(method, params)?),
+            (None, Some(core)) => core
+                .block_on(control::call_databases(core, method, params))
+                .map_err(anyhow::Error::msg),
+            (None, None) => unreachable!("one of them is there"),
+        }
+    };
+    let options = call("db_host_updates", json!({ "id": host }))?;
+    let major = to.is_some_and(|t| {
+        let line = s(&options["version"]);
+        !t.starts_with(&format!("{line}.")) && t != line
+    });
+    if major && !yes {
+        bail!(
+            "moving {host} from {} to {} is a major move: every server using it must be \
+             stopped, its databases are backed up and put into a new volume, and the old one \
+             is kept 7 days for `raptr db go-back {host}`. Add --yes to go ahead",
+            s(&options["release"]),
+            to.unwrap_or_default()
+        );
+    }
+    let started = call(
+        "db_host_update",
+        json!({ "id": host, "to": to, "confirm": true }),
+    )?;
+    if !json_out {
+        println!("{} → {}", s(&started["from"]), s(&started["to"]));
+    }
+    let mut shown = 0;
+    let ended = loop {
+        let now = call("db_host_updates", json!({ "id": host }))?;
+        let progress = now["progress"].clone();
+        if !json_out {
+            let steps = progress["steps"].as_array().cloned().unwrap_or_default();
+            for step in steps.iter().skip(shown) {
+                println!("  {}", s(step));
+            }
+            shown = steps.len();
+        }
+        if progress["state"] != "running" {
+            break progress;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    };
+    if json_out {
+        print_json(&ended)?;
+    } else {
+        println!("{}", s(&ended["message"]));
+    }
+    match ended["state"].as_str() {
+        Some("done") => Ok(()),
+        _ => bail!("{} wasn't updated", host),
     }
 }
 

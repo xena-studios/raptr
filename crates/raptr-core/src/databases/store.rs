@@ -83,12 +83,16 @@ fn file(paths: &Paths) -> PathBuf {
 impl Dbs {
     /// Reads the saved state (empty when there's none yet).
     pub fn load(paths: &Paths) -> Result<Self> {
-        let state = match std::fs::read(file(paths)) {
+        let mut state: DbState = match std::fs::read(file(paths)) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|e| Error::Other(format!("databases/state.json can't be read: {e}")))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => DbState::default(),
             Err(e) => return Err(Error::io("read", file(paths))(e)),
         };
+        // Hosts saved before their image was recorded run the one pinned then.
+        for h in state.hosts.iter_mut().filter(|h| h.image.is_empty()) {
+            h.image = super::engines::spec(h.engine).image.to_string();
+        }
         Ok(Self {
             state: Mutex::new(state),
             ..Self::default()
@@ -147,6 +151,22 @@ impl Dbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosts_saved_before_images_were_recorded_run_the_one_pinned_then() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        std::fs::create_dir_all(super::dir(&paths)).unwrap();
+        let old = r#"{"hosts":[{"id":"mariadb","name":"MariaDB","engine":"mariadb","version":"11.4",
+            "port":13306,"memory_mb":512,"created":"2026-12-01T00:00:00Z"}]}"#;
+        std::fs::write(file(&paths), old).unwrap();
+        let h = Dbs::load(&paths).unwrap().snapshot().hosts[0].clone();
+        assert_eq!(
+            h.image,
+            super::super::engines::spec(super::super::DbEngine::Mariadb).image
+        );
+        assert_eq!((h.volume, h.previous), (None, None));
+    }
 
     #[test]
     fn state_saves_and_loads() {

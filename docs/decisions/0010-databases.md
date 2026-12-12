@@ -199,6 +199,25 @@ check clean, and roll back to the old image and the dump otherwise. Major versio
 (MariaDB 11.4 → 11.8, Postgres 17 → 18) are a separate, explicit move: dump and restore
 into a new volume, the old one kept 7 days for "Go back".
 
+As built (stage 3): the versions table is `crates/raptr-core/src/databases/versions.json`
+(per engine its lines, oldest first, the first being what new hosts get, and each line's
+tested releases pinned by digest; only images out two weeks), and a host records the
+exact image it runs. A patch update dumps ("Before update to 11.4.14"), makes the
+container again on the new image with the same volume, waits until it answers and checks
+it (`mariadb-check` of every table; a query in each PostgreSQL database; Valkey `PING`
+and `DBSIZE`); otherwise it goes back to the old image, and puts the dump back when the
+new MariaDB had the volume (it may have upgraded its system tables) or the old release
+doesn't check clean. A major move needs every linked server stopped: dump ("Before
+moving to 11.8.9"), a new volume (`raptr-db-<scope>-<host>-<line>-<random>`), the new
+version set up on it, the dump and the users with their passwords put in, a check, and
+only then is it the host's; any failure leaves the host on its old, untouched volume, and
+a move Raptr closed during is undone at the next launch. "Go back" dumps what's there
+("Before going back to 11.4") and returns to the old volume and image; old volumes are
+removed after 7 days, never one a host uses. Methods `db_host_updates`,
+`db_host_update` (ask first), `db_host_go_back` (destructive); `raptr db update <host>
+[--to <version>] [--yes]` and `raptr db go-back <host> --yes`. The weekly **Database
+images** workflow checks every pinned digest is still there and flags newer patches.
+
 ### The app
 
 - **Sidebar**: a "Databases" entry under the servers, with each host's state dot.

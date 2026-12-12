@@ -17,6 +17,8 @@
 //! - `doctor`: `raptr doctor`'s database checks.
 //! - `servers`: what a linked server gets (environment, `{{db.*}}`, start order).
 //! - `plugins`: "Use for LuckPerms": writing a plugin's settings, moving its data.
+//! - `versions`: the versions table, each tested release pinned by digest.
+//! - `updates`: patch updates in place, major moves into a new volume, Go back.
 //! - `api`: the [`crate::Core`] methods the app, CLI and AI tools call.
 
 pub mod alerts;
@@ -32,6 +34,8 @@ pub mod plugins;
 pub mod secrets;
 pub mod servers;
 pub mod store;
+pub mod updates;
+pub mod versions;
 
 use serde::{Deserialize, Serialize};
 
@@ -83,8 +87,18 @@ pub struct DbHost {
     /// What people call it: "MariaDB".
     pub name: String,
     pub engine: DbEngine,
-    /// The version line: "11.4". The exact image is in `engines`' versions table.
+    /// The version line: "11.4".
     pub version: String,
+    /// The exact image it runs, pinned by digest (one of `versions`' releases). Hosts
+    /// saved before it was recorded run `EngineSpec::image`, filled in when loaded.
+    #[serde(default)]
+    pub image: String,
+    /// Its volume, when not the one named like its container (after a major move).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<String>,
+    /// What it ran before a major move, kept 7 days for "Go back".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Previous>,
     /// Published on 127.0.0.1 only, from Raptr's range (13306+ for MariaDB, 15432+ for
     /// PostgreSQL, 16379+ for Valkey).
     pub port: u16,
@@ -106,6 +120,25 @@ pub struct DbHost {
     pub data_gone: bool,
     /// RFC 3339.
     pub created: String,
+}
+
+/// A host's version and volume from before a major move, kept for "Go back" until
+/// `until`, then its volume is removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Previous {
+    pub version: String,
+    pub image: String,
+    /// Its volume (`None`: the one named like the container).
+    #[serde(default)]
+    pub volume: Option<String>,
+    #[serde(default)]
+    pub volume_mark: Option<String>,
+    /// RFC 3339.
+    pub until: String,
+    /// False while the move is under way: a move cut short (Raptr closed) is undone at
+    /// the next launch, since the new volume may not hold everything yet.
+    #[serde(default)]
+    pub done: bool,
 }
 
 /// A database in a host, with its own user.

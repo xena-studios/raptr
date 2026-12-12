@@ -29,6 +29,7 @@ import {
   HostPower,
 } from "./shared";
 import { DatabaseTools } from "./tools";
+import { Version } from "./updates";
 
 export function HostPage() {
   const { host: id } = useParams({ from: "/databases/$host" });
@@ -88,6 +89,7 @@ function Host({ host: h }: { host: DbHost }) {
           <HostNotice host={h} />
           <HostHealth host={h} />
           <Databases host={h} />
+          <Version host={h} />
           <Settings host={h} />
           <Backups host={h} />
           <HostActivity host={h} />

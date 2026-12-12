@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::Core;
 use crate::databases::api::{DatabaseView, HostAction, HostView};
+use crate::databases::updates::UpdateState;
 use crate::databases::{DbEngine, HostState};
 use crate::protocol as p;
 use crate::storage::backup::api::to_protocol;
@@ -23,6 +24,9 @@ pub const METHODS: &[&str] = &[
     "db_host_backups",
     "db_host_backup",
     "db_host_restore",
+    "db_host_updates",
+    "db_host_update",
+    "db_host_go_back",
     "databases_list",
     "database_create",
     "database_delete",
@@ -76,10 +80,12 @@ pub(super) fn state(s: HostState) -> p::DbHostState {
 }
 
 pub(super) fn host_view(h: HostView) -> p::DbHostView {
+    let release = crate::databases::updates::running_version(&h.host);
     p::DbHostView {
         id: h.host.id,
         name: h.host.name,
         engine: engine(h.host.engine),
+        release,
         version: h.host.version,
         port: h.host.port,
         memory_mb: h.host.memory_mb,
@@ -90,6 +96,44 @@ pub(super) fn host_view(h: HostView) -> p::DbHostView {
         size_bytes: h.size_bytes,
         created: h.host.created,
     }
+}
+
+fn update_state(s: UpdateState) -> p::DbUpdateState {
+    match s {
+        UpdateState::Running => p::DbUpdateState::Running,
+        UpdateState::Done => p::DbUpdateState::Done,
+        UpdateState::RolledBack => p::DbUpdateState::RolledBack,
+        UpdateState::Failed => p::DbUpdateState::Failed,
+    }
+}
+
+fn host_updates(core: &Core, id: &str) -> Result<p::DbHostUpdates, RpcError> {
+    let u = core.db_host_updates(id)?;
+    let version = core
+        .db_hosts()
+        .into_iter()
+        .find(|h| h.host.id == id)
+        .map(|h| h.host.version)
+        .unwrap_or_default();
+    Ok(p::DbHostUpdates {
+        id: id.to_string(),
+        version,
+        release: u.running,
+        patch: u.patch,
+        majors: u.majors,
+        go_back: u
+            .go_back
+            .map(|(version, until)| p::DbHostGoBackView { version, until }),
+        progress: u.progress.map(|p| p::DbHostUpdateProgress {
+            from: p.from,
+            to: p.to,
+            major: p.major,
+            state: update_state(p.state),
+            steps: p.steps,
+            detail: p.detail,
+            message: p.message,
+        }),
+    })
 }
 
 fn database_view(core: &Core, d: DatabaseView) -> p::DatabaseView {
@@ -143,7 +187,9 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         "db_host_create" => {
             let q: p::DbHostCreate = parse(params)?;
             let engine = from_protocol(q.engine);
-            let host = core.create_db_host(q.name, engine, q.memory_mb).await?;
+            let host = core
+                .create_db_host(q.name, engine, q.memory_mb, q.version)
+                .await?;
             let view = core
                 .db_hosts()
                 .into_iter()
@@ -223,6 +269,57 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             )?;
             core.restore_db_host(&q.id, &q.backup).await?;
             done("Restored.")
+        }
+        "db_host_updates" => {
+            let q: p::DbHostId = parse(params)?;
+            host_exists(core, &q.id)?;
+            reply(host_updates(core, &q.id)?)
+        }
+        "db_host_update" => {
+            let q: p::DbHostUpdate = parse(params)?;
+            host_exists(core, &q.id)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This updates the database host {} (it's backed up first, and stops for a \
+                     moment).",
+                    q.id
+                ),
+            )?;
+            let started = core.update_db_host(&q.id, q.to.as_deref())?;
+            let next = if started.major {
+                format!(
+                    "Moving to {}: follow it with db_host_updates. Its old data is kept 7 days \
+                     for db_host_go_back.",
+                    started.to
+                )
+            } else {
+                format!(
+                    "Updating to {}: follow it with db_host_updates (it rolls back by itself \
+                     if it doesn't check clean).",
+                    started.to
+                )
+            };
+            reply(p::DbHostUpdateStarted {
+                id: q.id,
+                from: started.from,
+                to: started.to,
+                major: started.major,
+                next,
+            })
+        }
+        "db_host_go_back" => {
+            let q: p::DbHostGoBack = parse(params)?;
+            host_exists(core, &q.id)?;
+            confirm(
+                q.confirm,
+                &format!(
+                    "This puts the database host {} back on the version it had before its \
+                     move; what was written since is backed up, then left behind.",
+                    q.id
+                ),
+            )?;
+            done(core.db_host_go_back(&q.id).await?)
         }
         "databases_list" => {
             let q: p::DatabasesList = parse(params)?;

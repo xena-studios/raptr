@@ -324,4 +324,50 @@ describe("the fake engine", () => {
     const doctor = await raptr.call("doctor");
     expect(doctor.find((c) => c.title === "MariaDB: answers")?.status).toBe("ok");
   });
+
+  it("updates a database host, moves it to a newer version and goes back", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const done = async () => {
+      for (let i = 0; i < 200; i++) {
+        const u = await raptr.call("db_host_updates", { id: "mariadb" });
+        if (u.progress && u.progress.state !== "running") return u;
+        await settle();
+      }
+      throw new Error("the update didn't end");
+    };
+    const before = await raptr.call("db_host_updates", { id: "mariadb" });
+    expect(before).toMatchObject({ release: "11.4.13", patch: "11.4.14", majors: ["11.8"] });
+    const asked = await raptr.call("db_host_update", { id: "mariadb" }).catch((e) => e);
+    expect((asked as RpcError).needsConfirm).toBe(true);
+    const started = await raptr.call("db_host_update", { id: "mariadb", confirm: true });
+    expect(started).toMatchObject({ from: "11.4.13", to: "11.4.14", major: false });
+    const patched = await done();
+    expect(patched.release).toBe("11.4.14");
+    expect(patched.patch).toBeNull();
+    expect(patched.progress?.steps.at(-1)).toBe("Updated to 11.4.14");
+    const backups = await raptr.call("db_host_backups", { id: "mariadb" });
+    expect(backups[0]?.label).toBe("Before update to 11.4.14");
+
+    // A major move needs the SMP stopped.
+    const busy = await raptr
+      .call("db_host_update", { id: "mariadb", to: "11.8", confirm: true })
+      .catch((e) => e);
+    expect((busy as RpcError).message).toMatch(/Stop Survival SMP first/);
+    await raptr.call("stop", { id: "smp" });
+    for (
+      let i = 0;
+      i < 100 && (await raptr.call("server_status", { id: "smp" })).state !== "stopped";
+      i++
+    )
+      await settle();
+    await raptr.call("db_host_update", { id: "mariadb", to: "11.8", confirm: true });
+    const moved = await done();
+    expect(moved).toMatchObject({ version: "11.8", release: "11.8.9", majors: [] });
+    expect(moved.go_back?.version).toBe("11.4");
+    const back = await raptr.call("db_host_go_back", { id: "mariadb", confirm: true });
+    expect(back.message).toMatch(/back on 11.4.14/);
+    const after = await raptr.call("db_host_updates", { id: "mariadb" });
+    expect(after).toMatchObject({ version: "11.4", release: "11.4.14", go_back: null });
+  });
 });

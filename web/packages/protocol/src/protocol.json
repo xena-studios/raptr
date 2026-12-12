@@ -3798,6 +3798,10 @@
               "description": "The version line: \"11.4\", \"17\", \"8.1\".",
               "type": "string"
             },
+            "release": {
+              "description": "The release it runs: \"11.4.14\" (its line, when Raptr's versions table doesn't\nhave its image).",
+              "type": "string"
+            },
             "port": {
               "description": "Its port on this computer (127.0.0.1 only).",
               "type": "integer",
@@ -3874,6 +3878,7 @@
             "name",
             "engine",
             "version",
+            "release",
             "port",
             "memory_mb",
             "keep_running",
@@ -3921,6 +3926,14 @@
             "format": "uint32",
             "minimum": 0,
             "default": null
+          },
+          "version": {
+            "description": "A version (\"11.4\", \"11.8\", \"17\", \"18\", \"8.1\", \"9.1\") or one of its tested\nreleases; defaults to the engine's first version, newest release.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "type": "object"
@@ -3931,6 +3944,7 @@
           "name",
           "engine",
           "version",
+          "release",
           "port",
           "memory_mb",
           "keep_running",
@@ -3958,6 +3972,10 @@
           },
           "version": {
             "description": "The version line: \"11.4\", \"17\", \"8.1\".",
+            "type": "string"
+          },
+          "release": {
+            "description": "The release it runs: \"11.4.14\" (its line, when Raptr's versions table doesn't\nhave its image).",
             "type": "string"
           },
           "port": {
@@ -4492,6 +4510,252 @@
           },
           "backup": {
             "description": "The backup's name, from db_host_backups.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_updates": {
+      "description": "What a database host can update to: a newer patch release of its version (an update in place) and newer versions (major moves), plus how its latest update went (steps, and whether it rolled back) and, after a major move, the version it can go back to.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "version",
+          "release",
+          "patch",
+          "majors",
+          "go_back",
+          "progress"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "description": "The version line: \"11.4\".",
+            "type": "string"
+          },
+          "release": {
+            "description": "The release it runs: \"11.4.13\".",
+            "type": "string"
+          },
+          "patch": {
+            "description": "A newer release of its version, which db_host_update installs in place (backed up\nfirst, rolled back if it doesn't check clean).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "majors": {
+            "description": "Newer versions (\"11.8\"): each a major move with db_host_update's to, into a new\nvolume, with every linked server stopped first.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "go_back": {
+            "description": "After a major move: the version db_host_go_back returns to, for 7 days.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "version": {
+                "description": "The version it ran before: \"11.4\".",
+                "type": "string"
+              },
+              "until": {
+                "description": "Until when its old data is kept (RFC 3339).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "until"
+            ]
+          },
+          "progress": {
+            "description": "Its latest update since Raptr started.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "from": {
+                "description": "The release it ran: \"11.4.13\".",
+                "type": "string"
+              },
+              "to": {
+                "description": "The release it's going to: \"11.4.14\".",
+                "type": "string"
+              },
+              "major": {
+                "description": "A move to another version, into a new volume.",
+                "type": "boolean"
+              },
+              "state": {
+                "description": "How a host's update is going.",
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "running",
+                      "done"
+                    ]
+                  },
+                  {
+                    "description": "It didn't work, and the host is back as it was.",
+                    "type": "string",
+                    "const": "rolled_back"
+                  },
+                  {
+                    "description": "It didn't work, and going back didn't either: see message.",
+                    "type": "string",
+                    "const": "failed"
+                  }
+                ]
+              },
+              "steps": {
+                "description": "What it did so far, oldest first.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "detail": {
+                "description": "What it's doing right now (a download's progress).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "How it ended, in a sentence.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "major",
+              "state",
+              "steps",
+              "detail",
+              "message"
+            ]
+          }
+        },
+        "description": "What a database host can update to.",
+        "type": "object"
+      }
+    },
+    "db_host_update": {
+      "description": "Update a database host. Without to: its newer patch release, in place (backed up first, checked after, rolled back to the old release and the backup if it doesn't check clean). With to (a newer version from db_host_updates, e.g. \"11.8\"): a major move, with every linked server stopped first, into a new volume, the old one kept 7 days for db_host_go_back. Returns at once; follow it with db_host_updates. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "to": {
+            "description": "Empty: its newer patch release. Or a version from db_host_updates' majors (\"11.8\")\nfor a major move, or one of its releases.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "from",
+          "to",
+          "major",
+          "next"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "major": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_go_back": {
+      "description": "Within 7 days of a major move, put a database host back on the version and data it had before. What was written since the move is backed up, then left behind. Linked servers must be stopped. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
             "type": "string"
           },
           "confirm": {

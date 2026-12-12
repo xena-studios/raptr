@@ -721,6 +721,55 @@ test("databases: a new host picks its engine", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("databases: update a host, move one to a newer version and go back", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb");
+  const version = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Version", exact: true }) });
+  await expect(version.getByText("Update available: 11.4.14")).toBeVisible();
+  await version.getByRole("button", { name: "Update to 11.4.14" }).click();
+  let dialog = page.getByRole("dialog", { name: "Update to 11.4.14?" });
+  await expect(dialog).toContainText("goes back to 11.4.13 by itself");
+  await dialog.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(version.getByText("Starting 11.4.14")).toBeVisible({ timeout: 10_000 });
+  await expect(version.getByText("MariaDB updated from 11.4.13 to 11.4.14.")).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(version.getByText("Update available")).toHaveCount(0);
+
+  // A major move warns first, and needs the servers using it stopped.
+  await version.getByRole("button", { name: "Move to 11.8" }).click();
+  dialog = page.getByRole("dialog", { name: "Move to MariaDB 11.8?" });
+  await expect(dialog).toContainText("kept for 7 days");
+  await dialog.getByRole("button", { name: "Move to 11.8" }).click();
+  await expect(page.getByText(/Stop Survival SMP first/).first()).toBeVisible();
+
+  // A host no server uses moves, and goes back.
+  await page.goto("/#/databases");
+  await page.getByRole("button", { name: "New database host" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Engine").selectOption("postgres");
+  await dialog.getByRole("button", { name: "Make it" }).click();
+  await expect(page.getByText(/PostgreSQL 17 · port 15432 on this computer/)).toBeVisible();
+  await page.goto("/#/databases/postgres");
+  await expect(version.getByText("PostgreSQL 17.12")).toBeVisible();
+  await version.getByRole("button", { name: "Move to 18" }).click();
+  await page
+    .getByRole("dialog", { name: "Move to PostgreSQL 18?" })
+    .getByRole("button", { name: "Move to 18" })
+    .click();
+  await expect(version.getByText(/moved from 17\.12 to 18\.7/)).toBeVisible({ timeout: 10_000 });
+  await expect(version.getByText(/Its PostgreSQL 17 data is kept until/)).toBeVisible();
+  await version.getByRole("button", { name: "Go back to 17" }).click();
+  dialog = page.getByRole("dialog", { name: "Go back to PostgreSQL 17?" });
+  await expect(dialog).toContainText("anything written on 18 since is lost");
+  await dialog.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(page.getByText(/back on 17\.12/).first()).toBeVisible();
+  await expect(version.getByRole("button", { name: "Move to 18" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("databases: use one for CoreProtect, whose old data stays", async ({ page }) => {
   await page.goto("/#/servers/smp/databases");
   const plugins = page
