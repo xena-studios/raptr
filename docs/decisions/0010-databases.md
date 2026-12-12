@@ -226,6 +226,17 @@ Linking or creating servers from it makes the host (or reuses the blueprint's), 
 database and the links; templates and plugin connections fill in the rest. Passwords
 never go in the repo.
 
+As built (stage 2): `[databases.<label>]` takes `engine` (default `mariadb`) and
+`plugins` (set up with "Use for …" when that's only writing their settings; a plugin with
+data of its own is left to the Databases tab, and the preview says so). A server lists
+them with `databases = [...]`, by label. The database is made once per blueprint
+(`<blueprint>_<label>`) and remembered in each server's blueprint state, so its network
+shares it; a server already using a database by that label keeps it. One that leaves the
+blueprint is unlinked at the next sync, never deleted. Save as blueprint writes the
+server's linked databases and turns their details into `{{db.<label>.…}}` (the files
+plugins were connected in, and any file holding the password), and refuses to save if a
+password is left anywhere.
+
 ### The engine, CLI and AI tools
 
 - Protocol methods: `db_hosts_list`, `db_host_create`, `db_host_power`,
