@@ -41,15 +41,16 @@ impl Paths {
         self.servers().join(id)
     }
 
-    /// Servers' settings, one `<id>.toml` each. Kept outside the server folders: a
-    /// server (or its container) can write to its own folder, but mustn't change how
-    /// Raptr runs it.
-    pub fn configs(&self) -> PathBuf {
-        self.root.join("configs")
+    /// A server's settings: `raptr.toml` in its folder, so the folder is the whole
+    /// server. A container sees it read-only, and Raptr's file tools won't change it.
+    pub fn config(&self, id: &str) -> PathBuf {
+        self.server(id).join(crate::storage::store::CONFIG_FILE)
     }
 
-    pub fn config(&self, id: &str) -> PathBuf {
-        self.configs().join(format!("{id}.toml"))
+    /// Where one version kept servers' settings (`<id>.toml` each), outside their
+    /// folders. They're moved back on load.
+    pub fn old_configs(&self) -> PathBuf {
+        self.root.join("configs")
     }
 
     pub fn java_runtimes(&self) -> PathBuf {

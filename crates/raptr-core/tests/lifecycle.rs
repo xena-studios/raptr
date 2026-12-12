@@ -29,6 +29,94 @@ fn start_command_stop() {
     assert!(props.contains(&format!("server-port={port}")), "{props}");
 }
 
+/// Eggs whose stop is a signal (`^SIGTERM`) get that signal, not the text typed in.
+#[cfg(unix)]
+#[test]
+fn a_signal_stop_is_sent_as_a_signal() {
+    let (_dir, core, id) = setup_with_egg(|egg| {
+        egg.replace(
+            "    stop: stop\n",
+            "    stop: ^SIGTERM\n    stop_timeout: 120\n",
+        )
+    });
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, ServerState::Running, &mut console);
+    let began = std::time::Instant::now();
+    core.stop(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+    assert!(began.elapsed().as_secs() < 10, "{:?}", began.elapsed());
+    assert!(
+        !console.iter().any(|l| l.contains("^SIGTERM")),
+        "{console:#?}"
+    );
+    assert!(
+        !console.iter().any(|l| l.contains("killed")),
+        "{console:#?}"
+    );
+}
+
+/// A game whose console takes no commands says so, instead of typing into nothing.
+#[test]
+fn a_game_without_console_commands_says_so() {
+    let (_dir, core, id) =
+        setup_with_egg(|egg| egg.replace("native:\n", "native:\n  commands: false\n"));
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, ServerState::Running, &mut console);
+    let err = core.send_command(&id, "hello").unwrap_err().to_string();
+    assert!(err.contains("takes no console commands"), "{err}");
+    core.kill(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+    assert!(
+        !console.iter().any(|l| l.contains("echo: hello")),
+        "{console:#?}"
+    );
+}
+
+/// A game counted from its console: joins and leaves make the player count, so "stop
+/// when empty" and the activity log work for it.
+#[test]
+fn players_are_counted_from_the_console() {
+    let (_dir, core, id) = setup_with_egg(|egg| {
+        egg.replace(
+            "native:\n",
+            "native:\n  console_players:\n    join: '^echo: join (?P<name>\\w+)$'\n    leave: '^echo: leave (\\w+)$'\n",
+        )
+    });
+    assert!(core.reports_players(&id));
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, ServerState::Running, &mut console);
+    let online = |core: &raptr_core::Core| {
+        core.server(&id)
+            .and_then(|s| s.players)
+            .map(|p| (p.online, p.names))
+    };
+    assert_eq!(online(&core), Some((0, vec![])));
+    let wait = |want: u32| {
+        let began = std::time::Instant::now();
+        while online(&core).map(|p| p.0) != Some(want) {
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "{:?}",
+                online(&core)
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    core.send_command(&id, "join Steve").unwrap();
+    core.send_command(&id, "join Alex").unwrap();
+    core.send_command(&id, "join Steve").unwrap();
+    wait(2);
+    core.send_command(&id, "leave Steve").unwrap();
+    wait(1);
+    assert_eq!(online(&core), Some((1, vec!["Alex".to_string()])));
+    core.stop(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+    assert_eq!(online(&core), None);
+}
+
 #[test]
 fn typing_stop_is_not_a_crash() {
     let (_dir, core, id) = setup();

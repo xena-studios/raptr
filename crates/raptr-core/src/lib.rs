@@ -8,6 +8,7 @@
 pub mod blueprint;
 pub mod catalog;
 pub mod crash;
+pub mod databases;
 pub mod error;
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]

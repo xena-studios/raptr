@@ -7,6 +7,7 @@ import type { Event, MethodName, Methods, SubscribeParams } from "../gen/protoco
 import { ErrorCode, RpcError, type Transport, type Unsubscribe } from "../transport";
 import { FakeAddons } from "./addons";
 import { CATALOG } from "./catalog";
+import { FakeDatabases } from "./databases";
 import {
   type EntryIn,
   fakeDomain,
@@ -33,6 +34,8 @@ type Line = Result<"console_tail">["lines"][number];
 
 interface FakeServer {
   id: string;
+  /** Another game's world setting (game_world_switch). */
+  world?: string;
   name: string;
   egg: string;
   game: string;
@@ -414,13 +417,30 @@ export class FakeEngine implements Transport {
   private readonly servers = new Map<string, FakeServer>();
   private readonly listeners = new Set<{ filter: SubscribeParams; on: (e: Event) => void }>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly gameMods = new Map<string, Result<"game_mods_list">>();
+  private readonly deletedWorlds = new Set<string>();
   private readonly speed: number;
+  private readonly databases = new FakeDatabases({
+    server: (id) => this.server(id),
+    emit: (e) => this.emit(e),
+    later: (ms, run) => this.later(ms, run),
+  });
 
   constructor(options: FakeOptions = {}) {
     this.speed = options.speed ?? 1;
     this.add("smp", "Survival SMP", "minecraft/paper", "Minecraft: Java Edition", "1.21.4", 25565);
     this.add("valheim", "Vikings", "steam/valheim", "Valheim", "", 2456, "container");
     this.add("kuma", "Uptime Kuma", "software/uptime-kuma", "Uptime Kuma", "", 3001, "container");
+    const terraria = this.add(
+      "terraria",
+      "Terraria",
+      "standalone/terraria",
+      "Terraria",
+      "",
+      7777,
+      "container",
+    );
+    terraria.files.set("serverconfig.txt", "worldname=World\nmaxplayers=8\nport=7777\n");
     const smp = this.server("smp");
     smp.activity = fakeHistory(smp.game, smp.version);
     smp.domain = "play.example.com";
@@ -1227,6 +1247,18 @@ export class FakeEngine implements Transport {
         auto_restart: true,
         autostart: false,
         addon_kinds: s.egg.startsWith("minecraft/") ? ["plugin", "datapack"] : [],
+        takes_commands: s.egg !== "steam/valheim",
+        config_files: configFilesOf(s.egg),
+        backup_skip: s.egg.startsWith("steam/")
+          ? ["valheim_server_Data", "steamcmd", "steamapps"]
+          : [],
+        features: featuresOf(s.egg),
+        mods:
+          s.egg === "steam/valheim"
+            ? { source: "thunderstore", site: "Thunderstore", ready: true, note: null }
+            : null,
+        workshop: null,
+        game_worlds: s.egg === "standalone/terraria",
         java_needed: null,
         diagnosis: s.diagnosis,
       };
@@ -1247,6 +1279,14 @@ export class FakeEngine implements Transport {
             name: "Survival with friends",
             description: "Paper with a whitelist, normal difficulty and a daily backup.",
             egg: "minecraft/paper",
+            addons: [],
+          },
+          {
+            preset: "valheim-with-friends",
+            name: "Valheim with friends",
+            description:
+              "A private Valheim world for your group, with crossplay, a daily backup and a nightly restart.",
+            egg: "steam/valheim",
             addons: [],
           },
         ].filter((p) => words.every((w) => p.name.toLowerCase().includes(w))),
@@ -1304,11 +1344,18 @@ export class FakeEngine implements Transport {
       if (!confirm) throw new RpcError(ErrorCode.NeedsConfirm, `This deletes the server ${id}.`);
       this.server(id);
       this.servers.delete(id);
+      this.databases.serverDeleted(id);
       this.emit({ type: "server_deleted", id });
       this.emit({ type: "servers_changed" });
       return { deleted: id };
     },
     start: ({ id }) => {
+      const s = this.server(id);
+      if (s.state === "running" || s.state === "starting") return this.summary(s);
+      this.boot(id);
+      return this.summary(s);
+    },
+    start_without_databases: ({ id }) => {
       const s = this.server(id);
       if (s.state === "running" || s.state === "starting") return this.summary(s);
       this.boot(id);
@@ -1432,6 +1479,80 @@ export class FakeEngine implements Transport {
       return r;
     },
     addons_list: ({ id, kind }) => this.server(id).addons.list(kind),
+    game_mods_search: ({ query }) =>
+      FAKE_MODS.filter((m) =>
+        `${m.name} ${m.description}`.toLowerCase().includes((query ?? "").toLowerCase()),
+      ),
+    game_mods_list: ({ id }) => [...(this.gameMods.get(id) ?? [])],
+    game_mods_install: ({ id, mod }) => {
+      const hit = FAKE_MODS.find((m) => m.id === mod);
+      if (!hit) throw new RpcError(ErrorCode.Failed, `No mod called ${mod}`);
+      const list = this.gameMods.get(id) ?? [];
+      list.push({
+        id: hit.id,
+        name: hit.name,
+        version: hit.version ?? "1.0.0",
+        path: `BepInEx/plugins/${hit.id}`,
+      });
+      this.gameMods.set(id, list);
+      return { installed: [hit.id], note: "Mods load the next time the server starts." };
+    },
+    game_mods_remove: ({ id, mod }) => {
+      this.gameMods.set(
+        id,
+        (this.gameMods.get(id) ?? []).filter((m) => m.id !== mod),
+      );
+      return { message: "Removed. It's gone from the next start." };
+    },
+    game_worlds_list: ({ id }) => {
+      const s = this.server(id);
+      const active = s.world ?? "World";
+      // A new name has no files until the server starts.
+      const names = ["World", "Hardmode"];
+      return {
+        worlds: names
+          .filter((n) => !this.deletedWorlds.has(`${id}/${n}`))
+          .map((n) => ({
+            name: n,
+            files: [`saves/Worlds/${n}.wld`],
+            size: 4_200_000,
+            modified: new Date(Date.now() - 3_600_000).toISOString(),
+            active: n === active,
+          })),
+        setting: "World name",
+        active,
+      };
+    },
+    game_world_switch: ({ id, name }) => {
+      this.server(id).world = name.trim();
+      return { message: `It plays ${name.trim()} from its next start.` };
+    },
+    game_world_delete: ({ id, name }) => {
+      this.deletedWorlds.add(`${id}/${name}`);
+      return { message: `Deleted ${name}. It's in the server's trash for 7 days.` };
+    },
+    workshop_list: () => ({ items: [], collection: false, apply: "restart" }),
+    workshop_set: ({ items }) => ({ items, note: "Saved. They're downloaded at the next start." }),
+    db_hosts_list: () => this.databases.hostsList(),
+    db_host_create: (p) => this.databases.hostCreate(p),
+    db_host_power: (p) => this.databases.hostPower(p),
+    db_host_settings: (p) => this.databases.hostSettings(p),
+    db_host_delete: (p) => this.databases.hostDelete(p),
+    db_host_logs: (p) => this.databases.hostLogs(p),
+    db_host_backups: (p) => this.databases.hostBackups(p),
+    db_host_backup: (p) => this.databases.hostBackup(p),
+    db_host_restore: (p) => this.databases.hostRestore(p),
+    db_host_keep_data: (p) => this.databases.hostKeepData(p),
+    databases_list: (p) => this.databases.list(p),
+    database_create: (p) => this.databases.create(p),
+    database_delete: (p) => this.databases.delete(p),
+    database_link: (p) => this.databases.link(p),
+    database_unlink: (p) => this.databases.unlink(p),
+    database_connection: (p) => this.databases.connection(p),
+    database_password: (p) => this.databases.password(p),
+    database_password_rotate: (p) => this.databases.rotate(p),
+    database_plugins: (p) => this.databases.plugins(p),
+    database_use_plugin: (p) => this.databases.usePlugin(p),
     backups_list: ({ id }) => this.server(id).backups,
     backup_create: ({ id, label }) => {
       const s = this.server(id);
@@ -1594,13 +1715,17 @@ export class FakeEngine implements Transport {
           : `Removed ${d.name}; the backups there stay.`,
       };
     },
-    update_check: ({ id }) => ({
-      id,
-      build: "build 130",
-      new_build: "build 132",
-      new_version: "1.21.5",
-      next: "",
-    }),
+    update_check: ({ id }) => {
+      const steam = this.server(id).egg.startsWith("steam/");
+      return {
+        id,
+        build: steam ? "build 20221240" : "build 130",
+        new_build: steam ? "build 27032955" : "build 132",
+        new_version: steam ? null : "1.21.5",
+        steam,
+        next: "",
+      };
+    },
     update_server: ({ id }) => ({ id, updating: true, from: "build 130", to: "build 132" }),
     settings_get: () => ({ data_dir: "/fake/Raptr", settings: { ...this.appSettings } }),
     players_list: ({ id }) => {
@@ -2368,4 +2493,61 @@ export class FakeEngine implements Transport {
       { title: "Disk space", status: "ok", detail: "182 GB free.", fix: null },
     ],
   };
+}
+
+/** What a server of this egg has besides the basics, as the engine says: players and
+ *  worlds for Minecraft servers (not proxies), the optimizer for Java ones. */
+/** Thunderstore packages for the fake Valheim server. */
+const FAKE_MODS: Result<"game_mods_search"> = [
+  {
+    id: "RandyKnapp-EpicLoot",
+    name: "EpicLoot",
+    author: "RandyKnapp",
+    description: "Adds loot drops, magic items, and enchanting to Valheim.",
+    icon: null,
+    downloads: 2_506_383,
+    version: "0.16.2",
+    url: "https://thunderstore.io/c/valheim/p/RandyKnapp/EpicLoot/",
+  },
+  {
+    id: "ValheimModding-Jotunn",
+    name: "Jotunn",
+    author: "ValheimModding",
+    description: "Jötunn, the Valheim Library.",
+    icon: null,
+    downloads: 9_120_000,
+    version: "2.30.3",
+    url: "https://thunderstore.io/c/valheim/p/ValheimModding/Jotunn/",
+  },
+];
+
+/** The config files each fake server's egg names, as the real eggs do. */
+function configFilesOf(egg: string): Result<"server_status">["config_files"] {
+  if (egg === "standalone/terraria")
+    return [
+      {
+        path: "serverconfig.txt",
+        format: "properties",
+        managed: [
+          { key: "worldname", setting: "World name" },
+          { key: "maxplayers", setting: "Max players" },
+          { key: "port", setting: "Port" },
+        ],
+      },
+    ];
+  if (egg.startsWith("minecraft/"))
+    return [
+      {
+        path: "server.properties",
+        format: "properties",
+        managed: [{ key: "server-port", setting: "Port" }],
+      },
+    ];
+  return [];
+}
+
+function featuresOf(egg: string): ("players" | "worlds" | "properties" | "tuning")[] {
+  if (!egg.startsWith("minecraft/") || /velocity|bungeecord|waterfall|geyser/.test(egg)) return [];
+  if (egg === "minecraft/bedrock") return ["players", "worlds", "properties"];
+  return ["players", "worlds", "properties", "tuning"];
 }

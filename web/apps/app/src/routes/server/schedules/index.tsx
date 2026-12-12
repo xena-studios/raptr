@@ -311,7 +311,9 @@ function ScheduleRow({
 function chip(step: View["steps"][number]): string {
   switch (step.type) {
     case "command":
-      return /^say\s/i.test(step.text) ? `"${step.text.slice(4)}"` : step.text;
+      return step.text;
+    case "say":
+      return `"${step.text}"`;
     case "wait":
       return step.seconds % 60 === 0 ? `Wait ${step.seconds / 60} min` : `Wait ${step.seconds} s`;
     case "warn":
