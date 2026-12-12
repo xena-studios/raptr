@@ -912,8 +912,10 @@ impl Core {
                         .path()
                         .strip_prefix(self.inner.paths.server(server))
                         .unwrap_or(entry.path())
-                        .display()
-                        .to_string();
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/");
                     return Err(Error::InvalidState(format!(
                         "{shown} holds (or may hold) a linked database's password, which AI \
                          tools don't get to see, so it can't be packed by one. Leave it out, \
