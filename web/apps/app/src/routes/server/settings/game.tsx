@@ -17,12 +17,14 @@ import { Select } from "@/components/form";
 import { useAskIfPlaying } from "@/components/power";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { useDebounced, useUncoverFocus } from "@/lib/hooks";
 import { raptr } from "@/lib/raptr";
+import { toggleOf } from "@/lib/toggle";
 import type { ServerDetails } from "@/lib/types";
-import { isMinecraft } from "../tabs";
+import { has } from "../tabs";
 import { Part, type Settings, useChange } from "./shared";
 
 type Value = Settings["values"][number];
@@ -56,7 +58,8 @@ export function GameSettings({
   const count = Object.keys(draft).length;
   useUncoverFocus(count > 0);
   const memory = s.values.find((v) => v.key === "MEMORY");
-  const minecraft = isMinecraft(server);
+  // server.properties has its own tab (Config), so its keys aren't shown twice.
+  const minecraft = has(server, "properties");
   const rest = s.values.filter((v) => v !== memory && !(minecraft && PROPERTY_KEYS.test(v.key)));
   const basic = rest.filter((v) => !v.advanced);
   const extra = rest.filter((v) => v.advanced);
@@ -213,7 +216,9 @@ function SettingField({
         changed={changed}
         onReset={!disabled && value !== v.default ? () => onChange(v.default) : undefined}
       />
-      {v.options?.length ? (
+      {toggleOf(v.options) ? (
+        <ToggleField v={v} value={value} onChange={onChange} disabled={disabled} />
+      ) : v.options?.length ? (
         <Select
           id={`sv-${v.key}`}
           disabled={disabled}
@@ -248,6 +253,31 @@ function SettingField({
         v.help && <p className="text-xs text-pretty text-muted-foreground">{v.help}</p>
       )}
     </div>
+  );
+}
+
+/** A yes/no setting (`true`/`false`, `1`/`0`) as a switch. */
+function ToggleField({
+  v,
+  value,
+  onChange,
+  disabled,
+}: {
+  v: Value;
+  value: string;
+  onChange: (x: string) => void;
+  disabled: boolean;
+}) {
+  const toggle = toggleOf(v.options);
+  if (!toggle) return null;
+  return (
+    <Switch
+      id={`sv-${v.key}`}
+      aria-label={v.label}
+      disabled={disabled}
+      checked={value.toLowerCase() === toggle.on}
+      onCheckedChange={(on) => onChange(on ? toggle.on : toggle.off)}
+    />
   );
 }
 

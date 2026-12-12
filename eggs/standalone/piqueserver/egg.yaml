@@ -55,6 +55,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 32887
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/piqueserver

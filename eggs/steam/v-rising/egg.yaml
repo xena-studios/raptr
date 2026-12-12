@@ -161,9 +161,18 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 9876
+    protocol: udp
+  stop_timeout: 2m
+  console:
+    commands: false
   players:
     query: source
     port: VR_QUERY_PORT
+  backup:
+    skip:
+    - VRisingServer_Data
   source:
     repo: xena-studios/raptr
     path: eggs/steam/v-rising

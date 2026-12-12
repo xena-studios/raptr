@@ -167,6 +167,10 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 27016
+    protocol: udp
+  stop_timeout: 2m
   source:
     repo: xena-studios/raptr
     path: eggs/steam/space-engineers

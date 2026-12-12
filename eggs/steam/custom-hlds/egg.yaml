@@ -80,6 +80,8 @@ variables:
 raptr:
   arch:
   - amd64
+  console:
+    announce: say {text}
   players:
     query: source
   source:

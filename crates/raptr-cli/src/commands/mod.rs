@@ -3,6 +3,7 @@
 pub mod addons;
 pub mod blueprint;
 pub mod create;
+pub mod db;
 pub mod egg;
 pub mod game;
 pub mod remote;

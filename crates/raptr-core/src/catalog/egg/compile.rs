@@ -9,14 +9,14 @@ use serde_json::Value;
 
 use super::{Egg, ptdl};
 use crate::catalog::recipe::{
-    AddonKind, Addons, BackupCommands, ConfigFile, ConfigFormat, DockerSpec, EggParts,
-    IMAGE_VARIABLE, ImageChoice, InstallScript, Protocol, ProviderKind, Recipe, RuntimeKind,
-    Startup, Variable, VariableKind,
+    AddonKind, Addons, BackupCommands, ConfigFile, ConfigFormat, ConsolePlayers, DockerSpec,
+    EggParts, IMAGE_VARIABLE, ImageChoice, InstallScript, Protocol, ProviderKind, Recipe,
+    RuntimeKind, Startup, Variable, VariableKind,
 };
 use crate::model::BackendKind;
 
 /// `90s`, `30m`, `2h`, `1h30m` or a number of seconds.
-fn duration_secs(value: &Value) -> Option<u64> {
+pub(crate) fn duration_secs(value: &Value) -> Option<u64> {
     if let Some(n) = value.as_u64() {
         return Some(n);
     }
@@ -46,8 +46,21 @@ fn duration_secs(value: &Value) -> Option<u64> {
 pub struct LibraryHints<'a> {
     /// `minecraft/paper`.
     pub id: &'a str,
-    /// The port players use, unless the user picks another.
+    /// The port players use, unless the user picks another (or the egg says).
     pub default_port: u16,
+    /// Its protocol, unless the egg says.
+    pub protocol: Protocol,
+}
+
+/// The memory a new server gets: 2 GB, or what the egg was tested with when that's more.
+fn default_memory(settings: &super::Settings) -> u64 {
+    let tested = settings
+        .test
+        .as_ref()
+        .and_then(|t| t.get("memory_mib"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    tested.max(2048)
 }
 
 /// A recipe that only names a library entry; the egg itself comes from the library
@@ -259,8 +272,10 @@ fn variable(v: &super::Variable) -> Variable {
         };
     }
     out.pattern = param("regex").and_then(|p| php_regex(&p));
-    // Extra ports (query, RCON): Docker has to publish them too.
+    // Extra ports (query, RCON): Docker has to publish them too. Not the ports of
+    // another server it connects to (a database, mail, Geyser's Java server).
     if v.env_variable.ends_with("PORT")
+        && !is_remote_port(&v.env_variable)
         && default.parse::<u16>().is_ok_and(|p| p >= 1024)
         && out.options.is_empty()
     {
@@ -336,6 +351,42 @@ fn addon_kind(name: &str) -> Option<AddonKind> {
     }
 }
 
+/// Variables holding the port of another server the egg connects to, not one it
+/// listens on.
+fn is_remote_port(key: &str) -> bool {
+    const REMOTE: &[&str] = &[
+        "DB_PORT",
+        "DATABASE_PORT",
+        "MYSQL_PORT",
+        "MARIADB_PORT",
+        "POSTGRES_PORT",
+        "REDIS_PORT",
+        "EMAIL_PORT",
+        "SMTP_PORT",
+        "MAIL_PORT",
+        "JAVA_PORT",
+    ];
+    REMOTE
+        .iter()
+        .any(|r| key == *r || key.ends_with(&format!("_{r}")))
+        || key.starts_with("TS3_")
+}
+
+/// `players: {query: console, join, leave}` as a recipe's console player count.
+pub(crate) fn console_players(p: &super::PlayerQuery) -> Option<ConsolePlayers> {
+    (p.query == "console").then_some(())?;
+    Some(ConsolePlayers {
+        join: p.join.clone()?,
+        leave: p.leave.clone()?,
+        max: p.max.clone(),
+    })
+}
+
+/// `+1`, `-1`: a port next to the game's.
+pub(crate) fn is_offset(key: &str) -> bool {
+    key.starts_with(['+', '-']) && key[1..].parse::<u8>().is_ok_and(|n| n > 0)
+}
+
 /// `x86_64` → `amd64`, `aarch64` → `arm64`.
 fn normal_arch(arch: &str) -> String {
     match arch {
@@ -368,6 +419,7 @@ pub fn compile(
     library: Option<LibraryHints>,
 ) -> Result<Recipe, String> {
     let settings = &egg.raptr;
+    let port = settings.port.as_ref();
     let features = egg.features.clone();
     let egg = egg.clone();
 
@@ -388,7 +440,7 @@ pub fn compile(
         Variable {
             help: Some("The most memory the server may use.".into()),
             kind: VariableKind::Int,
-            default: "2048".into(),
+            default: default_memory(settings).to_string(),
             min: Some(256),
             max: Some(65536),
             ..plain_variable("MEMORY", "Memory (MB)")
@@ -396,12 +448,16 @@ pub fn compile(
         Variable {
             help: Some("Players join on this port.".into()),
             kind: VariableKind::Port,
-            default: library
-                .as_ref()
-                .map_or(25565, |l| l.default_port)
+            default: port
+                .and_then(|p| p.default)
+                .or(library.as_ref().map(|l| l.default_port))
+                .unwrap_or(25565)
                 .to_string(),
             advanced: true,
-            protocol: Protocol::Both,
+            protocol: port
+                .and_then(|p| p.protocol)
+                .or(library.as_ref().map(|l| l.protocol))
+                .unwrap_or(Protocol::Both),
             ..plain_variable("PORT", "Port")
         },
     ];
@@ -579,15 +635,24 @@ pub fn compile(
         Some(l) => format!("lib-{}", slug(&l.id.replace('/', "-"))),
         None => format!("egg-{}", slug(&egg.name)),
     };
-    let game = if minecraft_java {
-        "Minecraft: Java Edition".to_string()
-    } else {
-        egg.name.clone()
+    // The game its `native:` block names (Bedrock's, run in Docker on a Mac, is still
+    // Bedrock), else Minecraft Java when it looks like it, else the egg's name.
+    let native_game = egg
+        .native
+        .as_ref()
+        .and_then(|n| n.get("game"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let game = match native_game {
+        Some(game) => game,
+        None if minecraft_java => "Minecraft: Java Edition".to_string(),
+        None => egg.name.clone(),
     };
     let recipe = Recipe {
         id,
         name: egg.name,
         game,
+        features: crate::catalog::recipe::Feature::listed(&features),
         description,
         provider: ProviderKind::None,
         runtime: RuntimeKind::None,
@@ -601,6 +666,7 @@ pub fn compile(
             done_any,
             done_regex,
             stop,
+            stop_timeout: settings.stop_timeout.as_ref().and_then(duration_secs),
         },
         variables,
         config_files,
@@ -612,6 +678,15 @@ pub fn compile(
         keep_files: Vec::new(),
         folders: Vec::new(),
         arch: settings.arch.iter().map(|a| normal_arch(a)).collect(),
+        commands: settings.console.as_ref().and_then(|c| c.commands),
+        console_players: settings.players.as_ref().and_then(console_players),
+        worlds: settings.worlds.clone(),
+        backup_skip: settings
+            .backup
+            .as_ref()
+            .map(|b| b.skip.clone())
+            .unwrap_or_default(),
+        announce: settings.console.as_ref().and_then(|c| c.announce.clone()),
         egg: Some(EggParts {
             install,
             skipped,
@@ -623,9 +698,19 @@ pub fn compile(
                 .as_ref()
                 .filter(|p| p.query == "source")
                 .map(|p| p.port.clone().unwrap_or_else(|| "PORT".into()))
-                .filter(|key| keys.contains(key)),
+                .filter(|key| keys.contains(key) || is_offset(key)),
+            mods: settings.mods.clone(),
+            workshop: settings
+                .workshop
+                .clone()
+                .and_then(|w| serde_json::from_value::<crate::catalog::recipe::Workshop>(w).ok())
+                .filter(|w| keys.contains(&w.variable)),
         }),
     };
+    let mut recipe = recipe;
+    if recipe.uses_steamcmd() {
+        recipe.skip_steam_files();
+    }
     recipe.validate()?;
     Ok(recipe)
 }

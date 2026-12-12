@@ -60,6 +60,36 @@ const RULES: &[Rule] = &[
         say: image_pull,
     },
     Rule {
+        // SteamCMD's 0x202: not enough room for the game.
+        patterns: &[
+            r"(?i)no space left on device",
+            r"(?i)not enough (?:free )?disk space",
+            r"state is 0x202",
+        ],
+        say: disk_full,
+    },
+    Rule {
+        patterns: &[
+            r"(?i)no subscription",
+            r"(?i)Invalid Password",
+            r"(?i)Login Failure",
+        ],
+        say: steam_needs_account,
+    },
+    Rule {
+        // "Error! App '896660' state is 0x602 after update job." and the like.
+        patterns: &[
+            r"Error! App '(\d+)' state is (0x[0-9a-fA-F]+)",
+            r"(?i)ERROR! Failed to install app '(\d+)' \(([^)]+)\)",
+            r"SteamCMD didn't finish installing",
+        ],
+        say: steamcmd_failed,
+    },
+    Rule {
+        patterns: &[r"error while loading shared libraries: (\S+?):"],
+        say: missing_library,
+    },
+    Rule {
         patterns: &[
             r"class file version (\d+)",
             r"(?i)requires (?:version )?(\d+) or (?:later|above) of '?java",
@@ -338,13 +368,71 @@ fn out_of_memory(ev: &Evidence, _: &Captures) -> Option<Diagnosis> {
         diag(
             "It ran out of memory",
             format!(
-                "The server used all of its {} and this computer has no more to spare. \
-                 Remove some mods or plugins, or lower the view distance.",
-                human_mb(current)
+                "The server used all of its {} and this computer has no more to spare. {}",
+                human_mb(current),
+                if ev.eula || !ev.kinds.is_empty() {
+                    "Remove some mods or plugins, or lower the view distance."
+                } else {
+                    "Stop another server first, or play with fewer players or a smaller world."
+                }
             ),
             None,
         )
     })
+}
+
+fn disk_full(_: &Evidence, _: &Captures) -> Option<Diagnosis> {
+    Some(diag(
+        "The disk is full",
+        "There wasn't room on the disk for the server's files. Free some space (old \
+         backups, other servers), then start or reinstall it again.",
+        None,
+    ))
+}
+
+fn steam_needs_account(_: &Evidence, _: &Captures) -> Option<Diagnosis> {
+    Some(diag(
+        "Steam won't hand it out anonymously",
+        "This game's server can only be downloaded by a Steam account that owns the game, \
+         and Raptr signs in to Steam anonymously. Use a game whose server is free to \
+         download, or install its files by hand into the server's folder.",
+        None,
+    ))
+}
+
+fn steamcmd_failed(_: &Evidence, caps: &Captures) -> Option<Diagnosis> {
+    let code = caps.get(2).map(|m| m.as_str().to_string());
+    let why = match code.as_deref() {
+        Some("0x602" | "0x402" | "0x6") => {
+            "it lost its connection to Steam partway through. Check the internet connection, \
+             then reinstall."
+                .to_string()
+        }
+        Some("0x206") => "Steam's servers are busy. Wait a little, then reinstall.".to_string(),
+        Some(code) if code.starts_with("0x") => {
+            format!("SteamCMD stopped with state {code}. Reinstall to try again.")
+        }
+        Some(reason) => format!("SteamCMD said \"{reason}\". Reinstall to try again."),
+        None => "SteamCMD stopped before it was done. Reinstall to try again.".to_string(),
+    };
+    Some(diag(
+        "Steam couldn't install the game",
+        format!("The download didn't finish: {why}"),
+        None,
+    ))
+}
+
+fn missing_library(_: &Evidence, caps: &Captures) -> Option<Diagnosis> {
+    let lib = caps.get(1).map_or("a library", |m| m.as_str());
+    Some(diag(
+        "A system library is missing",
+        format!(
+            "The server needs {lib}, which isn't on this computer (or in its container \
+             image). Run it in a container if it can, or install the package that has \
+             {lib}."
+        ),
+        None,
+    ))
 }
 
 fn human_mb(mb: u32) -> String {

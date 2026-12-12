@@ -583,25 +583,13 @@ pub(super) fn server_settings(core: &Core, s: &ServerInfo) -> p::ServerSettings 
             let shown = settings_of(r);
             shown
                 .into_iter()
-                .filter_map(|setting| {
-                    let v = r.variables.iter().find(|v| v.key == setting.key)?;
-                    Some(p::SettingValue {
-                        value: c
-                            .values
-                            .get(&setting.key)
-                            .cloned()
-                            .unwrap_or_else(|| setting.default.clone()),
-                        kind: match v.kind {
-                            VariableKind::String => "text",
-                            VariableKind::Int => "number",
-                            VariableKind::Port => "port",
-                        }
-                        .into(),
-                        advanced: v.advanced,
-                        min: v.min,
-                        max: v.max,
-                        setting,
-                    })
+                .map(|setting| p::SettingValue {
+                    value: c
+                        .values
+                        .get(&setting.key)
+                        .cloned()
+                        .unwrap_or_else(|| setting.default.clone()),
+                    setting,
                 })
                 .collect()
         })
@@ -911,6 +899,7 @@ pub(super) fn spec_of(s: &Schedule) -> p::ScheduleSpec {
             .iter()
             .map(|step| match step {
                 Step::Command { text } => p::ScheduleStep::Command { text: text.clone() },
+                Step::Say { text } => p::ScheduleStep::Say { text: text.clone() },
                 Step::Wait { seconds } => p::ScheduleStep::Wait { seconds: *seconds },
                 Step::Warn { minutes, about } => p::ScheduleStep::Warn {
                     minutes: *minutes,
@@ -1013,6 +1002,7 @@ fn schedule_of(spec: p::ScheduleSpec) -> Result<Schedule, RpcError> {
             .into_iter()
             .map(|step| match step {
                 p::ScheduleStep::Command { text } => Step::Command { text },
+                p::ScheduleStep::Say { text } => Step::Say { text },
                 p::ScheduleStep::Wait { seconds } => Step::Wait { seconds },
                 p::ScheduleStep::Warn { minutes, about } => Step::Warn { minutes, about },
                 p::ScheduleStep::WaitForEmpty { max_minutes } => Step::WaitForEmpty { max_minutes },

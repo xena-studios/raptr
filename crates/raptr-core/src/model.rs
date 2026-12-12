@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// A server's saved settings: `<data>/configs/<id>.toml` (`raptr.toml` in an export).
+/// A server's saved settings: `raptr.toml` in its folder.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ServerConfig {
     /// Folder name and stable id, derived from the name when the server is created.
@@ -390,6 +390,9 @@ pub enum Event {
     BackupsChanged {
         id: String,
     },
+    /// A database host, database or link changed (or a host's state). Re-read
+    /// [`crate::Core::db_hosts`] and [`crate::Core::databases`].
+    DatabasesChanged,
     /// Sent every ~10 seconds for running Minecraft servers; `None` when it stops.
     Players {
         id: String,

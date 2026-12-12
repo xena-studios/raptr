@@ -36,7 +36,7 @@ pub(crate) async fn run(inner: Arc<Inner>) {
         tokio::time::sleep(INTERVAL).await;
         tick += 1;
         inner.awake.update(inner.any_running());
-        // Player counts every 10 seconds, for running Minecraft Java and Steam servers
+        // Player counts every 10 seconds, for running Minecraft (Java and Bedrock) and Steam servers
         // (each day's most is kept for the activity summary).
         if tick.is_multiple_of(5) {
             for (id, port) in inner.minecraft_ports() {
@@ -55,9 +55,34 @@ pub(crate) async fn run(inner: Arc<Inner>) {
                     inner.set_players(&id, players);
                 }
             }
-            // Steam games, with Valve's A2S query.
+            // Minecraft Bedrock, with its server-list ping.
+            for (id, port) in inner.bedrock_ports() {
+                let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+                let players = crate::integrations::network::bedrock_answers(
+                    addr,
+                    std::time::Duration::from_secs(2),
+                )
+                .await
+                .and_then(|a| crate::integrations::network::bedrock_players(&a))
+                .map(|(online, max)| crate::model::Players {
+                    online,
+                    max,
+                    // Bedrock's ping has no names: keep the ones its console gave.
+                    names: inner
+                        .server_players(&id)
+                        .map(|p| p.names)
+                        .unwrap_or_default(),
+                });
+                if inner.is_running(&id) {
+                    if let Some(p) = &players {
+                        crate::storage::activity::note_players(&inner.paths, &id, p.online);
+                    }
+                    inner.set_players(&id, players);
+                }
+            }
+            // Steam games, with Valve's A2S query (and who's on when anyone is).
             for (id, port) in inner.source_query_ports() {
-                let players = crate::runtime::steam::query_players("127.0.0.1", port)
+                let mut players = crate::runtime::steam::query_players("127.0.0.1", port)
                     .await
                     .ok()
                     .map(|(online, max)| crate::model::Players {
@@ -65,6 +90,11 @@ pub(crate) async fn run(inner: Arc<Inner>) {
                         max,
                         names: Vec::new(),
                     });
+                if let Some(p) = players.as_mut().filter(|p| p.online > 0) {
+                    p.names = crate::runtime::steam::query_player_names("127.0.0.1", port)
+                        .await
+                        .unwrap_or_default();
+                }
                 if inner.is_running(&id) {
                     if let Some(p) = &players {
                         crate::storage::activity::note_players(&inner.paths, &id, p.online);
