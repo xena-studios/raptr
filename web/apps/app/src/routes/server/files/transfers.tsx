@@ -307,7 +307,7 @@ export function SftpDialog({
           <Field label="Folder or file to copy" id="sftp-remote">
             <Input
               id="sftp-remote"
-              placeholder="/home/minecraft/server/plugins"
+              placeholder="/home/you/server/config"
               value={form.remote}
               onChange={(e) => set({ remote: e.target.value })}
             />
