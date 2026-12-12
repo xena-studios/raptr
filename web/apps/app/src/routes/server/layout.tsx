@@ -12,6 +12,7 @@ import { q } from "@/lib/queries";
 import { inDesktop } from "@/lib/raptr";
 import { serverLine } from "@/lib/servers";
 import type { ServerDetails } from "@/lib/types";
+import { BlueprintChanges } from "./blueprint";
 import { DiagnosisBanner } from "./diagnosis";
 import { OpenMenu } from "./open-menu";
 import { RestartBanner } from "./restart-banner";
@@ -59,6 +60,7 @@ export function ServerLayout() {
             </p>
           </div>
           <div className="flex items-center gap-1.5">
+            <BlueprintChanges server={s} />
             <OpenMenu id={s.id} />
             <PowerButtons id={s.id} state={s.state} online={s.players?.online} />
           </div>
