@@ -695,6 +695,7 @@ mod tests {
             stop_when_empty_minutes: None,
             domain: None,
             install_pending: None,
+            blueprint: None,
         }
     }
 

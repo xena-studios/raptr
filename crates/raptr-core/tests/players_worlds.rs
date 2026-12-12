@@ -69,6 +69,7 @@ native:
         stop_when_empty_minutes: None,
         domain: None,
         install_pending: None,
+        blueprint: None,
     };
     store::save(&paths, &config).unwrap();
     std::fs::write(

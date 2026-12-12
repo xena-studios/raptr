@@ -246,6 +246,13 @@ impl Inner {
         }
     }
 
+    /// Whether this run's console has a line containing `needle`.
+    pub(crate) fn console_has(&self, id: &str, needle: &str) -> bool {
+        lock(&self.recent)
+            .get(id)
+            .is_some_and(|r| r.lines.iter().any(|l| l.contains(needle)))
+    }
+
     /// A new run or install: forget the last one's console and diagnosis.
     pub(crate) fn clear_diagnosis(&self, id: &str) {
         {

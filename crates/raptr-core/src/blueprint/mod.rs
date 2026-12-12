@@ -69,10 +69,15 @@ impl Loaded {
     /// Reads a blueprint (and its lock beside it, if there is one) and checks it. Every
     /// problem is in the error, one per line.
     pub fn read(file: &Path) -> Result<Loaded> {
+        Loaded::read_in(file, repo_root(file))
+    }
+
+    /// [`Loaded::read`] with the repo's top given (a snapshot of a commit has no `.git`
+    /// to find it by).
+    pub fn read_in(file: &Path, root: PathBuf) -> Result<Loaded> {
         let text = std::fs::read_to_string(file).map_err(Error::io("read", file))?;
         let blueprint =
             Blueprint::parse(&text).map_err(|p| Error::InvalidState(format!("{FILE}: {p}")))?;
-        let root = repo_root(file);
         let problems = blueprint.check(&root, egg_exists);
         if !problems.is_empty() {
             let list: Vec<String> = problems.iter().map(|p| format!("  {p}")).collect();

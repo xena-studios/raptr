@@ -47,7 +47,7 @@ pub struct Target<'a> {
 }
 
 /// Looks a value up by name, for `.tmpl` files.
-pub type Values<'a> = &'a dyn Fn(&str) -> Option<String>;
+pub type Values<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
 
 pub struct Options<'a> {
     /// Where downloads are kept, by hash.

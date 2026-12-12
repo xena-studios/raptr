@@ -79,6 +79,7 @@ config:
         domain: None,
         backups: Default::default(),
         install_pending: None,
+        blueprint: None,
     };
     store::save(&paths, &config).unwrap();
     std::fs::write(

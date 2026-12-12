@@ -271,6 +271,7 @@ mod tests {
             domain: None,
             backups: Default::default(),
             install_pending: None,
+            blueprint: None,
         };
         let paper = library::recipe("minecraft/paper").unwrap();
         let text = guide(&paths, &config(&paper), &paper, CLAUDE_FILE);

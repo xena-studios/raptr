@@ -447,6 +447,7 @@ fn core_with_link(plugins: &[&str]) -> (tempfile::TempDir, Core) {
         domain: None,
         backups: Default::default(),
         install_pending: None,
+        blueprint: None,
     };
     crate::storage::store::save(&paths, &config).unwrap();
     let link = |database: &str, label: &str, plugins: &[&str]| super::super::Link {

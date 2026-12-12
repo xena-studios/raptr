@@ -397,6 +397,7 @@ impl Core {
             stop_when_empty_minutes: None,
             domain: None,
             install_pending: None,
+            blueprint: None,
         };
         store::save(&self.inner.paths, &config)?;
         let _ = crate::integrations::agent_guide::write_guide(&self.inner.paths, &config, &recipe);

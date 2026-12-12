@@ -2,6 +2,7 @@
 //! install, start and stop, with the state machine and the events the UI listens to.
 
 mod addons;
+pub mod blueprint;
 mod config;
 mod create;
 pub mod diagnose;

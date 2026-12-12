@@ -499,6 +499,10 @@ pub(crate) fn untrusted_import(
     config.schedules.clear();
     config.restart_at = None;
     config.domain = None;
+    if let Some(link) = &mut config.blueprint {
+        link.sync_before_start = false;
+        link.sync_at_next_start = false;
+    }
     if let Some(installed) = &mut config.installed {
         installed.jvm_flags.clear();
     }

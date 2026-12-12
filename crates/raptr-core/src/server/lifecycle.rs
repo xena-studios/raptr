@@ -137,6 +137,7 @@ impl Core {
                 let _ = inner.set_busy(&id, None);
                 return Err(Error::io("delete", &folder)(e));
             }
+            let _ = tokio::fs::remove_dir_all(inner.paths.blueprint(&id)).await;
             // Its trash goes with it; backups stay.
             let (paths, trashed) = (inner.paths.clone(), id.clone());
             let _ = blocking(move || trash::empty(&paths, &trashed)).await;
@@ -156,7 +157,19 @@ impl Core {
         })
     }
 
+    /// Starts a server. A linked server due a sync syncs first, in the background.
     pub fn start(&self, id: &str) -> Result<()> {
+        if super::blueprint::due(&self.inner, id) {
+            self.inner.check_not_busy(id)?;
+            if self.inner.state(id)?.can_stop() {
+                return Err(Error::InvalidState("It's already running.".into()));
+            }
+            let (inner, id) = (self.inner.clone(), id.to_string());
+            self.inner
+                .rt
+                .spawn(super::blueprint::sync_then_start(inner, id));
+            return Ok(());
+        }
         self.inner.start(id)
     }
 
