@@ -1142,6 +1142,7 @@ export class FakeEngine implements Transport {
         autostart: false,
         addon_kinds: s.egg.startsWith("minecraft/") ? ["plugin", "datapack"] : [],
         takes_commands: s.egg !== "steam/valheim",
+        features: featuresOf(s.egg),
         java_needed: null,
         diagnosis: s.diagnosis,
       };
@@ -2219,4 +2220,12 @@ export class FakeEngine implements Transport {
       { title: "Disk space", status: "ok", detail: "182 GB free.", fix: null },
     ],
   };
+}
+
+/** What a server of this egg has besides the basics, as the engine says: players and
+ *  worlds for Minecraft servers (not proxies), the optimizer for Java ones. */
+function featuresOf(egg: string): ("players" | "worlds" | "properties" | "tuning")[] {
+  if (!egg.startsWith("minecraft/") || /velocity|bungeecord|waterfall|geyser/.test(egg)) return [];
+  if (egg === "minecraft/bedrock") return ["players", "worlds", "properties"];
+  return ["players", "worlds", "properties", "tuning"];
 }

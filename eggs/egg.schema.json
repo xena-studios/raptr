@@ -23,7 +23,7 @@
       ]
     },
     "features": {
-      "description": "Pterodactyl's features: `eula`, `java_version`, `pid_limit`, `steam_disk_space`, …",
+      "description": "Pterodactyl's features (`eula`, `java_version`, `pid_limit`, `steam_disk_space`,\n…) and Raptr's, which give a server its pages: `players` and `worlds` (Minecraft\nJava and Bedrock), `properties` (server.properties, setting by setting) and\n`tuning` (the optimizer, Minecraft Java). Pterodactyl ignores Raptr's.",
       "type": "array",
       "items": {
         "type": "string"

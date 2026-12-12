@@ -13,6 +13,7 @@ import type { ServerDetails } from "@/lib/types";
 import { settingFor } from "../config/catalog";
 import { PropertyRow, SaveBar, useDraft } from "../config/properties-form";
 import { useServerProperties } from "../config/use-config";
+import { has } from "../tabs";
 import { CheckSection } from "./check";
 import { DomainSection } from "./domain";
 import { JoinCard, routes } from "./join-card";
@@ -90,19 +91,22 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
       <RouterSection server={server} net={n} router={router} mappings={mappings} />
       <PortsSection server={server} net={n} mappings={mappings.data} />
       {n.minecraft && <DomainSection server={server} net={n} />}
-      {n.minecraft && <MinecraftParts server={server} />}
+      {has(server, "properties") && <MinecraftParts server={server} />}
     </div>
   );
 }
 
-/** The list preview and connection settings, both from server.properties. */
+/** The list preview (Java's Multiplayer list) and connection settings, both from
+ *  server.properties. Proxies have neither. */
 function MinecraftParts({ server }: { server: ServerDetails }) {
   const props = useServerProperties(server);
   const draft = useDraft(props.values);
   const keys = CONNECTION.filter((k) => props.values?.has(k));
   return (
     <>
-      <ListPreview server={server} motd={props.values?.get("motd") ?? null} />
+      {has(server, "tuning") && (
+        <ListPreview server={server} motd={props.values?.get("motd") ?? null} />
+      )}
       {keys.length > 0 && (
         <Section
           title="Connection settings"
