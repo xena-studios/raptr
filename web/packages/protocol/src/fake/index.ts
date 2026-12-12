@@ -81,6 +81,21 @@ interface FakeServer {
 /** The fake blueprint's branch: its newest commit and the ones before it. */
 const BLUEPRINT_HEAD = "a1b2c3d4e5f6";
 
+/** A blueprint whose repo is called …network shares a LuckPerms database between its
+ *  servers: `[databases.luckperms]` with `plugins = ["luckperms"]`, listed by each. */
+function blueprintDatabases(
+  repo: string | null | undefined,
+): { label: string; plugins: string[] }[] {
+  return repo?.toLowerCase().endsWith("network")
+    ? [{ label: "luckperms", plugins: ["luckperms"] }]
+    : [];
+}
+
+/** The blueprint's name, from its repo: `xena-studios/network` → `network`. */
+function blueprintTitle(repo: string): string {
+  return repo.split("/").pop() ?? "Blueprint";
+}
+
 /** "owner/repo", as opposed to a full Git link or a folder (/… or ~/…). */
 function isGitHubShorthand(repo: string): boolean {
   return !(repo.includes("://") || repo.startsWith("/") || repo.startsWith("~"));
@@ -1025,6 +1040,7 @@ export class FakeEngine implements Transport {
         ...s.blueprint,
         latest: BLUEPRINT_HEAD,
         behind: !!synced && synced !== BLUEPRINT_HEAD,
+        databases: this.databases.blueprintDatabases(s.id),
       };
     }
     return {
@@ -1041,7 +1057,16 @@ export class FakeEngine implements Transport {
       latest: null,
       behind: false,
       dev: false,
+      databases: [],
     };
+  }
+
+  /** A sync's databases: the blueprint's made once and linked to this server. */
+  private syncDatabases(s: FakeServer): void {
+    const repo = s.blueprint?.repo;
+    if (!repo) return;
+    for (const d of blueprintDatabases(repo))
+      this.databases.blueprintSync(blueprintTitle(repo), d.label, s.id, d.plugins);
   }
 
   private linked(id: string): FakeServer {
@@ -1111,6 +1136,14 @@ export class FakeEngine implements Transport {
         { name: "FORWARDING_SECRET", ask: null, optional: false, generate: true, set: true },
       ],
       settings: synced === commit ? [] : ["Memory: 4096 → 6144 MB"],
+      databases: blueprintDatabases(s.blueprint?.repo).flatMap((d) =>
+        this.databases.blueprintPreview(
+          blueprintTitle(s.blueprint?.repo ?? ""),
+          d.label,
+          s.id,
+          d.plugins,
+        ),
+      ),
     };
   }
   private server(id: string): FakeServer {
@@ -2465,6 +2498,7 @@ export class FakeEngine implements Transport {
         latest: null,
         behind: false,
         dev: false,
+        databases: [],
       };
       return this.blueprintPreview(s);
     },
@@ -2510,6 +2544,7 @@ export class FakeEngine implements Transport {
         },
       ];
       s.blueprintReleases.unshift({ commit, subject, at, changed: 4, ok: true, message });
+      this.syncDatabases(s);
       link.synced = { commit, subject, at };
       link.sync_at_next_start = false;
       return { commit, changed: 4, checked: s.state === "running", message };
@@ -2538,6 +2573,7 @@ export class FakeEngine implements Transport {
           latest: null,
           behind: false,
           dev: false,
+          databases: [],
         };
       if (link) s.blueprintSecrets = { ...s.blueprintSecrets, DB_PASSWORD: "kept" };
       return {
@@ -2571,7 +2607,7 @@ export class FakeEngine implements Transport {
           "game has a EULA to accept first (Minecraft's: https://aka.ms/MinecraftEULA).",
         );
       const names = ["game", "proxy"].filter((n) => !servers?.length || servers.includes(n));
-      const title = repo.split("/").pop() ?? "Blueprint";
+      const title = blueprintTitle(repo);
       const ids = names.map((name, i) => {
         let id = `${title}-${name}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
         while (this.servers.has(id)) id += "-2";
@@ -2599,8 +2635,14 @@ export class FakeEngine implements Transport {
           latest: null,
           behind: false,
           dev: false,
+          databases: [],
         };
-        this.later(1200, () => this.setState(id, "stopped"));
+        // Installed, then synced: the blueprint's databases are made and linked.
+        this.later(1200, () => {
+          this.setState(id, "stopped");
+          this.syncDatabases(s);
+          this.emit({ type: "servers_changed" });
+        });
         return id;
       });
       this.emit({ type: "servers_changed" });

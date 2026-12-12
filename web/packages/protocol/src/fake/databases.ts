@@ -56,6 +56,15 @@ function password(): string {
   return out;
 }
 
+/** A blueprint database's name: `network_luckperms`. */
+function dbName(blueprint: string, label: string): string {
+  const base = blueprint
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+  return `${base}_${label}`.slice(0, 32);
+}
+
 function failed(text: string): RpcError {
   return new RpcError(ErrorCode.Failed, text);
 }
@@ -92,6 +101,97 @@ export class FakeDatabases {
       created: ago(24 * 9),
     });
     this.installed.set("smp", new Map([["luckperms", { local: false }]]));
+  }
+
+  /** A blueprint's database (`<blueprint>_<label>`), by blueprint and label. */
+  private readonly fromBlueprints = new Map<string, string>();
+
+  /** What a sync would do about one of a blueprint's databases on a server. */
+  blueprintPreview(
+    blueprint: string,
+    label: string,
+    server: string,
+    plugins: string[],
+  ): Result<"blueprint_preview">["databases"] {
+    const id = this.fromBlueprints.get(`${blueprint}/${label}`) ?? this.linkedAs(server, label);
+    const d = id ? this.dbs.get(id) : undefined;
+    const link = d?.links.find((l) => l.server === server);
+    const out: Result<"blueprint_preview">["databases"] = [];
+    if (d && link && !this.fromBlueprints.has(`${blueprint}/${label}`))
+      out.push({
+        label,
+        kind: "keep",
+        text: `Use ${d.name} (already linked as ${label}) as the blueprint's ${label} database`,
+      });
+    else if (!d)
+      out.push({
+        label,
+        kind: "make",
+        text: `Make the ${label} database (MariaDB, called ${dbName(blueprint, label)}), shared by the blueprint's servers`,
+      });
+    else if (!link)
+      out.push({
+        label,
+        kind: "link",
+        text: `Link the blueprint's ${label} database (${d.name})`,
+      });
+    for (const p of plugins)
+      if (!link?.plugins.includes(p))
+        out.push({
+          label,
+          kind: "plugin",
+          text: `Set ${PLUGINS.find((x) => x.id === p)?.name ?? p} up to use the ${label} database`,
+        });
+    return out;
+  }
+
+  /** A sync's databases: made once for the blueprint, then linked with its plugins set up. */
+  blueprintSync(blueprint: string, label: string, server: string, plugins: string[]): void {
+    const key = `${blueprint}/${label}`;
+    let id = this.fromBlueprints.get(key) ?? this.linkedAs(server, label);
+    if (id) this.fromBlueprints.set(key, id);
+    if (!id || !this.dbs.has(id)) {
+      const made = this.create({ label: dbName(blueprint, label) });
+      if (!made) return;
+      id = made.id;
+      this.fromBlueprints.set(key, id);
+    }
+    const d = this.db(id);
+    let link = d.links.find((l) => l.server === server);
+    if (!link) {
+      link = { server, label, plugins: [] };
+      d.links.push(link);
+    }
+    for (const p of plugins) if (!link.plugins.includes(p)) link.plugins.push(p);
+    this.changed();
+  }
+
+  /** The database a server already uses as `label`. */
+  private linkedAs(server: string, label: string): string | undefined {
+    return [...this.dbs].find(([, d]) =>
+      d.links.some((l) => l.server === server && l.label === label),
+    )?.[0];
+  }
+
+  /** The blueprint databases a server uses, for its blueprint status. */
+  blueprintDatabases(server: string): Result<"blueprint_status">["databases"] {
+    return [...this.fromBlueprints.values()].flatMap((id) => {
+      const d = this.dbs.get(id);
+      const link = d?.links.find((l) => l.server === server);
+      if (!d || !link) return [];
+      return [
+        {
+          label: link.label,
+          database: id,
+          name: d.name,
+          engine: "MariaDB",
+          plugins: link.plugins,
+          shared_with: d.links
+            .filter((l) => l.server !== server)
+            .map((l) => this.serverName(l.server)),
+        },
+      ];
+    });
   }
 
   /** Forget a deleted server's links (its databases stay). */
