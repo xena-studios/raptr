@@ -35,8 +35,6 @@ use crate::{Error, Event, Result};
 pub const KEEP_OLD: chrono::TimeDelta = chrono::TimeDelta::days(7);
 /// The longest a check may take (every table of a big MariaDB host).
 const CHECK_LIMIT: Duration = Duration::from_secs(30 * 60);
-/// MariaDB's note of the version that last upgraded its files, in its data folder.
-const MARIADB_UPGRADE_INFO: &str = "mariadb_upgrade_info";
 
 /// How an update is going, or how it ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,7 +293,6 @@ async fn patch(inner: &Arc<Inner>, id: &str, to: &Release) -> std::result::Resul
     )
     .await
     .map_err(not_started)?;
-    let upgraded_before = upgrade_info(inner, &before).await;
     step(inner, id, format!("Stopping {from}"));
     host::stop_locked(inner, id).await.map_err(not_started)?;
     set_image(inner, id, &to.image).map_err(not_started)?;
@@ -318,7 +315,7 @@ async fn patch(inner: &Arc<Inner>, id: &str, to: &Release) -> std::result::Resul
     // Back to the old image, on the same volume.
     step(inner, id, format!("{problem} Going back to {from}"));
     let _ = host::stop_locked(inner, id).await;
-    let changed = upgrade_info(inner, &before).await != upgraded_before;
+    let changed = changes_files(before.engine) && new_version_ran(inner, id).await;
     set_image(inner, id, &old_image).map_err(|e| Undo::Failed(e.to_string()))?;
     let stuck = |e: Error| {
         Undo::Failed(format!(
@@ -365,20 +362,28 @@ fn set_image(inner: &Inner, id: &str, image: &str) -> Result<()> {
     Ok(())
 }
 
-/// MariaDB's note of which version last upgraded its files (changed when a newer one
-/// ran `mariadb-upgrade` on them). `None` for the other engines, whose patch releases
-/// leave the files as they are.
-async fn upgrade_info(inner: &Inner, h: &DbHost) -> Option<Vec<u8>> {
-    if h.engine != DbEngine::Mariadb {
-        return None;
+/// Whether a newer patch release may rewrite the engine's files as it starts: MariaDB
+/// upgrades its system tables (`MARIADB_AUTO_UPGRADE`). PostgreSQL's and Valkey's patch
+/// releases leave them as they are.
+fn changes_files(engine: DbEngine) -> bool {
+    engine == DbEngine::Mariadb
+}
+
+/// Whether the host's container, made on the new image, ever started (and so had its
+/// volume). Unsure counts as yes.
+async fn new_version_ran(inner: &Inner, id: &str) -> bool {
+    let Ok(docker) = docker::connect().await else {
+        return true;
+    };
+    let name = host::docker_name(&inner.paths, id);
+    match docker.inspect_container(&name, None).await {
+        Ok(c) => c
+            .state
+            .and_then(|s| s.started_at)
+            .is_none_or(|t| !t.starts_with("0001-")),
+        // Gone: it was never made.
+        Err(_) => false,
     }
-    let docker = docker::connect().await.ok()?;
-    let name = host::docker_name(&inner.paths, &h.id);
-    let file = format!(
-        "{}/{MARIADB_UPGRADE_INFO}",
-        engines::spec(h.engine).data_dir
-    );
-    db::read_file(&docker, &name, &file).await.ok().flatten()
 }
 
 // Checking ------------------------------------------------------------------------------
