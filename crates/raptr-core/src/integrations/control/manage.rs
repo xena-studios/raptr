@@ -583,25 +583,13 @@ pub(super) fn server_settings(core: &Core, s: &ServerInfo) -> p::ServerSettings 
             let shown = settings_of(r);
             shown
                 .into_iter()
-                .filter_map(|setting| {
-                    let v = r.variables.iter().find(|v| v.key == setting.key)?;
-                    Some(p::SettingValue {
-                        value: c
-                            .values
-                            .get(&setting.key)
-                            .cloned()
-                            .unwrap_or_else(|| setting.default.clone()),
-                        kind: match v.kind {
-                            VariableKind::String => "text",
-                            VariableKind::Int => "number",
-                            VariableKind::Port => "port",
-                        }
-                        .into(),
-                        advanced: v.advanced,
-                        min: v.min,
-                        max: v.max,
-                        setting,
-                    })
+                .map(|setting| p::SettingValue {
+                    value: c
+                        .values
+                        .get(&setting.key)
+                        .cloned()
+                        .unwrap_or_else(|| setting.default.clone()),
+                    setting,
                 })
                 .collect()
         })

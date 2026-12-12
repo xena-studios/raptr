@@ -19,15 +19,6 @@ pub struct SettingValue {
     pub setting: Setting,
     /// The value it has now.
     pub value: String,
-    /// "text", "number" or "port".
-    pub kind: String,
-    /// Shown under Advanced: most people never change it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub advanced: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub min: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max: Option<i64>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

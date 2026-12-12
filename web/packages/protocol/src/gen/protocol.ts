@@ -334,10 +334,20 @@ export interface EggsSearchResult {
       default: string;
       help: string | null;
       /**
-       * The values it takes, when it's a choice.
+       * The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).
        */
       options?: string[];
       required?: boolean;
+      /**
+       * "text", "number" or "port".
+       */
+      kind: string;
+      /**
+       * Shown under Advanced: most people never change it.
+       */
+      advanced?: boolean;
+      min?: number | null;
+      max?: number | null;
     }[];
     imported?: boolean;
   }[];
@@ -2237,14 +2247,10 @@ export interface ServerSettingsResult {
     default: string;
     help: string | null;
     /**
-     * The values it takes, when it's a choice.
+     * The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).
      */
     options?: string[];
     required?: boolean;
-    /**
-     * The value it has now.
-     */
-    value: string;
     /**
      * "text", "number" or "port".
      */
@@ -2255,6 +2261,10 @@ export interface ServerSettingsResult {
     advanced?: boolean;
     min?: number | null;
     max?: number | null;
+    /**
+     * The value it has now.
+     */
+    value: string;
   }[];
   /**
    * Start it whenever Raptr opens.
@@ -2418,14 +2428,10 @@ export interface ServerSettingsSetResult {
     default: string;
     help: string | null;
     /**
-     * The values it takes, when it's a choice.
+     * The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).
      */
     options?: string[];
     required?: boolean;
-    /**
-     * The value it has now.
-     */
-    value: string;
     /**
      * "text", "number" or "port".
      */
@@ -2436,6 +2442,10 @@ export interface ServerSettingsSetResult {
     advanced?: boolean;
     min?: number | null;
     max?: number | null;
+    /**
+     * The value it has now.
+     */
+    value: string;
   }[];
   /**
    * Start it whenever Raptr opens.
