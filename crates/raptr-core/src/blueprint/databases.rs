@@ -543,6 +543,19 @@ databases = ["luckperms"]
             Some("CACHE_REDIS_URL")
         );
         assert_eq!(env_name("db.cache.name", vk), None);
+        let mg = DbEngine::Mongodb;
+        assert_eq!(
+            env_name("db.docs.url", mg).as_deref(),
+            Some("DOCS_DATABASE_URL")
+        );
+        assert_eq!(
+            env_name("db.docs.name", mg).as_deref(),
+            Some("DOCS_DB_NAME")
+        );
+        assert_eq!(
+            placeholder("db.docs.url", mg).as_deref(),
+            Some("mongodb://docs:test@127.0.0.1:27017/docs?authSource=docs")
+        );
         assert_eq!(
             placeholder("db.cache.url", vk).as_deref(),
             Some("redis://cache:test@127.0.0.1:6379")

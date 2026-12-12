@@ -79,7 +79,7 @@ pub struct HostMetrics {
 // Reading what the engine says ----------------------------------------------------------
 
 /// Asks for open connections and the most the engine takes: `name<TAB>number` lines
-/// (Valkey: its `INFO clients` report).
+/// (Valkey: its `INFO clients` report; MongoDB: `serverStatus`'s connections).
 pub fn connections_sql(engine: DbEngine) -> &'static str {
     match engine {
         DbEngine::Mariadb => {
@@ -92,6 +92,12 @@ pub fn connections_sql(engine: DbEngine) -> &'static str {
              SELECT 'max' || E'\\t' || current_setting('max_connections');\n"
         }
         DbEngine::Valkey => "INFO clients\n",
+        // Its own count (Raptr's check is one), and what it has room for.
+        DbEngine::Mongodb => {
+            "const c = db.serverStatus().connections;\n\
+             print(\"connected\\t\" + c.current);\n\
+             print(\"max\\t\" + (c.current + c.available));\n"
+        }
     }
 }
 
@@ -100,7 +106,7 @@ pub fn connections_sql(engine: DbEngine) -> &'static str {
 pub fn parse_connections(engine: DbEngine, output: &str) -> Option<Connections> {
     let (connected, max) = match engine {
         DbEngine::Valkey => ("connected_clients", "maxclients"),
-        DbEngine::Mariadb | DbEngine::Postgres => ("connected", "max"),
+        DbEngine::Mariadb | DbEngine::Postgres | DbEngine::Mongodb => ("connected", "max"),
     };
     let value = |key: &str| {
         output.lines().find_map(|line| {
@@ -457,6 +463,18 @@ mod tests {
                 max: 102
             })
         );
+    }
+
+    #[test]
+    fn mongodb_connections() {
+        assert_eq!(
+            parse_connections(DbEngine::Mongodb, "connected\t4\nmax\t102\n"),
+            Some(Connections {
+                current: 3,
+                max: 102
+            })
+        );
+        assert!(connections_sql(DbEngine::Mongodb).contains("serverStatus()"));
     }
 
     #[test]

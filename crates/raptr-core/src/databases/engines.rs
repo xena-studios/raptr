@@ -18,6 +18,15 @@
 //!   (passwords as SHA-256, never in plain). There's no admin: Raptr's own commands sign
 //!   in as that user, with `AUTH` on stdin. A change of user or password is a new ACL
 //!   file and a restart.
+//! - **MongoDB**'s admin is `root` in `admin`, made by Raptr itself (not the image's
+//!   `MONGO_INITDB_*`) through MongoDB's localhost exception the first time Raptr's
+//!   commands run, and allowed to sign in from inside the container only
+//!   (`authenticationRestrictions` with `clientSource` 127.0.0.1). Its password is in a
+//!   script `mongosh` loads (`/etc/raptr/root.js`, 0600, root's) and a config file the
+//!   database tools read (`/etc/raptr/tools.yaml`). Raptr's commands are JavaScript fed
+//!   to `mongosh` on stdin, every value in them a JSON string, never code. Each
+//!   database's users live in that database (`authSource` is the database itself), with
+//!   `readWrite` and `dbAdmin` on it and nothing else.
 //!
 //! The password is never an environment variable or a command-line argument.
 
@@ -97,11 +106,28 @@ const VALKEY: EngineSpec = EngineSpec {
     max_user: 64,
 };
 
+/// MongoDB 8.0 (8.0.38 when pinned). The official image's licence is the SSPL.
+const MONGODB: EngineSpec = EngineSpec {
+    image: "mongo:8.0@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4",
+    version: "8.0",
+    port: 27017,
+    first_port: 17017,
+    default_memory_mb: 512,
+    min_memory_mb: 256,
+    data_dir: "/data/db",
+    data_file: "WiredTiger",
+    stop_timeout_secs: 60,
+    // Database names are at most 64 bytes in MongoDB; users are kept as short.
+    max_name: 63,
+    max_user: 63,
+};
+
 pub fn spec(engine: DbEngine) -> EngineSpec {
     match engine {
         DbEngine::Mariadb => MARIADB,
         DbEngine::Postgres => POSTGRES,
         DbEngine::Valkey => VALKEY,
+        DbEngine::Mongodb => MONGODB,
     }
 }
 
@@ -124,6 +150,14 @@ pub const VALKEY_ACL_FILE: &str = "raptr-users.acl";
 pub const MARK_FILE: &str = ".raptr-mark";
 /// Valkey's data, and the file a Valkey backup holds.
 pub const VALKEY_DUMP_FILE: &str = "dump.rdb";
+/// MongoDB's sign-in for `mongosh` (a script it loads) and for the database tools (a
+/// config file), in [`SECRETS_DIR`].
+pub const MONGO_ROOT_SCRIPT: &str = "root.js";
+pub const MONGO_TOOLS_FILE: &str = "tools.yaml";
+/// `mongosh`'s own settings (no logs, no telemetry), in [`CONFIG_DIR`].
+pub const MONGOSH_CONFIG_FILE: &str = "mongosh.conf";
+/// MongoDB's admin, in its `admin` database.
+pub const MONGO_ROOT: &str = "root";
 /// PostgreSQL's data folder in the volume.
 const PG_DATA: &str = "/var/lib/postgresql/data/pgdata";
 const PG_SOCKET: &str = "/var/run/postgresql";
@@ -133,6 +167,8 @@ const PG_SOCKET: &str = "/var/run/postgresql";
 /// - PostgreSQL: a quarter for shared buffers, as many connections as MariaDB.
 /// - Valkey: three quarters for data (room to save in the background), never evicting
 ///   (a plugin's data isn't a cache), saved every minute something changed and at stop.
+/// - MongoDB: half of what's left after 256 MB for WiredTiger's cache (at least its
+///   0.25 GB), as many connections as MariaDB, and sign-in always on.
 pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
     let connections = (memory_mb / 5).clamp(50, 500);
     match engine {
@@ -180,7 +216,21 @@ pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
             .flat_map(|(k, v)| [k.to_string(), v])
             .collect()
         }
+        DbEngine::Mongodb => mongo_server_args(memory_mb, connections),
     }
+}
+
+fn mongo_server_args(memory_mb: u32, connections: u32) -> Vec<String> {
+    let cache_mb = (memory_mb.saturating_sub(256) / 2).max(256);
+    let cache_gb = format!("{}.{:02}", cache_mb / 1024, cache_mb % 1024 * 100 / 1024);
+    vec![
+        "--auth".into(),
+        "--bind_ip_all".into(),
+        "--wiredTigerCacheSizeGB".into(),
+        cache_gb,
+        "--maxConns".into(),
+        connections.to_string(),
+    ]
 }
 
 /// The environment for the container. `init` when the volume is new: then the admin's
@@ -205,7 +255,7 @@ pub fn env(engine: DbEngine, init: bool) -> Vec<String> {
             }
             env
         }
-        DbEngine::Valkey => Vec::new(),
+        DbEngine::Valkey | DbEngine::Mongodb => Vec::new(),
     }
 }
 
@@ -220,12 +270,52 @@ pub fn secret_files(engine: DbEngine, password: &str, init: bool) -> Vec<(&'stat
         // Any host, port and database, for the admin only.
         DbEngine::Postgres => (PG_PASSWORD_FILE, format!("*:*:*:postgres:{password}\n")),
         DbEngine::Valkey => return Vec::new(),
+        // Made by Raptr's own commands, not at setup: no password file for the image.
+        DbEngine::Mongodb => return mongo_secret_files(password),
     };
     let mut files = vec![sign_in];
     if init {
         files.push((ROOT_PASSWORD_FILE, password.to_string()));
     }
     files
+}
+
+/// MongoDB's sign-in files: the script every admin command loads first (signing in as
+/// `root`, or making it through the localhost exception while the host has no users
+/// yet, allowed from inside the container only), and the tools' config file.
+fn mongo_secret_files(password: &str) -> Vec<(&'static str, String)> {
+    let (root, pw) = (js_str(MONGO_ROOT), js_str(password));
+    // Tried on a client of its own: a refused sign-in would stay with `db`'s, and the
+    // localhost exception would refuse making the admin after it. It's made by that
+    // exception, which can't set where it may sign in from: that's set signed in as it.
+    let probe = js_str(&format!("mongodb://127.0.0.1:{}/admin", MONGODB.port));
+    let script = format!(
+        "(function () {{\n\
+         \x20 const admin = db.getSiblingDB(\"admin\");\n\
+         \x20 let made = false;\n\
+         \x20 try {{ made = new Mongo({probe}).getDB(\"admin\").auth({root}, {pw}).ok === 1; }}\n\
+         \x20 catch (e) {{ made = false; }}\n\
+         \x20 if (!made) {{\n\
+         \x20   admin.createUser({{ user: {root}, pwd: {pw}, roles: [{{ role: \"root\", db: \"admin\" }}] }});\n\
+         \x20 }}\n\
+         \x20 admin.auth({root}, {pw});\n\
+         \x20 const me = admin.getUser({root}, {{ showAuthenticationRestrictions: true }});\n\
+         \x20 if (!made || !me.authenticationRestrictions || me.authenticationRestrictions.length === 0) {{\n\
+         \x20   admin.updateUser({root}, {{\n\
+         \x20     authenticationRestrictions: [{{ clientSource: [\"127.0.0.1\", \"::1\"] }}] }});\n\
+         \x20 }}\n\
+         }})();\n"
+    );
+    vec![
+        (MONGO_ROOT_SCRIPT, script),
+        (MONGO_TOOLS_FILE, format!("password: {pw}\n")),
+    ]
+}
+
+/// `text` as a JavaScript (and JSON, and YAML) string: `"…"`, escaped as JSON is, so
+/// whatever it holds stays text in the script it goes into.
+pub fn js_str(text: &str) -> String {
+    serde_json::to_string(text).expect("a string is always JSON")
 }
 
 /// The files Raptr puts in [`CONFIG_DIR`] (0644) at every start: PostgreSQL's
@@ -250,6 +340,10 @@ pub fn config_files(
             }
             vec![(VALKEY_ACL_FILE, acl)]
         }
+        DbEngine::Mongodb => vec![(
+            MONGOSH_CONFIG_FILE,
+            "mongosh:\n  disableLogging: true\n  enableTelemetry: false\n".to_string(),
+        )],
     }
 }
 
@@ -259,6 +353,8 @@ pub const TLS_DIR: &str = "/etc/raptr-tls";
 pub const TLS_CERT_FILE: &str = "server.crt";
 pub const TLS_KEY_FILE: &str = "server.key";
 pub const TLS_CA_FILE: &str = "ca.crt";
+/// MongoDB's certificate and key in one file, as it takes them.
+pub const TLS_PEM_FILE: &str = "server.pem";
 /// The user every engine's image runs as (`mysql`, `postgres`, `valkey`), who must be
 /// able to read the key.
 pub const ENGINE_UID: u64 = 999;
@@ -297,6 +393,17 @@ pub fn tls_args(engine: DbEngine) -> Vec<String> {
         .into_iter()
         .flat_map(|(k, v)| [k.to_string(), v])
         .collect(),
+        // On its one port: TLS from the first byte when the client starts it, plain
+        // otherwise (Raptr's forwarder lets only TLS in from other computers).
+        DbEngine::Mongodb => vec![
+            "--tlsMode".into(),
+            "preferTLS".into(),
+            "--tlsCertificateKeyFile".into(),
+            file(TLS_PEM_FILE),
+            "--tlsCAFile".into(),
+            file(TLS_CA_FILE),
+            "--tlsAllowConnectionsWithoutCertificates".into(),
+        ],
     }
 }
 
@@ -307,6 +414,7 @@ pub fn tls_reload_sql(engine: DbEngine) -> Option<&'static str> {
         DbEngine::Mariadb => Some("FLUSH SSL;\n"),
         DbEngine::Postgres => Some("SELECT pg_reload_conf();\n"),
         DbEngine::Valkey => None,
+        DbEngine::Mongodb => Some("db.adminCommand({ rotateCertificates: 1 });\n"),
     }
 }
 
@@ -360,7 +468,27 @@ pub fn admin_command(engine: DbEngine) -> Vec<String> {
             "--set=ON_ERROR_STOP=1".into(),
         ],
         DbEngine::Valkey => vec!["valkey-cli".into(), "--no-auth-warning".into()],
+        DbEngine::Mongodb => {
+            mongosh_command(&format!("mongodb://127.0.0.1:{}/admin", MONGODB.port))
+        }
     }
+}
+
+/// `mongosh` connected to `uri`, running the script on its stdin as a file (so it prints
+/// only what the script prints), with its home (its config and history) in `/tmp`, not
+/// the data folder the image gives as home.
+pub fn mongosh_command(uri: &str) -> Vec<String> {
+    [
+        "env",
+        "HOME=/tmp",
+        "mongosh",
+        "--quiet",
+        "--norc",
+        uri,
+        "/dev/stdin",
+    ]
+    .map(String::from)
+    .to_vec()
 }
 
 /// PostgreSQL's admin connection to `database` over the socket, as libpq takes it.
@@ -384,6 +512,11 @@ pub fn admin_input(engine: DbEngine, auth: Option<(&str, &str)>, script: &str) -
             "AUTH {} {}\n{script}",
             valkey_arg(user),
             valkey_arg(password)
+        ),
+        // Signed in (or root made) by its script first.
+        (DbEngine::Mongodb, _) => format!(
+            "load({});\n{script}",
+            js_str(&format!("{SECRETS_DIR}/{MONGO_ROOT_SCRIPT}"))
         ),
         _ => script.to_string(),
     }
@@ -442,6 +575,7 @@ pub fn ready_sql(engine: DbEngine) -> &'static str {
             "SELECT CASE WHEN current_setting('listen_addresses') = '' THEN 1 ELSE 0 END;\n"
         }
         DbEngine::Valkey => "PING\n",
+        DbEngine::Mongodb => "print(db.adminCommand({ ping: 1 }).ok);\n",
     }
 }
 
@@ -454,6 +588,7 @@ pub fn is_ready(engine: DbEngine, authed: bool, stdout: &str) -> bool {
             let last = stdout.trim().lines().last().unwrap_or_default();
             last == "PONG" || (!authed && last.starts_with("NOAUTH"))
         }
+        DbEngine::Mongodb => stdout.trim().lines().last() == Some("1"),
     }
 }
 
@@ -520,7 +655,43 @@ pub fn create_sql(engine: DbEngine, name: &str, user: &str, password: &str) -> O
             ))
         }
         DbEngine::Valkey => None,
+        DbEngine::Mongodb => Some(mongo_user_js(
+            name,
+            user,
+            password,
+            &["readWrite", "dbAdmin"],
+        )),
     }
+}
+
+/// Makes `user` in the MongoDB database `database` (its `authSource`) with `roles` on
+/// that database only, or sets its password and roles as they should be.
+pub fn mongo_user_js(database: &str, user: &str, password: &str, roles: &[&str]) -> String {
+    let (db_s, user_s, pw) = (js_str(database), js_str(user), js_str(password));
+    let roles = roles
+        .iter()
+        .map(|r| format!("{{ role: {}, db: {db_s} }}", js_str(r)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "(function () {{\n\
+         \x20 const d = db.getSiblingDB({db_s});\n\
+         \x20 const roles = [{roles}];\n\
+         \x20 if (d.getUser({user_s})) {{ d.updateUser({user_s}, {{ pwd: {pw}, roles: roles }}); }}\n\
+         \x20 else {{ d.createUser({{ user: {user_s}, pwd: {pw}, roles: roles }}); }}\n\
+         }})();\n"
+    )
+}
+
+/// JavaScript that finds the database a MongoDB user lives in (Raptr's users are each in
+/// their own database) as `found.db`, failing when there's no such user.
+fn mongo_find_user_js(user: &str) -> String {
+    let u = js_str(user);
+    format!(
+        "const found = db.getSiblingDB(\"admin\").getCollection(\"system.users\")\
+         .findOne({{ user: {u} }}, {{ db: 1 }});\n\
+         if (!found) {{ throw new Error(\"There's no user \" + {u} + \".\"); }}\n"
+    )
 }
 
 /// Drops the database and its user. Valkey's: empties it (its user goes with the next
@@ -538,6 +709,11 @@ pub fn drop_sql(engine: DbEngine, name: &str, user: &str) -> String {
             pg_ident(user)
         ),
         DbEngine::Valkey => "FLUSHALL\n".to_string(),
+        // Its users live in it, and dropping a database leaves them: they go first.
+        DbEngine::Mongodb => format!(
+            "(function () {{ const d = db.getSiblingDB({}); d.dropAllUsers(); d.dropDatabase(); }})();\n",
+            js_str(name)
+        ),
     }
 }
 
@@ -555,6 +731,12 @@ pub fn password_sql(engine: DbEngine, user: &str, password: &str) -> Option<Stri
             pg_str(password)
         )),
         DbEngine::Valkey => None,
+        DbEngine::Mongodb => Some(format!(
+            "(function () {{\n{}db.getSiblingDB(found.db).changeUserPassword({}, {});\n}})();\n",
+            mongo_find_user_js(user),
+            js_str(user),
+            js_str(password)
+        )),
     }
 }
 
@@ -568,7 +750,7 @@ pub fn password_is_sql(engine: DbEngine, user: &str, password: &str) -> Option<S
             quote_str(user),
             quote_str(password)
         )),
-        DbEngine::Postgres | DbEngine::Valkey => None,
+        DbEngine::Postgres | DbEngine::Valkey | DbEngine::Mongodb => None,
     }
 }
 
@@ -584,6 +766,13 @@ pub fn sizes_sql(engine: DbEngine) -> &'static str {
              WHERE NOT datistemplate;\n"
         }
         DbEngine::Valkey => "INFO memory\n",
+        // Its data and indexes as stored (compressed), by `dbStats`.
+        DbEngine::Mongodb => {
+            "db.adminCommand({ listDatabases: 1, nameOnly: true }).databases.forEach(function (d) {\n\
+             \x20 const s = db.getSiblingDB(d.name).runCommand({ dbStats: 1 });\n\
+             \x20 print(d.name + \"\\t\" + Math.round((s.storageSize || 0) + (s.indexSize || 0)));\n\
+             });\n"
+        }
     }
 }
 
@@ -624,6 +813,65 @@ pub const MARIADB_DUMP_FILE: &str = "dump.sql.gz";
 /// A PostgreSQL database's file in a backup.
 pub fn pg_dump_file(database: &str) -> String {
     format!("{database}.pgdump")
+}
+
+/// A MongoDB database's file in a backup: its mongodump archive, gzipped by mongodump.
+pub fn mongo_dump_file(database: &str) -> String {
+    format!("{database}.archive")
+}
+
+/// The database tools (`mongodump`, `mongorestore`, `mongoimport`) signed in as `user`
+/// of `auth_db` over TCP, the password read from the `config` file.
+fn mongo_tool(tool: &str, user: &str, auth_db: &str, config: &str) -> Vec<String> {
+    vec![
+        tool.to_string(),
+        "--host=127.0.0.1".into(),
+        format!("--port={}", MONGODB.port),
+        format!("--username={user}"),
+        format!("--authenticationDatabase={auth_db}"),
+        format!("--config={config}"),
+        "--quiet".into(),
+    ]
+}
+
+/// `mongodump` as the admin.
+fn mongo_admin_tool(tool: &str) -> Vec<String> {
+    mongo_tool(
+        tool,
+        MONGO_ROOT,
+        "admin",
+        &format!("{SECRETS_DIR}/{MONGO_TOOLS_FILE}"),
+    )
+}
+
+/// `mongorestore`'s namespaces: whatever database the archive holds goes into `into`
+/// (so a dump of another database, or of this one under another name, puts its
+/// collections here), and never the engine's own databases.
+fn mongo_into(into: &str) -> Vec<String> {
+    vec![
+        "--nsExclude=admin.*".into(),
+        "--nsExclude=config.*".into(),
+        "--nsExclude=local.*".into(),
+        "--nsFrom=$db$.$coll$".into(),
+        format!("--nsTo={into}.$coll$"),
+    ]
+}
+
+/// A MongoDB database's backup: `mongodump --archive --gzip` of it alone (its
+/// collections, indexes and views, never its users).
+fn mongo_dump_part(database: &str) -> DumpPart {
+    let mut cmd = mongo_admin_tool("mongodump");
+    cmd.extend([
+        format!("--db={database}"),
+        "--archive".into(),
+        "--gzip".into(),
+    ]);
+    DumpPart {
+        file: mongo_dump_file(database),
+        cmd,
+        input: None,
+        gzip: false,
+    }
 }
 
 /// The files a backup of `databases` (all of the host's, never the engine's own) is
@@ -685,6 +933,7 @@ pub fn dump_parts(
                 gzip: false,
             }]
         }
+        DbEngine::Mongodb => databases.iter().map(|d| mongo_dump_part(d)).collect(),
     }
 }
 
@@ -730,7 +979,7 @@ pub fn dump_one_part(engine: DbEngine, database: &str, auth: Option<(&str, &str)
             input: None,
             gzip: false,
         },
-        DbEngine::Postgres | DbEngine::Valkey => {
+        DbEngine::Postgres | DbEngine::Valkey | DbEngine::Mongodb => {
             let names = [database.to_string()];
             let mut part = dump_parts(engine, &names, auth)
                 .into_iter()
@@ -753,6 +1002,7 @@ pub fn dump_extension(engine: DbEngine) -> &'static str {
         DbEngine::Mariadb => "sql",
         DbEngine::Postgres => "pgdump",
         DbEngine::Valkey => "rdb",
+        DbEngine::Mongodb => "archive",
     }
 }
 
@@ -763,6 +1013,7 @@ pub fn host_dump_file(engine: DbEngine, database: &str) -> (String, bool) {
         DbEngine::Mariadb => (MARIADB_DUMP_FILE.into(), true),
         DbEngine::Postgres => (pg_dump_file(database), false),
         DbEngine::Valkey => (VALKEY_DUMP_FILE.into(), false),
+        DbEngine::Mongodb => (mongo_dump_file(database), false),
     }
 }
 
@@ -796,6 +1047,21 @@ pub fn export_command(engine: DbEngine, database: &str) -> Vec<String> {
             "--no-owner".into(),
             "--no-privileges".into(),
         ],
+        // A mongodump archive of it alone (gzipped by Raptr), without its users.
+        DbEngine::Mongodb => {
+            let mut cmd = mongo_admin_tool("mongodump");
+            cmd.extend([format!("--db={database}"), "--archive".into()]);
+            cmd
+        }
+    }
+}
+
+/// The extension of an export's file (gzipped by Raptr): `sql.gz`, MongoDB's
+/// `archive.gz` (a mongodump archive, which `mongorestore --gzip` reads as it is).
+pub fn export_extension(engine: DbEngine) -> &'static str {
+    match engine {
+        DbEngine::Mongodb => "archive.gz",
+        _ => "sql.gz",
     }
 }
 
@@ -825,6 +1091,7 @@ pub fn user_options_file(engine: DbEngine, user: &str) -> String {
     match engine {
         DbEngine::Postgres => format!("user-{user}.pgpass"),
         DbEngine::Mariadb | DbEngine::Valkey => format!("user-{user}.cnf"),
+        DbEngine::Mongodb => format!("user-{user}.yaml"),
     }
 }
 
@@ -835,6 +1102,8 @@ pub fn user_options(engine: DbEngine, user: &str, password: &str) -> String {
         DbEngine::Mariadb | DbEngine::Valkey => {
             format!("[client]\nuser={user}\npassword={password}\n")
         }
+        // The database tools' config file: the password only (the user is an argument).
+        DbEngine::Mongodb => format!("password: {}\n", js_str(password)),
     }
 }
 
@@ -869,7 +1138,37 @@ pub fn import_command(engine: DbEngine, database: &str, user: &str, options: &st
             "--quiet".into(),
             "--set=ON_ERROR_STOP=1".into(),
         ],
+        // A mongodump archive (gzip taken off by Raptr), its collections replaced in this
+        // database whatever database they came from. The user's rights reach no other.
+        DbEngine::Mongodb => {
+            let mut cmd = mongo_tool("mongorestore", user, database, options);
+            cmd.extend(["--archive".into(), "--drop".into()]);
+            cmd.extend(mongo_into(database));
+            cmd
+        }
     }
+}
+
+/// Puts a collection's documents (extended JSON on stdin: one per line, or an `array`)
+/// into the MongoDB `database` as its own `user`, adding them (stopping at the first
+/// that can't go in).
+pub fn mongo_json_import_command(
+    database: &str,
+    collection: &str,
+    user: &str,
+    options: &str,
+    array: bool,
+) -> Vec<String> {
+    let mut cmd = mongo_tool("mongoimport", user, database, options);
+    cmd.extend([
+        format!("--db={database}"),
+        format!("--collection={collection}"),
+        "--stopOnError".into(),
+    ]);
+    if array {
+        cmd.push("--jsonArray".into());
+    }
+    cmd
 }
 
 /// Ends every connection of `user` (an import that was cancelled).
@@ -880,6 +1179,11 @@ pub fn kill_user_sql(engine: DbEngine, user: &str) -> String {
         DbEngine::Postgres => format!(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = {};\n",
             pg_str(user)
+        ),
+        DbEngine::Mongodb => format!(
+            "(function () {{\n{}db.adminCommand({{ killAllSessionsByPattern: [{{ users: [{{ user: {}, db: found.db }}] }}] }});\n}})();\n",
+            mongo_find_user_js(user),
+            js_str(user)
         ),
     }
 }
@@ -918,7 +1222,7 @@ pub fn extract_one(
             }
             Ok(found)
         }
-        DbEngine::Postgres | DbEngine::Valkey => {
+        DbEngine::Postgres | DbEngine::Valkey | DbEngine::Mongodb => {
             std::io::copy(input, out)?;
             Ok(true)
         }
@@ -930,6 +1234,7 @@ pub fn restore_kind(engine: DbEngine) -> Restore {
         DbEngine::Mariadb => Restore::Script,
         DbEngine::Postgres => Restore::EachDatabase,
         DbEngine::Valkey => Restore::DataFile(VALKEY_DUMP_FILE),
+        DbEngine::Mongodb => Restore::EachDatabase,
     }
 }
 
@@ -949,6 +1254,13 @@ pub fn restore_command(engine: DbEngine, database: &str) -> Vec<String> {
             cmd
         }
         DbEngine::Valkey => admin_command(engine),
+        // Into `database`, whatever name the dump has it under.
+        DbEngine::Mongodb => {
+            let mut cmd = mongo_admin_tool("mongorestore");
+            cmd.extend(["--archive".into(), "--gzip".into(), "--drop".into()]);
+            cmd.extend(mongo_into(database));
+            cmd
+        }
     }
 }
 
@@ -958,6 +1270,8 @@ pub fn check_dump_command(engine: DbEngine) -> Vec<String> {
     match engine {
         DbEngine::Postgres => vec!["pg_restore".into(), "--list".into()],
         DbEngine::Mariadb | DbEngine::Valkey => vec!["true".into()],
+        // A whole gzipped archive (mongodump's own gzip): read to its end.
+        DbEngine::Mongodb => vec!["gzip".into(), "-t".into()],
     }
 }
 
@@ -968,6 +1282,8 @@ pub fn drop_for_restore_sql(engine: DbEngine, name: &str) -> String {
         DbEngine::Postgres => format!("DROP DATABASE IF EXISTS {} WITH (FORCE);\n", pg_ident(name)),
         DbEngine::Mariadb => format!("DROP DATABASE IF EXISTS {};\n", quote_ident(name)),
         DbEngine::Valkey => "FLUSHALL\n".into(),
+        // Its users stay (they're made again as they should be after).
+        DbEngine::Mongodb => format!("db.getSiblingDB({}).dropDatabase();\n", js_str(name)),
     }
 }
 
@@ -1005,7 +1321,38 @@ pub fn check_sql(engine: DbEngine, databases: &[String]) -> String {
             sql
         }
         DbEngine::Valkey => "PING\nDBSIZE\n".into(),
+        DbEngine::Mongodb => mongo_check_js(databases),
     }
+}
+
+/// MongoDB's check: its feature compatibility version (`fcv<TAB>8.0`), then each
+/// collection of each database validated (`invalid<TAB>db.collection` for one that
+/// isn't), and a line per database (`db<TAB>name<TAB>collections`).
+fn mongo_check_js(databases: &[String]) -> String {
+    let names = serde_json::to_string(databases).expect("strings are JSON");
+    format!(
+        "print(\"fcv\\t\" + db.adminCommand({{ getParameter: 1, featureCompatibilityVersion: 1 }})\
+         .featureCompatibilityVersion.version);\n\
+         {names}.forEach(function (name) {{\n\
+         \x20 const d = db.getSiblingDB(name);\n\
+         \x20 let n = 0;\n\
+         \x20 d.getCollectionInfos({{ type: \"collection\" }}, {{ nameOnly: true }}).forEach(function (c) {{\n\
+         \x20   if (c.name.startsWith(\"system.\")) {{ return; }}\n\
+         \x20   n += 1;\n\
+         \x20   const v = d.runCommand({{ validate: c.name }});\n\
+         \x20   if (!v.valid) {{ print(\"invalid\\t\" + name + \".\" + c.name); }}\n\
+         \x20 }});\n\
+         \x20 print(\"db\\t\" + name + \"\\t\" + n);\n\
+         }});\n"
+    )
+}
+
+/// The feature compatibility version a MongoDB check printed ([`check_sql`]): "8.0".
+pub fn mongo_fcv(output: &str) -> Option<String> {
+    output
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("fcv\t"))
+        .map(|v| v.trim().to_string())
 }
 
 /// What's wrong according to a check's output, if anything: a table `mariadb-check`
@@ -1041,6 +1388,17 @@ pub fn check_problem(engine: DbEngine, databases: &[String], output: &str) -> Op
             ["PONG", keys] if keys.parse::<u64>().is_ok() => None,
             _ => Some(format!("it answered \"{}\"", lines.join(" "))),
         },
+        DbEngine::Mongodb => {
+            if let Some(bad) = lines.iter().find_map(|l| l.strip_prefix("invalid\t")) {
+                return Some(format!("{bad} isn't valid"));
+            }
+            if mongo_fcv(output).is_none() {
+                return Some("it didn't say its feature compatibility version".into());
+            }
+            let answers = lines.iter().filter(|l| l.starts_with("db\t")).count();
+            (answers < databases.len())
+                .then(|| format!("{answers} of {} databases answered", databases.len()))
+        }
     }
 }
 
@@ -1054,7 +1412,12 @@ fn account(user: &str) -> String {
 mod tests {
     use super::*;
 
-    const ALL: [DbEngine; 3] = [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey];
+    const ALL: [DbEngine; 4] = [
+        DbEngine::Mariadb,
+        DbEngine::Postgres,
+        DbEngine::Valkey,
+        DbEngine::Mongodb,
+    ];
 
     #[test]
     fn images_are_pinned_by_digest() {
@@ -1062,6 +1425,7 @@ mod tests {
             (DbEngine::Mariadb, "mariadb:11.4@"),
             (DbEngine::Postgres, "postgres:17@"),
             (DbEngine::Valkey, "valkey/valkey:8@"),
+            (DbEngine::Mongodb, "mongo:8.0@"),
         ] {
             let image = spec(engine).image;
             let (_, digest) = image.split_once("@sha256:").unwrap();
@@ -1071,6 +1435,139 @@ mod tests {
         assert_eq!(spec(DbEngine::Postgres).first_port, 15432);
         assert_eq!(spec(DbEngine::Valkey).first_port, 16379);
         assert_eq!(spec(DbEngine::Valkey).default_memory_mb, 128);
+        assert_eq!(spec(DbEngine::Mongodb).first_port, 17017);
+        assert_eq!(spec(DbEngine::Mongodb).default_memory_mb, 512);
+    }
+
+    #[test]
+    fn mongodb_is_signed_in_from_files_and_fed_scripts_on_stdin() {
+        let e = DbEngine::Mongodb;
+        let args = server_args(e, 512);
+        let pair = |k: &str, v: &str| args.windows(2).any(|w| w[0] == k && w[1] == v);
+        assert!(args.contains(&"--auth".to_string()), "{args:?}");
+        assert!(pair("--wiredTigerCacheSizeGB", "0.25"), "{args:?}");
+        assert!(pair("--maxConns", "102"));
+        let big = server_args(e, 2048);
+        assert!(big.windows(2).any(|w| w[1] == "0.87"), "{big:?}");
+        // No image setup: Raptr makes its admin, allowed only from inside.
+        assert!(env(e, true).is_empty());
+        let files = secret_files(e, "pw\"1", true);
+        let names: Vec<&str> = files.iter().map(|(f, _)| *f).collect();
+        assert_eq!(names, [MONGO_ROOT_SCRIPT, MONGO_TOOLS_FILE]);
+        assert!(
+            files[0]
+                .1
+                .contains("clientSource: [\"127.0.0.1\", \"::1\"]"),
+            "{}",
+            files[0].1
+        );
+        assert!(
+            files[0].1.contains("admin.auth(\"root\", \"pw\\\"1\");"),
+            "{}",
+            files[0].1
+        );
+        assert!(
+            files[0]
+                .1
+                .contains("new Mongo(\"mongodb://127.0.0.1:27017/admin\")")
+        );
+        assert_eq!(files[1].1, "password: \"pw\\\"1\"\n");
+        assert!(
+            config_files(e, &[], &[])[0]
+                .1
+                .contains("enableTelemetry: false")
+        );
+        let admin = admin_command(e);
+        assert!(admin.ends_with(&[
+            "mongodb://127.0.0.1:27017/admin".into(),
+            "/dev/stdin".into()
+        ]));
+        assert!(admin.contains(&"HOME=/tmp".to_string()));
+        assert_eq!(
+            admin_input(e, None, "print(1);\n"),
+            "load(\"/etc/raptr/root.js\");\nprint(1);\n"
+        );
+        assert!(is_ready(e, false, "1\n"));
+        assert!(!is_ready(e, false, "MongoServerError: x\n"));
+        // Each database's user in it, with rights on it alone.
+        let js = create_sql(e, "shop", "shop", "p'w\"").unwrap();
+        assert!(js.contains("db.getSiblingDB(\"shop\")"), "{js}");
+        assert!(js.contains(
+            "{ role: \"readWrite\", db: \"shop\" }, { role: \"dbAdmin\", db: \"shop\" }"
+        ));
+        assert!(js.contains("pwd: \"p'w\\\"\""), "{js}");
+        assert!(drop_sql(e, "shop", "shop").contains("dropAllUsers(); d.dropDatabase()"));
+        let js = password_sql(e, "shop", "x").unwrap();
+        assert!(js.contains("changeUserPassword(\"shop\", \"x\")"), "{js}");
+        assert!(kill_user_sql(e, "shop").contains("killAllSessionsByPattern"));
+    }
+
+    #[test]
+    fn mongodb_dumps_and_restores_carry_no_secrets() {
+        let e = DbEngine::Mongodb;
+        let parts = dump_parts(e, &["a".into(), "b".into()], None);
+        assert_eq!(
+            parts.iter().map(|p| p.file.as_str()).collect::<Vec<_>>(),
+            ["a.archive", "b.archive"]
+        );
+        let cmd = &parts[1].cmd;
+        assert_eq!(cmd[0], "mongodump");
+        assert!(cmd.contains(&"--db=b".into()) && cmd.contains(&"--gzip".into()));
+        assert!(cmd.contains(&"--config=/etc/raptr/tools.yaml".into()));
+        assert_eq!(dump_one_part(e, "a", None).file, "a.archive");
+        assert_eq!(host_dump_file(e, "a"), ("a.archive".to_string(), false));
+        assert_eq!(restore_kind(e), Restore::EachDatabase);
+        let restore = restore_command(e, "target");
+        assert_eq!(restore[0], "mongorestore");
+        assert!(restore.contains(&"--drop".into()) && restore.contains(&"--gzip".into()));
+        assert!(restore.contains(&"--nsFrom=$db$.$coll$".into()));
+        assert!(restore.contains(&"--nsTo=target.$coll$".into()));
+        assert!(restore.contains(&"--nsExclude=admin.*".into()));
+        assert_eq!(check_dump_command(e), ["gzip", "-t"]);
+        assert_eq!(dump_extension(e), "archive");
+        assert_eq!(export_extension(e), "archive.gz");
+        let import = import_command(e, "a", "a", "/tmp/raptr-job.x/user-a.yaml");
+        assert_eq!(import[0], "mongorestore");
+        assert!(import.contains(&"--username=a".into()));
+        assert!(import.contains(&"--authenticationDatabase=a".into()));
+        assert!(!import.contains(&"--gzip".into()));
+        assert!(!import.iter().any(|a| a.contains(MONGO_TOOLS_FILE)));
+        let json = mongo_json_import_command("a", "players", "a", "/tmp/x.yaml", true);
+        assert!(
+            json.contains(&"--collection=players".into()) && json.contains(&"--jsonArray".into())
+        );
+        for cmd in [
+            parts[0].cmd.clone(),
+            restore,
+            import,
+            json,
+            export_command(e, "a"),
+        ] {
+            assert!(cmd.iter().all(|a| !a.contains("password")), "{cmd:?}");
+        }
+        assert_eq!(user_options(e, "u", "p\"w"), "password: \"p\\\"w\"\n");
+        let mut out = Vec::new();
+        assert!(extract_one(e, "a", &mut &b"\x1f\x8b"[..], &mut out).unwrap());
+        assert_eq!(out, b"\x1f\x8b");
+    }
+
+    #[test]
+    fn mongodb_checks_validate_and_say_their_version() {
+        let e = DbEngine::Mongodb;
+        let dbs = vec!["a".to_string(), "b".to_string()];
+        let js = check_sql(e, &dbs);
+        assert!(js.contains("[\"a\",\"b\"].forEach"), "{js}");
+        assert!(js.contains("validate: c.name"));
+        let ok = "fcv\t8.0\ndb\ta\t2\ndb\tb\t0\n";
+        assert_eq!(check_problem(e, &dbs, ok), None);
+        assert_eq!(mongo_fcv(ok).as_deref(), Some("8.0"));
+        let bad = "fcv\t8.0\ninvalid\ta.players\ndb\ta\t2\ndb\tb\t0\n";
+        assert_eq!(
+            check_problem(e, &dbs, bad).as_deref(),
+            Some("a.players isn't valid")
+        );
+        assert!(check_problem(e, &dbs, "fcv\t8.0\ndb\ta\t1\n").is_some());
+        assert!(check_problem(e, &dbs, "db\ta\t1\ndb\tb\t1\n").is_some());
     }
 
     #[test]
@@ -1179,6 +1676,18 @@ mod tests {
                 .any(|w| w[0] == "--tls-port" && w[1] == "6380")
         );
         assert!(!vk.contains(&"--port".to_string()));
+        let mg = tls_args(DbEngine::Mongodb);
+        assert!(
+            mg.windows(2)
+                .any(|w| w[0] == "--tlsMode" && w[1] == "preferTLS"),
+            "{mg:?}"
+        );
+        assert!(mg.contains(&"/etc/raptr-tls/server.pem".to_string()));
+        assert!(
+            tls_reload_sql(DbEngine::Mongodb)
+                .unwrap()
+                .contains("rotateCertificates")
+        );
         assert_eq!(tls_reload_sql(DbEngine::Mariadb), Some("FLUSH SSL;\n"));
         assert!(tls_reload_sql(DbEngine::Valkey).is_none());
     }

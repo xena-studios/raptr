@@ -80,7 +80,9 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
             let engine = match flag(args, "--engine") {
                 Some(e) => Some(
                     DbEngine::from_id(e)
-                        .with_context(|| format!("no engine {e}: try mariadb, postgres or valkey"))?
+                        .with_context(|| {
+                            format!("no engine {e}: try mariadb, postgres, valkey or mongodb")
+                        })?
                         .id(),
                 ),
                 None => None,
@@ -211,10 +213,25 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
                 .context("what SQL? raptr db query <database> \"SELECT …\"")?;
             query(paths, id, sql, args, json_out)
         }
+        Some("find") => {
+            let id = args.get(1).context("which database? see `raptr db ls`")?;
+            let collection = args.get(2).filter(|s| !s.starts_with("--")).context(
+                "which collection? raptr db find <database> <collection> ['{\"name\": \"x\"}']",
+            )?;
+            let filter = args.get(3).filter(|s| !s.starts_with("--"));
+            find(
+                paths,
+                id,
+                collection,
+                filter.map(String::as_str),
+                args,
+                json_out,
+            )
+        }
         Some(other) => {
             bail!(
-                "no `db {other}`: try ls, create, dump, shell, query, import, export, update, \
-                 go-back, reach or ca"
+                "no `db {other}`: try ls, create, dump, shell, query, find, import, export, \
+                 update, go-back, reach or ca"
             )
         }
     }
@@ -455,6 +472,60 @@ fn query(paths: &Paths, id: &str, sql: &str, args: &[String], json_out: bool) ->
     Ok(())
 }
 
+/// Looks for documents in a MongoDB collection (a filter, or `--pipeline`), read-only,
+/// and prints each as extended JSON.
+fn find(
+    paths: &Paths,
+    id: &str,
+    collection: &str,
+    filter: Option<&str>,
+    args: &[String],
+    json_out: bool,
+) -> Result<()> {
+    let number = |name: &str| -> Result<Option<u32>> {
+        flag(args, name)
+            .map(|t| {
+                t.parse::<u32>()
+                    .with_context(|| format!("{name} takes a number"))
+            })
+            .transpose()
+    };
+    let out = call(
+        paths,
+        "database_find",
+        json!({
+            "id": id,
+            "collection": collection,
+            "filter": filter,
+            "projection": flag(args, "--projection"),
+            "sort": flag(args, "--sort"),
+            "pipeline": flag(args, "--pipeline"),
+            "limit": number("--limit")?,
+            "timeout_secs": number("--timeout")?,
+            "as_reader": args.iter().any(|a| a == "--reader"),
+        }),
+    )?;
+    if json_out {
+        return print_json(&out);
+    }
+    let documents = out["documents"].as_array().cloned().unwrap_or_default();
+    for d in &documents {
+        println!("{}", s(&d["json"]));
+    }
+    let n = documents.len();
+    let more = if out["more"] == true {
+        " (more left out)"
+    } else {
+        ""
+    };
+    println!(
+        "({n} {}{more}, read-only as {})",
+        if n == 1 { "document" } else { "documents" },
+        s(&out["user"])
+    );
+    Ok(())
+}
+
 /// A value on one line: its tabs and line breaks written out.
 fn shown(text: &str) -> String {
     text.replace('\\', "\\\\")
@@ -636,6 +707,24 @@ fn client(engine: DbEngine, user: &str, database: &str) -> (&'static str, Vec<St
             "REDISCLI_AUTH",
             vec!["valkey-cli".into(), "--user".into(), user.into()],
         ),
+        // mongosh takes no password from its environment: the shell signs in with it
+        // from there first (`process.env`), then stays open.
+        DbEngine::Mongodb => (
+            "RAPTR_DB_PASSWORD",
+            vec![
+                "env".into(),
+                "HOME=/tmp".into(),
+                "mongosh".into(),
+                "--norc".into(),
+                format!("mongodb://127.0.0.1:27017/{database}"),
+                "--shell".into(),
+                "--eval".into(),
+                format!(
+                    "db.auth({}, process.env.RAPTR_DB_PASSWORD)",
+                    raptr_core::databases::engines::js_str(user)
+                ),
+            ],
+        ),
     }
 }
 
@@ -678,9 +767,22 @@ mod tests {
 
     #[test]
     fn shells_never_take_the_password_as_an_argument() {
-        for engine in [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey] {
+        for engine in [
+            DbEngine::Mariadb,
+            DbEngine::Postgres,
+            DbEngine::Valkey,
+            DbEngine::Mongodb,
+        ] {
             let (variable, command) = client(engine, "smp_lp", "smp_lp");
-            assert!(["MYSQL_PWD", "PGPASSWORD", "REDISCLI_AUTH"].contains(&variable));
+            assert!(
+                [
+                    "MYSQL_PWD",
+                    "PGPASSWORD",
+                    "REDISCLI_AUTH",
+                    "RAPTR_DB_PASSWORD"
+                ]
+                .contains(&variable)
+            );
             assert!(
                 command
                     .iter()

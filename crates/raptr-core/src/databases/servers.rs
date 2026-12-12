@@ -1,7 +1,7 @@
 //! What a linked server gets at each start: its hosts running (via `host`), environment
 //! variables (`LUCKPERMS_DB_HOST`…, and the unprefixed `DB_HOST`… for its first SQL
 //! database unless its egg declares them; Valkey's are `CACHE_REDIS_HOST`… and
-//! `REDIS_HOST`…), `{{db.<label>.<key>}}` in templates, and, in a container, its hosts'
+//! `REDIS_HOST`…; MongoDB's are the `DB_*` ones and `…_MONGODB_URI`), `{{db.<label>.<key>}}` in templates, and, in a container, its hosts'
 //! networks.
 
 use std::collections::BTreeMap;
@@ -168,6 +168,16 @@ fn variables(engine: DbEngine) -> &'static [(&'static str, Value)] {
             ("REDIS_USER", Value::User),
             ("REDIS_PASSWORD", Value::Password),
             ("REDIS_URL", Value::Url),
+        ],
+        // Its drivers take a URI (with `authSource`), most often as MONGODB_URI.
+        DbEngine::Mongodb => &[
+            ("DB_HOST", Value::Host),
+            ("DB_PORT", Value::Port),
+            ("DB_NAME", Value::Name),
+            ("DB_USER", Value::User),
+            ("DB_PASSWORD", Value::Password),
+            ("DATABASE_URL", Value::Url),
+            ("MONGODB_URI", Value::Url),
         ],
     }
 }

@@ -767,14 +767,11 @@ async fn start_container(
             };
             db::create(docker, &make(init, port, tls_port)).await?;
             if let Some(tls) = &tls {
-                db::put_owned_files(
-                    docker,
-                    &name,
-                    engines::TLS_DIR,
-                    engines::ENGINE_UID,
-                    &tls.files(),
-                )
-                .await?;
+                let files = tls.files_for(host.engine);
+                let files: Vec<(&str, &[u8], u32)> =
+                    files.iter().map(|(f, b, m)| (*f, &b[..], *m)).collect();
+                db::put_owned_files(docker, &name, engines::TLS_DIR, engines::ENGINE_UID, &files)
+                    .await?;
             }
             if !secret_files.is_empty() {
                 db::put_files(

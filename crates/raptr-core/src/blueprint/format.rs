@@ -48,7 +48,7 @@ pub struct Blueprint {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Database {
-    /// The engine: `mariadb` (the default), `postgres` or `valkey`, as far as this
+    /// The engine: `mariadb` (the default), `postgres`, `valkey` or `mongodb`, as far as this
     /// Raptr runs them.
     #[serde(default)]
     #[schemars(extend("enum" = ["mariadb", "postgres", "valkey"]))]
@@ -456,21 +456,27 @@ impl Blueprint {
                 problem(
                     format!("{at}.engine"),
                     format!(
-                        "{:?} isn't an engine this Raptr runs (mariadb, postgres or valkey)",
+                        "{:?} isn't an engine this Raptr runs (mariadb, postgres, valkey or mongodb)",
                         database.engine.as_deref().unwrap_or_default()
                     ),
                 );
             }
             if let Some(engine) = database.engine()
-                && engine != crate::databases::DbEngine::Mariadb
-                && !database.plugins.is_empty()
+                && let Some(plugin) = database.plugins.iter().find(|p| {
+                    crate::databases::plugins::known(p)
+                        && !crate::databases::plugins::takes(p, engine)
+                })
             {
                 problem(
                     format!("{at}.plugins"),
-                    format!(
-                        "Raptr sets plugins up for MariaDB databases only, not {}",
-                        engine.name()
-                    ),
+                    if engine == crate::databases::DbEngine::Mongodb {
+                        format!("Raptr sets {plugin} up for MariaDB databases only, not MongoDB")
+                    } else {
+                        format!(
+                            "Raptr sets plugins up for MariaDB databases only, not {}",
+                            engine.name()
+                        )
+                    },
                 );
             }
             let mut seen = BTreeSet::new();

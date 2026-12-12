@@ -193,7 +193,12 @@ pub fn target(
 mod tests {
     use super::*;
 
-    const ALL: [DbEngine; 3] = [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey];
+    const ALL: [DbEngine; 4] = [
+        DbEngine::Mariadb,
+        DbEngine::Postgres,
+        DbEngine::Valkey,
+        DbEngine::Mongodb,
+    ];
 
     #[test]
     fn the_table_is_pinned_and_in_order() {
@@ -295,6 +300,16 @@ mod tests {
         let top = &pick(DbEngine::Mariadb, Some("11.8")).unwrap().1.image;
         let e = target(DbEngine::Mariadb, "11.8", top, Some("11.4")).unwrap_err();
         assert!(e.contains("can't go back"), "{e}");
+        let old = &pick(DbEngine::Mongodb, Some("8.0.34")).unwrap().1.image;
+        let u = updates(DbEngine::Mongodb, "8.0", old);
+        assert_eq!(u.patch.map(|r| r.version.as_str()), Some("8.0.38"));
+        assert_eq!(
+            u.majors
+                .iter()
+                .map(|(l, _)| l.line.as_str())
+                .collect::<Vec<_>>(),
+            ["9.0"]
+        );
         let t = target(DbEngine::Valkey, "8.1", "x", Some("9.1")).unwrap();
         assert!(matches!(t, Target::Major(l, _) if l.line == "9.1"));
     }

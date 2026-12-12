@@ -389,7 +389,13 @@ databases = ["luckperms", "stats", "plan", "cache"]
 format = 1
 [databases.Luck-Perms]
 [databases.cache]
+engine = "cassandra"
+[databases.docs]
 engine = "mongodb"
+plugins = ["luckperms"]
+[databases.bans]
+engine = "mongodb"
+plugins = ["litebans"]
 [databases.redis]
 engine = "valkey"
 plugins = ["luckperms"]
@@ -413,7 +419,13 @@ databases = ["lp", "missing", "lp"]
         );
     };
     has("databases.Luck-Perms: database names are like luckperms");
-    has("databases.cache.engine: \"mongodb\" isn't an engine this Raptr runs");
+    has("databases.cache.engine: \"cassandra\" isn't an engine this Raptr runs");
+    // LuckPerms takes MongoDB; other plugins don't.
+    has("databases.bans.plugins: Raptr sets litebans up for MariaDB databases only, not MongoDB");
+    assert!(
+        !problems.iter().any(|p| p.contains("databases.docs")),
+        "{problems:#?}"
+    );
     has("databases.lp.plugins: Raptr can't set up \"nope\" for a database (it knows luckperms");
     has("databases.lp.plugins: \"luckperms\" is listed twice");
     has("databases.redis.plugins: Raptr sets plugins up for MariaDB databases only, not Valkey");

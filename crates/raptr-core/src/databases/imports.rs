@@ -1,7 +1,9 @@
 //! Import and export: a `.sql` / `.sql.gz` file run into a database, or a database saved
 //! to a `.sql.gz` file, as background jobs with progress and cancel ([`super::jobs`]).
-//! MariaDB and PostgreSQL (plain SQL, as `pg_dump` writes it without owners); not Valkey,
-//! whose data isn't SQL.
+//! MariaDB and PostgreSQL (plain SQL, as `pg_dump` writes it without owners); MongoDB (a
+//! mongodump archive, put into the database whatever database it was dumped from, or a
+//! collection's documents as JSON; exported as a `.archive.gz`); not Valkey, whose data
+//! isn't SQL.
 //!
 //! An import runs as the database's own user (never the admin), the file streamed over
 //! the client's stdin, by a client running as `nobody` (which can't read the admin's
@@ -115,9 +117,96 @@ pub(crate) fn checked_import_file(file: &str) -> Result<(PathBuf, u64, bool)> {
     Ok((path, meta.len(), gzipped))
 }
 
+/// What a MongoDB import file holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MongoFile {
+    /// A mongodump archive.
+    Archive,
+    /// A collection's documents as extended JSON, named after it (`players.json`).
+    Json { collection: String },
+}
+
+/// A file to import into a MongoDB database: absolute, there, and `.archive`,
+/// `.archive.gz`, `.json` or `.json.gz` (`.gz` for an archive). Whether it's gzipped is
+/// told by its first bytes.
+pub(crate) fn checked_mongo_import_file(file: &str) -> Result<(PathBuf, u64, bool, MongoFile)> {
+    let path = PathBuf::from(file.trim());
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let lower = name.to_lowercase();
+    let stem = lower.strip_suffix(".gz").unwrap_or(&lower).to_string();
+    let kind = if stem.ends_with(".archive") || lower.ends_with(".gz") && !stem.ends_with(".json") {
+        MongoFile::Archive
+    } else if stem.ends_with(".json") {
+        // The collection keeps the name's own case.
+        let base = &name[..stem.len() - ".json".len()];
+        let collection = super::browse::documents::checked_collection(base)?;
+        MongoFile::Json { collection }
+    } else {
+        return Err(Error::InvalidState(
+            "Choose a mongodump archive (.archive or .archive.gz) or a collection's documents              (.json or .json.gz) to import."
+                .into(),
+        ));
+    };
+    if !path.is_absolute() {
+        return Err(Error::InvalidState(
+            "Give the file's full path (starting at the top of the disk).".into(),
+        ));
+    }
+    let meta = std::fs::metadata(&path)
+        .map_err(|_| Error::InvalidState(format!("There's no file at {}.", path.display())))?;
+    if !meta.is_file() {
+        return Err(Error::InvalidState(format!(
+            "{} isn't a file.",
+            path.display()
+        )));
+    }
+    let mut magic = [0u8; 2];
+    let gzipped = std::fs::File::open(&path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok()
+        && magic == [0x1f, 0x8b];
+    Ok((path, meta.len(), gzipped, kind))
+}
+
+/// Whether a JSON file is an array of documents (its first character that isn't space is
+/// `[`), not one per line.
+fn json_array(path: &Path, gzipped: bool) -> Result<bool> {
+    let file = std::fs::File::open(path).map_err(Error::io("open", path))?;
+    let mut input: Box<dyn Read> = if gzipped {
+        Box::new(GzDecoder::new(BufReader::new(file)))
+    } else {
+        Box::new(BufReader::new(file))
+    };
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = input.read(&mut buf).map_err(Error::io("read", path))?;
+        if n == 0 {
+            return Ok(false);
+        }
+        if let Some(b) = buf[..n].iter().find(|b| !b.is_ascii_whitespace()) {
+            // A byte order mark, then the text.
+            return Ok(*b == b'[' || buf[..n].starts_with(b"\xef\xbb\xbf["));
+        }
+    }
+}
+
 /// Where an export goes: `<name>-<date>.sql.gz` in a folder (with " (2)" when that's
 /// taken), or a new file ending in `.sql.gz`. Never over something that's there.
+#[cfg(test)]
 pub(crate) fn export_target(database: &str, to: &str, stamp: &str) -> Result<PathBuf> {
+    export_target_as(database, to, stamp, "sql.gz")
+}
+
+/// [`export_target`] for a file ending in `.<ext>` (`archive.gz` for MongoDB).
+pub(crate) fn export_target_as(
+    database: &str,
+    to: &str,
+    stamp: &str,
+    ext: &str,
+) -> Result<PathBuf> {
     let to = PathBuf::from(to.trim());
     if !to.is_absolute() {
         return Err(Error::InvalidState(
@@ -127,9 +216,9 @@ pub(crate) fn export_target(database: &str, to: &str, stamp: &str) -> Result<Pat
     if to.is_dir() {
         let pick = |n: u32| {
             if n == 1 {
-                to.join(format!("{database}-{stamp}.sql.gz"))
+                to.join(format!("{database}-{stamp}.{ext}"))
             } else {
-                to.join(format!("{database}-{stamp} ({n}).sql.gz"))
+                to.join(format!("{database}-{stamp} ({n}).{ext}"))
             }
         };
         return Ok((1..)
@@ -143,10 +232,14 @@ pub(crate) fn export_target(database: &str, to: &str, stamp: &str) -> Result<Pat
             to.display()
         )));
     }
-    if !to.to_string_lossy().to_lowercase().ends_with(".sql.gz") {
-        return Err(Error::InvalidState(
-            "An export is a .sql.gz file: end its name with .sql.gz.".into(),
-        ));
+    if !to
+        .to_string_lossy()
+        .to_lowercase()
+        .ends_with(&format!(".{ext}"))
+    {
+        return Err(Error::InvalidState(format!(
+            "An export is a .{ext} file: end its name with .{ext}."
+        )));
     }
     if !to.parent().is_some_and(Path::is_dir) {
         return Err(Error::InvalidState(format!(
@@ -231,7 +324,14 @@ async fn run_until_cancelled(
 pub(crate) fn start_import(inner: &Arc<Inner>, id: &str, file: &str) -> Result<u64> {
     let d = database(inner, id)?;
     sql_files(inner, &d, "imported")?;
-    let (path, total, gzipped) = checked_import_file(file)?;
+    let (path, total, gzipped, mongo) =
+        if host::host(inner, &d.host)?.engine == super::DbEngine::Mongodb {
+            let (path, total, gzipped, kind) = checked_mongo_import_file(file)?;
+            (path, total, gzipped, Some(kind))
+        } else {
+            let (path, total, gzipped) = checked_import_file(file)?;
+            (path, total, gzipped, None)
+        };
     host::require_stopped(
         &host::running_of(inner, &users_of(inner, id)),
         "import into it",
@@ -245,7 +345,7 @@ pub(crate) fn start_import(inner: &Arc<Inner>, id: &str, file: &str) -> Result<u
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let (state, note) = import(&inner, &d, &path, gzipped, &job).await;
+        let (state, note) = import(&inner, &d, &path, gzipped, mongo.as_ref(), &job).await;
         let text = match state {
             DatabaseJobState::Done => format!("Imported {file_name} into the database {}", d.name),
             DatabaseJobState::Cancelled => {
@@ -270,11 +370,12 @@ async fn import(
     d: &Database,
     path: &Path,
     gzipped: bool,
+    mongo: Option<&MongoFile>,
     job: &Job,
 ) -> (DatabaseJobState, Option<String>) {
     let lock = inner.dbs.host_lock(&d.host);
     let guard = lock.lock().await;
-    let ended = import_locked(inner, d, path, gzipped, job).await;
+    let ended = import_locked(inner, d, path, gzipped, mongo, job).await;
     let _ = host::refresh_sizes(inner, &d.host).await;
     drop(guard);
     host::release(inner, &d.host);
@@ -286,6 +387,7 @@ async fn import_locked(
     d: &Database,
     path: &Path,
     gzipped: bool,
+    mongo: Option<&MongoFile>,
     job: &Job,
 ) -> (DatabaseJobState, Option<String>) {
     let failed = |e: Error| (DatabaseJobState::Failed, Some(e.to_string()));
@@ -320,7 +422,7 @@ async fn import_locked(
         return (DatabaseJobState::Cancelled, None);
     }
     job.step("Importing…");
-    let ran = run_import(inner, &h, d, path, gzipped, job).await;
+    let ran = run_import(inner, &h, d, path, gzipped, mongo, job).await;
     let (state, why) = match ran {
         Ok(()) => return (DatabaseJobState::Done, None),
         Err(_) if job.cancelled() => (DatabaseJobState::Cancelled, None),
@@ -358,6 +460,7 @@ async fn run_import(
     d: &Database,
     path: &Path,
     gzipped: bool,
+    mongo: Option<&MongoFile>,
     job: &Job,
 ) -> Result<()> {
     let password = secrets::require(&inner.paths, &password_key(&d.id))?;
@@ -397,12 +500,17 @@ async fn run_import(
         } else {
             Box::new(BufReader::new(counted))
         };
-        let cmd = engines::import_command(
-            h.engine,
-            &d.name,
-            &d.user,
-            &format!("{folder}/{options_file}"),
-        );
+        let options_path = format!("{folder}/{options_file}");
+        let cmd = match mongo {
+            Some(MongoFile::Json { collection }) => engines::mongo_json_import_command(
+                &d.name,
+                collection,
+                &d.user,
+                &options_path,
+                json_array(path, gzipped)?,
+            ),
+            _ => engines::import_command(h.engine, &d.name, &d.user, &options_path),
+        };
         let mut sink = std::io::sink();
         let run = db::exec_as(
             &docker,
@@ -438,7 +546,8 @@ pub(crate) fn start_export(inner: &Arc<Inner>, id: &str, to: &str) -> Result<u64
     let d = database(inner, id)?;
     sql_files(inner, &d, "exported")?;
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-    let dest = export_target(&d.name, to, &stamp)?;
+    let ext = engines::export_extension(host::host(inner, &d.host)?.engine);
+    let dest = export_target_as(&d.name, to, &stamp, ext)?;
     let job = Job::start(id, DatabaseJobKind::Export, &dest.to_string_lossy())?.told_to(inner);
     let (task_inner, number) = (inner.clone(), job.job);
     inner.rt.spawn(async move {
@@ -546,6 +655,48 @@ mod tests {
         assert!(checked_import_file("a.sql").is_err());
         let missing = dir.path().join("missing.sql");
         assert!(checked_import_file(&missing.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn mongodb_import_files_are_archives_or_a_collections_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, body: &[u8]| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, body).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(b"\x6d\xe2\x99\x81").unwrap();
+        let gz = enc.finish().unwrap();
+        let (_, _, gzipped, kind) =
+            checked_mongo_import_file(&file("shop.archive.gz", &gz)).unwrap();
+        assert!(gzipped && kind == MongoFile::Archive);
+        let (_, _, gzipped, kind) =
+            checked_mongo_import_file(&file("shop.archive", b"\x6d\xe2\x99\x81")).unwrap();
+        assert!(!gzipped && kind == MongoFile::Archive);
+        let players = file("Players.json", b"  [{\"_id\": 1}]");
+        let (path, _, gzipped, kind) = checked_mongo_import_file(&players).unwrap();
+        assert_eq!(
+            kind,
+            MongoFile::Json {
+                collection: "Players".into()
+            }
+        );
+        assert!(json_array(&path, gzipped).unwrap());
+        let lines = file("bans.json", b"{\"_id\": 1}\n{\"_id\": 2}\n");
+        assert!(!json_array(Path::new(&lines), false).unwrap());
+        for bad in ["dump.sql", "system.users.json", "notes.txt"] {
+            assert!(
+                checked_mongo_import_file(&file(bad, b"x")).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(checked_mongo_import_file("shop.archive").is_err());
+        let folder = dir.path().to_string_lossy().into_owned();
+        let out = export_target_as("shop", &folder, "2026-12-12_10-00-00", "archive.gz").unwrap();
+        assert_eq!(out, dir.path().join("shop-2026-12-12_10-00-00.archive.gz"));
+        let wrong = dir.path().join("mine.sql.gz");
+        assert!(export_target_as("shop", &wrong.to_string_lossy(), "x", "archive.gz").is_err());
     }
 
     #[test]

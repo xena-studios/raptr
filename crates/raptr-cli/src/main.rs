@@ -44,15 +44,17 @@ Usage:
   raptr schedules <id> [list | templates | add <template number> | run <schedule>
                 | delete <schedule> | enable <schedule> | disable <schedule>]
                                   Multi-step schedules
-  raptr db [ls | create <label> [--server <id>] [--host <host>] [--engine mariadb|postgres|valkey]
+  raptr db [ls | create <label> [--server <id>] [--host <host>] [--engine mariadb|postgres|valkey|mongodb]
                 | dump <host> | shell <database> | import <database> <file> | export <database> [file|folder]
                 | update <host> [--to <version>] [--yes] | go-back <host> --yes
                 | reach <host> [off | lan | internet] [--allow <address|network>[=<note>]]...
                   [--port <n>] [--no-tls] [--upnp] [--name <dns name>]... [--everyone]
                 | ca <host> [--out <file>]
-                | query <database> <sql> [--write] [--reader] [--timeout <s>]]
-                                  Databases for your servers (MariaDB, PostgreSQL or Valkey,
-                                  in a container); reach opens one to other computers
+                | query <database> <sql> [--write] [--reader] [--timeout <s>]
+                | find <database> <collection> [<filter>] [--projection <json>] [--sort <json>]
+                  [--pipeline <json>] [--limit <n>] [--reader] [--timeout <s>]]
+                                  Databases for your servers (MariaDB, PostgreSQL, Valkey or
+                                  MongoDB, in a container); reach opens one to other computers
   raptr containers [use <engine|auto>]
                                   The container engines here (Docker, OrbStack, Podman, …),
                                   and which one Raptr uses

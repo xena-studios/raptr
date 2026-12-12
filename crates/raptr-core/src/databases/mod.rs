@@ -1,5 +1,5 @@
 //! Databases (decision 0010): database hosts Raptr runs in containers (MariaDB,
-//! PostgreSQL and Valkey),
+//! PostgreSQL, Valkey and MongoDB),
 //! the databases in them (each with its own user), and their links to the servers that
 //! use them.
 //!
@@ -54,6 +54,8 @@ pub enum DbEngine {
     Postgres,
     /// Redis-compatible: one keyspace, so one database per host.
     Valkey,
+    /// A document database: collections of documents, not tables.
+    Mongodb,
 }
 
 impl DbEngine {
@@ -62,6 +64,7 @@ impl DbEngine {
             DbEngine::Mariadb => "MariaDB",
             DbEngine::Postgres => "PostgreSQL",
             DbEngine::Valkey => "Valkey",
+            DbEngine::Mongodb => "MongoDB",
         }
     }
 
@@ -71,15 +74,17 @@ impl DbEngine {
             DbEngine::Mariadb => "mariadb",
             DbEngine::Postgres => "postgres",
             DbEngine::Valkey => "valkey",
+            DbEngine::Mongodb => "mongodb",
         }
     }
 
-    /// The engine called `id` ([`DbEngine::id`]; `postgresql` and `redis` too).
+    /// The engine called `id` ([`DbEngine::id`]; `postgresql`, `redis` and `mongo` too).
     pub fn from_id(id: &str) -> Option<DbEngine> {
         match id.trim().to_lowercase().as_str() {
             "mariadb" | "mysql" => Some(DbEngine::Mariadb),
             "postgres" | "postgresql" => Some(DbEngine::Postgres),
             "valkey" | "redis" => Some(DbEngine::Valkey),
+            "mongodb" | "mongo" => Some(DbEngine::Mongodb),
             _ => None,
         }
     }
@@ -107,7 +112,7 @@ pub struct DbHost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<Previous>,
     /// Published on 127.0.0.1 only, from Raptr's range (13306+ for MariaDB, 15432+ for
-    /// PostgreSQL, 16379+ for Valkey).
+    /// PostgreSQL, 16379+ for Valkey, 17017+ for MongoDB).
     pub port: u16,
     pub memory_mb: u32,
     /// Don't stop it after its last linked server stops.
@@ -241,7 +246,9 @@ pub struct Connection {
 
 impl Connection {
     /// `mysql://user:password@host:port/database` (MariaDB), `postgres://…` (PostgreSQL),
-    /// `redis://user:password@host:port` (Valkey, which has no database names).
+    /// `redis://user:password@host:port` (Valkey, which has no database names),
+    /// `mongodb://user:password@host:port/database?authSource=database` (MongoDB: each
+    /// database's users live in that database).
     pub fn url(&self, engine: DbEngine) -> String {
         self.url_with(engine, Some(&self.password))
     }
@@ -261,6 +268,7 @@ impl Connection {
             DbEngine::Mariadb => format!("mysql://{at}/{}", self.database),
             DbEngine::Postgres => format!("postgres://{at}/{}", self.database),
             DbEngine::Valkey => format!("redis://{at}"),
+            DbEngine::Mongodb => format!("mongodb://{at}/{db}?authSource={db}", db = self.database),
         }
     }
 }
@@ -286,7 +294,8 @@ pub fn checked_name(text: &str, max: usize) -> crate::Result<String> {
 }
 
 /// Names the engines keep for themselves (their own databases and users, Valkey's
-/// `default` user), never a database's or its user's: `pg_` is PostgreSQL's too.
+/// `default` user, MongoDB's `admin`, `local` and `config`), never a database's or its
+/// user's: `pg_` is PostgreSQL's too.
 const RESERVED: &[&str] = &[
     "mysql",
     "sys",
@@ -300,6 +309,9 @@ const RESERVED: &[&str] = &[
     "root",
     "healthcheck",
     "default",
+    "admin",
+    "local",
+    "config",
 ];
 
 /// Whether `name` (checked, lowercase) is one an engine keeps for itself.
@@ -323,6 +335,9 @@ mod tests {
             "template1",
             "pg_anything",
             "default",
+            "admin",
+            "local",
+            "config",
         ] {
             assert!(reserved_name(name), "{name}");
         }
@@ -362,6 +377,10 @@ mod tests {
             "redis://survival_luckperms:pw@127.0.0.1:13306"
         );
         assert_eq!(
+            c.url(DbEngine::Mongodb),
+            "mongodb://survival_luckperms:pw@127.0.0.1:13306/survival_luckperms?authSource=survival_luckperms"
+        );
+        assert_eq!(
             c.url_without_password(DbEngine::Postgres),
             "postgres://survival_luckperms@127.0.0.1:13306/survival_luckperms"
         );
@@ -369,10 +388,16 @@ mod tests {
 
     #[test]
     fn engines_by_id() {
-        for e in [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey] {
+        for e in [
+            DbEngine::Mariadb,
+            DbEngine::Postgres,
+            DbEngine::Valkey,
+            DbEngine::Mongodb,
+        ] {
             assert_eq!(DbEngine::from_id(e.id()), Some(e));
         }
         assert_eq!(DbEngine::from_id("PostgreSQL"), Some(DbEngine::Postgres));
-        assert_eq!(DbEngine::from_id("mongo"), None);
+        assert_eq!(DbEngine::from_id("mongo"), Some(DbEngine::Mongodb));
+        assert_eq!(DbEngine::from_id("cassandra"), None);
     }
 }

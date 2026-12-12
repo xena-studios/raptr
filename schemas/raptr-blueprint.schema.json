@@ -570,7 +570,7 @@
       "type": "object",
       "properties": {
         "engine": {
-          "description": "The engine: `mariadb` (the default), `postgres` or `valkey`, as far as this\nRaptr runs them.",
+          "description": "The engine: `mariadb` (the default), `postgres`, `valkey` or `mongodb`, as far as this\nRaptr runs them.",
           "type": [
             "string",
             "null"
