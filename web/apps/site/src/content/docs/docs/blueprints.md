@@ -79,6 +79,46 @@ secrets = ["FORWARDING_SECRET"]
 FORWARDING_SECRET = { generate = true }
 ```
 
+## Databases
+
+A blueprint can declare the databases its servers use. Raptr makes each one once for the
+blueprint (in a host of its engine that Raptr runs, made the first time), links it to every server that
+lists it, and, with `plugins`, sets those plugins up to use it, as **Use for LuckPerms**
+does. A network's shared LuckPerms is one block:
+
+```toml
+[databases.luckperms]
+engine = "mariadb"                # the default; or "postgres", "valkey"
+plugins = ["luckperms"]           # set up to use it on each server that lists it
+
+[servers.survival]
+databases = ["luckperms"]
+
+[servers.lobby]
+databases = ["luckperms"]
+```
+
+- The table's name is the database's **label**: letters, digits and `_`, starting with a
+  letter. Servers get it as `LUCKPERMS_DB_HOST`, `LUCKPERMS_DB_PASSWORD`, … and `.tmpl` files
+  as `{{db.luckperms.host}}`, `{{db.luckperms.port}}`, `{{db.luckperms.name}}`,
+  `{{db.luckperms.user}}`, `{{db.luckperms.password}}` and `{{db.luckperms.url}}`.
+- A Valkey database (Redis-compatible) gets a small host of its own. Servers get it as
+  `CACHE_REDIS_HOST`, `CACHE_REDIS_PORT`, `CACHE_REDIS_USER`, `CACHE_REDIS_PASSWORD` and
+  `CACHE_REDIS_URL`, and templates as `{{db.cache.host}}` and so on (no `.name`).
+  `plugins` sets up MariaDB databases only.
+- A server that already uses a database by that label (linked by hand) keeps it, and it
+  becomes the blueprint's.
+- A plugin with data in its own files (LuckPerms' H2) isn't switched by a sync: the preview
+  says so, and **Use for LuckPerms** on the server's Databases tab moves its data across.
+- A database that leaves the blueprint (or a server's list) is unlinked from the server at
+  its next sync. It's never deleted: it stays in **Databases** until you delete it there.
+- Passwords never go in the repo. **Save as blueprint** writes a server's linked databases
+  and turns their details in its configs into `{{db.…}}`; a password left anywhere stops
+  the save.
+- Outside Raptr, `raptr blueprint apply` fills `{{db.luckperms.password}}` from
+  `LUCKPERMS_DB_PASSWORD` in the environment (or `.env`), and `raptr blueprint test` gives
+  them stand-in values (no database is made for a test).
+
 ## Dev mode
 
 Link a server to your own checkout (a folder on this computer) and turn on **Dev mode**:
@@ -110,6 +150,7 @@ layers = ["backend"]
 files = { copy = "server/files" }
 plugins = ["viaversion", "luckperms", "our-plugin"]
 secrets = ["DB_PASSWORD"]
+databases = ["luckperms"]         # from [databases]
 check = ["Done (", "Enabling LuckPerms"]
 
 [layers.backend]                  # files several servers share
@@ -129,6 +170,9 @@ inside = "OurPlugin.jar"
 
 [secrets]
 DB_PASSWORD = { ask = "The database password" }
+
+[databases.luckperms]             # made once, shared by the servers that list it
+plugins = ["luckperms"]
 ```
 
 Editors that read `#:schema` (VS Code with Even Better TOML, IntelliJ) complete and check it.
@@ -143,7 +187,7 @@ Editors that read `#:schema` (VS Code with Even Better TOML, IntelliJ) complete 
 - **`remove`**: files removed once, for moving a hand-made server over.
 
 A file ending in `.tmpl` is filled in from the server's secrets and settings: `${NAME}`,
-or `${NAME:-default}`. What Raptr put in, it owns: a file that leaves the blueprint leaves
+or `${NAME:-default}`, and its databases' details: `{{db.luckperms.password}}`. What Raptr put in, it owns: a file that leaves the blueprint leaves
 the server. Worlds, logs and plugin data are never touched.
 
 ### Plugins

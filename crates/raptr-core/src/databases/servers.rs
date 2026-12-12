@@ -172,6 +172,15 @@ fn variables(engine: DbEngine) -> &'static [(&'static str, Value)] {
     }
 }
 
+/// The variable suffix (`DB_PASSWORD`, `REDIS_URL`) that holds `{{db.<label>.<key>}}`'s
+/// value for a database of `engine`.
+pub fn variable_for(engine: DbEngine, key: &str) -> Option<&'static str> {
+    variables(engine)
+        .iter()
+        .find(|(_, v)| v.key() == key)
+        .map(|(name, _)| *name)
+}
+
 /// Which of `engines` (a server's links', in order) get the unprefixed variables: the
 /// first SQL database, and the first Valkey one (their names don't clash).
 fn unprefixed(engines: &[DbEngine]) -> Vec<bool> {

@@ -114,7 +114,139 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
             let id = args.get(1).context("which database? see `raptr db ls`")?;
             shell(paths, id)
         }
-        Some(other) => bail!("no `db {other}`: try ls, create, dump or shell"),
+        Some("import") => {
+            let id = args.get(1).context("which database? see `raptr db ls`")?;
+            let file = args
+                .get(2)
+                .context("which file? raptr db import <database> <file.sql | file.sql.gz>")?;
+            let file = absolute(file)?;
+            run_job(
+                paths,
+                "database_import",
+                json!({ "id": id, "file": file, "confirm": true }),
+                json_out,
+            )
+        }
+        Some("export") => {
+            let id = args.get(1).context("which database? see `raptr db ls`")?;
+            let to = absolute(args.get(2).map_or(".", String::as_str))?;
+            run_job(
+                paths,
+                "database_export",
+                json!({ "id": id, "to": to }),
+                json_out,
+            )
+        }
+        Some(other) => bail!("no `db {other}`: try ls, create, dump, shell, import or export"),
+    }
+}
+
+/// A path as the engine wants it: from the top of the disk.
+fn absolute(path: &str) -> Result<String> {
+    let path = std::path::Path::new(path);
+    let full = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    Ok(full.to_string_lossy().into_owned())
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+}
+
+/// Starts an import or export and follows it until it ends; Ctrl-C cancels it (an
+/// import is then put back as it was). Uses the app when it's open, else an engine in
+/// this process kept for the whole job.
+fn run_job(paths: &Paths, method: &str, params: Value, json_out: bool) -> Result<()> {
+    let mut app = try_connect(paths)?;
+    let here = match app {
+        Some(_) => None,
+        None => Some(Core::new(paths.clone())?),
+    };
+    let mut call = |method: &str, params: Value| -> Result<Value> {
+        match (&mut app, &here) {
+            (Some(client), _) => Ok(client.call(method, params)?),
+            (None, Some(core)) => core
+                .block_on(control::call_databases(core, method, params))
+                .map_err(anyhow::Error::msg),
+            (None, None) => unreachable!("one of them is there"),
+        }
+    };
+    let job = call(method, params)?["job"]
+        .as_u64()
+        .context("the engine didn't say which job")?;
+
+    // Ctrl-C asks the job to stop instead of ending this process mid-way.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async {
+                while tokio::signal::ctrl_c().await.is_ok() {
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+        });
+    }
+    let mut asked = false;
+    let ended = loop {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) && !asked {
+            asked = true;
+            eprintln!("\nCancelling…");
+            call("database_job_cancel", json!({ "job": job }))?;
+        }
+        let jobs = call("database_jobs", json!({}))?;
+        let Some(j) = jobs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|j| j["job"].as_u64() == Some(job))
+            .cloned()
+        else {
+            bail!("the job is gone");
+        };
+        if j["state"] != "running" {
+            break j;
+        }
+        if !json_out {
+            let done = j["done"].as_u64().unwrap_or(0);
+            let of = j["total"]
+                .as_u64()
+                .map(|t| format!(" of {}", megabytes(t)))
+                .unwrap_or_default();
+            eprint!("\r{} {}{of}        ", s(&j["step"]), megabytes(done));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    };
+    if !json_out {
+        eprintln!();
+    }
+    if json_out {
+        print_json(&ended)?;
+    }
+    match ended["state"].as_str() {
+        Some("done") => {
+            if !json_out {
+                match ended["kind"].as_str() {
+                    Some("export") => println!("Exported to {}.", s(&ended["file"])),
+                    _ => println!("Imported {}.", s(&ended["file"])),
+                }
+            }
+            Ok(())
+        }
+        Some("cancelled") => bail!(
+            "cancelled. {}",
+            ended["error"].as_str().unwrap_or("Nothing was changed.")
+        ),
+        _ => bail!("{}", s(&ended["error"])),
     }
 }
 

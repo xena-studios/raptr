@@ -95,16 +95,36 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             } else {
                 " It's downloaded first."
             };
+            let with: Vec<&str> = found
+                .databases
+                .iter()
+                .filter(|d| d.skipped.is_none())
+                .filter(|d| q.databases.as_ref().is_none_or(|w| w.contains(&d.id)))
+                .map(|d| d.name.as_str())
+                .collect();
+            let with = if with.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " The databases {} are put back too (their hosts are backed up first).",
+                    with.join(", ")
+                )
+            };
             confirm(
                 q.confirm,
                 &format!(
                     "This replaces all of {}'s files with the backup {} (the current files are \
-                     backed up first; the server must be stopped).{downloaded}",
+                     backed up first; the server must be stopped).{with}{downloaded}",
                     q.id, q.name
                 ),
             )?;
-            core.restore_backup_from(&q.id, &q.name, q.from).await?;
-            reply(p::Restored { restored: q.name })
+            let databases = core
+                .restore_backup_from(&q.id, &q.name, q.from, q.databases)
+                .await?;
+            reply(p::Restored {
+                restored: q.name,
+                databases,
+            })
         }
         "backup_delete" => {
             let q: p::BackupDelete = parse(params)?;

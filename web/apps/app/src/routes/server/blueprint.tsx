@@ -1,12 +1,15 @@
 // A server linked to a blueprint: what a sync would change (files, plugins, settings,
-// secrets still to fill in), the sync itself, and the small note in the server's header
+// databases, secrets still to fill in), the sync itself, and the small note in the server's header
 // when there's something new.
 import type { BlueprintPreviewResult, BlueprintStatusResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CircleCheck,
+  Database,
   Layers,
+  Link2,
+  Link2Off,
   type LucideIcon,
   Minus,
   PencilLine,
@@ -38,6 +41,7 @@ import { useAction } from "@/lib/use-action";
 export type Preview = BlueprintPreviewResult;
 type Change = Preview["changes"][number];
 type Secret = Preview["secrets"][number];
+type DbChange = Preview["databases"][number];
 
 /** A server's link and, when linked, what a sync would change (fetched at most every
  *  five minutes, since it fetches the repo). A finished sync refreshes the preview. */
@@ -61,7 +65,10 @@ export function useBlueprint(id: string) {
 
 /** Whether a sync would change anything. */
 export function hasChanges(p: Preview | undefined): boolean {
-  return !!p && (p.changes.length > 0 || p.settings.length > 0);
+  return (
+    !!p &&
+    (p.changes.length > 0 || p.settings.length > 0 || p.databases.some((d) => d.kind !== "keep"))
+  );
 }
 
 /** Secrets the blueprint needs that nobody has filled in yet. */
@@ -146,6 +153,16 @@ const CHANGE: Record<string, { label: string; icon: LucideIcon; tile: string }> 
     icon: Minus,
     tile: "bg-danger-wash text-danger-text",
   },
+};
+
+/** How each kind of database change looks. A database is never deleted by a sync. */
+const DB_KEPT = { label: "Kept", icon: Database, tile: "bg-muted text-muted-foreground" };
+const DB_CHANGE: Record<string, { label: string; icon: LucideIcon; tile: string }> = {
+  make: { label: "New", icon: Plus, tile: "bg-ok-wash text-ok-text" },
+  link: { label: "Linked", icon: Link2, tile: "bg-ok-wash text-ok-text" },
+  keep: DB_KEPT,
+  plugin: { label: "Set up", icon: Puzzle, tile: "bg-muted text-muted-foreground" },
+  unlink: { label: "Unlinked", icon: Link2Off, tile: "bg-warn-wash text-warn-text" },
 };
 
 /** How a file comes in, in words, when it isn't simply copied. */
@@ -325,6 +342,17 @@ function PreviewBody({
         </Group>
       )}
 
+      {p.databases.length > 0 && (
+        <Group
+          title="Databases"
+          help="Shared by the blueprint's servers. Passwords stay on this computer, and a database is never deleted by a sync."
+        >
+          {p.databases.map((d) => (
+            <DbLine key={`${d.kind}-${d.label}-${d.text}`} d={d} />
+          ))}
+        </Group>
+      )}
+
       {plugins.length > 0 && (
         <Group title="Plugins">
           {plugins.map((c) => (
@@ -426,6 +454,15 @@ function Line({
       <span className="min-w-0 flex-1">{children}</span>
       {label && <span className="shrink-0 text-xs text-muted-foreground">{label}</span>}
     </li>
+  );
+}
+
+function DbLine({ d }: { d: DbChange }) {
+  const kind = DB_CHANGE[d.kind] ?? DB_KEPT;
+  return (
+    <Line icon={kind.icon} tile={kind.tile} label={kind.label}>
+      {d.text}
+    </Line>
   );
 }
 

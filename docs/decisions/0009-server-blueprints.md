@@ -87,6 +87,7 @@ Everything a server can have:
 | `schedules`, `backups` | Raptr's own schedules and backup settings, in the same shape as the app saves them. |
 | `after` | Servers to start first, and stop after: `after = ["backend"]`. |
 | `port` | The port it wants. When it's taken on this computer, Raptr picks one and fills it in wherever it's used (below). |
+| `databases` | Databases it uses, by label, from `[databases]`: made once for the blueprint and shared (decision 0010). |
 
 ### Files: copy, merge, seed
 

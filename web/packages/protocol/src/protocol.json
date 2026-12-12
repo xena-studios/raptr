@@ -2288,7 +2288,7 @@
       }
     },
     "read_file": {
-      "description": "Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change.",
+      "description": "Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. A binary file comes back empty with binary true; as_base64 returns its bytes instead (up to 8 MB). Its modified time can be passed to write_file to avoid overwriting someone else's change. Linked databases' passwords show as ‹password hidden›; leave those where they are and write_file puts the passwords back.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -4290,6 +4290,51 @@
               "description": "A .zip from an older version of Raptr: kept on this computer only.",
               "type": "boolean",
               "default": false
+            },
+            "databases": {
+              "description": "The server's linked databases in it (backup_restore puts them back too), and any\nthat were skipped, with why.",
+              "type": "array",
+              "items": {
+                "description": "A linked database in a server's backup.",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "The database's id (`<host>/<name>`), from databases_list.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Its name in the engine.",
+                    "type": "string"
+                  },
+                  "label": {
+                    "description": "How the server knew it (\"luckperms\").",
+                    "type": "string"
+                  },
+                  "engine": {
+                    "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+                    "type": "string",
+                    "enum": [
+                      "mariadb",
+                      "postgres",
+                      "valkey"
+                    ]
+                  },
+                  "skipped": {
+                    "description": "Why it isn't in the backup (\"its host didn't start: …\"); empty when it is.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "label",
+                  "engine",
+                  "skipped"
+                ]
+              }
             }
           },
           "required": [
@@ -4379,6 +4424,51 @@
             "description": "A .zip from an older version of Raptr: kept on this computer only.",
             "type": "boolean",
             "default": false
+          },
+          "databases": {
+            "description": "The server's linked databases in it (backup_restore puts them back too), and any\nthat were skipped, with why.",
+            "type": "array",
+            "items": {
+              "description": "A linked database in a server's backup.",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "The database's id (`<host>/<name>`), from databases_list.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in the engine.",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "How the server knew it (\"luckperms\").",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+                  "type": "string",
+                  "enum": [
+                    "mariadb",
+                    "postgres",
+                    "valkey"
+                  ]
+                },
+                "skipped": {
+                  "description": "Why it isn't in the backup (\"its host didn't start: …\"); empty when it is.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "label",
+                "engine",
+                "skipped"
+              ]
+            }
           }
         },
         "type": "object"
@@ -4957,6 +5047,13 @@
               "description": "Raptr can move its data across.",
               "type": "boolean"
             },
+            "notes": {
+              "description": "Where the plugin explains moving its data itself (a web page), for plugins\nRaptr can't move.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "database": {
               "description": "The database it uses now, when Raptr set it up.",
               "type": [
@@ -4971,6 +5068,7 @@
             "installed",
             "has_local_data",
             "can_move_data",
+            "notes",
             "database"
           ]
         },
@@ -5002,6 +5100,11 @@
             "description": "The plugin's id, from database_plugins.",
             "type": "string"
           },
+          "start_empty": {
+            "description": "Switch even though the plugin has data in its own files that Raptr can't move\n(has_local_data without can_move_data): it starts empty in the database and the\nold files stay. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          },
           "confirm": {
             "description": "Must be true when an AI tool calls this. Ask the user first.",
             "type": "boolean",
@@ -5017,6 +5120,326 @@
           "message": {
             "description": "What happened, in a sentence.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_backups": {
+      "description": "The backups that hold a database: its host's own (dumps of every database in it) and its servers' backups (which include their linked databases), newest first.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A backup that holds a database: one of its host's own, or a server's.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "description": "Pass it to database_restore as backup.",
+              "type": "string"
+            },
+            "server": {
+              "description": "The server whose backup it is; empty for the host's own backups.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source_name": {
+              "description": "The server's or the host's name.",
+              "type": "string"
+            },
+            "created": {
+              "description": "RFC 3339.",
+              "type": "string"
+            },
+            "automatic": {
+              "type": "boolean"
+            },
+            "label": {
+              "description": "Its note (\"Before restore\").",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "server",
+            "source_name",
+            "created",
+            "automatic",
+            "label"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_restore": {
+      "description": "Put one database back as it was in a backup from database_backups (its host's or a server's), leaving the server's files and other databases alone. Its host is backed up first; the servers using it must be stopped. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "backup"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "backup": {
+            "description": "The backup's name, from database_backups.",
+            "type": "string"
+          },
+          "server": {
+            "description": "The server whose backup it is (from database_backups); empty: one of its host's\nown backups.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_import": {
+      "description": "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "file"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "file": {
+            "description": "A .sql or .sql.gz file on this computer (absolute path).",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true: the file's SQL runs in the database. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "description": "Follow it with database_jobs; stop it with database_job_cancel.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_export": {
+      "description": "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "to"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "to": {
+            "description": "A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a\nnew file's path ending in .sql.gz. Nothing there is replaced.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "description": "Follow it with database_jobs; stop it with database_job_cancel.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_jobs": {
+      "description": "Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Only this database's jobs (its id); empty: every database's.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "items": {
+          "description": "An import or export, and how far it's got.",
+          "type": "object",
+          "properties": {
+            "job": {
+              "description": "Pass it to database_job_cancel.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "database": {
+              "description": "The database's id.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "import",
+                "export"
+              ]
+            },
+            "file": {
+              "description": "The file it reads (import) or writes (export).",
+              "type": "string"
+            },
+            "step": {
+              "description": "What it's doing now: \"Backing up first…\", \"Importing…\".",
+              "type": "string"
+            },
+            "done": {
+              "description": "Bytes of the file read (import) or written (export) so far.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "total": {
+              "description": "The file's size, for an import.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "running",
+                "done",
+                "failed",
+                "cancelled"
+              ]
+            },
+            "error": {
+              "description": "Why it failed, or what happened after a cancel or failure.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "job",
+            "database",
+            "kind",
+            "file",
+            "step",
+            "done",
+            "total",
+            "state",
+            "error"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_job_cancel": {
+      "description": "Stop a running database import (the database is put back as it was) or export (the unfinished file is removed).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "job"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "job": {
+            "description": "The job, from database_jobs.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "cancelled"
+        ],
+        "properties": {
+          "cancelled": {
+            "description": "False if it wasn't running.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -5087,6 +5510,51 @@
               "description": "A .zip from an older version of Raptr: kept on this computer only.",
               "type": "boolean",
               "default": false
+            },
+            "databases": {
+              "description": "The server's linked databases in it (backup_restore puts them back too), and any\nthat were skipped, with why.",
+              "type": "array",
+              "items": {
+                "description": "A linked database in a server's backup.",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "The database's id (`<host>/<name>`), from databases_list.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Its name in the engine.",
+                    "type": "string"
+                  },
+                  "label": {
+                    "description": "How the server knew it (\"luckperms\").",
+                    "type": "string"
+                  },
+                  "engine": {
+                    "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+                    "type": "string",
+                    "enum": [
+                      "mariadb",
+                      "postgres",
+                      "valkey"
+                    ]
+                  },
+                  "skipped": {
+                    "description": "Why it isn't in the backup (\"its host didn't start: …\"); empty when it is.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "label",
+                  "engine",
+                  "skipped"
+                ]
+              }
             }
           },
           "required": [
@@ -5104,7 +5572,7 @@
       }
     },
     "backup_create": {
-      "description": "Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
+      "description": "Back a server up now, optionally with a note. A running server keeps running while it's copied (games that can, like Minecraft, save first). Its linked databases are dumped into it too unless turned off with backup_settings_set. A game's own files (Steam's, its install folders) are left out. Only what changed since the last backup is stored; afterwards it's copied to the server's destinations in the background.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -5184,13 +5652,58 @@
             "description": "A .zip from an older version of Raptr: kept on this computer only.",
             "type": "boolean",
             "default": false
+          },
+          "databases": {
+            "description": "The server's linked databases in it (backup_restore puts them back too), and any\nthat were skipped, with why.",
+            "type": "array",
+            "items": {
+              "description": "A linked database in a server's backup.",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "The database's id (`<host>/<name>`), from databases_list.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in the engine.",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "How the server knew it (\"luckperms\").",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+                  "type": "string",
+                  "enum": [
+                    "mariadb",
+                    "postgres",
+                    "valkey"
+                  ]
+                },
+                "skipped": {
+                  "description": "Why it isn't in the backup (\"its host didn't start: …\"); empty when it is.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "label",
+                "engine",
+                "skipped"
+              ]
+            }
           }
         },
         "type": "object"
       }
     },
     "backup_restore": {
-      "description": "Replace a stopped server's files with a backup (the current files are backed up first). A backup that's only at a destination is downloaded first. Destructive: ask the user first.",
+      "description": "Replace a stopped server's files with a backup (the current files are backed up first), and put back the linked databases it holds (all by default; choose with databases, [] for none; the servers using them must be stopped). A backup that's only at a destination is downloaded first. Destructive: ask the user first.",
       "readOnly": false,
       "destructive": true,
       "params": {
@@ -5217,6 +5730,17 @@
             ],
             "default": null
           },
+          "databases": {
+            "description": "The databases in it (ids, from backups_list) to put back too; all of them when\nleft out, [] for none. The servers using them must be stopped.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          },
           "confirm": {
             "description": "Must be true. Ask the user first.",
             "type": "boolean",
@@ -5232,6 +5756,13 @@
         "properties": {
           "restored": {
             "type": "string"
+          },
+          "databases": {
+            "description": "The databases put back too (ids).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "type": "object"
@@ -5388,7 +5919,8 @@
           "keep",
           "copies",
           "every_hours",
-          "next"
+          "next",
+          "include_databases"
         ],
         "properties": {
           "local_bytes": {
@@ -5573,6 +6105,10 @@
               "string",
               "null"
             ]
+          },
+          "include_databases": {
+            "description": "Backups hold dumps of the server's linked databases.",
+            "type": "boolean"
           }
         },
         "description": "A server's backups at a glance: space used, the schedule's retention, and each\ndestination's copying.",
@@ -5580,7 +6116,7 @@
       }
     },
     "backup_settings_set": {
-      "description": "Change which automatic backups a server keeps here and at its destinations, and which destinations it copies to.",
+      "description": "Change which automatic backups a server keeps here and at its destinations, which destinations it copies to, and whether its backups include its linked databases.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -5680,6 +6216,14 @@
               ]
             },
             "default": null
+          },
+          "include_databases": {
+            "description": "Whether backups hold dumps of the server's linked databases (on by default).",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -5690,7 +6234,8 @@
           "keep",
           "copies",
           "every_hours",
-          "next"
+          "next",
+          "include_databases"
         ],
         "properties": {
           "local_bytes": {
@@ -5875,6 +6420,10 @@
               "string",
               "null"
             ]
+          },
+          "include_databases": {
+            "description": "Backups hold dumps of the server's linked databases.",
+            "type": "boolean"
           }
         },
         "description": "A server's backups at a glance: space used, the schedule's retention, and each\ndestination's copying.",
@@ -13079,7 +13628,8 @@
           "changes",
           "notes",
           "secrets",
-          "settings"
+          "settings",
+          "databases"
         ],
         "properties": {
           "commit": {
@@ -13185,6 +13735,33 @@
             "items": {
               "type": "string"
             }
+          },
+          "databases": {
+            "description": "Databases a sync makes, links, sets plugins up for and unlinks (never deletes).",
+            "type": "array",
+            "items": {
+              "description": "One database change of a sync.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "The database's label in the blueprint (`luckperms`).",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "\"make\" (made once, shared by the blueprint's servers), \"link\", \"keep\" (the\nserver's own becomes the blueprint's), \"plugin\" (a plugin set up to use it) or\n\"unlink\" (it left the blueprint; it stays).",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "In words.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "kind",
+                "text"
+              ]
+            }
           }
         },
         "description": "What a sync would do now.",
@@ -13252,7 +13829,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -13355,6 +13933,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",
@@ -13362,7 +13988,7 @@
       }
     },
     "blueprint_preview": {
-      "description": "What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, and secrets still to fill in. Changes nothing.",
+      "description": "What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, databases it makes, links or unlinks (never deletes), and secrets still to fill in. Changes nothing.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -13386,7 +14012,8 @@
           "changes",
           "notes",
           "secrets",
-          "settings"
+          "settings",
+          "databases"
         ],
         "properties": {
           "commit": {
@@ -13491,6 +14118,33 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "databases": {
+            "description": "Databases a sync makes, links, sets plugins up for and unlinks (never deletes).",
+            "type": "array",
+            "items": {
+              "description": "One database change of a sync.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "The database's label in the blueprint (`luckperms`).",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "\"make\" (made once, shared by the blueprint's servers), \"link\", \"keep\" (the\nserver's own becomes the blueprint's), \"plugin\" (a plugin set up to use it) or\n\"unlink\" (it left the blueprint; it stays).",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "In words.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "kind",
+                "text"
+              ]
             }
           }
         },
@@ -13602,7 +14256,7 @@
       }
     },
     "blueprint_save": {
-      "description": "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
+      "description": "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -13790,7 +14444,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -13893,6 +14548,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",
@@ -13935,7 +14638,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -14038,6 +14742,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",
@@ -14258,7 +15010,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -14361,6 +15114,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",
@@ -14435,7 +15236,8 @@
           "auto",
           "latest",
           "behind",
-          "dev"
+          "dev",
+          "databases"
         ],
         "properties": {
           "linked": {
@@ -14538,6 +15340,54 @@
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
           }
         },
         "description": "A server's link to its blueprint.",

@@ -1,8 +1,10 @@
 //! `.tmpl` files: `${NAME}` is filled in from the server's values, `${NAME:-default}`
-//! falls back to a default, and `$${` writes a literal `${`. Nothing else: no
-//! conditionals, no loops. A name that isn't like `DB_PASSWORD` (letters, digits, `_`,
-//! dots for `servers.survival.port`) is left as it is, so files that use `${…}` for
-//! their own purposes come through untouched.
+//! falls back to a default, and `$${` writes a literal `${`. A linked database's
+//! details are `{{db.luckperms.host}}` (as in eggs' config files), the same as
+//! `${db.luckperms.host}`. Nothing else: no conditionals, no loops. A name that isn't
+//! like `DB_PASSWORD` (letters, digits, `_`, dots for `servers.survival.port`) is left
+//! as it is, so files that use `${…}` or `{{…}}` for their own purposes come through
+//! untouched.
 
 /// Fills `text` in. Every name with no value and no default is returned instead, so
 /// one start reports them all.
@@ -10,9 +12,30 @@ pub fn render(text: &str, value: impl Fn(&str) -> Option<String>) -> Result<Stri
     let mut out = String::with_capacity(text.len());
     let mut missing: Vec<String> = Vec::new();
     let mut rest = text;
-    while let Some(at) = rest.find('$') {
+    while let Some(at) = rest.find(['$', '{']) {
         out.push_str(&rest[..at]);
         let tail = &rest[at..];
+        if let Some(after_brace) = tail.strip_prefix('{') {
+            // `{{db.<label>.<key>}}`; any other `{` is the file's own.
+            match db_placeholder(tail) {
+                Some((name, len)) => {
+                    match value(name).filter(|v| !v.is_empty()) {
+                        Some(v) => out.push_str(&v),
+                        None => {
+                            if !missing.iter().any(|m| m == name) {
+                                missing.push(name.to_string());
+                            }
+                        }
+                    }
+                    rest = &tail[len..];
+                }
+                None => {
+                    out.push('{');
+                    rest = after_brace;
+                }
+            }
+            continue;
+        }
         if let Some(after) = tail.strip_prefix("$${") {
             out.push_str("${");
             rest = after;
@@ -71,6 +94,17 @@ pub fn names(text: &str) -> Vec<String> {
     out.into_inner()
 }
 
+/// `{{db.luckperms.host}}` (spaces inside allowed) at the start of `text`: the name and
+/// how long the placeholder is.
+fn db_placeholder(text: &str) -> Option<(&str, usize)> {
+    let body = text.strip_prefix("{{")?;
+    let end = body.find("}}")?;
+    let name = body[..end].trim();
+    let parts: Vec<&str> = name.split('.').collect();
+    let ok = parts.len() == 3 && parts[0] == "db" && is_placeholder(name);
+    ok.then_some((name, 2 + end + 2))
+}
+
 fn is_placeholder(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with(|c: char| c.is_ascii_digit() || c == '.')
@@ -116,6 +150,28 @@ mod tests {
             render(text, values).unwrap(),
             "cost: $5\nliteral: ${HOME}\nlower: ${not a name}\nopen: ${X"
         );
+    }
+
+    #[test]
+    fn fills_in_databases() {
+        let values = |name: &str| match name {
+            "db.luckperms.password" => Some("pw".to_string()),
+            "db.luckperms.host" => Some("127.0.0.1".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            render(
+                "address: '{{db.luckperms.host}}'\npassword: '{{ db.luckperms.password }}'\nsame: ${db.luckperms.host}\nown: {{player}} {x}\n",
+                values
+            )
+            .unwrap(),
+            "address: '127.0.0.1'\npassword: 'pw'\nsame: 127.0.0.1\nown: {{player}} {x}\n"
+        );
+        assert_eq!(
+            render("{{db.lp.password}} {{db.lp.password}}", values).unwrap_err(),
+            ["db.lp.password"]
+        );
+        assert_eq!(names("{{db.lp.url}} ${A}"), ["db.lp.url", "A"]);
     }
 
     #[test]

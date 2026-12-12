@@ -45,7 +45,7 @@ Usage:
                 | delete <schedule> | enable <schedule> | disable <schedule>]
                                   Multi-step schedules
   raptr db [ls | create <label> [--server <id>] [--host <host>] [--engine mariadb|postgres|valkey]
-                | dump <host> | shell <database>]
+                | dump <host> | shell <database> | import <database> <file> | export <database> [file|folder]]
                                   Databases for your servers (MariaDB, PostgreSQL or Valkey,
                                   in a container)
   raptr containers [use <engine|auto>]

@@ -133,8 +133,12 @@ then CoreProtect, LiteBans, Plan, AdvancedBan, CMI), the server's Databases tab 
    SQLite), switching would start it empty. Raptr says so, and:
    - **LuckPerms:** moves it across with LuckPerms' own tools: `/lp export` while it
      still uses the file, switch, restart, `/lp import`.
-   - **Others** without a migration: asks first, keeps the old files, and links the
-     plugin's own migration notes where it has them.
+   - **Plan:** its own `/plan db move sqlite mysql` (and `/plan accept`) with the
+     database's details written but SQLite still picked, then switch and restart, as its
+     wiki says.
+   - **Others** without a migration Raptr can drive (CoreProtect's is Patreon-only,
+     LiteBans' and CMI's give nothing to wait for, AdvancedBan has none): asks first
+     (`start_empty`), keeps the old files, and links the plugin's own migration notes.
 2. **Write the settings** (storage type, address, database, user, password) and keep
    them in step: a new password or port is rewritten into the file.
 
@@ -225,6 +229,17 @@ databases = ["luckperms"]
 Linking or creating servers from it makes the host (or reuses the blueprint's), the
 database and the links; templates and plugin connections fill in the rest. Passwords
 never go in the repo.
+
+As built (stage 2): `[databases.<label>]` takes `engine` (default `mariadb`) and
+`plugins` (set up with "Use for …" when that's only writing their settings; a plugin with
+data of its own is left to the Databases tab, and the preview says so). A server lists
+them with `databases = [...]`, by label. The database is made once per blueprint
+(`<blueprint>_<label>`) and remembered in each server's blueprint state, so its network
+shares it; a server already using a database by that label keeps it. One that leaves the
+blueprint is unlinked at the next sync, never deleted. Save as blueprint writes the
+server's linked databases and turns their details into `{{db.<label>.…}}` (the files
+plugins were connected in, and any file holding the password), and refuses to save if a
+password is left anywhere.
 
 ### The engine, CLI and AI tools
 

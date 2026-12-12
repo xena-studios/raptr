@@ -3,6 +3,7 @@
 
 mod addons;
 pub mod blueprint;
+pub(crate) mod blueprint_databases;
 mod config;
 mod create;
 pub mod diagnose;

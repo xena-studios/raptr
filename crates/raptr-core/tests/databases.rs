@@ -377,7 +377,7 @@ fn a_server_uses_its_database_end_to_end() {
     let plugins = raptr_core::databases::plugins::on_server(&core, &server).unwrap();
     let lp = plugins.iter().find(|p| p.id == "luckperms").unwrap();
     assert!(lp.installed && !lp.has_local_data, "{plugins:?}");
-    core.block_on(core.use_database_for_plugin(&server, &db.id, "luckperms"))
+    core.block_on(core.use_database_for_plugin(&server, &db.id, "luckperms", false))
         .unwrap();
     let config = || std::fs::read_to_string(folder.join("plugins/LuckPerms/config.yml")).unwrap();
     let password = core.database_connection(&db.id, None).unwrap().password;

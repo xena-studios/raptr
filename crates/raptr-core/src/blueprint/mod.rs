@@ -10,10 +10,12 @@
 //! - [`template`]: `.tmpl` files filled in.
 //! - [`lock`]: plugins resolved and downloaded.
 //! - [`apply`]: a sync planned, applied and undone.
+//! - [`databases`]: the databases a sync makes, links and unlinks.
 //!
 //! [decision 0009]: https://github.com/xena-studios/raptr/blob/main/docs/decisions/0009-server-blueprints.md
 
 pub mod apply;
+pub mod databases;
 pub mod format;
 pub mod lock;
 pub mod merge;

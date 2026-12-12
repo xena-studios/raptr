@@ -348,6 +348,110 @@ release = "server"
 }
 
 #[test]
+fn databases_are_read_and_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = Blueprint::parse(
+        r#"
+format = 1
+[databases.luckperms]
+plugins = ["luckperms"]
+[databases.stats]
+engine = "mariadb"
+[databases.plan]
+engine = "postgres"
+[databases.cache]
+engine = "valkey"
+[servers.survival]
+egg = "minecraft/paper"
+databases = ["luckperms", "stats", "plan", "cache"]
+"#,
+    )
+    .unwrap();
+    assert!(good.check(dir.path(), egg_exists).is_empty());
+    let lp = &good.databases["luckperms"];
+    assert_eq!(lp.engine(), Some(crate::databases::DbEngine::Mariadb));
+    assert_eq!(lp.plugins, ["luckperms"]);
+    assert_eq!(
+        good.servers["survival"].databases,
+        ["luckperms", "stats", "plan", "cache"]
+    );
+    assert_eq!(
+        good.databases["plan"].engine(),
+        Some(crate::databases::DbEngine::Postgres)
+    );
+    assert_eq!(
+        good.databases["cache"].engine(),
+        Some(crate::databases::DbEngine::Valkey)
+    );
+
+    let bad = Blueprint::parse(
+        r#"
+format = 1
+[databases.Luck-Perms]
+[databases.cache]
+engine = "mongodb"
+[databases.redis]
+engine = "valkey"
+plugins = ["luckperms"]
+[databases.lp]
+plugins = ["nope", "luckperms", "luckperms"]
+[servers.survival]
+egg = "minecraft/paper"
+databases = ["lp", "missing", "lp"]
+"#,
+    )
+    .unwrap();
+    let problems: Vec<String> = bad
+        .check(dir.path(), egg_exists)
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
+    let has = |needle: &str| {
+        assert!(
+            problems.iter().any(|p| p.contains(needle)),
+            "no {needle:?} in {problems:#?}"
+        );
+    };
+    has("databases.Luck-Perms: database names are like luckperms");
+    has("databases.cache.engine: \"mongodb\" isn't an engine this Raptr runs");
+    has("databases.lp.plugins: Raptr can't set up \"nope\" for a database (it knows luckperms");
+    has("databases.lp.plugins: \"luckperms\" is listed twice");
+    has("databases.redis.plugins: Raptr sets plugins up for MariaDB databases only, not Valkey");
+    has("servers.survival.databases: \"missing\" isn't one of the [databases]");
+    has("servers.survival.databases: \"lp\" is listed twice");
+    // An unknown key in a database says where.
+    let err = Blueprint::parse("format = 1\n[databases.lp]\npassword = \"x\"\n")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("password") && err.contains("line 3"), "{err}");
+}
+
+#[test]
+fn databases_never_go_in_the_lock() {
+    let text = "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nplugins = [\"core\"]\n[plugins.core]\npath = \"jars/Core.jar\"\n";
+    let plain = Blueprint::parse(text).unwrap();
+    let with = Blueprint::parse(&text.replace(
+        "plugins = [\"core\"]",
+        "plugins = [\"core\"]\ndatabases = [\"lp\"]\n[databases.lp]",
+    ))
+    .unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let http = reqwest::Client::new();
+    let fit = |_: &str| Fit::default();
+    let (a, _) = rt
+        .block_on(lock::lock(&http, &plain, &Lock::default(), fit, false))
+        .unwrap();
+    let (b, _) = rt
+        .block_on(lock::lock(&http, &with, &Lock::default(), fit, false))
+        .unwrap();
+    assert_eq!(a, b);
+    assert!(!b.to_text().contains("lp"));
+}
+
+#[test]
 fn unknown_keys_say_where() {
     let err = Blueprint::parse("format = 1\n[servers.a]\negg = \"minecraft/paper\"\nmemmory = 4\n")
         .unwrap_err()

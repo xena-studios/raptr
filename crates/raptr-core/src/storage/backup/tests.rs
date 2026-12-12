@@ -656,3 +656,86 @@ fn skip_patterns_match_names_and_what_is_inside() {
     assert!(left_out("game/bin", &skip) && left_out("game/binaries/x", &skip));
     assert!(holds_left_out("Pal", &skip) && !holds_left_out("Pal/Saved", &skip));
 }
+
+#[test]
+fn databases_ride_along_but_never_as_files() {
+    let (dir, paths) = paths();
+    fill(&paths);
+    // A folder of that name in the server is never taken for the dumps.
+    let server = paths.server("s");
+    std::fs::create_dir_all(server.join(DATABASES_DIR)).unwrap();
+    std::fs::write(server.join(DATABASES_DIR).join("x.sql"), b"not mine").unwrap();
+    let dump = dir.path().join("lp.sql");
+    std::fs::write(&dump, b"CREATE TABLE t (id INT);").unwrap();
+    let engine = crate::databases::DbEngine::Mariadb;
+    let dumps = DatabaseDumps {
+        files: vec![(format!("{DATABASES_DIR}/mariadb/s_lp.sql"), dump)],
+        databases: vec![
+            BackupDatabase {
+                id: "mariadb/s_lp".into(),
+                name: "s_lp".into(),
+                label: "lp".into(),
+                engine,
+                file: Some(format!("{DATABASES_DIR}/mariadb/s_lp.sql")),
+                skipped: None,
+            },
+            BackupDatabase {
+                id: "mariadb/s_bans".into(),
+                name: "s_bans".into(),
+                label: "bans".into(),
+                engine,
+                file: None,
+                skipped: Some("its host didn't start".into()),
+            },
+        ],
+    };
+    let info = snapshot_with_dumps(&paths, "s", &server, dumps).unwrap();
+    assert_eq!(info.databases.len(), 2);
+    // Listed with it.
+    let listed = list(&paths, "s");
+    assert_eq!(listed[0].databases, info.databases);
+    // Not among its files, nor restored into the server.
+    let files = entries(&paths, "s", &info.name).unwrap();
+    assert!(
+        files.iter().all(|e| !is_database_dump(&e.path)),
+        "{files:?}"
+    );
+    assert!(files.iter().any(|e| e.path == "server.properties"));
+    let into = dir.path().join("restored");
+    std::fs::create_dir_all(&into).unwrap();
+    restore_all(&paths, "s", &info.name, &into, &[]).unwrap();
+    assert!(!into.join(DATABASES_DIR).exists());
+    assert!(into.join("server.properties").is_file());
+    // The dump comes back by itself.
+    let mut out = Vec::new();
+    read_database_dump(&paths, "s", &info.name, "mariadb/s_lp", &mut out).unwrap();
+    assert_eq!(out, b"CREATE TABLE t (id INT);");
+    assert!(read_database_dump(&paths, "s", &info.name, "mariadb/s_bans", &mut out).is_err());
+    assert!(read_database_dump(&paths, "s", &info.name, "mariadb/other", &mut out).is_err());
+    // A backup without them reads as before, and deleting one keeps the other's dump.
+    let plain = snapshot(&paths, "s", &server, false).unwrap();
+    assert!(plain.databases.is_empty());
+    delete(&paths, "s", &plain.name).unwrap();
+    let mut again = Vec::new();
+    read_database_dump(&paths, "s", &info.name, "mariadb/s_lp", &mut again).unwrap();
+    assert_eq!(again, out);
+}
+
+#[test]
+fn backups_include_databases_unless_turned_off() {
+    let settings: crate::model::BackupSettings = toml::from_str("").unwrap();
+    assert!(settings.include_databases);
+    // On is the default, so it isn't written.
+    assert!(
+        !toml::to_string(&settings)
+            .unwrap()
+            .contains("include_databases")
+    );
+    let off: crate::model::BackupSettings = toml::from_str("include_databases = false").unwrap();
+    assert!(!off.include_databases);
+    assert!(
+        toml::to_string(&off)
+            .unwrap()
+            .contains("include_databases = false")
+    );
+}

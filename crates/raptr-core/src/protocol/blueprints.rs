@@ -73,6 +73,25 @@ pub struct BlueprintStatus {
     pub behind: bool,
     /// Dev mode: plugins come from your own builds, and changes sync by themselves.
     pub dev: bool,
+    /// The blueprint's databases this server uses, as of its last sync.
+    pub databases: Vec<BlueprintDatabase>,
+}
+
+/// One of the blueprint's databases a linked server uses.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct BlueprintDatabase {
+    /// Its label in the blueprint and on the server (`luckperms`).
+    pub label: String,
+    /// The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.
+    pub database: String,
+    /// Its name in its host.
+    pub name: String,
+    /// "MariaDB".
+    pub engine: String,
+    /// Plugins set up to use it on this server.
+    pub plugins: Vec<String>,
+    /// The other servers here using it.
+    pub shared_with: Vec<String>,
 }
 
 /// What a linked server does when its branch gets new commits.
@@ -189,6 +208,21 @@ pub struct BlueprintPreview {
     pub secrets: Vec<BlueprintSecret>,
     /// The server's settings the blueprint changes, in words.
     pub settings: Vec<String>,
+    /// Databases a sync makes, links, sets plugins up for and unlinks (never deletes).
+    pub databases: Vec<BlueprintDbChange>,
+}
+
+/// One database change of a sync.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct BlueprintDbChange {
+    /// The database's label in the blueprint (`luckperms`).
+    pub label: String,
+    /// "make" (made once, shared by the blueprint's servers), "link", "keep" (the
+    /// server's own becomes the blueprint's), "plugin" (a plugin set up to use it) or
+    /// "unlink" (it left the blueprint; it stays).
+    pub kind: String,
+    /// In words.
+    pub text: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
