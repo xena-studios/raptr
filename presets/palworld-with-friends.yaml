@@ -1,0 +1,7 @@
+# Preset: a starting point on the New Server page.
+id: palworld-with-friends
+name: Palworld with friends
+description: Palworld with a backup every 6 hours and a nightly restart, which keeps its memory use down.
+egg: steam/palworld
+backup_every_hours: 6
+restart_daily_at: '05:00'

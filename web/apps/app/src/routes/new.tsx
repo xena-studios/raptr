@@ -102,6 +102,8 @@ function Picker({ onPick }: { onPick: (entry: Entry, preset?: Preset) => void })
   const entries = eggs.data?.entries ?? [];
   const presets = eggs.data?.presets ?? [];
   const byEgg = new Map(entries.map((e) => [e.egg, e]));
+  // Ready-made setups for what's listed (the category picked, or everything).
+  const shownPresets = presets.filter((p) => byEgg.has(p.egg));
 
   return (
     <div className="flex flex-col gap-5">
@@ -141,13 +143,13 @@ function Picker({ onPick }: { onPick: (entry: Entry, preset?: Preset) => void })
       {eggs.isPending && <Loading />}
       {eggs.isError && <Failed error={eggs.error} retry={() => void eggs.refetch()} />}
 
-      {presets.length > 0 && (category === null || category === "minecraft") && (
+      {shownPresets.length > 0 && (
         <section>
           <h2 className="mb-2 font-mono text-[0.7rem] tracking-[0.2em] text-muted-foreground uppercase">
-            Ready-made Minecraft
+            Ready-made
           </h2>
           <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {presets.map((p) => {
+            {shownPresets.map((p) => {
               const entry = byEgg.get(p.egg);
               return (
                 <li key={p.preset}>

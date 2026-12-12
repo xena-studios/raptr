@@ -1,0 +1,13 @@
+# Preset: a starting point on the New Server page. Plain data: the egg it runs, values
+# for its settings, a daily backup and a daily restart.
+id: valheim-with-friends
+name: Valheim with friends
+description: A private Valheim world for your group, with crossplay, a daily backup and a nightly restart.
+egg: steam/valheim
+backup_every_hours: 24
+restart_daily_at: '05:00'
+# Keys for both ways it runs (on this computer and in a container).
+values:
+  PUBLIC: '0'
+  PUBLIC_SERVER: '0'
+  ENABLE_CROSSPLAY: '1'
