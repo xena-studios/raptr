@@ -1,6 +1,8 @@
 // Restoring a backup: the server's files, and the linked databases in it (each ticked to
-// start with; ones that couldn't be dumped into it aren't offered).
+// start with, unless another server uses it too; ones that couldn't be dumped into it, or
+// that aren't linked to this server any more, aren't offered).
 import type { BackupsListResult } from "@raptr/protocol";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { CheckRow } from "@/components/form";
 import { Button } from "@/components/ui/button";
@@ -14,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { dayLabel, timeOf } from "@/lib/backups";
 import { dateTime } from "@/lib/format";
-import { refreshServer } from "@/lib/queries";
+import { q, refreshServer } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
@@ -30,13 +32,30 @@ export function RestoreDialog({
   backup: Backup | null;
   onClose: () => void;
 }) {
-  const held = (backup?.databases ?? []).filter((d) => !d.skipped);
+  const all = useQuery(q.databases());
+  const now = (id: string) => all.data?.find((d) => d.id === id);
+  // Still this server's: the backup's copy can't go into a database it no longer uses.
+  const linkedHere = (id: string) => now(id)?.links.some((l) => l.server === server.id) ?? false;
+  /** The other servers using it, by name. */
+  const sharedWith = (id: string) =>
+    (now(id)?.links ?? []).filter((l) => l.server !== server.id).map((l) => l.server_name);
+  const listed = (backup?.databases ?? []).filter((d) => !d.skipped);
+  const held = listed.filter((d) => linkedHere(d.id));
+  const unlinked = all.isSuccess ? listed.filter((d) => !linkedHere(d.id)) : [];
   const skipped = (backup?.databases ?? []).filter((d) => d.skipped);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const ready = all.isSuccess;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: set once per backup, when the databases are known
   useEffect(() => {
-    if (backup)
-      setChosen(new Set((backup.databases ?? []).filter((d) => !d.skipped).map((d) => d.id)));
-  }, [backup]);
+    if (backup && ready)
+      setChosen(
+        new Set(
+          (backup.databases ?? [])
+            .filter((d) => !d.skipped && linkedHere(d.id) && sharedWith(d.id).length === 0)
+            .map((d) => d.id),
+        ),
+      );
+  }, [backup, ready]);
   const restore = useAction({
     run: (v: { name: string; databases: string[] | null }) =>
       raptr.call("backup_restore", {
@@ -91,10 +110,21 @@ export function RestoreDialog({
                 }
               >
                 <span className="font-mono">{d.name}</span>
+                {sharedWith(d.id).length > 0 && (
+                  <span className="block text-xs text-pretty text-muted-foreground">
+                    Shared with {sharedWith(d.id).join(", ")}: it goes back for them too.
+                  </span>
+                )}
               </CheckRow>
             ))}
           </fieldset>
         )}
+        {unlinked.map((d) => (
+          <p key={d.id} className="text-xs text-pretty text-muted-foreground">
+            <span className="font-mono">{d.name}</span> isn't linked to {server.name} any more. It
+            stays as it is.
+          </p>
+        ))}
         {skipped.map((d) => (
           <p key={d.id} className="text-xs text-pretty text-muted-foreground">
             <span className="font-mono">{d.name}</span> isn't in this backup: {d.skipped}. It stays

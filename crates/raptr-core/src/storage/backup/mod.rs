@@ -94,6 +94,10 @@ pub struct BackupDatabase {
     /// Why it isn't in the backup ("its host didn't start: …").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped: Option<String>,
+    /// When the database was made (RFC 3339), to tell it from one made again later
+    /// under the same name. Missing in older backups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
 }
 
 /// The dumps to put in a server's backup with its files.

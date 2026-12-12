@@ -786,6 +786,19 @@ test("backups: restore one with its database, or without it", async ({ page }) =
   await dialog.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(page.getByText("Restored, with its database")).toBeVisible();
 
+  // Shared with another server: said, and not ticked to start with.
+  await page.goto("/#/servers/valheim/databases");
+  await page.getByRole("button", { name: "Link an existing one" }).click();
+  await page.getByRole("combobox", { name: "Database" }).selectOption("mariadb/smp_luckperms");
+  await page.getByRole("button", { name: "Link", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unlink smp_luckperms" })).toBeVisible();
+  await page.goto("/#/servers/smp/backups");
+  await row.getByRole("button", { name: "Restore" }).click();
+  dialog = page.getByRole("dialog", { name: "Restore this backup?" });
+  await expect(dialog.getByText("Shared with Vikings")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "smp_luckperms" })).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
   // And backups can leave the databases out.
   const include = page.getByRole("switch", { name: "Include its databases" });
   await expect(include).toBeChecked();

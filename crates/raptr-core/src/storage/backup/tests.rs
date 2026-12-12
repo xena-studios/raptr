@@ -678,6 +678,7 @@ fn databases_ride_along_but_never_as_files() {
                 engine,
                 file: Some(format!("{DATABASES_DIR}/mariadb/s_lp.sql")),
                 skipped: None,
+                created: Some("2026-12-01T00:00:00Z".into()),
             },
             BackupDatabase {
                 id: "mariadb/s_bans".into(),
@@ -686,6 +687,7 @@ fn databases_ride_along_but_never_as_files() {
                 engine,
                 file: None,
                 skipped: Some("its host didn't start".into()),
+                created: None,
             },
         ],
     };
@@ -738,4 +740,82 @@ fn backups_include_databases_unless_turned_off() {
             .unwrap()
             .contains("include_databases = false")
     );
+}
+
+/// Restoring a server's backup puts back only its own databases as they are now: one
+/// unlinked from it, deleted, or made again under the same name since is left out when
+/// all are put back (saying why), and refused when asked for.
+#[test]
+fn a_restore_puts_back_only_the_same_linked_databases() {
+    use crate::databases::store::DbState;
+    use crate::databases::{Database, DbEngine, Link};
+    let held = |id: &str, created: Option<&str>| BackupDatabase {
+        id: format!("mariadb/{id}"),
+        name: id.into(),
+        label: id.into(),
+        engine: DbEngine::Mariadb,
+        file: Some(format!("{DATABASES_DIR}/mariadb/{id}.sql")),
+        skipped: None,
+        created: created.map(str::to_string),
+    };
+    let db = |id: &str, created: &str| Database {
+        id: format!("mariadb/{id}"),
+        host: "mariadb".into(),
+        name: id.into(),
+        user: id.into(),
+        created: created.into(),
+    };
+    let link = |id: &str, server: &str| Link {
+        database: format!("mariadb/{id}"),
+        server: server.into(),
+        label: id.into(),
+        plugins: Vec::new(),
+    };
+    let state = DbState {
+        hosts: Vec::new(),
+        databases: vec![
+            db("mine", "t1"),
+            db("old", "t1"),
+            db("remade", "t2"),
+            db("unlinked", "t1"),
+            db("shared", "t1"),
+        ],
+        links: vec![
+            link("mine", "s"),
+            link("old", "s"),
+            link("remade", "s"),
+            link("unlinked", "other"),
+            link("shared", "s"),
+            link("shared", "other"),
+        ],
+    };
+    let backup = vec![
+        held("mine", Some("t1")),
+        // Older backups don't say when it was made.
+        held("old", None),
+        held("remade", Some("t1")),
+        held("unlinked", Some("t1")),
+        held("gone", Some("t1")),
+        held("shared", Some("t1")),
+    ];
+    let (chosen, left) = pick_databases(&state, "s", backup.clone(), None).unwrap();
+    let ids: Vec<&str> = chosen.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(ids, ["mine", "old", "shared"]);
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert!(left[0].contains("remade") && left[0].contains("made again"));
+    assert!(left[1].contains("unlinked") && left[1].contains("isn't linked"));
+    assert!(left[2].contains("gone") && left[2].contains("isn't in Raptr"));
+    // Asked for by name: refused, saying why.
+    for id in ["remade", "unlinked", "gone"] {
+        let want = vec![format!("mariadb/{id}")];
+        let e = pick_databases(&state, "s", backup.clone(), Some(&want))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(id) && e.contains("Restore without it"), "{e}");
+    }
+    // None asked for: none put back (a fix for the world's files).
+    let (chosen, left) = pick_databases(&state, "s", backup.clone(), Some(&[])).unwrap();
+    assert!(chosen.is_empty() && left.is_empty());
+    let want = vec!["mariadb/nope".to_string()];
+    assert!(pick_databases(&state, "s", backup, Some(&want)).is_err());
 }

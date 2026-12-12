@@ -380,6 +380,7 @@ pub(crate) async fn dump_for_server(
             engine: h.engine,
             file: None,
             skipped: None,
+            created: Some(d.created.clone()),
         };
         match dump_one(inner, h, d, &file).await {
             Ok(()) => {
