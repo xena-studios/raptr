@@ -205,9 +205,10 @@ where
                     .map_err(|e| {
                         Error::InvalidState(format!("The {label} database wasn't made: {e}"))
                     })?;
-                link(inner, &database, id, label)?;
+                // Remembered first: if linking fails, the next sync uses it, not another.
                 remember(label, Some(&database))?;
                 changed = true;
+                link(inner, &database, id, label)?;
             }
             Step::Link { label, database } => {
                 link(inner, database, id, label)?;

@@ -5849,7 +5849,7 @@ export interface BlueprintStatusResult {
   }[];
 }
 
-/** What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, and secrets still to fill in. Changes nothing. */
+/** What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, databases it makes, links or unlinks (never deletes), and secrets still to fill in. Changes nothing. */
 export interface BlueprintPreviewParams {
   /**
    * The server's id, from list_servers.
@@ -5994,7 +5994,7 @@ export interface BlueprintSecretSetResult {
   message: string;
 }
 
-/** Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm. */
+/** Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm. */
 export interface BlueprintSaveParams {
   /**
    * The server's id, from list_servers.
