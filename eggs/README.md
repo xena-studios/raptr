@@ -75,6 +75,13 @@ raptr:
                                             # variable, or `+1` / `-1` next to the game's
                                             # or `console`, with `join` and `leave`
                                             # patterns whose `name` group is the player
+  mods:                                     # other games' mods: thunderstore or umod,
+    source: thunderstore                    # where they go by the mod-loader setting,
+    community: valheim                      # and what the egg installs itself
+    variable: MOD_LOADER
+    dirs: { bepinex: BepInEx/plugins }
+    skip: [denikson-BepInExPack_Valheim]
+  workshop: { app_id: 346110, variable: MOD_ID, apply: restart }   # Steam Workshop items
   addons:                                   # Modrinth add-ons and where they go
     plugins: { loaders: [paper, spigot, bukkit], dir: plugins, version: MINECRAFT_VERSION }
   backup:                                   # around a backup of a running server

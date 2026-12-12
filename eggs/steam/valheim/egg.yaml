@@ -111,6 +111,15 @@ raptr:
   backup:
     skip:
     - valheim_server_Data
+  mods:
+    source: thunderstore
+    community: valheim
+    variable: MOD_LOADER
+    dirs:
+      bepinex: BepInEx/plugins
+      valheimplus: BepInEx/plugins
+    skip:
+    - denikson-BepInExPack_Valheim
   source:
     repo: xena-studios/raptr
     path: eggs/steam/valheim

@@ -39,6 +39,13 @@ export const TABS: Tab[] = [
     shows: (s) => has(s, "properties") || s.config_files.length > 0,
   },
   {
+    id: "mods",
+    label: "Mods",
+    component: lazy(() => import("./mods-tab")),
+    // Other games' mods (Thunderstore, uMod) and Steam Workshop items.
+    shows: (s) => s.mods != null || s.workshop != null,
+  },
+  {
     id: "addons",
     label: "Add-ons",
     component: lazy(() => import("./addons")),

@@ -263,7 +263,18 @@
           ]
         },
         "workshop": {
-          "description": "Steam Workshop items to fetch at install."
+          "description": "Steam Workshop items: the setting holding them, and when a change is used."
+        },
+        "mods": {
+          "description": "Where the game's mods come from (Thunderstore, uMod) and where they go.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GameMods"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "source": {
           "description": "Where the egg is maintained.",
@@ -463,6 +474,54 @@
           "description": "How long the install script may run: `90s`, `30m`, `2h`, or seconds."
         }
       }
+    },
+    "GameMods": {
+      "description": "Where a game's mods come from and where they go.",
+      "type": "object",
+      "properties": {
+        "source": {
+          "description": "`thunderstore` (BepInEx mods, with their dependencies) or `umod` (Oxide plugins).",
+          "$ref": "#/$defs/ModSource"
+        },
+        "community": {
+          "description": "Thunderstore's community (`valheim`) or uMod's game (`rust`).",
+          "type": "string"
+        },
+        "variable": {
+          "description": "The setting that picks the mod loader (`MOD_LOADER`, `FRAMEWORK`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirs": {
+          "description": "Where mods go, by that setting's value (`bepinex: BepInEx/plugins`); `*` for\nany value. A value with none means mods are off.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "skip": {
+          "description": "Packages the egg installs itself, never installed as a dependency\n(`denikson-BepInExPack_Valheim`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "community",
+        "dirs"
+      ]
+    },
+    "ModSource": {
+      "type": "string",
+      "enum": [
+        "thunderstore",
+        "umod"
+      ]
     },
     "Source": {
       "type": "object",
