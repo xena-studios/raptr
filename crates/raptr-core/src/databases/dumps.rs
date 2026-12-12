@@ -19,7 +19,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 
 use super::{Database, DbHost, engines, host, secrets};
-use crate::protocol::Retention;
+use crate::protocol::{DatabaseJobKind, DatabaseJobState, Retention};
 use crate::runtime::docker;
 use crate::runtime::docker::db::{self, Input, Output};
 use crate::server::Inner;
@@ -69,10 +69,30 @@ pub(crate) async fn dump(
 ) -> Result<BackupInfo> {
     let paths = inner.paths.clone();
     let dir = temp_dir(&paths, &host.id);
+    // Followed by the app as a job (one backup at a time per host: the caller holds its
+    // lock).
+    let note = label
+        .clone()
+        .unwrap_or_else(|| if automatic { "Daily backup" } else { "Backup" }.to_string());
+    let job = super::jobs::Job::start(&host.id, DatabaseJobKind::Backup, &note)
+        .ok()
+        .map(|j| j.told_to(inner));
+    if let Some(j) = &job {
+        j.step(&format!("Backing up {}…", host.name));
+    }
     let result = dump_into(inner, host, &dir, automatic, label).await;
     let _ = std::fs::remove_dir_all(&dir);
+    let result =
+        result.map_err(|e| Error::Other(format!("The backup of {} failed: {e}", host.name)));
+    if let Some(j) = &job {
+        match &result {
+            Ok(_) => j.finish(DatabaseJobState::Done, None),
+            Err(e) => j.finish(DatabaseJobState::Failed, Some(e.to_string())),
+        }
+    }
+    super::alerts::on_backup(inner, host, automatic, result.as_ref().map(|_| ()));
     inner.emit(Event::DatabasesChanged);
-    result.map_err(|e| Error::Other(format!("The backup of {} failed: {e}", host.name)))
+    result
 }
 
 async fn dump_into(
@@ -214,6 +234,21 @@ pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, backup_name: &str) -> 
     result.map_err(|e| Error::Other(format!("Restoring {} failed: {e}", host.name)))
 }
 
+/// Puts one of the host's backups into the running host (its users with their saved
+/// passwords too), with nothing dumped first: a host just set up on a new volume, or one
+/// an update is rolling back. The caller holds its lock.
+pub(crate) async fn load_backup(
+    inner: &Arc<Inner>,
+    host: &DbHost,
+    backup_name: &str,
+) -> Result<()> {
+    let dir = temp_dir(&inner.paths, &host.id);
+    let result = load(inner, host, backup_name, &dir).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = host::refresh_sizes(inner, &host.id).await;
+    result
+}
+
 async fn load(
     inner: &Arc<Inner>,
     host: &DbHost,
@@ -324,13 +359,13 @@ async fn put_one(
             return host::restart_with(inner, h, &users, &[(data_file, &bytes)]).await;
         }
     }
-    // Its user, with its saved password (dumps leave users out).
+    // Its user, with its saved password (dumps leave users out), and its read-only user.
     if let Some(password) = password
         && let Some(sql) = engines::create_sql(h.engine, &d.name, &d.user, &password)
     {
         host::admin_sql(inner, h, &sql, &[&password]).await?;
     }
-    Ok(())
+    super::browse::readers::restore(inner, h, Some(&d.id)).await
 }
 
 /// Runs `cmd` in the container with a dump on its stdin.
@@ -361,7 +396,7 @@ fn databases_of(inner: &Inner, host: &str) -> Vec<super::Database> {
 
 /// Each database of `host` and its user, with its saved password: after a restore, and
 /// into a host set up afresh. (Valkey's users are in the file it reads at every start.)
-async fn restore_users(inner: &Arc<Inner>, host: &DbHost) -> Result<()> {
+pub(crate) async fn restore_users(inner: &Arc<Inner>, host: &DbHost) -> Result<()> {
     for d in databases_of(inner, &host.id) {
         let Some(password) = secrets::get(&inner.paths, &password_key(&d.id))? else {
             continue;
@@ -371,7 +406,8 @@ async fn restore_users(inner: &Arc<Inner>, host: &DbHost) -> Result<()> {
         };
         host::admin_sql(inner, host, &sql, &[&password]).await?;
     }
-    Ok(())
+    // And their read-only users.
+    super::browse::readers::restore(inner, host, None).await
 }
 
 // One database ---------------------------------------------------------------------
@@ -638,6 +674,7 @@ async fn schedule(inner: Weak<Inner>) {
                 break;
             };
             host::check_alive(&inner).await;
+            super::metrics::check(&inner).await;
             if last_tick.is_none_or(|t| t.elapsed() >= TICK) {
                 last_tick = Some(std::time::Instant::now());
                 tick(&inner).await;
@@ -678,6 +715,7 @@ async fn tick(inner: &Arc<Inner>) {
     let paths = inner.paths.clone();
     let hosts: Vec<String> = state.hosts.iter().map(|h| h.id.clone()).collect();
     let _ = tokio::task::spawn_blocking(move || prune_deleted(&paths, &hosts)).await;
+    super::updates::prune_old_volumes(inner).await;
 }
 
 /// Deletes, after 30 days, the backups of hosts that are gone and the safety dumps

@@ -38,6 +38,9 @@ pub struct DbHostView {
     pub engine: DbEngine,
     /// The version line: "11.4", "17", "8.1".
     pub version: String,
+    /// The release it runs: "11.4.14" (its line, when Raptr's versions table doesn't
+    /// have its image).
+    pub release: String,
     /// Its port on this computer (127.0.0.1 only).
     pub port: u16,
     pub memory_mb: u32,
@@ -49,6 +52,9 @@ pub struct DbHostView {
     pub databases: u32,
     /// Bytes on disk, when known.
     pub size_bytes: Option<u64>,
+    /// Who else can connect: off (only this computer and its linked servers), lan or
+    /// internet (see db_host_reach).
+    pub reach: DbReachMode,
     /// RFC 3339.
     pub created: String,
 }
@@ -101,6 +107,10 @@ pub struct DbHostCreate {
     /// Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).
     #[serde(default)]
     pub memory_mb: Option<u32>,
+    /// A version ("11.4", "11.8", "17", "18", "8.1", "9.1") or one of its tested
+    /// releases; defaults to the engine's first version, newest release.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -315,6 +325,99 @@ pub struct DbHostRestore {
     pub confirm: bool,
 }
 
+/// How a host's update is going.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DbUpdateState {
+    Running,
+    Done,
+    /// It didn't work, and the host is back as it was.
+    RolledBack,
+    /// It didn't work, and going back didn't either: see message.
+    Failed,
+}
+
+/// A host's latest update since Raptr started.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostUpdateProgress {
+    /// The release it ran: "11.4.13".
+    pub from: String,
+    /// The release it's going to: "11.4.14".
+    pub to: String,
+    /// A move to another version, into a new volume.
+    pub major: bool,
+    pub state: DbUpdateState,
+    /// What it did so far, oldest first.
+    pub steps: Vec<String>,
+    /// What it's doing right now (a download's progress).
+    pub detail: Option<String>,
+    /// How it ended, in a sentence.
+    pub message: Option<String>,
+}
+
+/// What a host can go back to after a major move.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostGoBackView {
+    /// The version it ran before: "11.4".
+    pub version: String,
+    /// Until when its old data is kept (RFC 3339).
+    pub until: String,
+}
+
+/// What a database host can update to.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostUpdates {
+    pub id: String,
+    /// The version line: "11.4".
+    pub version: String,
+    /// The release it runs: "11.4.13".
+    pub release: String,
+    /// A newer release of its version, which db_host_update installs in place (backed up
+    /// first, rolled back if it doesn't check clean).
+    pub patch: Option<String>,
+    /// Newer versions ("11.8"): each a major move with db_host_update's to, into a new
+    /// volume, with every linked server stopped first.
+    pub majors: Vec<String>,
+    /// After a major move: the version db_host_go_back returns to, for 7 days.
+    pub go_back: Option<DbHostGoBackView>,
+    /// Its latest update since Raptr started.
+    pub progress: Option<DbHostUpdateProgress>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostUpdate {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// Empty: its newer patch release. Or a version from db_host_updates' majors ("11.8")
+    /// for a major move, or one of its releases.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostUpdateStarted {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub major: bool,
+    pub next: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostGoBack {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
 /// A linked database in a server's backup.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct BackupDatabase {
@@ -394,6 +497,8 @@ pub struct DatabaseExport {
 pub enum DatabaseJobKind {
     Import,
     Export,
+    /// A backup of a whole host: its database is the host's id.
+    Backup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -410,10 +515,10 @@ pub enum DatabaseJobState {
 pub struct DatabaseJob {
     /// Pass it to database_job_cancel.
     pub job: u64,
-    /// The database's id.
+    /// The database's id (for a backup, the host's).
     pub database: String,
     pub kind: DatabaseJobKind,
-    /// The file it reads (import) or writes (export).
+    /// The file it reads (import) or writes (export); for a backup, its note.
     pub file: String,
     /// What it's doing now: "Backing up first…", "Importing…".
     pub step: String,
@@ -445,4 +550,147 @@ pub struct DatabaseJobsQuery {
 pub struct DatabaseJobCancel {
     /// The job, from database_jobs.
     pub job: u64,
+}
+
+/// Who can connect to a database host besides this computer and its linked servers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DbReachMode {
+    /// Nobody else (the default).
+    #[default]
+    Off,
+    /// Computers on the local network that are on the list.
+    Lan,
+    /// Computers anywhere that are on the list; TLS always.
+    Internet,
+}
+
+/// An address or network allowed to connect.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbAllowEntry {
+    /// An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).
+    pub address: String,
+    /// What it is: "Alex's laptop".
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostReachSet {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// off, lan (computers on the local network) or internet.
+    pub mode: DbReachMode,
+    /// Who may connect: the whole list, replacing it. Empty: keep the current list.
+    #[serde(default)]
+    pub allow: Option<Vec<DbAllowEntry>>,
+    /// The port other computers connect to. Empty: the current one, or the next free one
+    /// from Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey).
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Refuse connections that don't use TLS (the default). Always on for internet.
+    #[serde(default)]
+    pub require_tls: Option<bool>,
+    /// For internet: forward the port on the router (UPnP) while the host runs.
+    #[serde(default)]
+    pub upnp: Option<bool>,
+    /// Other names clients use for this computer (a DNS name pointing at it), added to
+    /// the host's certificate. The whole list, replacing it.
+    #[serde(default)]
+    pub names: Option<Vec<String>>,
+    /// Must be true to allow every address (0.0.0.0/0 or ::/0) over the internet: then
+    /// anyone can try passwords. Ask the user first, with that warning.
+    #[serde(default)]
+    pub everyone: bool,
+    /// Must be true when an AI tool lets in anything that can't connect now (a wider
+    /// mode, more addresses, TLS off, UPnP). Ask the user first. Closing never needs it.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// How another computer connects to one database (without its password).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbRemoteConnection {
+    pub database: String,
+    pub user: String,
+    /// For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,
+    /// `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.
+    pub url: String,
+    /// The engine's own client, asking for the password.
+    pub command: String,
+}
+
+/// A recent line in the host's activity: a refused connection, a change.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbReachNote {
+    /// RFC 3339.
+    pub time: String,
+    pub text: String,
+    pub detail: Option<String>,
+}
+
+/// A database host's setting for other computers, and how it's going.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbHostReach {
+    pub id: String,
+    pub mode: DbReachMode,
+    /// The port other computers connect to (0 until it's first opened).
+    pub port: u16,
+    pub allow: Vec<DbAllowEntry>,
+    pub require_tls: bool,
+    pub upnp: bool,
+    pub names: Vec<String>,
+    /// Raptr is listening for other computers now (only while the host runs).
+    pub listening: bool,
+    /// Why other computers can't connect though it's open (its port is taken, it isn't
+    /// running, a firewall).
+    pub problem: Option<String>,
+    /// The router's answer, with UPnP.
+    pub router: Option<String>,
+    /// Connections refused and let through since Raptr started listening.
+    pub refused: u64,
+    pub passed: u64,
+    /// Where other computers connect: `192.168.1.20:33306`.
+    pub addresses: Vec<String>,
+    /// This computer's local network, to allow: `192.168.1.0/24`.
+    pub suggested: Option<String>,
+    /// The host has its CA certificate (db_host_ca).
+    pub has_ca: bool,
+    /// The CA certificate's file name: `raptr-mariadb-ca.pem`.
+    pub ca_file: String,
+    pub connections: Vec<DbRemoteConnection>,
+    /// Refused connections and changes, newest first.
+    pub recent: Vec<DbReachNote>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DbHostReachSaved {
+    /// What happened: "Saved.", "Saved. MariaDB restarted to turn TLS on."
+    pub message: String,
+    pub reach: DbHostReach,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbHostCaQuery {
+    /// The host's id, from db_hosts_list.
+    pub id: String,
+    /// Also save it to this new file on this computer (an absolute path ending in .pem
+    /// or .crt). Nothing there is replaced.
+    #[serde(default)]
+    pub save_to: Option<String>,
+}
+
+/// A host's CA certificate: what clients on other computers check its certificate
+/// against.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DbHostCa {
+    /// PEM.
+    pub pem: String,
+    /// A name to save it as: `raptr-mariadb-ca.pem`.
+    pub file_name: String,
+    /// Where it was saved, when asked to.
+    pub saved_to: Option<String>,
 }

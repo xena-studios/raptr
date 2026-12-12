@@ -20,6 +20,33 @@ pub struct DbState {
     pub databases: Vec<Database>,
     #[serde(default)]
     pub links: Vec<Link>,
+    /// Databases' read-only users.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readers: Vec<Reader>,
+}
+
+/// A database's read-only user (its password is in `secrets`, `reader:<database>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reader {
+    pub database: String,
+    pub user: String,
+    /// RFC 3339.
+    pub created: String,
+    /// Taken away, but kept as a PostgreSQL role that can't sign in (older backups may
+    /// grant it something).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+    /// Made by the browser for its read-only queries, not asked for: not shown, and
+    /// shown (kept as it is) when one is asked for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
+}
+
+impl Reader {
+    /// Whether it's there for the person (asked for, and not taken away).
+    pub fn shown(&self) -> bool {
+        !self.removed && !self.internal
+    }
 }
 
 impl DbState {
@@ -29,6 +56,11 @@ impl DbState {
 
     pub fn database(&self, id: &str) -> Option<&Database> {
         self.databases.iter().find(|d| d.id == id)
+    }
+
+    /// A database's read-only user (a removed one too).
+    pub fn reader(&self, database: &str) -> Option<&Reader> {
+        self.readers.iter().find(|r| r.database == database)
     }
 
     /// The links of a server, in the order they were made.
@@ -70,6 +102,11 @@ pub struct Dbs {
     /// Held while a host is started, stopped, changed or deleted, so two of those never
     /// overlap for one host. Per host id.
     pub(crate) host_locks: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    /// Raptr's forwarders for hosts open to other computers.
+    pub(crate) reach: super::reach::Forwarders,
+    /// The hosts whose running container has TLS (it started with the host's
+    /// certificate).
+    pub(crate) tls: Mutex<std::collections::HashSet<String>>,
 }
 
 pub fn dir(paths: &Paths) -> PathBuf {
@@ -83,12 +120,16 @@ fn file(paths: &Paths) -> PathBuf {
 impl Dbs {
     /// Reads the saved state (empty when there's none yet).
     pub fn load(paths: &Paths) -> Result<Self> {
-        let state = match std::fs::read(file(paths)) {
+        let mut state: DbState = match std::fs::read(file(paths)) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|e| Error::Other(format!("databases/state.json can't be read: {e}")))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => DbState::default(),
             Err(e) => return Err(Error::io("read", file(paths))(e)),
         };
+        // Hosts saved before their image was recorded run the one pinned then.
+        for h in state.hosts.iter_mut().filter(|h| h.image.is_empty()) {
+            h.image = super::engines::spec(h.engine).image.to_string();
+        }
         Ok(Self {
             state: Mutex::new(state),
             ..Self::default()
@@ -133,6 +174,23 @@ impl Dbs {
             .insert(host.to_string(), Live { state, last_error });
     }
 
+    /// Whether the host's running container has TLS.
+    pub fn has_tls(&self, host: &str) -> bool {
+        self.tls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(host)
+    }
+
+    pub fn set_tls(&self, host: &str, on: bool) {
+        let mut tls = self.tls.lock().unwrap_or_else(|e| e.into_inner());
+        if on {
+            tls.insert(host.to_string());
+        } else {
+            tls.remove(host);
+        }
+    }
+
     /// The lock to hold while changing one host.
     pub fn host_lock(&self, host: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
         self.host_locks
@@ -147,6 +205,22 @@ impl Dbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosts_saved_before_images_were_recorded_run_the_one_pinned_then() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        std::fs::create_dir_all(super::dir(&paths)).unwrap();
+        let old = r#"{"hosts":[{"id":"mariadb","name":"MariaDB","engine":"mariadb","version":"11.4",
+            "port":13306,"memory_mb":512,"created":"2026-12-01T00:00:00Z"}]}"#;
+        std::fs::write(file(&paths), old).unwrap();
+        let h = Dbs::load(&paths).unwrap().snapshot().hosts[0].clone();
+        assert_eq!(
+            h.image,
+            super::super::engines::spec(super::super::DbEngine::Mariadb).image
+        );
+        assert_eq!((h.volume, h.previous), (None, None));
+    }
 
     #[test]
     fn state_saves_and_loads() {

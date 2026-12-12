@@ -1064,7 +1064,7 @@ pub struct Subscribe {
     /// Console lines (default true).
     #[serde(default = "yes")]
     pub console: bool,
-    /// CPU, memory and player counts (default true).
+    /// CPU, memory and player counts, and database hosts' numbers (default true).
     #[serde(default = "yes")]
     pub stats: bool,
 }
@@ -1088,7 +1088,7 @@ impl Subscribe {
     pub fn wants(&self, event: &Event) -> bool {
         let kind = match event {
             Event::Console { .. } => self.console,
-            Event::Stats { .. } | Event::Players { .. } => self.stats,
+            Event::Stats { .. } | Event::Players { .. } | Event::DbHostStats { .. } => self.stats,
             _ => true,
         };
         kind && match (&self.servers, event.server()) {
@@ -1160,6 +1160,28 @@ pub enum Event {
     Activity {
         id: String,
     },
+    /// A database host started, stopped or failed: patch it in db_hosts_list's result.
+    DbHostState {
+        id: String,
+        state: super::DbHostState,
+        error: Option<String>,
+    },
+    /// Every few seconds while a running database host is watched (db_host_metrics).
+    DbHostStats {
+        id: String,
+        metrics: super::DbHostMetrics,
+    },
+    /// A database import, export or host backup moved on or ended.
+    DatabaseJob {
+        job: super::DatabaseJob,
+    },
+    /// A database host alert (down, disk, connections, backup), or with ok its recovery.
+    DbAlert {
+        id: String,
+        kind: super::DbAlertKind,
+        text: String,
+        ok: bool,
+    },
     /// This subscriber fell behind and missed events: re-read what it shows.
     Lagged {
         missed: u64,
@@ -1170,7 +1192,13 @@ impl Event {
     /// The server it's about, if it's about one.
     pub fn server(&self) -> Option<&str> {
         match self {
-            Event::ServersChanged | Event::DatabasesChanged | Event::Lagged { .. } => None,
+            Event::ServersChanged
+            | Event::DatabasesChanged
+            | Event::DbHostState { .. }
+            | Event::DbHostStats { .. }
+            | Event::DatabaseJob { .. }
+            | Event::DbAlert { .. }
+            | Event::Lagged { .. } => None,
             Event::ServerDeleted { id }
             | Event::State { id, .. }
             | Event::Console { id, .. }
@@ -1188,7 +1216,10 @@ impl Event {
     pub fn is_chatty(&self) -> bool {
         matches!(
             self,
-            Event::Console { .. } | Event::Stats { .. } | Event::Players { .. }
+            Event::Console { .. }
+                | Event::Stats { .. }
+                | Event::Players { .. }
+                | Event::DbHostStats { .. }
         )
     }
 }

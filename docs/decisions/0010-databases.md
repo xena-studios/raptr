@@ -207,6 +207,26 @@ check clean, and roll back to the old image and the dump otherwise. Major versio
 (MariaDB 11.4 → 11.8, Postgres 17 → 18) are a separate, explicit move: dump and restore
 into a new volume, the old one kept 7 days for "Go back".
 
+As built (stage 3): the versions table is `crates/raptr-core/src/databases/versions.json`
+(per engine its lines, oldest first, the first being what new hosts get, and each line's
+tested releases pinned by digest; only images out two weeks), and a host records the
+exact image it runs. A patch update needs every linked server stopped (what they'd write
+during it would be lost if it rolls back to the dump), dumps ("Before update to 11.4.14"), makes the
+container again on the new image with the same volume, waits until it answers and checks
+it (`mariadb-check` of every table; a query in each PostgreSQL database; Valkey `PING`
+and `DBSIZE`); otherwise it goes back to the old image, and puts the dump back when the
+new MariaDB had the volume (it may have upgraded its system tables) or the old release
+doesn't check clean. A major move needs every linked server stopped: dump ("Before
+moving to 11.8.9"), a new volume (`raptr-db-<scope>-<host>-<line>-<random>`), the new
+version set up on it, the dump and the users with their passwords put in, a check, and
+only then is it the host's; any failure leaves the host on its old, untouched volume, and
+a move Raptr closed during is undone at the next launch. "Go back" dumps what's there
+("Before going back to 11.4") and returns to the old volume and image; old volumes are
+removed after 7 days, never one a host uses. Methods `db_host_updates`,
+`db_host_update` (ask first), `db_host_go_back` (destructive); `raptr db update <host>
+[--to <version>] [--yes]` and `raptr db go-back <host> --yes`. The weekly **Database
+images** workflow checks every pinned digest is still there and flags newer patches.
+
 ### The app
 
 - **Sidebar**: a "Databases" entry under the servers, with each host's state dot.
@@ -220,6 +240,41 @@ into a new volume, the old one kept 7 days for "Go back".
 - **Later: a browser.** Tables and rows (edit by primary key), structure, a SQL editor
   with streamed results and a timeout, running queries with Kill; a key browser for
   Valkey. Read-only users browse in a read-only transaction.
+
+  As built (stage 3): a database's own page (Browse on its host's page and a server's
+  Databases tab). Everything runs as the database's user or its read-only user, never
+  an admin, through the engine's client in the container, run as `nobody` (never root:
+  it can't read `/etc/raptr` or the TLS key) and signed in with a file in a folder only
+  it can read, made for the run and removed after. MariaDB's client is sandboxed;
+  `psql` gets each statement as its own `-c` argument, so its own commands (`\!`,
+  `\copy`) and lexer never see the SQL. Results come in machine-readable form (`mariadb
+  --xml --binary-as-hex`, `psql --csv` with a random NULL word and a line of Raptr's
+  after each statement, `valkey-cli --json`), so NULL, the text `NULL`, tabs, line
+  breaks and bytes come through exactly; values over 16 KB and results over 32 MB are
+  cut. Queries are read-only unless allowed: they run as the database's read-only user
+  (made, not shown, when it has none), so the engine's rights keep them from changing
+  anything whatever their SQL says, in a read-only transaction too; statements that
+  would leave it or reach outside the database (`COMMIT`, `SET … TRANSACTION`, `\…`,
+  MariaDB's `use`/`source`) are refused before they run, for a clear message. 30
+  seconds by default (the engine's own limit, and Raptr ends the connection, by the id
+  the run printed first, and the client if it's still going), 500 rows per
+  statement. Rows are edited by primary key only. Running queries (and Kill) are those
+  of the database's own and read-only users. Valkey's keys come a page at a time with
+  `SCAN`; only strings are set here.
+
+  **Read-only users** (`<user>_ro`): MariaDB `SELECT, SHOW VIEW` on the database; a
+  PostgreSQL role with `CONNECT`, `USAGE` on its user's schemas, `SELECT` on their tables
+  and default privileges for tables made later (a removed one stays as a role that can't
+  sign in, so older backups that grant it something still restore); a Valkey ACL user
+  `-@all +@read -@write -@dangerous` on every key (Valkey restarts for it). Passwords
+  sealed like the others (`reader:<database>`), made again after every restore. Methods:
+  `database_tables`, `database_table`, `database_rows`, `database_row_save`
+  (`ask_first`), `database_row_delete` (destructive), `database_query` (`ask_first` when
+  `write`), `database_queries`, `database_query_kill` (`ask_first`), `database_keys`,
+  `database_key`, `database_key_set` (`ask_first`), `database_key_delete` (destructive),
+  `database_reader`, `database_reader_add`, `database_reader_password` (`ask_first`),
+  `database_reader_rotate`, `database_reader_remove` (destructive). CLI: `raptr db query
+  <db> "<sql>" [--write] [--reader]`.
 
 ### Blueprints
 

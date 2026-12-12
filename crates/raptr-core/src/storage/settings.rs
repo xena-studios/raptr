@@ -66,6 +66,18 @@ pub struct AppSettings {
     pub webhook_url: Option<String>,
     #[serde(default)]
     pub webhook_power_events: bool,
+    /// Tell the webhook when a database host stops by itself.
+    #[serde(default = "yes")]
+    pub webhook_db_down: bool,
+    /// … when the disk a database host's data is on is nearly full.
+    #[serde(default = "yes")]
+    pub webhook_db_disk: bool,
+    /// … when a database host's connections stay near the most it takes.
+    #[serde(default = "yes")]
+    pub webhook_db_connections: bool,
+    /// … when a database host's scheduled backup fails.
+    #[serde(default = "yes")]
+    pub webhook_db_backups: bool,
     /// The editor "Open in" uses (an id from `integrations::tools`); `None` picks one.
     #[serde(default)]
     pub preferred_editor: Option<String>,
@@ -114,6 +126,10 @@ impl Default for AppSettings {
             text_size: DEFAULT_TEXT_SIZE,
             webhook_url: None,
             webhook_power_events: false,
+            webhook_db_down: true,
+            webhook_db_disk: true,
+            webhook_db_connections: true,
+            webhook_db_backups: true,
             preferred_editor: None,
             preferred_terminal: None,
             preferred_assistant: None,

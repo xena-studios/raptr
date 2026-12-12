@@ -1,16 +1,21 @@
-//! Database imports and exports that run in the background: their progress, and a way to
-//! cancel them. Kept in memory only; finished ones stay listed for a while so the app
-//! can show how they ended. One at a time per database.
+//! Database imports and exports that run in the background, and host backups: their
+//! progress, and a way to cancel them. Kept in memory only; finished ones stay listed for
+//! a while so the app can show how they ended. One at a time per database (per host for
+//! backups). Each change is told as [`Event::DatabaseJob`] (progress at most twice a
+//! second), so the app follows them without asking.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::protocol::{DatabaseJob, DatabaseJobKind, DatabaseJobState};
-use crate::{Error, Result};
+use crate::server::Inner;
+use crate::{Error, Event, Result};
 
 /// How long a finished job stays listed.
 const KEEP_FINISHED: Duration = Duration::from_secs(10 * 60);
+/// Progress is told at most this often.
+const TELL_EVERY: Duration = Duration::from_millis(500);
 
 struct Entry {
     job: DatabaseJob,
@@ -44,6 +49,10 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 pub(crate) struct Job {
     pub job: u64,
     cancel: Arc<AtomicBool>,
+    /// Where its changes are told.
+    events: Option<Weak<Inner>>,
+    /// When progress was last told.
+    told: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Job {
@@ -77,7 +86,41 @@ impl Job {
             cancel: cancel.clone(),
             finished: None,
         });
-        Ok(Job { job, cancel })
+        Ok(Job {
+            job,
+            cancel,
+            events: None,
+            told: Arc::default(),
+        })
+    }
+
+    /// Tells `inner`'s subscribers of its changes from now on (and that it started).
+    pub fn told_to(mut self, inner: &Arc<Inner>) -> Job {
+        self.events = Some(Arc::downgrade(inner));
+        self.tell(true);
+        self
+    }
+
+    /// Sends what it's doing now; progress (not `always`) at most twice a second.
+    fn tell(&self, always: bool) {
+        let Some(inner) = self.events.as_ref().and_then(Weak::upgrade) else {
+            return;
+        };
+        {
+            let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+            if !always && told.is_some_and(|t| t.elapsed() < TELL_EVERY) {
+                return;
+            }
+            *told = Some(Instant::now());
+        }
+        let job = registry()
+            .entries
+            .iter()
+            .find(|e| e.job.job == self.job)
+            .map(|e| e.job.clone());
+        if let Some(job) = job {
+            inner.emit(Event::DatabaseJob(job));
+        }
     }
 
     /// Whether someone asked it to stop.
@@ -93,10 +136,12 @@ impl Job {
         {
             change(&mut e.job);
         }
+        self.tell(false);
     }
 
     pub fn step(&self, step: &str) {
         self.update(|j| j.step = step.to_string());
+        self.tell(true);
     }
 
     /// Marks it finished: done, failed, or cancelled (when it was asked to stop). `note`
@@ -116,6 +161,7 @@ impl Job {
             };
             e.finished = Some(Instant::now());
         }
+        self.tell(true);
     }
 }
 

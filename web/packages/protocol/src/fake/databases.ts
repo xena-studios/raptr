@@ -24,6 +24,8 @@ const ENGINES: Record<
     scheme: string;
     variables: string[];
     ready: string;
+    /** Its versions and their tested releases, oldest first (the first: new hosts'). */
+    lines: { line: string; releases: string[] }[];
   }
 > = {
   mariadb: {
@@ -35,6 +37,10 @@ const ENGINES: Record<
     scheme: "mysql",
     variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
     ready: "mariadbd: ready for connections.",
+    lines: [
+      { line: "11.4", releases: ["11.4.13", "11.4.14"] },
+      { line: "11.8", releases: ["11.8.8", "11.8.9"] },
+    ],
   },
   postgres: {
     name: "PostgreSQL",
@@ -45,6 +51,10 @@ const ENGINES: Record<
     scheme: "postgres",
     variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
     ready: "database system is ready to accept connections",
+    lines: [
+      { line: "17", releases: ["17.11", "17.12"] },
+      { line: "18", releases: ["18.6", "18.7"] },
+    ],
   },
   valkey: {
     name: "Valkey",
@@ -55,19 +65,124 @@ const ENGINES: Record<
     scheme: "redis",
     variables: ["REDIS_HOST", "REDIS_PORT", "REDIS_USER", "REDIS_PASSWORD", "REDIS_URL"],
     ready: "Ready to accept connections tcp",
+    lines: [
+      { line: "8.1", releases: ["8.1.10", "8.1.11"] },
+      { line: "9.1", releases: ["9.1.2", "9.1.3"] },
+    ],
   },
 };
 type Backup = Result<"db_host_backups">[number];
+type Updates = Result<"db_host_updates">;
+type Progress = NonNullable<Updates["progress"]>;
 type Job = Result<"database_jobs">[number];
+type Entry = Result<"db_host_activity">[number];
+type Metrics = Result<"db_host_metrics">;
 type HeldIn = Result<"database_backups">[number];
 
 /** How long a finished import or export stays listed, like the engine. */
 const KEEP_JOBS_MS = 10 * 60_000;
 
-interface FakeHost extends Omit<Host, "databases" | "size_bytes"> {
+interface FakeHost extends Omit<Host, "databases" | "size_bytes" | "reach"> {
   backups: Backup[];
   logs: string[];
+  /** Newest first, like the engine's. */
+  activity: Entry[];
+  /** When it last started (ms). */
+  startedAt: number;
+  /** Its latest update. */
+  update?: Progress;
+  /** What it ran before a major move, kept 7 days for Go back. */
+  previous?: { version: string; release: string; until: string };
+  access: FakeReach;
 }
+
+type Reach = Result<"db_host_reach">;
+type ReachMode = Reach["mode"];
+
+/** A host's setting for other computers, like the engine's (`databases::reach`). */
+interface FakeReach {
+  mode: ReachMode;
+  port: number;
+  allow: Reach["allow"];
+  require_tls: boolean;
+  upnp: boolean;
+  names: string[];
+  refused: number;
+  has_ca: boolean;
+  recent: Reach["recent"];
+}
+
+/** This computer's made-up address on its network. */
+const LAN_IP = "192.168.1.20";
+
+/** An allowlist entry read like the engine reads it: its normal form, whether it's on a
+ *  local network, and whether it's everyone; or why it won't do. */
+function readNet(
+  text: string,
+): { net: string; local: boolean; everyone: boolean; size: { v4: number; v6: number } } | string {
+  const t = text.trim();
+  const bad = `"${t}" isn't an address or a network. Write one like 192.168.1.20, 192.168.1.0/24 or 2001:db8::/32.`;
+  const [addr, prefixText, more] = t.split("/");
+  if (more !== undefined || !addr) return bad;
+  const v4 = addr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const octets = v4.slice(1).map(Number);
+    if (octets.some((o) => o > 255)) return bad;
+    const prefix = prefixText === undefined ? 32 : Number(prefixText);
+    if (!/^\d{1,2}$/.test(prefixText ?? "32") || prefix > 32) return bad;
+    const n = octets.reduce((a, o) => a * 256 + o, 0);
+    const base = Math.floor(n / 2 ** (32 - prefix)) * 2 ** (32 - prefix);
+    const text4 = [24, 16, 8, 0].map((s) => Math.floor(base / 2 ** s) % 256).join(".");
+    const net = prefix === 32 ? text4 : `${text4}/${prefix}`;
+    if (base !== n)
+      return `"${t}" has an address inside the network, not the network itself. Did you mean ${net}?`;
+    const [a = 0, b = 0] = octets;
+    const inLocal =
+      a === 10 ||
+      (a === 172 && b >= 16 && b < 32) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b < 128) ||
+      (a === 169 && b === 254) ||
+      a === 127;
+    const wideEnough = prefix >= (a === 10 || a === 127 ? 8 : a === 172 ? 12 : a === 100 ? 10 : 16);
+    const local4 = inLocal && wideEnough;
+    return {
+      net,
+      local: local4,
+      everyone: prefix === 0,
+      size: { v4: local4 ? 0 : 2 ** (32 - prefix), v6: 0 },
+    };
+  }
+  if (/^[0-9a-f:]+$/i.test(addr) && addr.includes(":")) {
+    const prefix = prefixText === undefined ? 128 : Number(prefixText);
+    if (!/^\d{1,3}$/.test(prefixText ?? "128") || prefix > 128) return bad;
+    const lower = addr.toLowerCase();
+    const net = prefix === 128 ? lower : `${lower}/${prefix}`;
+    const local = /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || lower === "::1";
+    const local6 = local && prefix >= 7;
+    return {
+      net,
+      local: local6,
+      everyone: prefix === 0,
+      size: { v4: 0, v6: local6 ? 0 : 2 ** (128 - prefix) },
+    };
+  }
+  return bad;
+}
+
+/** Compares dotted versions by their numbers: 11.4.9 < 11.4.10. */
+function newer(a: string, b: string): boolean {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++)
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
+/** How long one db_host_metrics keeps a host watched, like the engine. */
+const WATCH_MS = 60_000;
+/** Watched hosts are sampled this often (the engine: every 5 s). */
+const SAMPLE_MS = 2000;
 
 interface FakeLink {
   server: string;
@@ -177,9 +292,15 @@ export class FakeDatabases {
   private readonly installed = new Map<string, Map<string, { local: boolean }>>();
   private readonly jobs: (Job & { finished?: number })[] = [];
   private nextJob = 1;
+  /** Watched hosts, until when (ms). */
+  private readonly watched = new Map<string, number>();
+  /** Hosts whose samples are being sent. */
+  private readonly sampling = new Set<string>();
 
   constructor(private readonly world: DatabaseWorld) {
     const host = this.makeHost("MariaDB", 512, "mariadb");
+    // An older patch release, so the host page offers its update.
+    host.release = "11.4.13";
     host.state = "running";
     host.created = ago(24 * 9);
     host.logs = [
@@ -189,6 +310,19 @@ export class FakeDatabases {
       "2026-12-03 09:12:02 0 [Note] mariadbd: ready for connections.",
       "Version: '11.4.4-MariaDB'  socket: '/run/mysqld/mysqld.sock'  port: 3306  mariadb.org binary distribution",
     ];
+    host.startedAt = Date.now() - 26 * 3_600_000;
+    host.activity = [
+      this.entry("alert", "The disk its data is on has room again: 182 GB free of 494 GB.", {
+        hours: 30,
+        event: "recovered",
+      }),
+      this.entry(
+        "alert",
+        "The disk its data is on is nearly full: 900 MB free of 494 GB. Free some space, or move the container engine's disk somewhere roomier.",
+        { hours: 31, event: "alert" },
+      ),
+    ];
+    host.activity.unshift(this.entry("power", "Started", { hours: 26, event: "start" }));
     host.backups = [
       this.backup(6, true, 182_000),
       this.backup(30, true, 141_000),
@@ -342,6 +476,7 @@ export class FakeDatabases {
       name,
       engine,
       version: spec.version,
+      release: spec.lines[0]?.releases.at(-1) ?? spec.version,
       port: ports.length ? Math.max(...ports) + 1 : spec.firstPort,
       memory_mb: memory,
       keep_running: false,
@@ -350,9 +485,47 @@ export class FakeDatabases {
       created: new Date().toISOString(),
       backups: [],
       logs: [],
+      activity: [],
+      startedAt: 0,
+      access: {
+        mode: "off",
+        port: 0,
+        allow: [],
+        require_tls: true,
+        upnp: false,
+        names: [],
+        refused: 0,
+        has_ca: false,
+        recent: [],
+      },
     };
     this.hosts.set(id, host);
     return host;
+  }
+
+  private entry(
+    kind: string,
+    text: string,
+    {
+      hours = 0,
+      event = null,
+      actor = null,
+    }: { hours?: number; event?: string | null; actor?: string | null } = {},
+  ): Entry {
+    return {
+      time: new Date(Date.now() - hours * 3_600_000).toISOString(),
+      kind,
+      text,
+      actor,
+      detail: null,
+      event,
+      subject: null,
+      tab: null,
+    };
+  }
+
+  private log(h: FakeHost, kind: string, text: string, event: string): void {
+    h.activity.unshift(this.entry(kind, text, { event, actor: "you" }));
   }
 
   private host(id: string): FakeHost {
@@ -368,10 +541,20 @@ export class FakeDatabases {
   }
 
   private view(h: FakeHost): Host {
-    const { backups: _, logs: __, ...rest } = h;
+    const {
+      backups: _,
+      logs: __,
+      activity: ___,
+      startedAt: ____,
+      update: _____,
+      previous: ______,
+      access,
+      ...rest
+    } = h;
     const mine = [...this.dbs.values()].filter((d) => d.host === h.id);
     return {
       ...rest,
+      reach: access.mode,
       databases: mine.length,
       size_bytes: mine.reduce((n, d) => n + d.size_bytes, 0) + 98_000_000,
     };
@@ -408,10 +591,69 @@ export class FakeDatabases {
   }
 
   private setState(h: FakeHost, state: HostState): void {
+    const before = h.state;
     h.state = state;
     const line = state === "running" ? ENGINES[h.engine].ready : `[raptr] state: ${state}`;
     h.logs.push(`${new Date().toISOString().slice(0, 19).replace("T", " ")} 0 [Note] ${line}`);
+    if (state === "running" && before !== "running") {
+      h.startedAt = Date.now();
+      this.log(h, "power", "Started", "start");
+      this.sample(h.id);
+    } else if (state === "stopped" && before !== "stopped") this.log(h, "power", "Stopped", "stop");
+    this.world.emit({ type: "db_host_state", id: h.id, state, error: h.last_error });
     this.changed();
+  }
+
+  /** Made-up but believable numbers for a host. */
+  private metricsOf(h: FakeHost): Metrics {
+    const running = h.state === "running";
+    const mine = [...this.dbs.values()].filter((d) => d.host === h.id);
+    const max =
+      h.engine === "valkey" ? 10_000 : Math.min(500, Math.max(50, Math.floor(h.memory_mb / 5)));
+    const wobble = (base: number, by: number) => Math.round((base + Math.random() * by) * 10) / 10;
+    return {
+      id: h.id,
+      state: h.state,
+      started_at: running ? new Date(h.startedAt).toISOString() : null,
+      cpu_percent: running ? wobble(0.4, 2.2) : null,
+      memory_mb: running ? Math.round(h.memory_mb * 0.38 + Math.random() * 12) : null,
+      memory_limit_mb: h.memory_mb,
+      volume_bytes: running ? mine.reduce((n, d) => n + d.size_bytes, 0) + 98_000_000 : null,
+      disk_free_bytes: running ? 182_000_000_000 : null,
+      disk_total_bytes: running ? 494_000_000_000 : null,
+      connections: running
+        ? mine.reduce((n, d) => n + d.links.length * 4, 2) + Math.floor(Math.random() * 3)
+        : null,
+      max_connections: running ? max : null,
+      databases: mine.map((d) => ({ name: d.name, size_bytes: d.size_bytes })),
+      at: new Date().toISOString(),
+    };
+  }
+
+  /** Sends a watched, running host's numbers every couple of seconds, like the engine. */
+  private sample(id: string): void {
+    if (this.sampling.has(id)) return;
+    const began = Date.now();
+    let n = 0;
+    const tick = () => {
+      const h = this.hosts.get(id);
+      // With delays off (tests), a few samples and no more.
+      const quick = ++n > 3 && Date.now() - began < SAMPLE_MS;
+      if (h?.state !== "running" || (this.watched.get(id) ?? 0) < Date.now() || quick) {
+        this.sampling.delete(id);
+        return;
+      }
+      this.world.emit({ type: "db_host_stats", id, metrics: this.metricsOf(h) });
+      this.world.later(SAMPLE_MS, tick);
+    };
+    if ((this.watched.get(id) ?? 0) < Date.now()) return;
+    this.sampling.add(id);
+    this.world.later(SAMPLE_MS, tick);
+  }
+
+  private jobEvent(job: Job): void {
+    const { finished: _, ...rest } = job as Job & { finished?: number };
+    this.world.emit({ type: "database_job", job: { ...rest } });
   }
 
   private needsConfirm(confirm: boolean | undefined, what: string): void {
@@ -439,15 +681,35 @@ export class FakeDatabases {
     });
   }
 
+  /** What the browser needs to know of a database. */
+  browseInfo(id: string): { engine: Engine; name: string; user: string; port: number } {
+    const d = this.db(id);
+    const h = this.host(d.host);
+    return { engine: h.engine, name: d.name, user: d.user, port: h.port };
+  }
+
   // Methods ------------------------------------------------------------------------
 
   hostsList(): Result<"db_hosts_list"> {
     return [...this.hosts.values()].map((h) => this.view(h));
   }
 
-  hostCreate({ name, engine, memory_mb }: Params<"db_host_create">): Result<"db_host_create"> {
+  hostCreate({
+    name,
+    engine,
+    memory_mb,
+    version,
+  }: Params<"db_host_create">): Result<"db_host_create"> {
     const e = engine ?? "mariadb";
+    const line = version
+      ? ENGINES[e].lines.find((l) => l.line === version || l.releases.includes(version))
+      : ENGINES[e].lines[0];
+    if (!line) throw failed(`Raptr hasn't tested ${ENGINES[e].name} ${version}.`);
     const host = this.makeHost(name?.trim() || ENGINES[e].name, memory_mb ?? ENGINES[e].memory, e);
+    host.version = line.line;
+    host.release = line.releases.includes(version ?? "")
+      ? (version as string)
+      : (line.releases.at(-1) ?? line.line);
     host.backups = [];
     this.changed();
     this.start(host);
@@ -502,10 +764,89 @@ export class FakeDatabases {
   hostBackup({ id }: Params<"db_host_backup">): Result<"db_host_backup"> {
     const h = this.host(id);
     if (h.state !== "running") throw failed(`${h.name} isn't running. Start it first.`);
+    const job: Job & { finished?: number } = {
+      job: this.nextJob++,
+      database: h.id,
+      kind: "backup",
+      file: "Backup",
+      step: `Backing up ${h.name}…`,
+      done: 0,
+      total: null,
+      state: "running",
+      error: null,
+    };
+    this.jobs.push(job);
+    this.jobEvent(job);
     const b = this.backup(0, false, 96_000);
     h.backups.unshift(b);
+    this.finish(job, "done");
     this.changed();
     return b;
+  }
+
+  metrics({ id }: Params<"db_host_metrics">): Result<"db_host_metrics"> {
+    const h = this.host(id);
+    this.watched.set(id, Date.now() + WATCH_MS);
+    this.sample(id);
+    return this.metricsOf(h);
+  }
+
+  /** The doctor's database checks: every host answers and keeps to this computer. */
+  doctor(): Result<"doctor"> {
+    const checks: Result<"doctor"> = [];
+    if (this.hosts.size === 0) return checks;
+    checks.push({ title: "Database passwords", status: "ok", detail: "Readable.", fix: null });
+    for (const h of this.hosts.values()) {
+      const running = h.state === "running";
+      checks.push({
+        title: `${h.name}: answers`,
+        status: running || h.state === "stopped" ? "ok" : "fail",
+        detail: running
+          ? `Running on port ${h.port}.`
+          : h.state === "stopped"
+            ? "Stopped. It starts with the servers that use it."
+            : (h.last_error ?? "It isn't running."),
+        fix:
+          running || h.state === "stopped"
+            ? null
+            : "Start it from Databases, or look at its logs there.",
+      });
+      checks.push(
+        h.state === "data_gone"
+          ? {
+              title: `${h.name}: data`,
+              status: "fail",
+              detail:
+                "Its volume is gone: the container engine was reset, or another one is in use.",
+              fix: "Open it in Databases: restore its newest backup.",
+            }
+          : {
+              title: `${h.name}: data`,
+              status: "ok",
+              detail: "Its volume is there, with its data.",
+              fix: null,
+            },
+      );
+      if (running) {
+        checks.push({
+          title: `${h.name}: disk`,
+          status: "ok",
+          detail: "182 GB free of 494 GB.",
+          fix: null,
+        });
+        checks.push({
+          title: `${h.name}: ports`,
+          status: "ok",
+          detail: "Only this computer can reach it (127.0.0.1).",
+          fix: null,
+        });
+      }
+    }
+    return checks;
+  }
+
+  hostActivity({ id, limit }: Params<"db_host_activity">): Result<"db_host_activity"> {
+    return this.host(id).activity.slice(0, limit ?? 100);
   }
 
   hostRestore({ id, backup, confirm }: Params<"db_host_restore">): Result<"db_host_restore"> {
@@ -521,6 +862,132 @@ export class FakeDatabases {
     return { message: `Restored ${h.name} from ${new Date(b.created).toLocaleString()}.` };
   }
 
+  hostUpdates({ id }: Params<"db_host_updates">): Result<"db_host_updates"> {
+    const h = this.host(id);
+    const lines = ENGINES[h.engine].lines;
+    const own = lines.find((l) => l.line === h.version);
+    const newest = own?.releases.at(-1);
+    return {
+      id,
+      version: h.version,
+      release: h.release,
+      patch: newest && newer(newest, h.release) ? newest : null,
+      majors: lines.filter((l) => newer(l.line, h.version)).map((l) => l.line),
+      go_back: h.previous ? { version: h.previous.version, until: h.previous.until } : null,
+      progress: h.update ? { ...h.update, steps: [...h.update.steps] } : null,
+    };
+  }
+
+  hostUpdate({ id, to, confirm }: Params<"db_host_update">): Result<"db_host_update"> {
+    const h = this.host(id);
+    this.needsConfirm(
+      confirm,
+      `Update ${h.name}? Stop the servers using it first; it's backed up, then stops for a moment.`,
+    );
+    if (h.state === "data_gone") throw failed(`${h.name}'s data is gone: restore a backup first.`);
+    if (h.update?.state === "running") throw failed(`${h.name} is updating already.`);
+    const options = this.hostUpdates({ id });
+    const lines = ENGINES[h.engine].lines;
+    const line = to ? lines.find((l) => l.line === to || l.releases.includes(to)) : undefined;
+    if (to && !line) throw failed(`Raptr hasn't tested ${ENGINES[h.engine].name} ${to}.`);
+    const major = !!line && line.line !== h.version;
+    const release = line
+      ? to && line.releases.includes(to)
+        ? to
+        : (line.releases.at(-1) as string)
+      : options.patch;
+    if (!release) throw failed("It's up to date: no newer release of its version is out.");
+    if (!major && !newer(release, h.release)) throw failed(`It already runs ${release} or newer.`);
+    if (major && line && !newer(line.line, h.version))
+      throw failed(`${ENGINES[h.engine].name} can't go back to an older version.`);
+    // Every update needs the servers stopped: what they'd write during it would be lost if
+    // it goes back to the backup from before.
+    for (const d of this.dbs.values())
+      if (d.host === id)
+        this.needsStopped(
+          d,
+          major
+            ? `move it to ${ENGINES[h.engine].name} ${line?.line}`
+            : `update it to ${ENGINES[h.engine].name} ${release}`,
+        );
+    if (major) {
+      if (h.previous)
+        throw failed(`${h.name} still keeps its ${h.previous.version} data. Go back first.`);
+    }
+    const from = h.release;
+    const steps = major
+      ? [
+          `Backing up ${h.name}`,
+          `Stopping ${from}`,
+          `Setting up ${release} on a new volume`,
+          "Putting the databases and their users in",
+          `Checking ${release}`,
+        ]
+      : [`Backing up ${h.name}`, `Stopping ${from}`, `Starting ${release}`, `Checking ${release}`];
+    const update: Progress = {
+      from,
+      to: release,
+      major,
+      state: "running",
+      steps: [],
+      detail: null,
+      message: null,
+    };
+    h.update = update;
+    h.backups.unshift(
+      this.backup(
+        0,
+        false,
+        12_000,
+        major ? `Before moving to ${release}` : `Before update to ${release}`,
+      ),
+    );
+    this.changed();
+    for (const [i, text] of steps.entries())
+      this.world.later(400 * (i + 1), () => {
+        update.steps.push(text);
+        this.changed();
+      });
+    this.world.later(400 * (steps.length + 1), () => {
+      const oldVersion = h.version;
+      h.release = release;
+      if (major && line) {
+        h.version = line.line;
+        const until = new Date(Date.now() + 7 * 86_400_000).toISOString();
+        h.previous = { version: oldVersion, release: from, until };
+        update.message = `${h.name} moved from ${from} to ${release}. Its ${from} data is kept for 7 days for Go back.`;
+      } else update.message = `${h.name} updated from ${from} to ${release}.`;
+      update.steps.push(major ? `Moved to ${release}` : `Updated to ${release}`);
+      update.state = "done";
+      this.changed();
+    });
+    return {
+      id,
+      from,
+      to: release,
+      major,
+      next: "Follow it with db_host_updates.",
+    };
+  }
+
+  hostGoBack({ id, confirm }: Params<"db_host_go_back">): Result<"db_host_go_back"> {
+    const h = this.host(id);
+    const p = h.previous;
+    if (!p) throw failed(`${h.name} has no older version to go back to.`);
+    this.needsConfirm(confirm, `Put ${h.name} back on ${p.version}?`);
+    for (const d of this.dbs.values())
+      if (d.host === id) this.needsStopped(d, `go back to ${ENGINES[h.engine].name} ${p.version}`);
+    const from = h.release;
+    h.backups.unshift(this.backup(0, false, 12_000, `Before going back to ${p.version}`));
+    h.version = p.version;
+    h.release = p.release;
+    h.previous = undefined;
+    this.changed();
+    return {
+      message: `${h.name} is back on ${p.release}. What was written on ${from} is in the backup "Before going back to ${p.version}".`,
+    };
+  }
+
   hostKeepData({ id }: Params<"db_host_keep_data">): Result<"db_host_keep_data"> {
     const h = this.host(id);
     if (h.state !== "data_gone") throw failed(`${h.name}'s data isn't gone.`);
@@ -528,6 +995,161 @@ export class FakeDatabases {
     this.start(h);
     this.changed();
     return { message: "Kept its data, and it's running." };
+  }
+
+  reach({ id }: Params<"db_host_reach">): Result<"db_host_reach"> {
+    const h = this.host(id);
+    const a = h.access;
+    const open = a.mode !== "off" && a.port !== 0;
+    const port = a.port || ENGINES[h.engine].firstPort + 20_000;
+    const address = a.names[0] ?? (a.mode === "internet" ? "203.0.113.9" : LAN_IP);
+    const caFile = `raptr-${h.id}-ca.pem`;
+    const addresses = [...a.names, ...(a.mode === "internet" ? ["203.0.113.9"] : []), LAN_IP].map(
+      (x) => `${x}:${port}`,
+    );
+    return {
+      id,
+      mode: a.mode,
+      port: a.port,
+      allow: a.allow.map((e) => ({ ...e })),
+      require_tls: a.require_tls,
+      upnp: a.upnp,
+      names: [...a.names],
+      listening: open && h.state === "running",
+      problem:
+        open && h.state !== "running"
+          ? `${h.name} isn't running, so other computers can't connect until it starts.`
+          : null,
+      router:
+        open && a.mode === "internet" && a.upnp
+          ? `Port ${port} is forwarded on your router.`
+          : null,
+      refused: a.refused,
+      passed: open ? 3 : 0,
+      addresses,
+      suggested: "192.168.1.0/24",
+      has_ca: a.has_ca,
+      ca_file: caFile,
+      connections: [...this.dbs.values()]
+        .filter((d) => d.host === id)
+        .map((d) =>
+          remoteConnection(h.engine, address, port, d.name, d.user, a.require_tls, caFile),
+        ),
+      recent: a.recent.map((r) => ({ ...r })),
+    };
+  }
+
+  reachSet(p: Params<"db_host_reach_set">): Result<"db_host_reach_set"> {
+    const h = this.host(p.id);
+    const old = h.access;
+    let allow = old.allow;
+    if (p.allow) {
+      allow = [];
+      for (const e of p.allow) {
+        const n = readNet(e.address);
+        if (typeof n === "string") throw failed(n);
+        const note = (e.note ?? "").trim().slice(0, 100);
+        if (!allow.some((x) => x.address === n.net)) allow.push({ address: n.net, note });
+      }
+    }
+    if (p.mode === "internet" && p.require_tls === false)
+      throw failed(
+        "Over the internet, connections must use TLS. Turn TLS off only for the local network.",
+      );
+    const requireTls = p.mode === "internet" ? true : (p.require_tls ?? old.require_tls);
+    const names = p.names
+      ? [...new Set(p.names.map((n) => n.trim().toLowerCase().replace(/\.$/, "")).filter(Boolean))]
+      : old.names;
+    for (const n of names)
+      if (!/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$|^[0-9a-f:.]+$/.test(n))
+        throw failed(`"${n}" isn't a name or address a certificate can have.`);
+    if (p.port != null && p.port < 1024) throw failed("Pick a port from 1024 to 65535.");
+    const port =
+      p.port ?? (p.mode === "off" || old.port ? old.port : ENGINES[h.engine].firstPort + 20_000);
+    const next: FakeReach = {
+      ...old,
+      mode: p.mode,
+      port,
+      allow,
+      require_tls: requireTls,
+      upnp: p.upnp ?? old.upnp,
+      names,
+    };
+    if (p.mode !== "off") {
+      const nets = allow.map((e) => readNet(e.address)).filter((n) => typeof n !== "string");
+      if (nets.length === 0)
+        throw failed(
+          "Add who may connect first: an address like 192.168.1.20 or a network like 192.168.1.0/24.",
+        );
+      const outside = nets.find((n) => !n.local);
+      if (p.mode === "lan" && outside)
+        throw failed(
+          `${outside.net} isn't on a local network, so it can't connect over the local network. Choose the internet for it, or allow local addresses only.`,
+        );
+      const v4 = nets.reduce((a, n) => a + n.size.v4, 0);
+      const v6 = nets.reduce((a, n) => a + n.size.v6, 0);
+      const wide = v4 >= 2 ** 24 || v6 >= 2 ** 96;
+      if (p.mode === "internet" && wide && !p.everyone)
+        throw failed(
+          "That list lets a large part of the internet (or all of it: 0.0.0.0/0, ::/0) try to sign in to these databases, with only the password in the way. Allow just the addresses that need it, or confirm opening to everyone.",
+        );
+      const rank = { off: 0, lan: 1, internet: 2 } as const;
+      const wider =
+        rank[p.mode] > rank[old.mode] ||
+        allow.some((e) => !old.allow.some((o) => o.address === e.address)) ||
+        (old.require_tls && !requireTls) ||
+        (p.mode === "internet" && next.upnp && !old.upnp);
+      if (wider)
+        this.needsConfirm(
+          p.confirm,
+          `This lets more computers connect to the database host ${h.name}. Ask the user first.`,
+        );
+      if (requireTls) next.has_ca = true;
+    }
+    const who = allow.map((e) => e.address).join(", ");
+    const text =
+      p.mode === "off"
+        ? `${h.name} closed to other computers`
+        : p.mode === "lan"
+          ? `${h.name} open to the local network on port ${port} for ${who}${requireTls ? "" : ", without TLS"}`
+          : `${h.name} open to the internet on port ${port} for ${who}`;
+    next.recent = [{ time: new Date().toISOString(), text, detail: null }, ...old.recent].slice(
+      0,
+      20,
+    );
+    h.access = next;
+    // Someone not on the list tries a moment later, as happens.
+    if (p.mode !== "off" && h.state === "running")
+      this.world.later(1500, () => {
+        if (h.access.mode === "off") return;
+        h.access.refused += 1;
+        h.access.recent.unshift({
+          time: new Date().toISOString(),
+          text: "Refused a connection from 192.168.1.77: not on the list",
+          detail: null,
+        });
+        this.changed();
+      });
+    this.changed();
+    let message = p.mode === "off" ? "Closed to other computers." : "Saved.";
+    if (p.mode !== "off" && h.state !== "running")
+      message += ` Other computers can connect once ${h.name} is running.`;
+    return { message, reach: this.reach({ id: p.id }) };
+  }
+
+  ca({ id, save_to }: Params<"db_host_ca">): Result<"db_host_ca"> {
+    const h = this.host(id);
+    h.access.has_ca = true;
+    if (save_to != null && !/\.(pem|crt)$/i.test(save_to))
+      throw new RpcError(
+        ErrorCode.InvalidParams,
+        "save_to must be a full path ending in .pem or .crt",
+      );
+    return {
+      pem: `-----BEGIN CERTIFICATE-----\nMIIBfake${h.id}CA\n-----END CERTIFICATE-----\n`,
+      file_name: `raptr-${h.id}-ca.pem`,
+      saved_to: save_to ?? null,
+    };
   }
 
   list({ server }: Params<"databases_list">): Result<"databases_list"> {
@@ -815,6 +1437,7 @@ export class FakeDatabases {
       error: null,
     };
     this.jobs.push(job);
+    this.jobEvent(job);
     const d = this.db(database);
     if (kind === "import") this.backUpFirst(d);
     const size = total ?? 1_800_000;
@@ -823,6 +1446,7 @@ export class FakeDatabases {
       if (job.state !== "running") return;
       if (kind === "import" && n > 0) job.step = "Importing…";
       job.done = Math.round((size * n) / steps);
+      this.jobEvent(job);
       if (breaks && n === steps / 2) {
         this.finish(
           job,
@@ -847,6 +1471,7 @@ export class FakeDatabases {
     job.error = error ?? null;
     job.step = { running: job.step, done: "Done", failed: "Failed", cancelled: "Cancelled" }[state];
     job.finished = Date.now();
+    this.jobEvent(job);
     if (job.kind === "import") this.changed();
   }
 
@@ -871,4 +1496,47 @@ export class FakeDatabases {
     );
     return { cancelled: true };
   }
+}
+
+/** How another computer connects to one database, like the engine's. */
+function remoteConnection(
+  engine: Engine,
+  address: string,
+  port: number,
+  database: string,
+  user: string,
+  tls: boolean,
+  caFile: string,
+): Reach["connections"][number] {
+  const at = address.includes(":") ? `[${address}]` : address;
+  if (engine === "mariadb")
+    return {
+      database,
+      user,
+      url: tls
+        ? `jdbc:mariadb://${at}:${port}/${database}?sslMode=verify-full&serverSslCert=${caFile}`
+        : `mysql://${user}@${at}:${port}/${database}`,
+      command: tls
+        ? `mariadb --host=${address} --port=${port} --user=${user} --password --ssl-ca=${caFile} --ssl-verify-server-cert ${database}`
+        : `mariadb --host=${address} --port=${port} --user=${user} --password ${database}`,
+    };
+  if (engine === "postgres")
+    return {
+      database,
+      user,
+      url: tls
+        ? `postgres://${user}@${at}:${port}/${database}?sslmode=verify-full&sslrootcert=${caFile}`
+        : `postgres://${user}@${at}:${port}/${database}`,
+      command: tls
+        ? `psql "host=${address} port=${port} user=${user} dbname=${database} sslmode=verify-full sslrootcert=${caFile}"`
+        : `psql "host=${address} port=${port} user=${user} dbname=${database}"`,
+    };
+  return {
+    database,
+    user,
+    url: `${tls ? "rediss" : "redis"}://${user}@${at}:${port}`,
+    command: tls
+      ? `valkey-cli --tls --cacert ${caFile} -h ${address} -p ${port} --user ${user} --askpass`
+      : `valkey-cli -h ${address} -p ${port} --user ${user} --askpass`,
+  };
 }

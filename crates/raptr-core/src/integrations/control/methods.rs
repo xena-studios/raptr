@@ -562,6 +562,12 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         m if super::databases::METHODS.contains(&m) => {
             super::databases::dispatch(core, m, params).await
         }
+        m if super::db_health::METHODS.contains(&m) => {
+            super::db_health::dispatch(core, m, params).await
+        }
+        m if super::database_browser::METHODS.contains(&m) => {
+            super::database_browser::dispatch(core, m, params).await
+        }
         m if super::backups::METHODS.contains(&m) => {
             super::backups::dispatch(core, m, params).await
         }

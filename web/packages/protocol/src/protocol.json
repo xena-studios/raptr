@@ -3798,6 +3798,10 @@
               "description": "The version line: \"11.4\", \"17\", \"8.1\".",
               "type": "string"
             },
+            "release": {
+              "description": "The release it runs: \"11.4.14\" (its line, when Raptr's versions table doesn't\nhave its image).",
+              "type": "string"
+            },
             "port": {
               "description": "Its port on this computer (127.0.0.1 only).",
               "type": "integer",
@@ -3864,6 +3868,26 @@
               "format": "uint64",
               "minimum": 0
             },
+            "reach": {
+              "description": "Who else can connect: off (only this computer and its linked servers), lan or\ninternet (see db_host_reach).",
+              "oneOf": [
+                {
+                  "description": "Nobody else (the default).",
+                  "type": "string",
+                  "const": "off"
+                },
+                {
+                  "description": "Computers on the local network that are on the list.",
+                  "type": "string",
+                  "const": "lan"
+                },
+                {
+                  "description": "Computers anywhere that are on the list; TLS always.",
+                  "type": "string",
+                  "const": "internet"
+                }
+              ]
+            },
             "created": {
               "description": "RFC 3339.",
               "type": "string"
@@ -3874,6 +3898,7 @@
             "name",
             "engine",
             "version",
+            "release",
             "port",
             "memory_mb",
             "keep_running",
@@ -3881,6 +3906,7 @@
             "last_error",
             "databases",
             "size_bytes",
+            "reach",
             "created"
           ]
         },
@@ -3921,6 +3947,14 @@
             "format": "uint32",
             "minimum": 0,
             "default": null
+          },
+          "version": {
+            "description": "A version (\"11.4\", \"11.8\", \"17\", \"18\", \"8.1\", \"9.1\") or one of its tested\nreleases; defaults to the engine's first version, newest release.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "type": "object"
@@ -3931,6 +3965,7 @@
           "name",
           "engine",
           "version",
+          "release",
           "port",
           "memory_mb",
           "keep_running",
@@ -3938,6 +3973,7 @@
           "last_error",
           "databases",
           "size_bytes",
+          "reach",
           "created"
         ],
         "properties": {
@@ -3958,6 +3994,10 @@
           },
           "version": {
             "description": "The version line: \"11.4\", \"17\", \"8.1\".",
+            "type": "string"
+          },
+          "release": {
+            "description": "The release it runs: \"11.4.14\" (its line, when Raptr's versions table doesn't\nhave its image).",
             "type": "string"
           },
           "port": {
@@ -4025,6 +4065,26 @@
             ],
             "format": "uint64",
             "minimum": 0
+          },
+          "reach": {
+            "description": "Who else can connect: off (only this computer and its linked servers), lan or\ninternet (see db_host_reach).",
+            "oneOf": [
+              {
+                "description": "Nobody else (the default).",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Computers on the local network that are on the list.",
+                "type": "string",
+                "const": "lan"
+              },
+              {
+                "description": "Computers anywhere that are on the list; TLS always.",
+                "type": "string",
+                "const": "internet"
+              }
+            ]
           },
           "created": {
             "description": "RFC 3339.",
@@ -4222,6 +4282,601 @@
             "type": "string"
           }
         },
+        "type": "object"
+      }
+    },
+    "db_host_reach": {
+      "description": "Who can connect to a database host from other computers (off by default: only this computer and its linked servers), the allowed addresses, the port, whether Raptr is listening, refused connections, and how a client elsewhere connects with TLS.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "mode",
+          "port",
+          "allow",
+          "require_tls",
+          "upnp",
+          "names",
+          "listening",
+          "problem",
+          "router",
+          "refused",
+          "passed",
+          "addresses",
+          "suggested",
+          "has_ca",
+          "ca_file",
+          "connections",
+          "recent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "Who can connect to a database host besides this computer and its linked servers.",
+            "oneOf": [
+              {
+                "description": "Nobody else (the default).",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Computers on the local network that are on the list.",
+                "type": "string",
+                "const": "lan"
+              },
+              {
+                "description": "Computers anywhere that are on the list; TLS always.",
+                "type": "string",
+                "const": "internet"
+              }
+            ]
+          },
+          "port": {
+            "description": "The port other computers connect to (0 until it's first opened).",
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "allow": {
+            "type": "array",
+            "items": {
+              "description": "An address or network allowed to connect.",
+              "type": "object",
+              "properties": {
+                "address": {
+                  "description": "An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "What it is: \"Alex's laptop\".",
+                  "type": "string",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "address",
+                "note"
+              ]
+            }
+          },
+          "require_tls": {
+            "type": "boolean"
+          },
+          "upnp": {
+            "type": "boolean"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "listening": {
+            "description": "Raptr is listening for other computers now (only while the host runs).",
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why other computers can't connect though it's open (its port is taken, it isn't\nrunning, a firewall).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "router": {
+            "description": "The router's answer, with UPnP.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refused": {
+            "description": "Connections refused and let through since Raptr started listening.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "passed": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "addresses": {
+            "description": "Where other computers connect: `192.168.1.20:33306`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "suggested": {
+            "description": "This computer's local network, to allow: `192.168.1.0/24`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_ca": {
+            "description": "The host has its CA certificate (db_host_ca).",
+            "type": "boolean"
+          },
+          "ca_file": {
+            "description": "The CA certificate's file name: `raptr-mariadb-ca.pem`.",
+            "type": "string"
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "description": "How another computer connects to one database (without its password).",
+              "type": "object",
+              "properties": {
+                "database": {
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "url": {
+                  "description": "For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,\n`jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.",
+                  "type": "string"
+                },
+                "command": {
+                  "description": "The engine's own client, asking for the password.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "database",
+                "user",
+                "url",
+                "command"
+              ]
+            }
+          },
+          "recent": {
+            "description": "Refused connections and changes, newest first.",
+            "type": "array",
+            "items": {
+              "description": "A recent line in the host's activity: a refused connection, a change.",
+              "type": "object",
+              "properties": {
+                "time": {
+                  "description": "RFC 3339.",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "time",
+                "text",
+                "detail"
+              ]
+            }
+          }
+        },
+        "description": "A database host's setting for other computers, and how it's going.",
+        "type": "object"
+      }
+    },
+    "db_host_reach_set": {
+      "description": "Open a database host to other computers on the local network or the internet, change who may connect (addresses and networks), or close it (off). Only listed addresses get in, and TLS is required (always over the internet). Letting more in needs confirm: ask the user first, and never allow every address (0.0.0.0/0) without warning them that anyone could then try passwords. Closing never needs asking.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "mode"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "mode": {
+            "description": "off, lan (computers on the local network) or internet.",
+            "oneOf": [
+              {
+                "description": "Nobody else (the default).",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Computers on the local network that are on the list.",
+                "type": "string",
+                "const": "lan"
+              },
+              {
+                "description": "Computers anywhere that are on the list; TLS always.",
+                "type": "string",
+                "const": "internet"
+              }
+            ]
+          },
+          "allow": {
+            "description": "Who may connect: the whole list, replacing it. Empty: keep the current list.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "An address or network allowed to connect.",
+              "type": "object",
+              "properties": {
+                "address": {
+                  "description": "An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "What it is: \"Alex's laptop\".",
+                  "type": "string",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "address"
+              ]
+            },
+            "default": null
+          },
+          "port": {
+            "description": "The port other computers connect to. Empty: the current one, or the next free one\nfrom Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "default": null
+          },
+          "require_tls": {
+            "description": "Refuse connections that don't use TLS (the default). Always on for internet.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "upnp": {
+            "description": "For internet: forward the port on the router (UPnP) while the host runs.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "names": {
+            "description": "Other names clients use for this computer (a DNS name pointing at it), added to\nthe host's certificate. The whole list, replacing it.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          },
+          "everyone": {
+            "description": "Must be true to allow every address (0.0.0.0/0 or ::/0) over the internet: then\nanyone can try passwords. Ask the user first, with that warning.",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool lets in anything that can't connect now (a wider\nmode, more addresses, TLS off, UPnP). Ask the user first. Closing never needs it.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message",
+          "reach"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened: \"Saved.\", \"Saved. MariaDB restarted to turn TLS on.\"",
+            "type": "string"
+          },
+          "reach": {
+            "description": "A database host's setting for other computers, and how it's going.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "mode": {
+                "description": "Who can connect to a database host besides this computer and its linked servers.",
+                "oneOf": [
+                  {
+                    "description": "Nobody else (the default).",
+                    "type": "string",
+                    "const": "off"
+                  },
+                  {
+                    "description": "Computers on the local network that are on the list.",
+                    "type": "string",
+                    "const": "lan"
+                  },
+                  {
+                    "description": "Computers anywhere that are on the list; TLS always.",
+                    "type": "string",
+                    "const": "internet"
+                  }
+                ]
+              },
+              "port": {
+                "description": "The port other computers connect to (0 until it's first opened).",
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "allow": {
+                "type": "array",
+                "items": {
+                  "description": "An address or network allowed to connect.",
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "description": "An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).",
+                      "type": "string"
+                    },
+                    "note": {
+                      "description": "What it is: \"Alex's laptop\".",
+                      "type": "string",
+                      "default": ""
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "address",
+                    "note"
+                  ]
+                }
+              },
+              "require_tls": {
+                "type": "boolean"
+              },
+              "upnp": {
+                "type": "boolean"
+              },
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "listening": {
+                "description": "Raptr is listening for other computers now (only while the host runs).",
+                "type": "boolean"
+              },
+              "problem": {
+                "description": "Why other computers can't connect though it's open (its port is taken, it isn't\nrunning, a firewall).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "router": {
+                "description": "The router's answer, with UPnP.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "refused": {
+                "description": "Connections refused and let through since Raptr started listening.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "passed": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "addresses": {
+                "description": "Where other computers connect: `192.168.1.20:33306`.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "suggested": {
+                "description": "This computer's local network, to allow: `192.168.1.0/24`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "has_ca": {
+                "description": "The host has its CA certificate (db_host_ca).",
+                "type": "boolean"
+              },
+              "ca_file": {
+                "description": "The CA certificate's file name: `raptr-mariadb-ca.pem`.",
+                "type": "string"
+              },
+              "connections": {
+                "type": "array",
+                "items": {
+                  "description": "How another computer connects to one database (without its password).",
+                  "type": "object",
+                  "properties": {
+                    "database": {
+                      "type": "string"
+                    },
+                    "user": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "description": "For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,\n`jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.",
+                      "type": "string"
+                    },
+                    "command": {
+                      "description": "The engine's own client, asking for the password.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "database",
+                    "user",
+                    "url",
+                    "command"
+                  ]
+                }
+              },
+              "recent": {
+                "description": "Refused connections and changes, newest first.",
+                "type": "array",
+                "items": {
+                  "description": "A recent line in the host's activity: a refused connection, a change.",
+                  "type": "object",
+                  "properties": {
+                    "time": {
+                      "description": "RFC 3339.",
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "time",
+                    "text",
+                    "detail"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "mode",
+              "port",
+              "allow",
+              "require_tls",
+              "upnp",
+              "names",
+              "listening",
+              "problem",
+              "router",
+              "refused",
+              "passed",
+              "addresses",
+              "suggested",
+              "has_ca",
+              "ca_file",
+              "connections",
+              "recent"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_ca": {
+      "description": "A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. Made the first time it's asked for. It's public: no key is in it.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "save_to": {
+            "description": "Also save it to this new file on this computer (an absolute path ending in .pem\nor .crt). Nothing there is replaced.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "pem",
+          "file_name",
+          "saved_to"
+        ],
+        "properties": {
+          "pem": {
+            "description": "PEM.",
+            "type": "string"
+          },
+          "file_name": {
+            "description": "A name to save it as: `raptr-mariadb-ca.pem`.",
+            "type": "string"
+          },
+          "saved_to": {
+            "description": "Where it was saved, when asked to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "A host's CA certificate: what clients on other computers check its certificate\nagainst.",
         "type": "object"
       }
     },
@@ -4492,6 +5147,252 @@
           },
           "backup": {
             "description": "The backup's name, from db_host_backups.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_updates": {
+      "description": "What a database host can update to: a newer patch release of its version (an update in place) and newer versions (major moves), plus how its latest update went (steps, and whether it rolled back) and, after a major move, the version it can go back to.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "version",
+          "release",
+          "patch",
+          "majors",
+          "go_back",
+          "progress"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "description": "The version line: \"11.4\".",
+            "type": "string"
+          },
+          "release": {
+            "description": "The release it runs: \"11.4.13\".",
+            "type": "string"
+          },
+          "patch": {
+            "description": "A newer release of its version, which db_host_update installs in place (backed up\nfirst, rolled back if it doesn't check clean).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "majors": {
+            "description": "Newer versions (\"11.8\"): each a major move with db_host_update's to, into a new\nvolume, with every linked server stopped first.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "go_back": {
+            "description": "After a major move: the version db_host_go_back returns to, for 7 days.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "version": {
+                "description": "The version it ran before: \"11.4\".",
+                "type": "string"
+              },
+              "until": {
+                "description": "Until when its old data is kept (RFC 3339).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "until"
+            ]
+          },
+          "progress": {
+            "description": "Its latest update since Raptr started.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "from": {
+                "description": "The release it ran: \"11.4.13\".",
+                "type": "string"
+              },
+              "to": {
+                "description": "The release it's going to: \"11.4.14\".",
+                "type": "string"
+              },
+              "major": {
+                "description": "A move to another version, into a new volume.",
+                "type": "boolean"
+              },
+              "state": {
+                "description": "How a host's update is going.",
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "running",
+                      "done"
+                    ]
+                  },
+                  {
+                    "description": "It didn't work, and the host is back as it was.",
+                    "type": "string",
+                    "const": "rolled_back"
+                  },
+                  {
+                    "description": "It didn't work, and going back didn't either: see message.",
+                    "type": "string",
+                    "const": "failed"
+                  }
+                ]
+              },
+              "steps": {
+                "description": "What it did so far, oldest first.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "detail": {
+                "description": "What it's doing right now (a download's progress).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "How it ended, in a sentence.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "major",
+              "state",
+              "steps",
+              "detail",
+              "message"
+            ]
+          }
+        },
+        "description": "What a database host can update to.",
+        "type": "object"
+      }
+    },
+    "db_host_update": {
+      "description": "Update a database host; every server linked to it must be stopped first. Without to: its newer patch release, in place (backed up first, checked after, rolled back to the old release and the backup if it doesn't check clean). With to (a newer version from db_host_updates, e.g. \"11.8\"): a major move into a new volume, the old one kept 7 days for db_host_go_back. Returns at once; follow it with db_host_updates. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "to": {
+            "description": "Empty: its newer patch release. Or a version from db_host_updates' majors (\"11.8\")\nfor a major move, or one of its releases.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "from",
+          "to",
+          "major",
+          "next"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "major": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_go_back": {
+      "description": "Within 7 days of a major move, put a database host back on the version and data it had before. What was written since the move is backed up, then left behind. Linked servers must be stopped. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
             "type": "string"
           },
           "confirm": {
@@ -5324,7 +6225,7 @@
       }
     },
     "database_jobs": {
-      "description": "Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes).",
+      "description": "Database imports, exports and host backups, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). database_job events follow them as they go.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -5353,18 +6254,27 @@
               "minimum": 0
             },
             "database": {
-              "description": "The database's id.",
+              "description": "The database's id (for a backup, the host's).",
               "type": "string"
             },
             "kind": {
-              "type": "string",
-              "enum": [
-                "import",
-                "export"
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "import",
+                    "export"
+                  ]
+                },
+                {
+                  "description": "A backup of a whole host: its database is the host's id.",
+                  "type": "string",
+                  "const": "backup"
+                }
               ]
             },
             "file": {
-              "description": "The file it reads (import) or writes (export).",
+              "description": "The file it reads (import) or writes (export); for a backup, its note.",
               "type": "string"
             },
             "step": {
@@ -5445,6 +6355,1673 @@
           "cancelled": {
             "description": "False if it wasn't running.",
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_metrics": {
+      "description": "How a database host is doing: its state and uptime, CPU and memory, what its data takes on disk and the disk's free space, open connections against the most it takes, and each database's size. While the app keeps asking (at least once a minute), db_host_stats events follow every few seconds.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "state",
+          "started_at",
+          "cpu_percent",
+          "memory_mb",
+          "memory_limit_mb",
+          "volume_bytes",
+          "disk_free_bytes",
+          "disk_total_bytes",
+          "connections",
+          "max_connections",
+          "databases",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What a database host is doing.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "starting",
+                  "running",
+                  "stopping"
+                ]
+              },
+              {
+                "description": "It didn't start, or stopped by itself (see last_error).",
+                "type": "string",
+                "const": "failed"
+              },
+              {
+                "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                "type": "string",
+                "const": "data_gone"
+              },
+              {
+                "description": "No container engine is running.",
+                "type": "string",
+                "const": "no_engine"
+              }
+            ]
+          },
+          "started_at": {
+            "description": "When it started (RFC 3339), while it runs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpu_percent": {
+            "description": "Share of the whole computer's CPU, 0 to 100.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "memory_limit_mb": {
+            "description": "The most memory it may use.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "volume_bytes": {
+            "description": "What its volume (its data) takes on disk.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "disk_free_bytes": {
+            "description": "Free space on the container engine's disk, where the volume lives.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "disk_total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "connections": {
+            "description": "Open connections (not counting Raptr's own check).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "max_connections": {
+            "description": "The most connections it takes.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "databases": {
+            "description": "Each database's size, as last read.",
+            "type": "array",
+            "items": {
+              "description": "One database's size.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Its name in the engine.",
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "name",
+                "size_bytes"
+              ]
+            }
+          },
+          "at": {
+            "description": "When these were read (RFC 3339).",
+            "type": "string"
+          }
+        },
+        "description": "How a database host is doing. Numbers it couldn't read (it isn't running, or the\nengine didn't say) are empty.",
+        "type": "object"
+      }
+    },
+    "db_host_activity": {
+      "description": "What happened to a database host, newest first: starts, stops, crashes, backups and alerts (disk nearly full, connections near the most it takes, a scheduled backup that failed) and their recoveries.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "At most this many, newest first (default 100).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "power, crash, install, settings, backup, files, addons, schedule, players, network\nor alert (database hosts').",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "actor": {
+              "description": "Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto\n(automatic backups, updates, restart after a crash, stop when empty) or raptr.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "detail": {
+              "description": "More about it: the settings changed (old → new), the files, a crash's diagnosis.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "event": {
+              "description": "What happened, for grouping: start, stop, crash, join, leave, backup, restore…",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "subject": {
+              "description": "Who or what it was about: a player's name, a file, an add-on, a backup's name.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "tab": {
+              "description": "The server tab it belongs to (backups, files, addons, players, config, network…).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "time",
+            "kind",
+            "text",
+            "actor",
+            "detail",
+            "event",
+            "subject",
+            "tab"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_tables": {
+      "description": "The tables and views in a MariaDB or PostgreSQL database, with the engine's estimate of their rows and their size.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user (database_reader_add) instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A table or view in a database.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "schema": {
+              "description": "Its schema (PostgreSQL), when not `public`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "table",
+                "view"
+              ]
+            },
+            "rows_estimate": {
+              "description": "The engine's estimate of its rows (not an exact count).",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "size_bytes": {
+              "description": "Bytes on disk, with its indexes.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "name",
+            "schema",
+            "kind",
+            "rows_estimate",
+            "size_bytes"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_table": {
+      "description": "A table's structure: its columns (type, null or not, default), primary key and indexes.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "table"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table's name, from database_tables.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Its schema, from database_tables (PostgreSQL; empty: `public`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "name",
+          "schema",
+          "kind",
+          "columns",
+          "primary_key",
+          "indexes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "view"
+            ]
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "description": "A column of a table.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "data_type": {
+                  "description": "Its type as the engine says it: `varchar(36)`, `bigint`.",
+                  "type": "string"
+                },
+                "nullable": {
+                  "type": "boolean"
+                },
+                "default": {
+                  "description": "Its default, as SQL.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "auto": {
+                  "description": "Filled in by the engine (auto increment, identity, generated).",
+                  "type": "boolean"
+                },
+                "binary": {
+                  "description": "Holds bytes, not text: shown as hex (`0x…` for MariaDB, `\\x…` for PostgreSQL).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "data_type",
+                "nullable",
+                "default",
+                "auto",
+                "binary"
+              ]
+            }
+          },
+          "primary_key": {
+            "description": "Its primary key's columns; empty when it has none (then its rows can't be edited\nhere).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "indexes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "unique": {
+                  "type": "boolean"
+                },
+                "primary": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "columns",
+                "unique",
+                "primary"
+              ]
+            }
+          }
+        },
+        "description": "A table's structure.",
+        "type": "object"
+      }
+    },
+    "database_rows": {
+      "description": "A page of a table's rows (100 by default), sorted and filtered, read-only. NULL comes back as null; bytes as hex.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "table"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table's name, from database_tables.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Its schema (PostgreSQL; empty: `public`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "offset": {
+            "description": "Rows to skip (default 0).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "limit": {
+            "description": "How many rows (default 100, at most 500).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "sort": {
+            "description": "Sort by this column (default: the primary key).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "descending": {
+            "description": "Sort from the largest down.",
+            "type": "boolean",
+            "default": false
+          },
+          "filter": {
+            "description": "Only the rows that match.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "column": {
+                "description": "The column to filter on.",
+                "type": "string"
+              },
+              "op": {
+                "description": "equals, not_equals, contains, starts_with, greater, less, is_null or not_null.",
+                "type": "string",
+                "enum": [
+                  "equals",
+                  "not_equals",
+                  "contains",
+                  "starts_with",
+                  "greater",
+                  "less",
+                  "is_null",
+                  "not_null"
+                ]
+              },
+              "value": {
+                "description": "What to compare with (not for is_null and not_null).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "column",
+              "op"
+            ]
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "columns",
+          "rows",
+          "cells",
+          "primary_key",
+          "offset",
+          "more"
+        ],
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "description": "Each row's values, in `columns`' order; null is SQL NULL.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "cells": {
+            "description": "Cells that are bytes or cut short.",
+            "type": "array",
+            "items": {
+              "description": "A cell that isn't plain text, or was cut short.",
+              "type": "object",
+              "properties": {
+                "row": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "column": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "binary": {
+                  "description": "Bytes, not text (shown as hex, or as text with the bytes that aren't replaced).",
+                  "type": "boolean"
+                },
+                "cut": {
+                  "description": "Cut short: too long to show whole (and so not editable here).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "row",
+                "column",
+                "binary",
+                "cut"
+              ]
+            }
+          },
+          "primary_key": {
+            "description": "Its primary key's columns; empty when it has none (then rows can't be edited).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "more": {
+            "description": "There are more rows after these.",
+            "type": "boolean"
+          }
+        },
+        "description": "A page of a table's rows.",
+        "type": "object"
+      }
+    },
+    "database_row_save": {
+      "description": "Change one row of a table by its primary key, or add a row (without key). Tables without a primary key can't be changed here. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "table",
+          "values"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table's name, from database_tables. It needs a primary key.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Its schema (PostgreSQL; empty: `public`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "key": {
+            "description": "The row to change, by its primary key's values (every primary key column); empty\nto add a new row.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": null
+          },
+          "values": {
+            "description": "The columns to set and their values (null for SQL NULL). Columns left out keep\ntheir value (or get their default, for a new row).",
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this: it changes data. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_row_delete": {
+      "description": "Delete one row of a table by its primary key. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "table",
+          "key"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table's name, from database_tables. It needs a primary key.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Its schema (PostgreSQL; empty: `public`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "key": {
+            "description": "The row, by its primary key's values (every primary key column).",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_query": {
+      "description": "Run SQL in a MariaDB or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "sql"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (MariaDB or PostgreSQL).",
+            "type": "string"
+          },
+          "sql": {
+            "description": "SQL: one or more statements, separated by `;`.",
+            "type": "string"
+          },
+          "write": {
+            "description": "Allow changes. Without it the SQL runs in a read-only transaction and anything\nthat would change data is refused.",
+            "type": "boolean",
+            "default": false
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user (database_reader_add) instead of its own user.",
+            "type": "boolean",
+            "default": false
+          },
+          "timeout_secs": {
+            "description": "Stop it after this many seconds (default 30, at most 300).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "max_rows": {
+            "description": "The most rows to return from each statement (default 500, at most 5000).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool runs it with write: it can change data. Ask the user\nfirst.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "results",
+          "statements",
+          "user",
+          "read_only",
+          "elapsed_ms"
+        ],
+        "properties": {
+          "results": {
+            "description": "One per result, in order: a statement that changed rows has affected, one that\nreturned rows has them.",
+            "type": "array",
+            "items": {
+              "description": "What one statement returned.",
+              "type": "object",
+              "properties": {
+                "statement": {
+                  "description": "Which statement it is, from 1.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "columns": {
+                  "description": "Its columns; empty when it returned no rows (or none came back to name them).",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "rows": {
+                  "description": "Each row's values; null is SQL NULL.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "cells": {
+                  "description": "Cells that are bytes or cut short.",
+                  "type": "array",
+                  "items": {
+                    "description": "A cell that isn't plain text, or was cut short.",
+                    "type": "object",
+                    "properties": {
+                      "row": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "column": {
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "binary": {
+                        "description": "Bytes, not text (shown as hex, or as text with the bytes that aren't replaced).",
+                        "type": "boolean"
+                      },
+                      "cut": {
+                        "description": "Cut short: too long to show whole (and so not editable here).",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "row",
+                      "column",
+                      "binary",
+                      "cut"
+                    ]
+                  }
+                },
+                "affected": {
+                  "description": "Rows it changed, for statements that change rows.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "more": {
+                  "description": "It returned more rows than max_rows (the rest were left out).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "statement",
+                "columns",
+                "rows",
+                "cells",
+                "affected",
+                "more"
+              ]
+            }
+          },
+          "statements": {
+            "description": "How many statements ran.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "user": {
+            "description": "The user it ran as.",
+            "type": "string"
+          },
+          "read_only": {
+            "description": "It ran read-only (without write).",
+            "type": "boolean"
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_queries": {
+      "description": "The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (MariaDB or PostgreSQL).",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A connection of the database's users, and what it's running.",
+          "type": "object",
+          "properties": {
+            "process": {
+              "description": "Pass it to database_query_kill.",
+              "type": "string"
+            },
+            "user": {
+              "type": "string"
+            },
+            "state": {
+              "description": "What it's doing: \"Query\", \"Sleep\", \"active\", \"idle\".",
+              "type": "string"
+            },
+            "seconds": {
+              "description": "For how long, in seconds.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "query": {
+              "description": "The SQL it's running (the first 1000 characters).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "process",
+            "user",
+            "state",
+            "seconds",
+            "query"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_query_kill": {
+      "description": "Stop a running query from database_queries (the connection stays). Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "process"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "process": {
+            "description": "The connection, from database_queries.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this: a server's plugin may be waiting on it.\nAsk the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_keys": {
+      "description": "A page of a Valkey database's keys matching a pattern, with each one's type and time to live. Pass cursor back for the next page.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (Valkey).",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "Only keys matching this pattern (`*` any characters, `?` one; default `*`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "cursor": {
+            "description": "Where to go on from: the cursor of the previous page (default: the start).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "count": {
+            "description": "About how many keys (default 100, at most 1000).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "keys",
+          "cursor",
+          "done"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "string",
+                        "hash",
+                        "list",
+                        "set",
+                        "zset",
+                        "stream"
+                      ]
+                    },
+                    {
+                      "description": "Another type (a module's), or gone meanwhile.",
+                      "type": "string",
+                      "const": "other"
+                    }
+                  ]
+                },
+                "ttl_ms": {
+                  "description": "Milliseconds until it expires; empty when it doesn't.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "binary": {
+                  "description": "Its name has bytes that aren't text (shown replaced; it can't be changed here).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "type",
+                "ttl_ms",
+                "binary"
+              ]
+            }
+          },
+          "cursor": {
+            "description": "Pass it back as cursor for the next page.",
+            "type": "string"
+          },
+          "done": {
+            "description": "Every key has been seen.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_key": {
+      "description": "A Valkey key's value: a string, or a page of a hash's, list's, set's, sorted set's or stream's items.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "key"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (Valkey).",
+            "type": "string"
+          },
+          "key": {
+            "description": "The key, from database_keys.",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Where to go on from, for hashes, lists, sets, sorted sets and streams: the next\nof the previous page (default: the start).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "count": {
+            "description": "About how many items (default 100, at most 1000).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "key",
+          "type",
+          "ttl_ms",
+          "length",
+          "text",
+          "items",
+          "next",
+          "cut",
+          "binary"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "type": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "hash",
+                  "list",
+                  "set",
+                  "zset",
+                  "stream"
+                ]
+              },
+              {
+                "description": "Another type (a module's), or gone meanwhile.",
+                "type": "string",
+                "const": "other"
+              }
+            ]
+          },
+          "ttl_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "length": {
+            "description": "Its length: bytes of a string, items of the others.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "text": {
+            "description": "A string's value.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "description": "A page of the other types' items.",
+            "type": "array",
+            "items": {
+              "description": "An item of a hash (field and value), list or set (value), sorted set (value and\nscore) or stream (entry id as field, its fields as value).",
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "value": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "field",
+                "value",
+                "score"
+              ]
+            }
+          },
+          "next": {
+            "description": "Pass it back as cursor for the next page; empty at the end.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cut": {
+            "description": "The string was cut short (it's longer than shown).",
+            "type": "boolean"
+          },
+          "binary": {
+            "description": "The value has bytes that aren't text (shown replaced).",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_key_set": {
+      "description": "Set a Valkey key to a string, optionally expiring. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "key",
+          "value"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (Valkey).",
+            "type": "string"
+          },
+          "key": {
+            "description": "The key: new, or one holding a string.",
+            "type": "string"
+          },
+          "value": {
+            "description": "Its new value (a string).",
+            "type": "string"
+          },
+          "ttl_secs": {
+            "description": "Expire it after this many seconds; empty: never.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this: it changes data. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_key_delete": {
+      "description": "Delete a Valkey key. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "key"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (Valkey).",
+            "type": "string"
+          },
+          "key": {
+            "description": "The key, from database_keys.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_reader": {
+      "description": "A database's read-only user (for a dashboard or a report) and how to reach the database as it from this computer, if it has one. Without its password.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "user",
+          "host",
+          "port",
+          "database",
+          "url",
+          "created"
+        ],
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "database": {
+            "type": "string"
+          },
+          "url": {
+            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),\nwithout the password.",
+            "type": "string"
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          }
+        },
+        "description": "A database's read-only user and how to reach the database as it from this computer,\nwithout its password (database_reader_password has it).",
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "database_reader_add": {
+      "description": "Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped).",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "user",
+          "host",
+          "port",
+          "database",
+          "url",
+          "created"
+        ],
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "database": {
+            "type": "string"
+          },
+          "url": {
+            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),\nwithout the password.",
+            "type": "string"
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          }
+        },
+        "description": "A database's read-only user and how to reach the database as it from this computer,\nwithout its password (database_reader_password has it).",
+        "type": "object"
+      }
+    },
+    "database_reader_password": {
+      "description": "The password of a database's read-only user. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_reader_rotate": {
+      "description": "Give a database's read-only user a new password: whatever signs in with the old one stops working. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first: whatever signs in\nwith the old password stops working.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_reader_remove": {
+      "description": "Remove a database's read-only user; whatever signs in as it stops working. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first: whatever signs in as it stops working.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
           }
         },
         "type": "object"
@@ -7645,7 +10222,7 @@
             "default": true
           },
           "stats": {
-            "description": "CPU, memory and player counts (default true).",
+            "description": "CPU, memory and player counts, and database hosts' numbers (default true).",
             "type": "boolean",
             "default": true
           }
@@ -11941,7 +14518,7 @@
               "type": "string"
             },
             "kind": {
-              "description": "power, crash, install, settings, backup, files, addons, schedule, players or network.",
+              "description": "power, crash, install, settings, backup, files, addons, schedule, players, network\nor alert (database hosts').",
               "type": "string"
             },
             "text": {
@@ -13096,6 +15673,38 @@
           },
           "webhook_power_events": {
             "description": "Also tell the webhook when servers start and stop.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "webhook_db_down": {
+            "description": "Tell the webhook when a database host stops by itself (default on).",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "webhook_db_disk": {
+            "description": "Tell the webhook when the disk a database host's data is on is nearly full.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "webhook_db_connections": {
+            "description": "Tell the webhook when a database host's connections stay near the most it takes.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "webhook_db_backups": {
+            "description": "Tell the webhook when a database host's scheduled backup fails.",
             "type": [
               "boolean",
               "null"
@@ -15910,6 +18519,378 @@
         "required": [
           "type",
           "id"
+        ]
+      },
+      {
+        "description": "A database host started, stopped or failed: patch it in db_hosts_list's result.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "db_host_state"
+          },
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What a database host is doing.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "starting",
+                  "running",
+                  "stopping"
+                ]
+              },
+              {
+                "description": "It didn't start, or stopped by itself (see last_error).",
+                "type": "string",
+                "const": "failed"
+              },
+              {
+                "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                "type": "string",
+                "const": "data_gone"
+              },
+              {
+                "description": "No container engine is running.",
+                "type": "string",
+                "const": "no_engine"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "state",
+          "error"
+        ]
+      },
+      {
+        "description": "Every few seconds while a running database host is watched (db_host_metrics).",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "db_host_stats"
+          },
+          "id": {
+            "type": "string"
+          },
+          "metrics": {
+            "description": "How a database host is doing. Numbers it couldn't read (it isn't running, or the\nengine didn't say) are empty.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "description": "What a database host is doing.",
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "stopped",
+                      "starting",
+                      "running",
+                      "stopping"
+                    ]
+                  },
+                  {
+                    "description": "It didn't start, or stopped by itself (see last_error).",
+                    "type": "string",
+                    "const": "failed"
+                  },
+                  {
+                    "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                    "type": "string",
+                    "const": "data_gone"
+                  },
+                  {
+                    "description": "No container engine is running.",
+                    "type": "string",
+                    "const": "no_engine"
+                  }
+                ]
+              },
+              "started_at": {
+                "description": "When it started (RFC 3339), while it runs.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cpu_percent": {
+                "description": "Share of the whole computer's CPU, 0 to 100.",
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "memory_mb": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "memory_limit_mb": {
+                "description": "The most memory it may use.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "volume_bytes": {
+                "description": "What its volume (its data) takes on disk.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "disk_free_bytes": {
+                "description": "Free space on the container engine's disk, where the volume lives.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "disk_total_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "connections": {
+                "description": "Open connections (not counting Raptr's own check).",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max_connections": {
+                "description": "The most connections it takes.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "databases": {
+                "description": "Each database's size, as last read.",
+                "type": "array",
+                "items": {
+                  "description": "One database's size.",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "description": "Its name in the engine.",
+                      "type": "string"
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "size_bytes"
+                  ]
+                }
+              },
+              "at": {
+                "description": "When these were read (RFC 3339).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "started_at",
+              "cpu_percent",
+              "memory_mb",
+              "memory_limit_mb",
+              "volume_bytes",
+              "disk_free_bytes",
+              "disk_total_bytes",
+              "connections",
+              "max_connections",
+              "databases",
+              "at"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "metrics"
+        ]
+      },
+      {
+        "description": "A database import, export or host backup moved on or ended.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "database_job"
+          },
+          "job": {
+            "description": "An import or export, and how far it's got.",
+            "type": "object",
+            "properties": {
+              "job": {
+                "description": "Pass it to database_job_cancel.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "database": {
+                "description": "The database's id (for a backup, the host's).",
+                "type": "string"
+              },
+              "kind": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "import",
+                      "export"
+                    ]
+                  },
+                  {
+                    "description": "A backup of a whole host: its database is the host's id.",
+                    "type": "string",
+                    "const": "backup"
+                  }
+                ]
+              },
+              "file": {
+                "description": "The file it reads (import) or writes (export); for a backup, its note.",
+                "type": "string"
+              },
+              "step": {
+                "description": "What it's doing now: \"Backing up first…\", \"Importing…\".",
+                "type": "string"
+              },
+              "done": {
+                "description": "Bytes of the file read (import) or written (export) so far.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "total": {
+                "description": "The file's size, for an import.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "done",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              "error": {
+                "description": "Why it failed, or what happened after a cancel or failure.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "job",
+              "database",
+              "kind",
+              "file",
+              "step",
+              "done",
+              "total",
+              "state",
+              "error"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "job"
+        ]
+      },
+      {
+        "description": "A database host alert (down, disk, connections, backup), or with ok its recovery.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "db_alert"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "What a database host alert is about.",
+            "oneOf": [
+              {
+                "description": "It stopped by itself (or its container engine did).",
+                "type": "string",
+                "const": "down"
+              },
+              {
+                "description": "The disk its data is on is nearly full.",
+                "type": "string",
+                "const": "disk"
+              },
+              {
+                "description": "Its connections are near the most it takes.",
+                "type": "string",
+                "const": "connections"
+              },
+              {
+                "description": "A scheduled backup failed.",
+                "type": "string",
+                "const": "backup"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "kind",
+          "text",
+          "ok"
         ]
       },
       {

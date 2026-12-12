@@ -10,6 +10,7 @@ use super::dumps::{self, backup_id, password_key};
 use super::host::{self, admin_key};
 use super::{
     Connection, Database, DbEngine, DbHost, HostState, Link, checked_name, engines, secrets,
+    updates, versions,
 };
 use crate::model::BackendKind;
 use crate::runtime::docker;
@@ -27,6 +28,20 @@ pub struct HostView {
     pub databases: usize,
     /// Its volume's size, when the engine says (it may be slow or unknown).
     pub size_bytes: Option<u64>,
+}
+
+/// What a host can update to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostUpdates {
+    /// The release it runs: "11.4.14" (its line when the table doesn't have its image).
+    pub running: String,
+    /// A newer release of its line, updated in place.
+    pub patch: Option<String>,
+    /// Newer lines ("11.8"), each a major move.
+    pub majors: Vec<String>,
+    /// The version it had before a major move and until when it's kept (RFC 3339).
+    pub go_back: Option<(String, String)>,
+    pub progress: Option<updates::Progress>,
 }
 
 /// A database as the app shows it.
@@ -210,16 +225,19 @@ async fn running(
 }
 
 /// Makes a host. Its id is `base` (default: the engine's id, `mariadb`), with a number
-/// when that's taken.
+/// when that's taken. `version` is a line ("11.8") or one of its releases; by default
+/// the newest release of the engine's first line.
 pub(crate) async fn create_host(
     inner: &Arc<Inner>,
     name: Option<String>,
     engine: DbEngine,
     memory_mb: Option<u32>,
     base: Option<String>,
+    version: Option<&str>,
 ) -> Result<DbHost> {
     dumps::ensure_schedule(inner);
     let spec = engines::spec(engine);
+    let (line, release) = versions::pick(engine, version).map_err(Error::InvalidState)?;
     let memory_mb = checked_memory(engine, memory_mb.unwrap_or(spec.default_memory_mb))?;
     let name = name
         .map(|n| n.trim().chars().take(60).collect::<String>())
@@ -248,13 +266,18 @@ pub(crate) async fn create_host(
             id,
             name,
             engine,
-            version: spec.version.to_string(),
+            version: line.line.clone(),
+            image: release.image.clone(),
+            volume: None,
+            previous: None,
             port,
             memory_mb,
             keep_running: false,
             volume_mark: None,
             setup_mark: None,
             data_gone: false,
+            reach: super::reach::Reach::default(),
+            tls_port: None,
             created: now(),
         };
         secrets::set(&paths, &admin_key(&made.id), &secrets::new_password())?;
@@ -319,9 +342,11 @@ async fn host_for(
     if engine == DbEngine::Valkey {
         let base = format!("valkey-{}", name.replace('_', "-"));
         let name = format!("Valkey {name}");
-        return Ok(create_host(inner, Some(name), engine, None, Some(base))
-            .await?
-            .id);
+        return Ok(
+            create_host(inner, Some(name), engine, None, Some(base), None)
+                .await?
+                .id,
+        );
     }
     let first = inner
         .dbs
@@ -332,7 +357,7 @@ async fn host_for(
         .map(|h| h.id.clone());
     match first {
         Some(h) => Ok(h),
-        None => Ok(create_host(inner, None, engine, None, None).await?.id),
+        None => Ok(create_host(inner, None, engine, None, None, None).await?.id),
     }
 }
 
@@ -465,6 +490,7 @@ async fn delete_database(inner: &Arc<Inner>, id: &str) -> Result<()> {
         .await?;
         let sql = engines::drop_sql(host.engine, &database.name, &database.user);
         host::admin_sql(inner, &host, &sql, &[]).await?;
+        super::browse::readers::drop_with(inner, &host, &database).await;
         log_linked(
             inner,
             id,
@@ -541,13 +567,18 @@ async fn delete_host(inner: &Arc<Inner>, id: &str) -> Result<()> {
         s.links
             .retain(|l| !databases.iter().any(|d| d.id == l.database));
         s.databases.retain(|d| d.host != id);
+        s.readers
+            .retain(|r| !databases.iter().any(|d| d.id == r.database));
         Ok(())
     })?;
     for d in &databases {
         let _ = secrets::remove(&inner.paths, &password_key(&d.id));
+        let _ = secrets::remove(&inner.paths, &super::browse::run::reader_key(&d.id));
     }
     let _ = secrets::remove(&inner.paths, &admin_key(id));
+    activity::remove(&inner.paths, &super::alerts::activity_id(id));
     inner.dbs.set_live(id, HostState::Stopped, None);
+    super::reach::forget(inner, id);
     inner.emit(Event::DatabasesChanged);
     Ok(())
 }
@@ -662,15 +693,47 @@ impl Core {
     /// Makes a host: picks its id and port, pulls the image, makes its volume, network
     /// and container, starts it, sets it up (admin locked to the container) and takes a
     /// first, empty dump so lost data can be noticed. `name` defaults to the engine's
-    /// name; `memory_mb` to the engine's default.
+    /// name; `memory_mb` to the engine's default; `version` (a line like "11.8", or one
+    /// of its tested releases) to the newest release of the engine's first line.
     pub fn create_db_host(
         &self,
         name: Option<String>,
         engine: DbEngine,
         memory_mb: Option<u32>,
+        version: Option<String>,
     ) -> impl Future<Output = Result<DbHost>> + 'static {
         let inner = self.inner.clone();
-        self.spawn(async move { create_host(&inner, name, engine, memory_mb, None).await })
+        self.spawn(async move {
+            create_host(&inner, name, engine, memory_mb, None, version.as_deref()).await
+        })
+    }
+
+    /// What a host can update to: a newer patch of its version, and newer versions (major
+    /// moves), with how its latest update went.
+    pub fn db_host_updates(&self, id: &str) -> Result<HostUpdates> {
+        let h = host::host(&self.inner, id)?;
+        let options = updates::options(&h);
+        Ok(HostUpdates {
+            running: updates::running_version(&h),
+            patch: options.patch.map(|r| r.version.clone()),
+            majors: options.majors.iter().map(|(l, _)| l.line.clone()).collect(),
+            go_back: h.previous.filter(|p| p.done).map(|p| (p.version, p.until)),
+            progress: updates::progress(&self.inner, id),
+        })
+    }
+
+    /// Starts updating a host in the background: to its newer patch release (`to` empty,
+    /// or that release), or a major move to another line (`to`: "11.8"). Follow it with
+    /// [`Core::db_host_updates`]' progress.
+    pub fn update_db_host(&self, id: &str, to: Option<&str>) -> Result<updates::Progress> {
+        updates::start(&self.inner, id, to)
+    }
+
+    /// After a major move, back to the version and volume it had (within 7 days): what
+    /// was written since is backed up, then left behind.
+    pub fn db_host_go_back(&self, id: &str) -> impl Future<Output = Result<String>> + 'static {
+        let (inner, id) = (self.inner.clone(), id.to_string());
+        self.spawn(async move { updates::go_back(&inner, &id).await })
     }
 
     pub fn db_host_power(

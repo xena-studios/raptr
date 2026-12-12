@@ -70,4 +70,59 @@ describe("live events patch the cache", () => {
     expect(queryClient.getQueryState(["databases", "list", "smp"])?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(["db-logs", "mariadb"])?.isInvalidated).toBe(false);
   });
+
+  it("database hosts: state, numbers, jobs", () => {
+    queryClient.setQueryData(["db-hosts"], [{ id: "mariadb", state: "running", last_error: null }]);
+    onEvent({ type: "db_host_state", id: "mariadb", state: "failed", error: "boom" });
+    expect(queryClient.getQueryData<{ state: string }[]>(["db-hosts"])?.[0]).toMatchObject({
+      state: "failed",
+      last_error: "boom",
+    });
+    const metrics = {
+      id: "mariadb",
+      state: "running" as const,
+      started_at: null,
+      cpu_percent: 1.5,
+      memory_mb: 200,
+      memory_limit_mb: 512,
+      volume_bytes: 1,
+      disk_free_bytes: 1,
+      disk_total_bytes: 2,
+      connections: 3,
+      max_connections: 102,
+      databases: [],
+      at: "2026-12-12T00:00:00Z",
+    };
+    onEvent({ type: "db_host_stats", id: "mariadb", metrics });
+    expect(queryClient.getQueryData(["db-metrics", "mariadb"])).toEqual(metrics);
+    const job = {
+      job: 7,
+      database: "mariadb/a",
+      kind: "import" as const,
+      file: "/x.sql",
+      step: "Importing…",
+      done: 10,
+      total: 100,
+      state: "running" as const,
+      error: null,
+    };
+    // Not fetched yet: left alone.
+    onEvent({ type: "database_job", job });
+    expect(queryClient.getQueryData(["databases", "jobs", "mariadb/a"])).toBeUndefined();
+    queryClient.setQueryData(
+      ["databases", "jobs", "mariadb/a"],
+      [{ ...job, job: 6, state: "done" }],
+    );
+    onEvent({ type: "database_job", job });
+    onEvent({ type: "database_job", job: { ...job, done: 50 } });
+    const jobs = queryClient.getQueryData<{ job: number; done: number }[]>([
+      "databases",
+      "jobs",
+      "mariadb/a",
+    ]);
+    expect(jobs?.map((j) => [j.job, j.done])).toEqual([
+      [7, 50],
+      [6, 10],
+    ]);
+  });
 });

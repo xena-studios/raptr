@@ -788,6 +788,7 @@ fn a_restore_puts_back_only_the_same_linked_databases() {
             link("shared", "s"),
             link("shared", "other"),
         ],
+        readers: Vec::new(),
     };
     let backup = vec![
         held("mine", Some("t1")),

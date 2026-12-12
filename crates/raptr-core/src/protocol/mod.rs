@@ -10,7 +10,9 @@
 mod app;
 mod backups;
 mod blueprints;
+mod database_browser;
 mod databases;
+mod db_health;
 mod manage;
 mod mods;
 mod network;
@@ -23,7 +25,9 @@ use serde_json::Value;
 pub use app::*;
 pub use backups::*;
 pub use blueprints::*;
+pub use database_browser::*;
 pub use databases::*;
+pub use db_health::*;
 pub use manage::*;
 pub use mods::*;
 pub use network::*;
@@ -326,6 +330,20 @@ pub static METHODS: &[Method] = &[
         "db_host_keep_data",
         "For a database host whose data is gone: use the data the container engine has for it now (it's back after switching engines back), and start it.",
     ),
+    method::<DbHostId, DbHostReach>(
+        "db_host_reach",
+        "Who can connect to a database host from other computers (off by default: only this computer and its linked servers), the allowed addresses, the port, whether Raptr is listening, refused connections, and how a client elsewhere connects with TLS.",
+    )
+    .read_only(),
+    method::<DbHostReachSet, DbHostReachSaved>(
+        "db_host_reach_set",
+        "Open a database host to other computers on the local network or the internet, change who may connect (addresses and networks), or close it (off). Only listed addresses get in, and TLS is required (always over the internet). Letting more in needs confirm: ask the user first, and never allow every address (0.0.0.0/0) without warning them that anyone could then try passwords. Closing never needs asking.",
+    )
+    .ask_first(),
+    method::<DbHostCaQuery, DbHostCa>(
+        "db_host_ca",
+        "A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. Made the first time it's asked for. It's public: no key is in it.",
+    ),
     method::<DbHostId, Vec<Backup>>(
         "db_host_backups",
         "A database host's backups (dumps of its databases), newest first.",
@@ -338,6 +356,21 @@ pub static METHODS: &[Method] = &[
     method::<DbHostRestore, Done>(
         "db_host_restore",
         "Put a database host's databases back as they were in one of its backups (what's there now is backed up first). Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DbHostId, DbHostUpdates>(
+        "db_host_updates",
+        "What a database host can update to: a newer patch release of its version (an update in place) and newer versions (major moves), plus how its latest update went (steps, and whether it rolled back) and, after a major move, the version it can go back to.",
+    )
+    .read_only(),
+    method::<DbHostUpdate, DbHostUpdateStarted>(
+        "db_host_update",
+        "Update a database host; every server linked to it must be stopped first. Without to: its newer patch release, in place (backed up first, checked after, rolled back to the old release and the backup if it doesn't check clean). With to (a newer version from db_host_updates, e.g. \"11.8\"): a major move into a new volume, the old one kept 7 days for db_host_go_back. Returns at once; follow it with db_host_updates. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DbHostGoBack, Done>(
+        "db_host_go_back",
+        "Within 7 days of a major move, put a database host back on the version and data it had before. What was written since the move is backed up, then left behind. Linked servers must be stopped. Destructive: ask the user first.",
     )
     .destructive(),
     method::<DatabasesList, Vec<DatabaseView>>(
@@ -408,13 +441,107 @@ pub static METHODS: &[Method] = &[
     .ask_first(),
     method::<DatabaseJobsQuery, Vec<DatabaseJob>>(
         "database_jobs",
-        "Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes).",
+        "Database imports, exports and host backups, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). database_job events follow them as they go.",
     )
     .read_only(),
     method::<DatabaseJobCancel, TransferCancelled>(
         "database_job_cancel",
         "Stop a running database import (the database is put back as it was) or export (the unfinished file is removed).",
     ),
+    method::<DbHostMetricsQuery, DbHostMetrics>(
+        "db_host_metrics",
+        "How a database host is doing: its state and uptime, CPU and memory, what its data takes on disk and the disk's free space, open connections against the most it takes, and each database's size. While the app keeps asking (at least once a minute), db_host_stats events follow every few seconds.",
+    )
+    .read_only(),
+    method::<DbHostActivityQuery, Vec<ActivityEntry>>(
+        "db_host_activity",
+        "What happened to a database host, newest first: starts, stops, crashes, backups and alerts (disk nearly full, connections near the most it takes, a scheduled backup that failed) and their recoveries.",
+    )
+    .read_only(),
+    method::<DatabaseTablesQuery, Vec<DbTable>>(
+        "database_tables",
+        "The tables and views in a MariaDB or PostgreSQL database, with the engine's estimate of their rows and their size.",
+    )
+    .read_only(),
+    method::<DatabaseTableQuery, DbTableStructure>(
+        "database_table",
+        "A table's structure: its columns (type, null or not, default), primary key and indexes.",
+    )
+    .read_only(),
+    method::<DatabaseRowsQuery, DbRows>(
+        "database_rows",
+        "A page of a table's rows (100 by default), sorted and filtered, read-only. NULL comes back as null; bytes as hex.",
+    )
+    .read_only(),
+    method::<DatabaseRowSave, Done>(
+        "database_row_save",
+        "Change one row of a table by its primary key, or add a row (without key). Tables without a primary key can't be changed here. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseRowDelete, Done>(
+        "database_row_delete",
+        "Delete one row of a table by its primary key. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabaseQuery, DbQueryOutcome>(
+        "database_query",
+        "Run SQL in a MariaDB or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseQueriesQuery, Vec<DbRunningQuery>>(
+        "database_queries",
+        "The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL).",
+    )
+    .read_only(),
+    method::<DatabaseQueryKill, Done>(
+        "database_query_kill",
+        "Stop a running query from database_queries (the connection stays). Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseKeysQuery, DbKeys>(
+        "database_keys",
+        "A page of a Valkey database's keys matching a pattern, with each one's type and time to live. Pass cursor back for the next page.",
+    )
+    .read_only(),
+    method::<DatabaseKeyQuery, DbKeyValue>(
+        "database_key",
+        "A Valkey key's value: a string, or a page of a hash's, list's, set's, sorted set's or stream's items.",
+    )
+    .read_only(),
+    method::<DatabaseKeySet, Done>(
+        "database_key_set",
+        "Set a Valkey key to a string, optionally expiring. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseKeyDelete, Done>(
+        "database_key_delete",
+        "Delete a Valkey key. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabaseId, Option<DatabaseReader>>(
+        "database_reader",
+        "A database's read-only user (for a dashboard or a report) and how to reach the database as it from this computer, if it has one. Without its password.",
+    )
+    .read_only(),
+    method::<DatabaseId, DatabaseReader>(
+        "database_reader_add",
+        "Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped).",
+    ),
+    method::<DatabaseReaderPasswordQuery, DatabasePassword>(
+        "database_reader_password",
+        "The password of a database's read-only user. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseReaderRotate, Done>(
+        "database_reader_rotate",
+        "Give a database's read-only user a new password: whatever signs in with the old one stops working. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseReaderRemove, Done>(
+        "database_reader_remove",
+        "Remove a database's read-only user; whatever signs in as it stops working. Destructive: ask the user first.",
+    )
+    .destructive(),
     method::<ServerId, Vec<Backup>>("backups_list", "A server's backups, newest first.")
         .read_only(),
     method::<BackupCreate, Backup>(

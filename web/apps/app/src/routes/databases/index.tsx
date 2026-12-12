@@ -107,6 +107,8 @@ function HostCard({ host: h }: { host: DbHost }) {
             {h.databases} {h.databases === 1 ? "database" : "databases"}
             {h.size_bytes != null && ` · ${bytes(h.size_bytes)}`}
             {h.keep_running ? " · keeps running" : " · runs with its servers"}
+            {h.reach === "lan" && " · open to the local network"}
+            {h.reach === "internet" && " · open to the internet"}
           </span>
         </Link>
         <div className="flex shrink-0 items-center gap-1.5">

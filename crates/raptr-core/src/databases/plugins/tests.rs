@@ -554,17 +554,11 @@ fn a_switch_needs_a_link_and_the_plugin() {
         .dbs
         .modify(&core.inner.paths, |s| {
             s.hosts.push(crate::databases::DbHost {
-                id: "mariadb".into(),
                 name: "PostgreSQL".into(),
                 engine: crate::databases::DbEngine::Postgres,
                 version: "17".into(),
                 port: 15432,
-                memory_mb: 512,
-                keep_running: false,
-                volume_mark: None,
-                setup_mark: None,
-                data_gone: false,
-                created: String::new(),
+                ..crate::databases::DbHost::test()
             });
             s.databases.push(crate::databases::Database {
                 id: "mariadb/s_luckperms".into(),
@@ -1356,17 +1350,8 @@ fn data_is_never_moved_into_a_shared_database() {
         .dbs
         .modify(&paths, |s| {
             s.hosts.push(crate::databases::DbHost {
-                id: "mariadb".into(),
-                name: "MariaDB".into(),
-                engine: crate::databases::DbEngine::Mariadb,
-                version: "11.4".into(),
-                port: 13306,
-                memory_mb: 512,
-                keep_running: false,
-                volume_mark: None,
-                setup_mark: None,
-                data_gone: false,
                 created: String::new(),
+                ..crate::databases::DbHost::test()
             });
             s.databases.push(crate::databases::Database {
                 id: "mariadb/s_luckperms".into(),

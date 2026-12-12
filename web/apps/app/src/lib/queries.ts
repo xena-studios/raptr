@@ -234,12 +234,39 @@ export const q = {
       queryKey: ["db-hosts", host, "backups"],
       queryFn: () => raptr.call("db_host_backups", { id: host }),
     }),
+  /** What a host can update to, and how its latest update is going. */
+  dbUpdates: (host: string) =>
+    queryOptions({
+      queryKey: ["db-hosts", host, "updates"],
+      queryFn: () => raptr.call("db_host_updates", { id: host }),
+    }),
   /** Fetched when asked (the Logs section's Refresh), not on every change. */
   dbLogs: (host: string) =>
     queryOptions({
       queryKey: ["db-logs", host],
       queryFn: () => raptr.call("db_host_logs", { id: host, lines: 200 }),
       staleTime: 0,
+    }),
+  /** A host's numbers. Asking keeps it watched for a minute, so db_host_stats events
+   *  (which patch this) keep coming; asked again every half minute while shown. */
+  dbMetrics: (host: string) =>
+    queryOptions({
+      queryKey: ["db-metrics", host],
+      queryFn: () => raptr.call("db_host_metrics", { id: host }),
+      refetchInterval: 30_000,
+      refetchIntervalInBackground: false,
+    }),
+  /** What happened to a host; its state, alert and backup events refresh it. */
+  dbActivity: (host: string) =>
+    queryOptions({
+      queryKey: ["db-activity", host],
+      queryFn: () => raptr.call("db_host_activity", { id: host, limit: 50 }),
+    }),
+  /** A host's backups under way (and just finished); database_job events patch it. */
+  dbJobs: (host: string) =>
+    queryOptions({
+      queryKey: ["db-jobs", host],
+      queryFn: () => raptr.call("database_jobs", { id: host }),
     }),
   /** Every database, or one server's; databases_changed refreshes everything under ["databases"]. */
   databases: (server: string | null = null) =>

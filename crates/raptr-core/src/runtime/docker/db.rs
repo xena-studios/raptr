@@ -38,6 +38,8 @@ pub(crate) struct DbContainer {
     /// The engine's port inside, and where it's published on 127.0.0.1.
     pub port: u16,
     pub host_port: u16,
+    /// More ports inside, each published on 127.0.0.1 too (Valkey's TLS port).
+    pub extra_ports: Vec<(u16, u16)>,
     pub memory_mb: u64,
     pub stop_timeout_secs: i64,
 }
@@ -51,14 +53,22 @@ pub(crate) fn container_body(c: &DbContainer) -> ContainerCreateBody {
     host_config.userns_mode = None;
     // A thread per connection: room for the most connections Raptr allows, and more.
     host_config.pids_limit = Some(1024);
-    let key = format!("{}/tcp", c.port);
-    host_config.port_bindings = Some(HashMap::from([(
-        key.clone(),
-        Some(vec![PortBinding {
-            host_ip: Some("127.0.0.1".into()),
-            host_port: Some(c.host_port.to_string()),
-        }]),
-    )]));
+    let ports: Vec<(String, u16)> = std::iter::once((c.port, c.host_port))
+        .chain(c.extra_ports.iter().copied())
+        .map(|(inside, here)| (format!("{inside}/tcp"), here))
+        .collect();
+    host_config.port_bindings = Some(
+        ports
+            .iter()
+            .map(|(key, here)| {
+                let binding = PortBinding {
+                    host_ip: Some("127.0.0.1".into()),
+                    host_port: Some(here.to_string()),
+                };
+                (key.clone(), Some(vec![binding]))
+            })
+            .collect(),
+    );
     host_config.publish_all_ports = Some(false);
     host_config.network_mode = Some(c.network.clone());
     // A crash is retried a few times; a stop Raptr asks for isn't.
@@ -71,7 +81,7 @@ pub(crate) fn container_body(c: &DbContainer) -> ContainerCreateBody {
         env: Some(c.env.clone()),
         cmd: Some(c.cmd.clone()),
         labels: Some(c.labels.clone()),
-        exposed_ports: Some(vec![key]),
+        exposed_ports: Some(ports.into_iter().map(|(key, _)| key).collect()),
         stop_timeout: Some(c.stop_timeout_secs),
         host_config: Some(host_config),
         networking_config: Some(NetworkingConfig {
@@ -311,6 +321,60 @@ pub(crate) async fn put_files(
         .upload_to_container(container, Some(options), bollard::body_full(bytes.into()))
         .await
         .map_err(|e| Error::Other(format!("couldn't put files in {container}: {e}")))
+}
+
+/// Puts files (name, content, mode) in a new folder `dir` (a full path, 0700) inside the
+/// container, both owned by `uid`: for what the engine's own user must read (its TLS
+/// key). Works before the container starts.
+pub(crate) async fn put_owned_files(
+    docker: &Docker,
+    container: &str,
+    dir: &str,
+    uid: u64,
+    files: &[(&str, &[u8], u32)],
+) -> Result<()> {
+    let (parent, sub) = dir
+        .trim_end_matches('/')
+        .rsplit_once('/')
+        .unwrap_or(("", dir));
+    let parent = if parent.is_empty() { "/" } else { parent };
+    let mut tar = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Directory);
+    header.set_mode(0o700);
+    header.set_uid(uid);
+    header.set_gid(uid);
+    header.set_size(0);
+    tar.append_data(&mut header, format!("{sub}/"), std::io::empty())
+        .map_err(|e| Error::Other(e.to_string()))?;
+    for (name, content, mode) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(*mode);
+        header.set_uid(uid);
+        header.set_gid(uid);
+        header.set_size(content.len() as u64);
+        tar.append_data(&mut header, format!("{sub}/{name}"), *content)
+            .map_err(|e| Error::Other(e.to_string()))?;
+    }
+    let bytes = tar.into_inner().map_err(|e| Error::Other(e.to_string()))?;
+    let options = UploadToContainerOptionsBuilder::default()
+        .path(parent)
+        .build();
+    docker
+        .upload_to_container(container, Some(options), bollard::body_full(bytes.into()))
+        .await
+        .map_err(|e| Error::Other(format!("couldn't put files in {container}: {e}")))
+}
+
+/// One of the container's labels, `None` when it or the container isn't there.
+pub(crate) async fn label_of(docker: &Docker, name: &str, key: &str) -> Option<String> {
+    docker
+        .inspect_container(name, None)
+        .await
+        .ok()?
+        .config?
+        .labels?
+        .remove(key)
 }
 
 /// A file from inside the container (running or not), or `None` when it isn't there.

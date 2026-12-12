@@ -267,6 +267,10 @@ fn apply(mut s: AppSettings, q: p::SettingsSet) -> Result<AppSettings, RpcError>
         keep_running_in_menu_bar,
         notifications,
         webhook_power_events,
+        webhook_db_down,
+        webhook_db_disk,
+        webhook_db_connections,
+        webhook_db_backups,
         prefer_containers,
         keep_awake,
         collapsed_groups

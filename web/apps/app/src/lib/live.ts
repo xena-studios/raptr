@@ -3,9 +3,13 @@
 // - stats (once a second per running server) live in a small store with a short history,
 //   so a chart can draw them without a re-render per tick elsewhere;
 // - console lines come on a subscription of their own while a console is open, so the
-//   window isn't sent every line of every server (xterm writes them itself).
-import type { Event } from "@raptr/protocol";
+//   window isn't sent every line of every server (xterm writes them itself);
+// - database hosts: their state patches the list, their numbers (while their page is
+//   open) go to the metrics query and a history like servers', imports, exports and
+//   backups patch their jobs, and alerts show as notices.
+import type { Event, Methods } from "@raptr/protocol";
 import { useSyncExternalStore } from "react";
+import { toast } from "@/components/ui/toast";
 import { queryClient } from "./queries";
 import { raptr } from "./raptr";
 import type { ConsoleLine, ServerDetails, ServerSummary } from "./types";
@@ -107,6 +111,42 @@ export function onEvent(event: Event) {
     case "console":
       for (const listener of consoleListeners.get(event.id) ?? []) listener(event.line);
       break;
+    case "db_host_state":
+      queryClient.setQueryData<DbHost[]>(["db-hosts"], (list) =>
+        list?.map((h) =>
+          h.id === event.id ? { ...h, state: event.state, last_error: event.error } : h,
+        ),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["db-activity", event.id] });
+      void queryClient.invalidateQueries({ queryKey: ["db-metrics", event.id] });
+      if (event.state !== "running") pushDbSample(event.id, null);
+      break;
+    case "db_host_stats":
+      queryClient.setQueryData(["db-metrics", event.id], event.metrics);
+      pushDbSample(event.id, event.metrics);
+      break;
+    case "database_job": {
+      const { job } = event;
+      // The database's imports and exports (a host's backups are under its id).
+      const key =
+        job.kind === "backup" ? ["db-jobs", job.database] : ["databases", "jobs", job.database];
+      // Only lists already fetched: a list made from one event would hide the others.
+      queryClient.setQueryData<Job[]>(key, (list) =>
+        list ? [job, ...list.filter((j) => j.job !== job.job)].sort((a, b) => b.job - a.job) : list,
+      );
+      if (job.state !== "running" && job.kind === "backup")
+        void queryClient.invalidateQueries({ queryKey: ["db-activity", job.database] });
+      break;
+    }
+    case "db_alert": {
+      const name =
+        queryClient.getQueryData<DbHost[]>(["db-hosts"])?.find((h) => h.id === event.id)?.name ??
+        event.id;
+      if (event.ok) toast.success(`${name} is fine again`, event.text);
+      else toast.error(`${name} needs a look`, event.text);
+      void queryClient.invalidateQueries({ queryKey: ["db-activity", event.id] });
+      break;
+    }
     case "lagged": {
       // Events were dropped: fetch the engine's state again rather than trust the cache
       // (not what comes from the internet, like add-on searches, and at most every few
@@ -142,6 +182,9 @@ const ENGINE_STATE = new Set([
   "addons",
   "db-hosts",
   "databases",
+  "db-metrics",
+  "db-activity",
+  "db-jobs",
 ]);
 let lastLagRefetch = 0;
 
@@ -191,6 +234,49 @@ export function onConsole(id: string, listener: (line: ConsoleLine) => void): ()
       consoleSubscriptions.delete(id);
     }
   };
+}
+
+type DbHost = Methods["db_hosts_list"]["result"][number];
+type Job = Methods["database_jobs"]["result"][number];
+type DbMetrics = Methods["db_host_metrics"]["result"];
+
+/** A database host's numbers at one moment. */
+export interface DbSample {
+  at: number;
+  cpu: number | null;
+  memory: number | null;
+  connections: number | null;
+}
+
+const dbStats = new Map<string, DbSample[]>();
+
+function pushDbSample(id: string, m: DbMetrics | null) {
+  const list = dbStats.get(id) ?? [];
+  const next = [
+    ...list,
+    {
+      at: Date.now(),
+      cpu: m?.cpu_percent ?? null,
+      memory: m?.memory_mb ?? null,
+      connections: m?.connections ?? null,
+    },
+  ];
+  if (next.length > HISTORY) next.splice(0, next.length - HISTORY);
+  dbStats.set(id, next);
+  for (const l of statListeners) l();
+}
+
+const noDb: DbSample[] = [];
+
+/** A database host's recent numbers (while its page is open); re-renders on each. */
+export function useDbStats(id: string): DbSample[] {
+  return useSyncExternalStore(
+    (l) => {
+      statListeners.add(l);
+      return () => statListeners.delete(l);
+    },
+    () => dbStats.get(id) ?? noDb,
+  );
 }
 
 const none: Sample[] = [];

@@ -1,5 +1,6 @@
-// A database host's page: its databases (with how to connect from this computer, the
-// password and the servers using each), its settings, backups and logs.
+// A database host's page: how it's doing, its databases (with how to connect from this
+// computer, the password and the servers using each), its version, settings, access from
+// other computers, backups, activity and logs.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { Archive, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
@@ -15,7 +16,9 @@ import { ago, bytes, dateTime, megabytes } from "@/lib/format";
 import { q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import { useAction } from "@/lib/use-action";
+import { HostActivity, HostHealth } from "./health";
 import { useDeleteHost } from "./index";
+import { Access } from "./reach";
 import {
   Connection,
   type Database,
@@ -27,6 +30,7 @@ import {
   HostPower,
 } from "./shared";
 import { DatabaseTools } from "./tools";
+import { Version } from "./updates";
 
 export function HostPage() {
   const { host: id } = useParams({ from: "/databases/$host" });
@@ -84,9 +88,13 @@ function Host({ host: h }: { host: DbHost }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-5xl flex-col gap-10 px-6 pt-6 pb-12">
           <HostNotice host={h} />
+          <HostHealth host={h} />
           <Databases host={h} />
+          <Version host={h} />
           <Settings host={h} />
+          <Access host={h} />
           <Backups host={h} />
+          <HostActivity host={h} />
           <Logs host={h} />
         </div>
       </div>

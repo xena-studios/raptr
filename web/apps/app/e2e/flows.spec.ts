@@ -707,6 +707,116 @@ test("databases: make a PostgreSQL one and a Valkey one from a server", async ({
   expect(errors).toEqual([]);
 });
 
+test("databases: browse a table and edit a row by its primary key", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/databases");
+  await page.getByRole("button", { name: "Browse smp_luckperms" }).click();
+  await expect(page.getByRole("heading", { name: /smp_luckperms/ })).toBeVisible();
+  const tables = page.getByRole("list", { name: "Tables" });
+  await tables.getByRole("button", { name: /luckperms_players/ }).click();
+  const grid = page.getByRole("table", { name: "Rows of luckperms_players" });
+  await expect(grid.getByText("Notch", { exact: true })).toBeVisible();
+  // NULL is set apart from the text "NULL".
+  await expect(grid.getByText("NULL", { exact: true })).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Edit row 1" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit row" });
+  await dialog.getByLabel("username").fill("Notch_2");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(grid.getByText("Notch_2", { exact: true })).toBeVisible();
+
+  // Filtered.
+  await page.getByRole("combobox", { name: "Filter column" }).selectOption("primary_group");
+  await page.getByRole("combobox", { name: "How to compare" }).selectOption("is_null");
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await expect(grid.getByText("Dinnerbone", { exact: true })).toBeVisible();
+  await expect(grid.getByText("jeb_", { exact: true })).toHaveCount(0);
+
+  // Its structure; a table without a primary key isn't edited here.
+  await page.getByRole("tab", { name: "Structure" }).click();
+  await expect(page.getByRole("table", { name: "Indexes" })).toContainText(
+    "luckperms_players_username",
+  );
+  await tables.getByRole("button", { name: /luckperms_actions/ }).click();
+  await expect(page.getByText(/No primary key, so rows can't be edited here/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit row 1" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("databases: a read-only query refuses a write until changes are allowed", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb/smp_luckperms");
+  await page.getByRole("tab", { name: "SQL" }).click();
+  const sql = page.getByRole("textbox", { name: "SQL" });
+  await sql.fill("SELECT * FROM luckperms_players");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Result of statement 1" })).toContainText("jeb_");
+
+  await sql.fill("DELETE FROM luckperms_players");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "the query is read-only" })).toBeVisible();
+
+  await page.getByRole("switch", { name: "Allow changes" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Run" }).click();
+  await expect(page.getByText(/Statement 1 · 1 row changed/)).toBeVisible();
+
+  // The running queries, one stopped.
+  await page.getByRole("tab", { name: "Running queries" }).click();
+  await page.getByRole("button", { name: "Kill query 41" }).click();
+  await expect(page.getByRole("button", { name: "Kill query 41" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("databases: a read-only user, and browsing as it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb/smp_luckperms");
+  await page.getByRole("button", { name: "Add read-only user" }).click();
+  await expect(page.getByRole("button", { name: "Copy the user" }).first()).toBeVisible();
+  await expect(page.getByText("smp_luckperms_ro", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Show password" }).click();
+  await expect(page.locator("code")).toHaveText(/^[A-Za-z0-9]{32}$/);
+
+  await page.getByText("As the read-only user").click();
+  await page.getByRole("tab", { name: "SQL" }).click();
+  await page.getByRole("textbox", { name: "SQL" }).fill("SELECT * FROM luckperms_players");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText(/as smp_luckperms_ro/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("databases: a Valkey database's keys", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/databases");
+  await page.getByRole("combobox", { name: "Engine" }).selectOption("valkey");
+  await page.getByRole("textbox", { name: "New database's name" }).fill("cache");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  await page.getByRole("button", { name: "Browse smp_cache" }).click();
+
+  const keys = page.getByRole("list", { name: "Keys" });
+  await expect(keys.getByRole("button", { name: /player:Notch/ })).toBeVisible();
+  await keys.getByRole("button", { name: /leaderboard/ }).click();
+  await expect(page.getByRole("table", { name: "Items of leaderboard" })).toContainText("5400");
+
+  // By pattern.
+  await page.getByRole("textbox", { name: "Key pattern" }).fill("player:*");
+  await page.getByRole("button", { name: "Find" }).click();
+  await expect(keys.getByRole("button", { name: /leaderboard/ })).toHaveCount(0);
+
+  // A new string key, then deleted.
+  await page.getByRole("button", { name: "New key" }).click();
+  const dialog = page.getByRole("dialog", { name: "New key" });
+  await dialog.getByLabel("Key", { exact: true }).fill("player:Alex");
+  await dialog.getByLabel("Value").fill('{"coins":1}');
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("pre").getByText('{"coins":1}')).toBeVisible();
+  await page.getByRole("button", { name: "Delete player:Alex" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(keys.getByRole("button", { name: /player:Alex/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("databases: a new host picks its engine", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/databases");
@@ -718,6 +828,74 @@ test("databases: a new host picks its engine", async ({ page }) => {
   await expect(dialog.getByLabel("Memory")).toHaveValue("512");
   await dialog.getByRole("button", { name: "Make it" }).click();
   await expect(page.getByText(/PostgreSQL 17 · port 15432 on this computer/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("databases: update a host, move one to a newer version and go back", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb");
+  const version = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Version", exact: true }) });
+  await expect(version.getByText("Update available: 11.4.14")).toBeVisible();
+
+  // Any update needs the servers using it stopped; a major move warns first.
+  await version.getByRole("button", { name: "Update to 11.4.14" }).click();
+  let dialog = page.getByRole("dialog", { name: "Update to 11.4.14?" });
+  await expect(dialog).toContainText("Stop every server using MariaDB first");
+  await expect(dialog).toContainText("goes back to 11.4.13 by itself");
+  await dialog.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(page.getByText(/Stop Survival SMP first.*update it to/).first()).toBeVisible();
+  await version.getByRole("button", { name: "Move to 11.8" }).click();
+  dialog = page.getByRole("dialog", { name: "Move to MariaDB 11.8?" });
+  await expect(dialog).toContainText("kept for 7 days");
+  await dialog.getByRole("button", { name: "Move to 11.8" }).click();
+  await expect(page.getByText(/Stop Survival SMP first.*move it to/).first()).toBeVisible();
+
+  // With the SMP stopped, the update goes through.
+  await page.goto("/#/servers/smp/console");
+  const header = page.getByRole("main").locator("header").first();
+  await expect(header.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await header.getByRole("button", { name: "Stop", exact: true }).click();
+  const stopAnyway = page.getByRole("dialog").getByRole("button", { name: "Stop", exact: true });
+  const stopped = header.getByText("Stopped", { exact: true });
+  await expect(stopped.or(stopAnyway)).toBeVisible({ timeout: 10_000 });
+  if (await stopAnyway.isVisible()) await stopAnyway.click();
+  await expect(stopped).toBeVisible({ timeout: 10_000 });
+  await page.goto("/#/databases/mariadb");
+  await version.getByRole("button", { name: "Update to 11.4.14" }).click();
+  await page
+    .getByRole("dialog", { name: "Update to 11.4.14?" })
+    .getByRole("button", { name: "Update", exact: true })
+    .click();
+  await expect(version.getByText("Starting 11.4.14")).toBeVisible({ timeout: 10_000 });
+  await expect(version.getByText("MariaDB updated from 11.4.13 to 11.4.14.")).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(version.getByText("Update available")).toHaveCount(0);
+
+  // A host no server uses moves, and goes back.
+  await page.goto("/#/databases");
+  await page.getByRole("button", { name: "New database host" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Engine").selectOption("postgres");
+  await dialog.getByRole("button", { name: "Make it" }).click();
+  await expect(page.getByText(/PostgreSQL 17 · port 15432 on this computer/)).toBeVisible();
+  await page.goto("/#/databases/postgres");
+  await expect(version.getByText("PostgreSQL 17.12")).toBeVisible();
+  await version.getByRole("button", { name: "Move to 18" }).click();
+  await page
+    .getByRole("dialog", { name: "Move to PostgreSQL 18?" })
+    .getByRole("button", { name: "Move to 18" })
+    .click();
+  await expect(version.getByText(/moved from 17\.12 to 18\.7/)).toBeVisible({ timeout: 10_000 });
+  await expect(version.getByText(/Its PostgreSQL 17 data is kept until/)).toBeVisible();
+  await version.getByRole("button", { name: "Go back to 17" }).click();
+  dialog = page.getByRole("dialog", { name: "Go back to PostgreSQL 17?" });
+  await expect(dialog).toContainText("anything written on 18 since is lost");
+  await dialog.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(page.getByText(/back on 17\.12/).first()).toBeVisible();
+  await expect(version.getByRole("button", { name: "Move to 18" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -843,6 +1021,42 @@ test("databases: export, import (and stop one), and restore a database", async (
   await expect(dialog.getByText("MariaDB's own backup").first()).toBeVisible();
   await dialog.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(page.getByText(/^Put scratch back as it was/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("databases: a host's health, live, its activity, alerts and checks", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb");
+  await expect(page.getByRole("heading", { name: "Health" })).toBeVisible();
+  await expect(page.getByText("Live while this page is open.")).toBeVisible();
+  await expect(page.getByText(/^\d+ of 102$/)).toBeVisible();
+  await expect(page.getByText(/^\d+ MB of 512 MB$/)).toBeVisible();
+  await expect(page.getByText(/^170 GB of 460 GB$/)).toBeVisible();
+  await expect(page.getByText(/^1 d 2 h$/)).toBeVisible();
+  // Samples come as events while the page is open: CPU grows a line.
+  const cpu = page
+    .locator("div")
+    .filter({ has: page.getByText("CPU", { exact: true }) })
+    .last();
+  await expect(cpu.locator("svg")).toBeVisible({ timeout: 10_000 });
+
+  // Activity: starts, and the disk alert with its recovery.
+  const activity = page.getByRole("list", { name: "MariaDB's activity" });
+  await expect(activity.getByText(/nearly full: 900 MB free/)).toBeVisible();
+  await expect(activity.getByText(/has room again/)).toBeVisible();
+
+  // Stopped: no numbers, and the stop is in its activity.
+  await page.getByRole("button", { name: "Stop MariaDB" }).click();
+  await expect(page.getByText("Its numbers show while it runs.")).toBeVisible();
+  await expect(page.getByText("Not running")).toBeVisible();
+  await expect(activity.getByText("Stopped", { exact: true })).toBeVisible();
+
+  // Each alert has its own switch, and the checks include the hosts.
+  await page.goto("/#/?settings=alerts");
+  await expect(page.getByRole("switch", { name: "When a scheduled backup fails" })).toBeVisible();
+  await page.goto("/#/?settings=checks");
+  await expect(page.getByText("MariaDB: data")).toBeVisible();
+  await expect(page.getByText("Database passwords")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

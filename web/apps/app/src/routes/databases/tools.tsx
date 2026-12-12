@@ -1,9 +1,20 @@
-// One database's own tools, on its host's page and a server's Databases tab: put it back
+// One database's own tools, on its host's page and a server's Databases tab: browse it
+// (its own page), put it back
 // from any backup that holds it, run a .sql file into it, save it to one, and follow the
 // imports and exports under way (with a way to stop them).
 import type { DatabaseJobsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Download, FolderOpen, RotateCcw, Upload, X, XCircle } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import {
+  CheckCircle2,
+  Download,
+  FolderOpen,
+  RotateCcw,
+  TableProperties,
+  Upload,
+  X,
+  XCircle,
+} from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
 import { Field } from "@/components/form";
@@ -47,6 +58,17 @@ export function DatabaseTools({ db }: { db: Database }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-1.5">
+        <Button
+          nativeButton={false}
+          variant="outline"
+          size="sm"
+          aria-label={`Browse ${db.name}`}
+          render={
+            <Link to="/databases/$host/$database" params={{ host: db.host, database: db.name }} />
+          }
+        >
+          <TableProperties data-icon="inline-start" /> Browse
+        </Button>
         <Button
           variant="outline"
           size="sm"
@@ -283,12 +305,8 @@ function PathDialog({
 
 /** Imports and exports under way (and just finished), with how far they've got. */
 function Jobs({ db }: { db: Database }) {
-  const jobs = useQuery({
-    ...q.databaseJobs(db.id),
-    // Every second while one runs; otherwise only when asked (a new one starts).
-    refetchInterval: (query) =>
-      query.state.data?.some((j) => j.state === "running") ? 1000 : false,
-  });
+  // database_job events patch it as they go.
+  const jobs = useQuery(q.databaseJobs(db.id));
   const [hidden, setHidden] = useState<Set<number>>(new Set());
   const seen = useRef(new Map<number, Job["state"]>());
 

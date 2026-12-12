@@ -287,8 +287,10 @@ impl Inner {
         }
         // The queue is unbounded so a state change is never lost, but the chatty events
         // are dropped if nobody is reading them.
-        if matches!(event, Event::Console { .. } | Event::Stats { .. })
-            && self.events.len() >= MAX_QUEUED_LOSSY
+        if matches!(
+            event,
+            Event::Console { .. } | Event::Stats { .. } | Event::DbHostStats { .. }
+        ) && self.events.len() >= MAX_QUEUED_LOSSY
         {
             return;
         }
@@ -357,6 +359,11 @@ impl Inner {
             state,
             error,
         });
+    }
+
+    /// This `Inner`, for background work that mustn't keep it alive.
+    pub(crate) fn weak(&self) -> std::sync::Weak<Inner> {
+        self.me.clone()
     }
 
     /// Runs the schedules set off by finishing a start or by a crash.

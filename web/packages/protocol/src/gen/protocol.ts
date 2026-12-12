@@ -1567,6 +1567,11 @@ export type DbHostsListResult = {
    */
   version: string;
   /**
+   * The release it runs: "11.4.14" (its line, when Raptr's versions table doesn't
+   * have its image).
+   */
+  release: string;
+  /**
    * Its port on this computer (127.0.0.1 only).
    */
   port: number;
@@ -1588,6 +1593,11 @@ export type DbHostsListResult = {
    * Bytes on disk, when known.
    */
   size_bytes: number | null;
+  /**
+   * Who else can connect: off (only this computer and its linked servers), lan or
+   * internet (see db_host_reach).
+   */
+  reach: "off" | "lan" | "internet";
   /**
    * RFC 3339.
    */
@@ -1608,6 +1618,11 @@ export interface DbHostCreateParams {
    * Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).
    */
   memory_mb?: number | null;
+  /**
+   * A version ("11.4", "11.8", "17", "18", "8.1", "9.1") or one of its tested
+   * releases; defaults to the engine's first version, newest release.
+   */
+  version?: string | null;
 }
 
 export type DbHostCreateResult = {
@@ -1622,6 +1637,11 @@ export type DbHostCreateResult = {
    * The version line: "11.4", "17", "8.1".
    */
   version: string;
+  /**
+   * The release it runs: "11.4.14" (its line, when Raptr's versions table doesn't
+   * have its image).
+   */
+  release: string;
   /**
    * Its port on this computer (127.0.0.1 only).
    */
@@ -1644,6 +1664,11 @@ export type DbHostCreateResult = {
    * Bytes on disk, when known.
    */
   size_bytes: number | null;
+  /**
+   * Who else can connect: off (only this computer and its linked servers), lan or
+   * internet (see db_host_reach).
+   */
+  reach: "off" | "lan" | "internet";
   /**
    * RFC 3339.
    */
@@ -1738,6 +1763,295 @@ export interface DbHostKeepDataResult {
    * What happened, in a sentence.
    */
   message: string;
+}
+
+/** Who can connect to a database host from other computers (off by default: only this computer and its linked servers), the allowed addresses, the port, whether Raptr is listening, refused connections, and how a client elsewhere connects with TLS. */
+export interface DbHostReachParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+}
+
+/**
+ * A database host's setting for other computers, and how it's going.
+ */
+export interface DbHostReachResult {
+  id: string;
+  /**
+   * Who can connect to a database host besides this computer and its linked servers.
+   */
+  mode: "off" | "lan" | "internet";
+  /**
+   * The port other computers connect to (0 until it's first opened).
+   */
+  port: number;
+  /**
+   * Items: An address or network allowed to connect.
+   */
+  allow: {
+    /**
+     * An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).
+     */
+    address: string;
+    /**
+     * What it is: "Alex's laptop".
+     */
+    note: string;
+  }[];
+  require_tls: boolean;
+  upnp: boolean;
+  names: string[];
+  /**
+   * Raptr is listening for other computers now (only while the host runs).
+   */
+  listening: boolean;
+  /**
+   * Why other computers can't connect though it's open (its port is taken, it isn't
+   * running, a firewall).
+   */
+  problem: string | null;
+  /**
+   * The router's answer, with UPnP.
+   */
+  router: string | null;
+  /**
+   * Connections refused and let through since Raptr started listening.
+   */
+  refused: number;
+  passed: number;
+  /**
+   * Where other computers connect: `192.168.1.20:33306`.
+   */
+  addresses: string[];
+  /**
+   * This computer's local network, to allow: `192.168.1.0/24`.
+   */
+  suggested: string | null;
+  /**
+   * The host has its CA certificate (db_host_ca).
+   */
+  has_ca: boolean;
+  /**
+   * The CA certificate's file name: `raptr-mariadb-ca.pem`.
+   */
+  ca_file: string;
+  /**
+   * Items: How another computer connects to one database (without its password).
+   */
+  connections: {
+    database: string;
+    user: string;
+    /**
+     * For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,
+     * `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.
+     */
+    url: string;
+    /**
+     * The engine's own client, asking for the password.
+     */
+    command: string;
+  }[];
+  /**
+   * Refused connections and changes, newest first.
+   *
+   * Items: A recent line in the host's activity: a refused connection, a change.
+   */
+  recent: {
+    /**
+     * RFC 3339.
+     */
+    time: string;
+    text: string;
+    detail: string | null;
+  }[];
+}
+
+/** Open a database host to other computers on the local network or the internet, change who may connect (addresses and networks), or close it (off). Only listed addresses get in, and TLS is required (always over the internet). Letting more in needs confirm: ask the user first, and never allow every address (0.0.0.0/0) without warning them that anyone could then try passwords. Closing never needs asking. */
+export interface DbHostReachSetParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * off, lan (computers on the local network) or internet.
+   */
+  mode: "off" | "lan" | "internet";
+  /**
+   * Who may connect: the whole list, replacing it. Empty: keep the current list.
+   */
+  allow?:
+    | {
+        /**
+         * An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).
+         */
+        address: string;
+        /**
+         * What it is: "Alex's laptop".
+         */
+        note?: string;
+      }[]
+    | null;
+  /**
+   * The port other computers connect to. Empty: the current one, or the next free one
+   * from Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey).
+   */
+  port?: number | null;
+  /**
+   * Refuse connections that don't use TLS (the default). Always on for internet.
+   */
+  require_tls?: boolean | null;
+  /**
+   * For internet: forward the port on the router (UPnP) while the host runs.
+   */
+  upnp?: boolean | null;
+  /**
+   * Other names clients use for this computer (a DNS name pointing at it), added to
+   * the host's certificate. The whole list, replacing it.
+   */
+  names?: string[] | null;
+  /**
+   * Must be true to allow every address (0.0.0.0/0 or ::/0) over the internet: then
+   * anyone can try passwords. Ask the user first, with that warning.
+   */
+  everyone?: boolean;
+  /**
+   * Must be true when an AI tool lets in anything that can't connect now (a wider
+   * mode, more addresses, TLS off, UPnP). Ask the user first. Closing never needs it.
+   */
+  confirm?: boolean;
+}
+
+export interface DbHostReachSetResult {
+  /**
+   * What happened: "Saved.", "Saved. MariaDB restarted to turn TLS on."
+   */
+  message: string;
+  /**
+   * A database host's setting for other computers, and how it's going.
+   */
+  reach: {
+    id: string;
+    /**
+     * Who can connect to a database host besides this computer and its linked servers.
+     */
+    mode: "off" | "lan" | "internet";
+    /**
+     * The port other computers connect to (0 until it's first opened).
+     */
+    port: number;
+    /**
+     * Items: An address or network allowed to connect.
+     */
+    allow: {
+      /**
+       * An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).
+       */
+      address: string;
+      /**
+       * What it is: "Alex's laptop".
+       */
+      note: string;
+    }[];
+    require_tls: boolean;
+    upnp: boolean;
+    names: string[];
+    /**
+     * Raptr is listening for other computers now (only while the host runs).
+     */
+    listening: boolean;
+    /**
+     * Why other computers can't connect though it's open (its port is taken, it isn't
+     * running, a firewall).
+     */
+    problem: string | null;
+    /**
+     * The router's answer, with UPnP.
+     */
+    router: string | null;
+    /**
+     * Connections refused and let through since Raptr started listening.
+     */
+    refused: number;
+    passed: number;
+    /**
+     * Where other computers connect: `192.168.1.20:33306`.
+     */
+    addresses: string[];
+    /**
+     * This computer's local network, to allow: `192.168.1.0/24`.
+     */
+    suggested: string | null;
+    /**
+     * The host has its CA certificate (db_host_ca).
+     */
+    has_ca: boolean;
+    /**
+     * The CA certificate's file name: `raptr-mariadb-ca.pem`.
+     */
+    ca_file: string;
+    /**
+     * Items: How another computer connects to one database (without its password).
+     */
+    connections: {
+      database: string;
+      user: string;
+      /**
+       * For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,
+       * `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.
+       */
+      url: string;
+      /**
+       * The engine's own client, asking for the password.
+       */
+      command: string;
+    }[];
+    /**
+     * Refused connections and changes, newest first.
+     *
+     * Items: A recent line in the host's activity: a refused connection, a change.
+     */
+    recent: {
+      /**
+       * RFC 3339.
+       */
+      time: string;
+      text: string;
+      detail: string | null;
+    }[];
+  };
+}
+
+/** A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. Made the first time it's asked for. It's public: no key is in it. */
+export interface DbHostCaParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * Also save it to this new file on this computer (an absolute path ending in .pem
+   * or .crt). Nothing there is replaced.
+   */
+  save_to?: string | null;
+}
+
+/**
+ * A host's CA certificate: what clients on other computers check its certificate
+ * against.
+ */
+export interface DbHostCaResult {
+  /**
+   * PEM.
+   */
+  pem: string;
+  /**
+   * A name to save it as: `raptr-mariadb-ca.pem`.
+   */
+  file_name: string;
+  /**
+   * Where it was saved, when asked to.
+   */
+  saved_to: string | null;
 }
 
 /** A database host's backups (dumps of its databases), newest first. */
@@ -1897,6 +2211,129 @@ export interface DbHostRestoreParams {
 }
 
 export interface DbHostRestoreResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** What a database host can update to: a newer patch release of its version (an update in place) and newer versions (major moves), plus how its latest update went (steps, and whether it rolled back) and, after a major move, the version it can go back to. */
+export interface DbHostUpdatesParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+}
+
+/**
+ * What a database host can update to.
+ */
+export interface DbHostUpdatesResult {
+  id: string;
+  /**
+   * The version line: "11.4".
+   */
+  version: string;
+  /**
+   * The release it runs: "11.4.13".
+   */
+  release: string;
+  /**
+   * A newer release of its version, which db_host_update installs in place (backed up
+   * first, rolled back if it doesn't check clean).
+   */
+  patch: string | null;
+  /**
+   * Newer versions ("11.8"): each a major move with db_host_update's to, into a new
+   * volume, with every linked server stopped first.
+   */
+  majors: string[];
+  /**
+   * After a major move: the version db_host_go_back returns to, for 7 days.
+   */
+  go_back: {
+    /**
+     * The version it ran before: "11.4".
+     */
+    version: string;
+    /**
+     * Until when its old data is kept (RFC 3339).
+     */
+    until: string;
+  } | null;
+  /**
+   * Its latest update since Raptr started.
+   */
+  progress: {
+    /**
+     * The release it ran: "11.4.13".
+     */
+    from: string;
+    /**
+     * The release it's going to: "11.4.14".
+     */
+    to: string;
+    /**
+     * A move to another version, into a new volume.
+     */
+    major: boolean;
+    /**
+     * How a host's update is going.
+     */
+    state: ("running" | "done") | "rolled_back" | "failed";
+    /**
+     * What it did so far, oldest first.
+     */
+    steps: string[];
+    /**
+     * What it's doing right now (a download's progress).
+     */
+    detail: string | null;
+    /**
+     * How it ended, in a sentence.
+     */
+    message: string | null;
+  } | null;
+}
+
+/** Update a database host; every server linked to it must be stopped first. Without to: its newer patch release, in place (backed up first, checked after, rolled back to the old release and the backup if it doesn't check clean). With to (a newer version from db_host_updates, e.g. "11.8"): a major move into a new volume, the old one kept 7 days for db_host_go_back. Returns at once; follow it with db_host_updates. Ask the user first and pass confirm. */
+export interface DbHostUpdateParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * Empty: its newer patch release. Or a version from db_host_updates' majors ("11.8")
+   * for a major move, or one of its releases.
+   */
+  to?: string | null;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DbHostUpdateResult {
+  id: string;
+  from: string;
+  to: string;
+  major: boolean;
+  next: string;
+}
+
+/** Within 7 days of a major move, put a database host back on the version and data it had before. What was written since the move is backed up, then left behind. Linked servers must be stopped. Destructive: ask the user first. */
+export interface DbHostGoBackParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DbHostGoBackResult {
   /**
    * What happened, in a sentence.
    */
@@ -2324,7 +2761,7 @@ export interface DatabaseExportResult {
   job: number;
 }
 
-/** Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). */
+/** Database imports, exports and host backups, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). database_job events follow them as they go. */
 export interface DatabaseJobsParams {
   /**
    * Only this database's jobs (its id); empty: every database's.
@@ -2341,12 +2778,12 @@ export type DatabaseJobsResult = {
    */
   job: number;
   /**
-   * The database's id.
+   * The database's id (for a backup, the host's).
    */
   database: string;
-  kind: "import" | "export";
+  kind: ("import" | "export") | "backup";
   /**
-   * The file it reads (import) or writes (export).
+   * The file it reads (import) or writes (export); for a backup, its note.
    */
   file: string;
   /**
@@ -2381,6 +2818,798 @@ export interface DatabaseJobCancelResult {
    * False if it wasn't running.
    */
   cancelled: boolean;
+}
+
+/** How a database host is doing: its state and uptime, CPU and memory, what its data takes on disk and the disk's free space, open connections against the most it takes, and each database's size. While the app keeps asking (at least once a minute), db_host_stats events follow every few seconds. */
+export interface DbHostMetricsParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+}
+
+/**
+ * How a database host is doing. Numbers it couldn't read (it isn't running, or the
+ * engine didn't say) are empty.
+ */
+export interface DbHostMetricsResult {
+  id: string;
+  /**
+   * What a database host is doing.
+   */
+  state: ("stopped" | "starting" | "running" | "stopping") | "failed" | "data_gone" | "no_engine";
+  /**
+   * When it started (RFC 3339), while it runs.
+   */
+  started_at: string | null;
+  /**
+   * Share of the whole computer's CPU, 0 to 100.
+   */
+  cpu_percent: number | null;
+  memory_mb: number | null;
+  /**
+   * The most memory it may use.
+   */
+  memory_limit_mb: number;
+  /**
+   * What its volume (its data) takes on disk.
+   */
+  volume_bytes: number | null;
+  /**
+   * Free space on the container engine's disk, where the volume lives.
+   */
+  disk_free_bytes: number | null;
+  disk_total_bytes: number | null;
+  /**
+   * Open connections (not counting Raptr's own check).
+   */
+  connections: number | null;
+  /**
+   * The most connections it takes.
+   */
+  max_connections: number | null;
+  /**
+   * Each database's size, as last read.
+   *
+   * Items: One database's size.
+   */
+  databases: {
+    /**
+     * Its name in the engine.
+     */
+    name: string;
+    size_bytes: number;
+  }[];
+  /**
+   * When these were read (RFC 3339).
+   */
+  at: string;
+}
+
+/** What happened to a database host, newest first: starts, stops, crashes, backups and alerts (disk nearly full, connections near the most it takes, a scheduled backup that failed) and their recoveries. */
+export interface DbHostActivityParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * At most this many, newest first (default 100).
+   */
+  limit?: number | null;
+}
+
+export type DbHostActivityResult = {
+  time: string;
+  /**
+   * power, crash, install, settings, backup, files, addons, schedule, players, network
+   * or alert (database hosts').
+   */
+  kind: string;
+  text: string;
+  /**
+   * Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto
+   * (automatic backups, updates, restart after a crash, stop when empty) or raptr.
+   */
+  actor: string | null;
+  /**
+   * More about it: the settings changed (old → new), the files, a crash's diagnosis.
+   */
+  detail: string | null;
+  /**
+   * What happened, for grouping: start, stop, crash, join, leave, backup, restore…
+   */
+  event: string | null;
+  /**
+   * Who or what it was about: a player's name, a file, an add-on, a backup's name.
+   */
+  subject: string | null;
+  /**
+   * The server tab it belongs to (backups, files, addons, players, config, network…).
+   */
+  tab: string | null;
+}[];
+
+/** The tables and views in a MariaDB or PostgreSQL database, with the engine's estimate of their rows and their size. */
+export interface DatabaseTablesParams {
+  /**
+   * The database's id (`<host>/<name>`), from databases_list.
+   */
+  id: string;
+  /**
+   * Run as the database's read-only user (database_reader_add) instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+/**
+ * Items: A table or view in a database.
+ */
+export type DatabaseTablesResult = {
+  name: string;
+  /**
+   * Its schema (PostgreSQL), when not `public`.
+   */
+  schema: string | null;
+  kind: "table" | "view";
+  /**
+   * The engine's estimate of its rows (not an exact count).
+   */
+  rows_estimate: number | null;
+  /**
+   * Bytes on disk, with its indexes.
+   */
+  size_bytes: number | null;
+}[];
+
+/** A table's structure: its columns (type, null or not, default), primary key and indexes. */
+export interface DatabaseTableParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The table's name, from database_tables.
+   */
+  table: string;
+  /**
+   * Its schema, from database_tables (PostgreSQL; empty: `public`).
+   */
+  schema?: string | null;
+  /**
+   * Run as the database's read-only user instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+/**
+ * A table's structure.
+ */
+export interface DatabaseTableResult {
+  name: string;
+  schema: string | null;
+  kind: "table" | "view";
+  /**
+   * Items: A column of a table.
+   */
+  columns: {
+    name: string;
+    /**
+     * Its type as the engine says it: `varchar(36)`, `bigint`.
+     */
+    data_type: string;
+    nullable: boolean;
+    /**
+     * Its default, as SQL.
+     */
+    default: string | null;
+    /**
+     * Filled in by the engine (auto increment, identity, generated).
+     */
+    auto: boolean;
+    /**
+     * Holds bytes, not text: shown as hex (`0x…` for MariaDB, `\x…` for PostgreSQL).
+     */
+    binary: boolean;
+  }[];
+  /**
+   * Its primary key's columns; empty when it has none (then its rows can't be edited
+   * here).
+   */
+  primary_key: string[];
+  indexes: {
+    name: string;
+    columns: string[];
+    unique: boolean;
+    primary: boolean;
+  }[];
+}
+
+/** A page of a table's rows (100 by default), sorted and filtered, read-only. NULL comes back as null; bytes as hex. */
+export interface DatabaseRowsParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The table's name, from database_tables.
+   */
+  table: string;
+  /**
+   * Its schema (PostgreSQL; empty: `public`).
+   */
+  schema?: string | null;
+  /**
+   * Rows to skip (default 0).
+   */
+  offset?: number | null;
+  /**
+   * How many rows (default 100, at most 500).
+   */
+  limit?: number | null;
+  /**
+   * Sort by this column (default: the primary key).
+   */
+  sort?: string | null;
+  /**
+   * Sort from the largest down.
+   */
+  descending?: boolean;
+  /**
+   * Only the rows that match.
+   */
+  filter?: {
+    /**
+     * The column to filter on.
+     */
+    column: string;
+    /**
+     * equals, not_equals, contains, starts_with, greater, less, is_null or not_null.
+     */
+    op: "equals" | "not_equals" | "contains" | "starts_with" | "greater" | "less" | "is_null" | "not_null";
+    /**
+     * What to compare with (not for is_null and not_null).
+     */
+    value?: string | null;
+  } | null;
+  /**
+   * Run as the database's read-only user instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+/**
+ * A page of a table's rows.
+ */
+export interface DatabaseRowsResult {
+  columns: string[];
+  /**
+   * Each row's values, in `columns`' order; null is SQL NULL.
+   */
+  rows: (string | null)[][];
+  /**
+   * Cells that are bytes or cut short.
+   *
+   * Items: A cell that isn't plain text, or was cut short.
+   */
+  cells: {
+    row: number;
+    column: number;
+    /**
+     * Bytes, not text (shown as hex, or as text with the bytes that aren't replaced).
+     */
+    binary: boolean;
+    /**
+     * Cut short: too long to show whole (and so not editable here).
+     */
+    cut: boolean;
+  }[];
+  /**
+   * Its primary key's columns; empty when it has none (then rows can't be edited).
+   */
+  primary_key: string[];
+  offset: number;
+  /**
+   * There are more rows after these.
+   */
+  more: boolean;
+}
+
+/** Change one row of a table by its primary key, or add a row (without key). Tables without a primary key can't be changed here. Ask the user first and pass confirm. */
+export interface DatabaseRowSaveParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The table's name, from database_tables. It needs a primary key.
+   */
+  table: string;
+  /**
+   * Its schema (PostgreSQL; empty: `public`).
+   */
+  schema?: string | null;
+  /**
+   * The row to change, by its primary key's values (every primary key column); empty
+   * to add a new row.
+   */
+  key?: {
+    [k: string]: string | undefined;
+  } | null;
+  /**
+   * The columns to set and their values (null for SQL NULL). Columns left out keep
+   * their value (or get their default, for a new row).
+   */
+  values: {
+    [k: string]: string | null | undefined;
+  };
+  /**
+   * Must be true when an AI tool calls this: it changes data. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseRowSaveResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Delete one row of a table by its primary key. Destructive: ask the user first. */
+export interface DatabaseRowDeleteParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The table's name, from database_tables. It needs a primary key.
+   */
+  table: string;
+  /**
+   * Its schema (PostgreSQL; empty: `public`).
+   */
+  schema?: string | null;
+  /**
+   * The row, by its primary key's values (every primary key column).
+   */
+  key: {
+    [k: string]: string | undefined;
+  };
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseRowDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Run SQL in a MariaDB or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm. */
+export interface DatabaseQueryParams {
+  /**
+   * The database's id, from databases_list (MariaDB or PostgreSQL).
+   */
+  id: string;
+  /**
+   * SQL: one or more statements, separated by `;`.
+   */
+  sql: string;
+  /**
+   * Allow changes. Without it the SQL runs in a read-only transaction and anything
+   * that would change data is refused.
+   */
+  write?: boolean;
+  /**
+   * Run as the database's read-only user (database_reader_add) instead of its own user.
+   */
+  as_reader?: boolean;
+  /**
+   * Stop it after this many seconds (default 30, at most 300).
+   */
+  timeout_secs?: number | null;
+  /**
+   * The most rows to return from each statement (default 500, at most 5000).
+   */
+  max_rows?: number | null;
+  /**
+   * Must be true when an AI tool runs it with write: it can change data. Ask the user
+   * first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseQueryResult {
+  /**
+   * One per result, in order: a statement that changed rows has affected, one that
+   * returned rows has them.
+   *
+   * Items: What one statement returned.
+   */
+  results: {
+    /**
+     * Which statement it is, from 1.
+     */
+    statement: number;
+    /**
+     * Its columns; empty when it returned no rows (or none came back to name them).
+     */
+    columns: string[];
+    /**
+     * Each row's values; null is SQL NULL.
+     */
+    rows: (string | null)[][];
+    /**
+     * Cells that are bytes or cut short.
+     *
+     * Items: A cell that isn't plain text, or was cut short.
+     */
+    cells: {
+      row: number;
+      column: number;
+      /**
+       * Bytes, not text (shown as hex, or as text with the bytes that aren't replaced).
+       */
+      binary: boolean;
+      /**
+       * Cut short: too long to show whole (and so not editable here).
+       */
+      cut: boolean;
+    }[];
+    /**
+     * Rows it changed, for statements that change rows.
+     */
+    affected: number | null;
+    /**
+     * It returned more rows than max_rows (the rest were left out).
+     */
+    more: boolean;
+  }[];
+  /**
+   * How many statements ran.
+   */
+  statements: number;
+  /**
+   * The user it ran as.
+   */
+  user: string;
+  /**
+   * It ran read-only (without write).
+   */
+  read_only: boolean;
+  elapsed_ms: number;
+}
+
+/** The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL). */
+export interface DatabaseQueriesParams {
+  /**
+   * The database's id, from databases_list (MariaDB or PostgreSQL).
+   */
+  id: string;
+}
+
+/**
+ * Items: A connection of the database's users, and what it's running.
+ */
+export type DatabaseQueriesResult = {
+  /**
+   * Pass it to database_query_kill.
+   */
+  process: string;
+  user: string;
+  /**
+   * What it's doing: "Query", "Sleep", "active", "idle".
+   */
+  state: string;
+  /**
+   * For how long, in seconds.
+   */
+  seconds: number;
+  /**
+   * The SQL it's running (the first 1000 characters).
+   */
+  query: string | null;
+}[];
+
+/** Stop a running query from database_queries (the connection stays). Ask the user first and pass confirm. */
+export interface DatabaseQueryKillParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * The connection, from database_queries.
+   */
+  process: string;
+  /**
+   * Must be true when an AI tool calls this: a server's plugin may be waiting on it.
+   * Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseQueryKillResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A page of a Valkey database's keys matching a pattern, with each one's type and time to live. Pass cursor back for the next page. */
+export interface DatabaseKeysParams {
+  /**
+   * The database's id, from databases_list (Valkey).
+   */
+  id: string;
+  /**
+   * Only keys matching this pattern (`*` any characters, `?` one; default `*`).
+   */
+  pattern?: string | null;
+  /**
+   * Where to go on from: the cursor of the previous page (default: the start).
+   */
+  cursor?: string | null;
+  /**
+   * About how many keys (default 100, at most 1000).
+   */
+  count?: number | null;
+  /**
+   * Run as the database's read-only user instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+export interface DatabaseKeysResult {
+  keys: {
+    key: string;
+    type: ("string" | "hash" | "list" | "set" | "zset" | "stream") | "other";
+    /**
+     * Milliseconds until it expires; empty when it doesn't.
+     */
+    ttl_ms: number | null;
+    /**
+     * Its name has bytes that aren't text (shown replaced; it can't be changed here).
+     */
+    binary: boolean;
+  }[];
+  /**
+   * Pass it back as cursor for the next page.
+   */
+  cursor: string;
+  /**
+   * Every key has been seen.
+   */
+  done: boolean;
+}
+
+/** A Valkey key's value: a string, or a page of a hash's, list's, set's, sorted set's or stream's items. */
+export interface DatabaseKeyParams {
+  /**
+   * The database's id, from databases_list (Valkey).
+   */
+  id: string;
+  /**
+   * The key, from database_keys.
+   */
+  key: string;
+  /**
+   * Where to go on from, for hashes, lists, sets, sorted sets and streams: the next
+   * of the previous page (default: the start).
+   */
+  cursor?: string | null;
+  /**
+   * About how many items (default 100, at most 1000).
+   */
+  count?: number | null;
+  /**
+   * Run as the database's read-only user instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+export interface DatabaseKeyResult {
+  key: string;
+  type: ("string" | "hash" | "list" | "set" | "zset" | "stream") | "other";
+  ttl_ms: number | null;
+  /**
+   * Its length: bytes of a string, items of the others.
+   */
+  length: number | null;
+  /**
+   * A string's value.
+   */
+  text: string | null;
+  /**
+   * A page of the other types' items.
+   *
+   * Items: An item of a hash (field and value), list or set (value), sorted set (value and
+   * score) or stream (entry id as field, its fields as value).
+   */
+  items: {
+    field: string | null;
+    value: string;
+    score: string | null;
+  }[];
+  /**
+   * Pass it back as cursor for the next page; empty at the end.
+   */
+  next: string | null;
+  /**
+   * The string was cut short (it's longer than shown).
+   */
+  cut: boolean;
+  /**
+   * The value has bytes that aren't text (shown replaced).
+   */
+  binary: boolean;
+}
+
+/** Set a Valkey key to a string, optionally expiring. Ask the user first and pass confirm. */
+export interface DatabaseKeySetParams {
+  /**
+   * The database's id, from databases_list (Valkey).
+   */
+  id: string;
+  /**
+   * The key: new, or one holding a string.
+   */
+  key: string;
+  /**
+   * Its new value (a string).
+   */
+  value: string;
+  /**
+   * Expire it after this many seconds; empty: never.
+   */
+  ttl_secs?: number | null;
+  /**
+   * Must be true when an AI tool calls this: it changes data. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseKeySetResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Delete a Valkey key. Destructive: ask the user first. */
+export interface DatabaseKeyDeleteParams {
+  /**
+   * The database's id, from databases_list (Valkey).
+   */
+  id: string;
+  /**
+   * The key, from database_keys.
+   */
+  key: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseKeyDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** A database's read-only user (for a dashboard or a report) and how to reach the database as it from this computer, if it has one. Without its password. */
+export interface DatabaseReaderParams {
+  /**
+   * The database's id (`<host>/<name>`), from databases_list.
+   */
+  id: string;
+}
+
+/**
+ * A database's read-only user and how to reach the database as it from this computer,
+ * without its password (database_reader_password has it).
+ */
+export type DatabaseReaderResult = {
+  user: string;
+  host: string;
+  port: number;
+  database: string;
+  /**
+   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
+   * without the password.
+   */
+  url: string;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+} | null;
+
+/** Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped). */
+export interface DatabaseReaderAddParams {
+  /**
+   * The database's id (`<host>/<name>`), from databases_list.
+   */
+  id: string;
+}
+
+/**
+ * A database's read-only user and how to reach the database as it from this computer,
+ * without its password (database_reader_password has it).
+ */
+export interface DatabaseReaderAddResult {
+  user: string;
+  host: string;
+  port: number;
+  database: string;
+  /**
+   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
+   * without the password.
+   */
+  url: string;
+  /**
+   * RFC 3339.
+   */
+  created: string;
+}
+
+/** The password of a database's read-only user. Ask the user first and pass confirm. */
+export interface DatabaseReaderPasswordParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseReaderPasswordResult {
+  password: string;
+}
+
+/** Give a database's read-only user a new password: whatever signs in with the old one stops working. Ask the user first and pass confirm. */
+export interface DatabaseReaderRotateParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first: whatever signs in
+   * with the old password stops working.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseReaderRotateResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Remove a database's read-only user; whatever signs in as it stops working. Destructive: ask the user first. */
+export interface DatabaseReaderRemoveParams {
+  /**
+   * The database's id, from databases_list.
+   */
+  id: string;
+  /**
+   * Must be true. Ask the user first: whatever signs in as it stops working.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseReaderRemoveResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
 }
 
 /** A server's backups, newest first. */
@@ -3414,7 +4643,7 @@ export interface SubscribeParams {
    */
   console?: boolean;
   /**
-   * CPU, memory and player counts (default true).
+   * CPU, memory and player counts, and database hosts' numbers (default true).
    */
   stats?: boolean;
 }
@@ -5161,7 +6390,8 @@ export interface ActivityListParams {
 export type ActivityListResult = {
   time: string;
   /**
-   * power, crash, install, settings, backup, files, addons, schedule, players or network.
+   * power, crash, install, settings, backup, files, addons, schedule, players, network
+   * or alert (database hosts').
    */
   kind: string;
   text: string;
@@ -5725,6 +6955,22 @@ export interface SettingsSetParams {
    * Also tell the webhook when servers start and stop.
    */
   webhook_power_events?: boolean | null;
+  /**
+   * Tell the webhook when a database host stops by itself (default on).
+   */
+  webhook_db_down?: boolean | null;
+  /**
+   * Tell the webhook when the disk a database host's data is on is nearly full.
+   */
+  webhook_db_disk?: boolean | null;
+  /**
+   * Tell the webhook when a database host's connections stay near the most it takes.
+   */
+  webhook_db_connections?: boolean | null;
+  /**
+   * Tell the webhook when a database host's scheduled backup fails.
+   */
+  webhook_db_backups?: boolean | null;
   /**
    * An editor id from tools_list; "" picks one.
    */
@@ -7009,6 +8255,124 @@ export type Event =
       id: string;
     }
   | {
+      type: "db_host_state";
+      id: string;
+      /**
+       * What a database host is doing.
+       */
+      state: ("stopped" | "starting" | "running" | "stopping") | "failed" | "data_gone" | "no_engine";
+      error: string | null;
+    }
+  | {
+      type: "db_host_stats";
+      id: string;
+      /**
+       * How a database host is doing. Numbers it couldn't read (it isn't running, or the
+       * engine didn't say) are empty.
+       */
+      metrics: {
+        id: string;
+        /**
+         * What a database host is doing.
+         */
+        state: ("stopped" | "starting" | "running" | "stopping") | "failed" | "data_gone" | "no_engine";
+        /**
+         * When it started (RFC 3339), while it runs.
+         */
+        started_at: string | null;
+        /**
+         * Share of the whole computer's CPU, 0 to 100.
+         */
+        cpu_percent: number | null;
+        memory_mb: number | null;
+        /**
+         * The most memory it may use.
+         */
+        memory_limit_mb: number;
+        /**
+         * What its volume (its data) takes on disk.
+         */
+        volume_bytes: number | null;
+        /**
+         * Free space on the container engine's disk, where the volume lives.
+         */
+        disk_free_bytes: number | null;
+        disk_total_bytes: number | null;
+        /**
+         * Open connections (not counting Raptr's own check).
+         */
+        connections: number | null;
+        /**
+         * The most connections it takes.
+         */
+        max_connections: number | null;
+        /**
+         * Each database's size, as last read.
+         *
+         * Items: One database's size.
+         */
+        databases: {
+          /**
+           * Its name in the engine.
+           */
+          name: string;
+          size_bytes: number;
+        }[];
+        /**
+         * When these were read (RFC 3339).
+         */
+        at: string;
+      };
+    }
+  | {
+      type: "database_job";
+      /**
+       * An import or export, and how far it's got.
+       */
+      job: {
+        /**
+         * Pass it to database_job_cancel.
+         */
+        job: number;
+        /**
+         * The database's id (for a backup, the host's).
+         */
+        database: string;
+        kind: ("import" | "export") | "backup";
+        /**
+         * The file it reads (import) or writes (export); for a backup, its note.
+         */
+        file: string;
+        /**
+         * What it's doing now: "Backing up first…", "Importing…".
+         */
+        step: string;
+        /**
+         * Bytes of the file read (import) or written (export) so far.
+         */
+        done: number;
+        /**
+         * The file's size, for an import.
+         */
+        total: number | null;
+        state: "running" | "done" | "failed" | "cancelled";
+        /**
+         * Why it failed, or what happened after a cancel or failure.
+         */
+        error: string | null;
+      };
+    }
+  | {
+      type: "db_alert";
+      id: string;
+      /**
+       * What a database host alert is about.
+       */
+      kind: "down" | "disk" | "connections" | "backup";
+      text: string;
+      ok: boolean;
+    }
+  | {
       type: "lagged";
       missed: number;
     };
@@ -7058,9 +8422,15 @@ export interface Methods {
   db_host_delete: { params: DbHostDeleteParams; result: DbHostDeleteResult; readOnly: false; destructive: true };
   db_host_logs: { params: DbHostLogsParams; result: DbHostLogsResult; readOnly: true; destructive: false };
   db_host_keep_data: { params: DbHostKeepDataParams; result: DbHostKeepDataResult; readOnly: false; destructive: false };
+  db_host_reach: { params: DbHostReachParams; result: DbHostReachResult; readOnly: true; destructive: false };
+  db_host_reach_set: { params: DbHostReachSetParams; result: DbHostReachSetResult; readOnly: false; destructive: false };
+  db_host_ca: { params: DbHostCaParams; result: DbHostCaResult; readOnly: false; destructive: false };
   db_host_backups: { params: DbHostBackupsParams; result: DbHostBackupsResult; readOnly: true; destructive: false };
   db_host_backup: { params: DbHostBackupParams; result: DbHostBackupResult; readOnly: false; destructive: false };
   db_host_restore: { params: DbHostRestoreParams; result: DbHostRestoreResult; readOnly: false; destructive: true };
+  db_host_updates: { params: DbHostUpdatesParams; result: DbHostUpdatesResult; readOnly: true; destructive: false };
+  db_host_update: { params: DbHostUpdateParams; result: DbHostUpdateResult; readOnly: false; destructive: false };
+  db_host_go_back: { params: DbHostGoBackParams; result: DbHostGoBackResult; readOnly: false; destructive: true };
   databases_list: { params: DatabasesListParams; result: DatabasesListResult; readOnly: true; destructive: false };
   database_create: { params: DatabaseCreateParams; result: DatabaseCreateResult; readOnly: false; destructive: false };
   database_delete: { params: DatabaseDeleteParams; result: DatabaseDeleteResult; readOnly: false; destructive: true };
@@ -7077,6 +8447,25 @@ export interface Methods {
   database_export: { params: DatabaseExportParams; result: DatabaseExportResult; readOnly: false; destructive: false };
   database_jobs: { params: DatabaseJobsParams; result: DatabaseJobsResult; readOnly: true; destructive: false };
   database_job_cancel: { params: DatabaseJobCancelParams; result: DatabaseJobCancelResult; readOnly: false; destructive: false };
+  db_host_metrics: { params: DbHostMetricsParams; result: DbHostMetricsResult; readOnly: true; destructive: false };
+  db_host_activity: { params: DbHostActivityParams; result: DbHostActivityResult; readOnly: true; destructive: false };
+  database_tables: { params: DatabaseTablesParams; result: DatabaseTablesResult; readOnly: true; destructive: false };
+  database_table: { params: DatabaseTableParams; result: DatabaseTableResult; readOnly: true; destructive: false };
+  database_rows: { params: DatabaseRowsParams; result: DatabaseRowsResult; readOnly: true; destructive: false };
+  database_row_save: { params: DatabaseRowSaveParams; result: DatabaseRowSaveResult; readOnly: false; destructive: false };
+  database_row_delete: { params: DatabaseRowDeleteParams; result: DatabaseRowDeleteResult; readOnly: false; destructive: true };
+  database_query: { params: DatabaseQueryParams; result: DatabaseQueryResult; readOnly: false; destructive: false };
+  database_queries: { params: DatabaseQueriesParams; result: DatabaseQueriesResult; readOnly: true; destructive: false };
+  database_query_kill: { params: DatabaseQueryKillParams; result: DatabaseQueryKillResult; readOnly: false; destructive: false };
+  database_keys: { params: DatabaseKeysParams; result: DatabaseKeysResult; readOnly: true; destructive: false };
+  database_key: { params: DatabaseKeyParams; result: DatabaseKeyResult; readOnly: true; destructive: false };
+  database_key_set: { params: DatabaseKeySetParams; result: DatabaseKeySetResult; readOnly: false; destructive: false };
+  database_key_delete: { params: DatabaseKeyDeleteParams; result: DatabaseKeyDeleteResult; readOnly: false; destructive: true };
+  database_reader: { params: DatabaseReaderParams; result: DatabaseReaderResult; readOnly: true; destructive: false };
+  database_reader_add: { params: DatabaseReaderAddParams; result: DatabaseReaderAddResult; readOnly: false; destructive: false };
+  database_reader_password: { params: DatabaseReaderPasswordParams; result: DatabaseReaderPasswordResult; readOnly: false; destructive: false };
+  database_reader_rotate: { params: DatabaseReaderRotateParams; result: DatabaseReaderRotateResult; readOnly: false; destructive: false };
+  database_reader_remove: { params: DatabaseReaderRemoveParams; result: DatabaseReaderRemoveResult; readOnly: false; destructive: true };
   backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
   backup_create: { params: BackupCreateParams; result: BackupCreateResult; readOnly: false; destructive: false };
   backup_restore: { params: BackupRestoreParams; result: BackupRestoreResult; readOnly: false; destructive: true };
@@ -7182,4 +8571,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_backups","db_host_backup","db_host_restore","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];

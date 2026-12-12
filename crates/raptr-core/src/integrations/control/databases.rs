@@ -5,6 +5,8 @@ use serde_json::Value;
 
 use crate::Core;
 use crate::databases::api::{DatabaseView, HostAction, HostView};
+use crate::databases::reach::{AllowEntry, ReachChange, ReachMode, ReachView};
+use crate::databases::updates::UpdateState;
 use crate::databases::{DbEngine, HostState};
 use crate::protocol as p;
 use crate::storage::backup::api::to_protocol;
@@ -20,9 +22,15 @@ pub const METHODS: &[&str] = &[
     "db_host_delete",
     "db_host_logs",
     "db_host_keep_data",
+    "db_host_reach",
+    "db_host_reach_set",
+    "db_host_ca",
     "db_host_backups",
     "db_host_backup",
     "db_host_restore",
+    "db_host_updates",
+    "db_host_update",
+    "db_host_go_back",
     "databases_list",
     "database_create",
     "database_delete",
@@ -63,7 +71,7 @@ fn from_protocol(e: p::DbEngine) -> DbEngine {
     }
 }
 
-fn state(s: HostState) -> p::DbHostState {
+pub(super) fn state(s: HostState) -> p::DbHostState {
     match s {
         HostState::Stopped => p::DbHostState::Stopped,
         HostState::Starting => p::DbHostState::Starting,
@@ -76,10 +84,12 @@ fn state(s: HostState) -> p::DbHostState {
 }
 
 pub(super) fn host_view(h: HostView) -> p::DbHostView {
+    let release = crate::databases::updates::running_version(&h.host);
     p::DbHostView {
         id: h.host.id,
         name: h.host.name,
         engine: engine(h.host.engine),
+        release,
         version: h.host.version,
         port: h.host.port,
         memory_mb: h.host.memory_mb,
@@ -88,7 +98,157 @@ pub(super) fn host_view(h: HostView) -> p::DbHostView {
         last_error: h.last_error,
         databases: u32::try_from(h.databases).unwrap_or(u32::MAX),
         size_bytes: h.size_bytes,
+        reach: reach_mode(h.host.reach.mode),
         created: h.host.created,
+    }
+}
+
+fn update_state(s: UpdateState) -> p::DbUpdateState {
+    match s {
+        UpdateState::Running => p::DbUpdateState::Running,
+        UpdateState::Done => p::DbUpdateState::Done,
+        UpdateState::RolledBack => p::DbUpdateState::RolledBack,
+        UpdateState::Failed => p::DbUpdateState::Failed,
+    }
+}
+
+fn host_updates(core: &Core, id: &str) -> Result<p::DbHostUpdates, RpcError> {
+    let u = core.db_host_updates(id)?;
+    let version = core
+        .db_hosts()
+        .into_iter()
+        .find(|h| h.host.id == id)
+        .map(|h| h.host.version)
+        .unwrap_or_default();
+    Ok(p::DbHostUpdates {
+        id: id.to_string(),
+        version,
+        release: u.running,
+        patch: u.patch,
+        majors: u.majors,
+        go_back: u
+            .go_back
+            .map(|(version, until)| p::DbHostGoBackView { version, until }),
+        progress: u.progress.map(|p| p::DbHostUpdateProgress {
+            from: p.from,
+            to: p.to,
+            major: p.major,
+            state: update_state(p.state),
+            steps: p.steps,
+            detail: p.detail,
+            message: p.message,
+        }),
+    })
+}
+
+fn reach_mode(m: ReachMode) -> p::DbReachMode {
+    match m {
+        ReachMode::Off => p::DbReachMode::Off,
+        ReachMode::Lan => p::DbReachMode::Lan,
+        ReachMode::Internet => p::DbReachMode::Internet,
+    }
+}
+
+fn reach_view(id: &str, v: ReachView) -> p::DbHostReach {
+    p::DbHostReach {
+        id: id.to_string(),
+        mode: reach_mode(v.reach.mode),
+        port: v.reach.port,
+        allow: v
+            .reach
+            .allow
+            .into_iter()
+            .map(|e| p::DbAllowEntry {
+                address: e.address,
+                note: e.note,
+            })
+            .collect(),
+        require_tls: v.reach.require_tls,
+        upnp: v.reach.upnp,
+        names: v.reach.names,
+        listening: v.listening,
+        problem: v.problem,
+        router: v.router,
+        refused: v.refused,
+        passed: v.passed,
+        addresses: v.addresses,
+        suggested: v.suggested,
+        has_ca: v.has_ca,
+        ca_file: v.ca_file,
+        connections: v
+            .connections
+            .into_iter()
+            .map(|c| p::DbRemoteConnection {
+                database: c.database,
+                user: c.user,
+                url: c.url,
+                command: c.command,
+            })
+            .collect(),
+        recent: v
+            .recent
+            .into_iter()
+            .map(|e| p::DbReachNote {
+                time: e.time.to_rfc3339(),
+                text: e.text,
+                detail: e.detail,
+            })
+            .collect(),
+    }
+}
+
+/// Saves a CA certificate to a new `.pem` / `.crt` file; where it went.
+fn save_ca(to: &str, pem: &str) -> Result<String, RpcError> {
+    let path = std::path::Path::new(to.trim());
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_lowercase);
+    if !path.is_absolute() || !matches!(ext.as_deref(), Some("pem" | "crt")) {
+        return Err(RpcError::params(
+            "save_to must be a full path ending in .pem or .crt",
+        ));
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| {
+            RpcError::new(
+                RpcError::FAILED,
+                match e.kind() {
+                    std::io::ErrorKind::AlreadyExists => {
+                        format!("{} is already there; pick another name", path.display())
+                    }
+                    _ => format!("couldn't save {}: {e}", path.display()),
+                },
+            )
+        })?;
+    std::io::Write::write_all(&mut file, pem.as_bytes())
+        .map_err(|e| RpcError::new(RpcError::FAILED, format!("couldn't save it: {e}")))?;
+    Ok(path.display().to_string())
+}
+
+fn reach_change(q: &p::DbHostReachSet) -> ReachChange {
+    ReachChange {
+        mode: match q.mode {
+            p::DbReachMode::Off => ReachMode::Off,
+            p::DbReachMode::Lan => ReachMode::Lan,
+            p::DbReachMode::Internet => ReachMode::Internet,
+        },
+        allow: q.allow.as_ref().map(|list| {
+            list.iter()
+                .map(|e| AllowEntry {
+                    address: e.address.clone(),
+                    note: e.note.clone(),
+                })
+                .collect()
+        }),
+        port: q.port,
+        require_tls: q.require_tls,
+        upnp: q.upnp,
+        names: q.names.clone(),
+        everyone: q.everyone,
     }
 }
 
@@ -129,6 +289,11 @@ fn host_exists(core: &Core, id: &str) -> Result<(), RpcError> {
 
 /// Calls a database method in this process (the CLI, when the app isn't open).
 pub async fn call(core: &Core, method: &str, params: Value) -> Result<Value, String> {
+    if super::database_browser::METHODS.contains(&method) {
+        return super::database_browser::dispatch(core, method, &params)
+            .await
+            .map_err(|e| e.message);
+    }
     dispatch(core, method, &params).await.map_err(|e| e.message)
 }
 
@@ -143,7 +308,9 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         "db_host_create" => {
             let q: p::DbHostCreate = parse(params)?;
             let engine = from_protocol(q.engine);
-            let host = core.create_db_host(q.name, engine, q.memory_mb).await?;
+            let host = core
+                .create_db_host(q.name, engine, q.memory_mb, q.version)
+                .await?;
             let view = core
                 .db_hosts()
                 .into_iter()
@@ -194,6 +361,49 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             core.keep_db_host_data(&q.id).await?;
             done("Kept its data, and it's running.")
         }
+        "db_host_reach" => {
+            let q: p::DbHostId = parse(params)?;
+            host_exists(core, &q.id)?;
+            reply(reach_view(&q.id, core.db_host_reach(&q.id).await?))
+        }
+        "db_host_reach_set" => {
+            let q: p::DbHostReachSet = parse(params)?;
+            host_exists(core, &q.id)?;
+            let change = reach_change(&q);
+            if core.db_host_reach_widens(&q.id, &change)? {
+                confirm_if_ai(
+                    q.confirm,
+                    &format!(
+                        "This lets more computers connect to the database host {} from \
+                         the {}.",
+                        q.id,
+                        match q.mode {
+                            p::DbReachMode::Internet => "internet",
+                            _ => "local network",
+                        }
+                    ),
+                )?;
+            }
+            let (view, message) = core.set_db_host_reach(&q.id, change).await?;
+            reply(p::DbHostReachSaved {
+                message,
+                reach: reach_view(&q.id, view),
+            })
+        }
+        "db_host_ca" => {
+            let q: p::DbHostCaQuery = parse(params)?;
+            host_exists(core, &q.id)?;
+            let pem = core.db_host_ca(&q.id)?;
+            let saved_to = match q.save_to {
+                Some(to) => Some(save_ca(&to, &pem)?),
+                None => None,
+            };
+            reply(p::DbHostCa {
+                pem,
+                file_name: crate::databases::tls::ca_download_name(&q.id),
+                saved_to,
+            })
+        }
         "db_host_backups" => {
             let q: p::DbHostId = parse(params)?;
             host_exists(core, &q.id)?;
@@ -223,6 +433,57 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             )?;
             core.restore_db_host(&q.id, &q.backup).await?;
             done("Restored.")
+        }
+        "db_host_updates" => {
+            let q: p::DbHostId = parse(params)?;
+            host_exists(core, &q.id)?;
+            reply(host_updates(core, &q.id)?)
+        }
+        "db_host_update" => {
+            let q: p::DbHostUpdate = parse(params)?;
+            host_exists(core, &q.id)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This updates the database host {} (it's backed up first, and stops for a \
+                     moment).",
+                    q.id
+                ),
+            )?;
+            let started = core.update_db_host(&q.id, q.to.as_deref())?;
+            let next = if started.major {
+                format!(
+                    "Moving to {}: follow it with db_host_updates. Its old data is kept 7 days \
+                     for db_host_go_back.",
+                    started.to
+                )
+            } else {
+                format!(
+                    "Updating to {}: follow it with db_host_updates (it rolls back by itself \
+                     if it doesn't check clean).",
+                    started.to
+                )
+            };
+            reply(p::DbHostUpdateStarted {
+                id: q.id,
+                from: started.from,
+                to: started.to,
+                major: started.major,
+                next,
+            })
+        }
+        "db_host_go_back" => {
+            let q: p::DbHostGoBack = parse(params)?;
+            host_exists(core, &q.id)?;
+            confirm(
+                q.confirm,
+                &format!(
+                    "This puts the database host {} back on the version it had before its \
+                     move; what was written since is backed up, then left behind.",
+                    q.id
+                ),
+            )?;
+            done(core.db_host_go_back(&q.id).await?)
         }
         "databases_list" => {
             let q: p::DatabasesList = parse(params)?;

@@ -230,12 +230,83 @@ pub fn secret_files(engine: DbEngine, password: &str, init: bool) -> Vec<(&'stat
 
 /// The files Raptr puts in [`CONFIG_DIR`] (0644) at every start: PostgreSQL's
 /// `pg_hba.conf`, Valkey's users. `users` are the host's database users and their
-/// passwords (Valkey's only).
-pub fn config_files(engine: DbEngine, users: &[(String, String)]) -> Vec<(&'static str, String)> {
+/// passwords, `readers` its read-only users' (Valkey's only).
+pub fn config_files(
+    engine: DbEngine,
+    users: &[(String, String)],
+    readers: &[(String, String)],
+) -> Vec<(&'static str, String)> {
     match engine {
         DbEngine::Mariadb => Vec::new(),
         DbEngine::Postgres => vec![(PG_HBA_FILE, PG_HBA.to_string())],
-        DbEngine::Valkey => vec![(VALKEY_ACL_FILE, valkey_acl(users))],
+        DbEngine::Valkey => {
+            let mut acl = valkey_acl(users);
+            for (user, password) in readers {
+                let hash = hex::encode(Sha256::digest(password.as_bytes()));
+                acl.push_str(&format!(
+                    "user {user} reset on #{hash} {}\n",
+                    super::browse::readers::VALKEY_READER_RIGHTS
+                ));
+            }
+            vec![(VALKEY_ACL_FILE, acl)]
+        }
+    }
+}
+
+/// Where a host opened to other computers keeps its TLS certificate and key (the
+/// engine's user's only), put there at every start.
+pub const TLS_DIR: &str = "/etc/raptr-tls";
+pub const TLS_CERT_FILE: &str = "server.crt";
+pub const TLS_KEY_FILE: &str = "server.key";
+pub const TLS_CA_FILE: &str = "ca.crt";
+/// The user every engine's image runs as (`mysql`, `postgres`, `valkey`), who must be
+/// able to read the key.
+pub const ENGINE_UID: u64 = 999;
+/// Valkey's TLS-only port inside the container. Its plain port stays for this computer
+/// and linked servers; other computers reach only this one.
+pub const VALKEY_TLS_PORT: u16 = 6380;
+
+/// The engine's TLS settings (certificate files in [`TLS_DIR`]). TLS is offered, never
+/// required by the engine itself: linked servers on this computer keep connecting as
+/// they did, and Raptr's forwarder requires it from other computers.
+pub fn tls_args(engine: DbEngine) -> Vec<String> {
+    let file = |f: &str| format!("{TLS_DIR}/{f}");
+    match engine {
+        DbEngine::Mariadb => vec![
+            format!("--ssl-cert={}", file(TLS_CERT_FILE)),
+            format!("--ssl-key={}", file(TLS_KEY_FILE)),
+            format!("--ssl-ca={}", file(TLS_CA_FILE)),
+        ],
+        DbEngine::Postgres => [
+            "ssl=on".to_string(),
+            format!("ssl_cert_file={}", file(TLS_CERT_FILE)),
+            format!("ssl_key_file={}", file(TLS_KEY_FILE)),
+            "ssl_min_protocol_version=TLSv1.2".to_string(),
+        ]
+        .into_iter()
+        .flat_map(|s| ["-c".to_string(), s])
+        .collect(),
+        DbEngine::Valkey => [
+            ("--tls-port", VALKEY_TLS_PORT.to_string()),
+            ("--tls-cert-file", file(TLS_CERT_FILE)),
+            ("--tls-key-file", file(TLS_KEY_FILE)),
+            ("--tls-ca-cert-file", file(TLS_CA_FILE)),
+            // Clients prove who they are with a password, not a certificate.
+            ("--tls-auth-clients", "no".to_string()),
+        ]
+        .into_iter()
+        .flat_map(|(k, v)| [k.to_string(), v])
+        .collect(),
+    }
+}
+
+/// Makes a running engine read a new certificate without a restart; `None` for Valkey,
+/// whose user may not (it reads it at its next start).
+pub fn tls_reload_sql(engine: DbEngine) -> Option<&'static str> {
+    match engine {
+        DbEngine::Mariadb => Some("FLUSH SSL;\n"),
+        DbEngine::Postgres => Some("SELECT pg_reload_conf();\n"),
+        DbEngine::Valkey => None,
     }
 }
 
@@ -900,6 +971,79 @@ pub fn drop_for_restore_sql(engine: DbEngine, name: &str) -> String {
     }
 }
 
+// Checks after an update ------------------------------------------------------------
+
+/// MariaDB's check of every table in `databases` (`mariadb-check`), as the admin.
+/// [`check_problem`] reads its output.
+pub fn mariadb_check_command(databases: &[String]) -> Vec<String> {
+    let mut cmd = vec![
+        "mariadb-check".into(),
+        format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
+        "--databases".into(),
+    ];
+    cmd.extend(databases.iter().cloned());
+    cmd
+}
+
+/// What the admin client runs to check a host after an update ([`admin_command`]): a
+/// query in each PostgreSQL database (connecting to it reads its catalog), Valkey's
+/// `PING` and `DBSIZE`. MariaDB's is [`mariadb_check_command`].
+pub fn check_sql(engine: DbEngine, databases: &[String]) -> String {
+    match engine {
+        DbEngine::Mariadb => "SELECT 1;\n".into(),
+        DbEngine::Postgres => {
+            let mut sql = String::new();
+            for d in databases {
+                sql.push_str(&format!(
+                    "\\connect {}\nSELECT count(*) FROM pg_catalog.pg_class;\n",
+                    psql_arg(d)
+                ));
+            }
+            if sql.is_empty() {
+                sql.push_str("SELECT 1;\n");
+            }
+            sql
+        }
+        DbEngine::Valkey => "PING\nDBSIZE\n".into(),
+    }
+}
+
+/// What's wrong according to a check's output, if anything: a table `mariadb-check`
+/// reports an error for, a PostgreSQL database with no answer, Valkey not answering
+/// `PONG` and a number of keys.
+pub fn check_problem(engine: DbEngine, databases: &[String], output: &str) -> Option<String> {
+    let lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    match engine {
+        DbEngine::Mariadb => {
+            // "db.table   OK", or the table's name and then "error    : Corrupt".
+            let mut table = "";
+            for line in &lines {
+                if line.starts_with("error") {
+                    let what = line.split_once(':').map_or(*line, |(_, w)| w.trim());
+                    return Some(format!("{table}: {what}"));
+                }
+                if !line.starts_with("note") && !line.starts_with("warning") {
+                    table = line.split_whitespace().next().unwrap_or_default();
+                }
+            }
+            None
+        }
+        DbEngine::Postgres => {
+            let answers = lines.iter().filter(|l| l.parse::<u64>().is_ok()).count();
+            let wanted = databases.len().max(1);
+            (answers < wanted).then(|| format!("{answers} of {wanted} databases answered"))
+        }
+        DbEngine::Valkey => match lines.as_slice() {
+            ["PONG", keys] if keys.parse::<u64>().is_ok() => None,
+            _ => Some(format!("it answered \"{}\"", lines.join(" "))),
+        },
+    }
+}
+
 /// `'user'@'%'`: from any address, since servers reach it from this computer (through
 /// the published port) or from their containers.
 fn account(user: &str) -> String {
@@ -927,6 +1071,31 @@ mod tests {
         assert_eq!(spec(DbEngine::Postgres).first_port, 15432);
         assert_eq!(spec(DbEngine::Valkey).first_port, 16379);
         assert_eq!(spec(DbEngine::Valkey).default_memory_mb, 128);
+    }
+
+    #[test]
+    fn checks_after_an_update() {
+        let dbs = vec!["a".to_string(), "b".to_string()];
+        let cmd = mariadb_check_command(&dbs);
+        assert_eq!(cmd[0], "mariadb-check");
+        assert!(cmd.ends_with(&["--databases".into(), "a".into(), "b".into()]));
+        let ok = "a.t1                                               OK\nb.t2\nnote     : The storage engine for the table doesn't support check\n";
+        assert_eq!(check_problem(DbEngine::Mariadb, &dbs, ok), None);
+        let bad = "a.t1   OK\nb.t2\nerror    : Corrupt\n";
+        assert_eq!(
+            check_problem(DbEngine::Mariadb, &dbs, bad).as_deref(),
+            Some("b.t2: Corrupt")
+        );
+
+        let sql = check_sql(DbEngine::Postgres, &dbs);
+        assert_eq!(sql.matches("\\connect").count(), 2, "{sql}");
+        assert!(sql.contains("\\connect 'b'"));
+        assert_eq!(check_problem(DbEngine::Postgres, &dbs, "12\n14\n"), None);
+        assert!(check_problem(DbEngine::Postgres, &dbs, "12\n").is_some());
+        assert_eq!(check_problem(DbEngine::Postgres, &[], "1\n"), None);
+
+        assert_eq!(check_problem(DbEngine::Valkey, &dbs, "PONG\n3\n"), None);
+        assert!(check_problem(DbEngine::Valkey, &dbs, "LOADING\n").is_some());
     }
 
     #[test]
@@ -983,7 +1152,7 @@ mod tests {
         // Nothing the engine reads holds a password in plain.
         for engine in ALL {
             let users = [("app".to_string(), "secret-pw".to_string())];
-            for (_, content) in config_files(engine, &users) {
+            for (_, content) in config_files(engine, &users, &[]) {
                 assert!(!content.contains("secret-pw"), "{content}");
             }
             for cmd in [admin_command(engine), restore_command(engine, "app")] {
@@ -993,8 +1162,30 @@ mod tests {
     }
 
     #[test]
+    fn tls_is_offered_from_raptrs_files() {
+        let maria = tls_args(DbEngine::Mariadb);
+        assert!(maria.contains(&"--ssl-key=/etc/raptr-tls/server.key".to_string()));
+        // Never required by the engine: linked servers keep connecting without it.
+        for engine in ALL {
+            let args = tls_args(engine).join(" ");
+            assert!(!args.contains("require_secure_transport"), "{args}");
+            assert!(!args.contains("hostssl"), "{args}");
+        }
+        let pg = tls_args(DbEngine::Postgres);
+        assert!(pg.windows(2).any(|w| w[0] == "-c" && w[1] == "ssl=on"));
+        let vk = tls_args(DbEngine::Valkey);
+        assert!(
+            vk.windows(2)
+                .any(|w| w[0] == "--tls-port" && w[1] == "6380")
+        );
+        assert!(!vk.contains(&"--port".to_string()));
+        assert_eq!(tls_reload_sql(DbEngine::Mariadb), Some("FLUSH SSL;\n"));
+        assert!(tls_reload_sql(DbEngine::Valkey).is_none());
+    }
+
+    #[test]
     fn postgres_admin_is_refused_from_the_network() {
-        let hba = &config_files(DbEngine::Postgres, &[])[0].1;
+        let hba = &config_files(DbEngine::Postgres, &[], &[])[0].1;
         let rules: Vec<Vec<&str>> = hba
             .lines()
             .filter(|l| !l.starts_with('#'))

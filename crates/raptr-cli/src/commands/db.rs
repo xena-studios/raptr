@@ -137,8 +137,371 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
                 json_out,
             )
         }
-        Some(other) => bail!("no `db {other}`: try ls, create, dump, shell, import or export"),
+        Some("update") => {
+            let host = args.get(1).context("which host? see `raptr db ls`")?;
+            update(
+                paths,
+                host,
+                flag(args, "--to"),
+                args.iter().any(|a| a == "--yes"),
+                json_out,
+            )
+        }
+        Some("go-back") => {
+            let host = args.get(1).context("which host? see `raptr db ls`")?;
+            if !args.iter().any(|a| a == "--yes") {
+                bail!(
+                    "this puts {host} back on the version it had before its move; what was \
+                     written since is backed up, then left behind. Add --yes to go ahead"
+                );
+            }
+            let said = call(
+                paths,
+                "db_host_go_back",
+                json!({ "id": host, "confirm": true }),
+            )?;
+            if json_out {
+                return print_json(&said);
+            }
+            println!("{}", s(&said["message"]));
+            Ok(())
+        }
+        Some("reach") => {
+            let host = args.get(1).context("which host? see `raptr db ls`")?;
+            match args.get(2).map(String::as_str) {
+                None => {
+                    let reach = call(paths, "db_host_reach", json!({ "id": host }))?;
+                    if json_out {
+                        return print_json(&reach);
+                    }
+                    print_reach(host, &reach);
+                    Ok(())
+                }
+                Some(mode @ ("off" | "lan" | "internet")) => {
+                    let saved = call(paths, "db_host_reach_set", reach_params(host, mode, args)?)?;
+                    if json_out {
+                        return print_json(&saved);
+                    }
+                    println!("{}", s(&saved["message"]));
+                    print_reach(host, &saved["reach"]);
+                    Ok(())
+                }
+                Some(other) => bail!("no `db reach {host} {other}`: try off, lan or internet"),
+            }
+        }
+        Some("ca") => {
+            let host = args.get(1).context("which host? see `raptr db ls`")?;
+            let ca = call(paths, "db_host_ca", json!({ "id": host }))?;
+            match flag(args, "--out") {
+                Some(out) => {
+                    std::fs::write(out, s(&ca["pem"]))
+                        .with_context(|| format!("couldn't write {out}"))?;
+                    println!("Saved the CA certificate of {host} to {out}.");
+                }
+                None if json_out => print_json(&ca)?,
+                None => print!("{}", s(&ca["pem"])),
+            }
+            Ok(())
+        }
+        Some("query" | "sql") => {
+            let id = args.get(1).context("which database? see `raptr db ls`")?;
+            let sql = args
+                .get(2)
+                .filter(|s| !s.starts_with("--"))
+                .context("what SQL? raptr db query <database> \"SELECT …\"")?;
+            query(paths, id, sql, args, json_out)
+        }
+        Some(other) => {
+            bail!(
+                "no `db {other}`: try ls, create, dump, shell, query, import, export, update, \
+                 go-back, reach or ca"
+            )
+        }
     }
+}
+
+/// Updates a host to its newer patch release, or (with `to`, after --yes) moves it to
+/// another version, and follows it until it ends. Uses the app when it's open, else an
+/// engine in this process kept for the whole update.
+fn update(paths: &Paths, host: &str, to: Option<&str>, yes: bool, json_out: bool) -> Result<()> {
+    let mut app = try_connect(paths)?;
+    let here = match app {
+        Some(_) => None,
+        None => Some(Core::new(paths.clone())?),
+    };
+    let mut call = |method: &str, params: Value| -> Result<Value> {
+        match (&mut app, &here) {
+            (Some(client), _) => Ok(client.call(method, params)?),
+            (None, Some(core)) => core
+                .block_on(control::call_databases(core, method, params))
+                .map_err(anyhow::Error::msg),
+            (None, None) => unreachable!("one of them is there"),
+        }
+    };
+    let options = call("db_host_updates", json!({ "id": host }))?;
+    let major = to.is_some_and(|t| {
+        let line = s(&options["version"]);
+        !t.starts_with(&format!("{line}.")) && t != line
+    });
+    if major && !yes {
+        bail!(
+            "moving {host} from {} to {} is a major move: every server using it must be \
+             stopped, its databases are backed up and put into a new volume, and the old one \
+             is kept 7 days for `raptr db go-back {host}`. Add --yes to go ahead",
+            s(&options["release"]),
+            to.unwrap_or_default()
+        );
+    }
+    let started = call(
+        "db_host_update",
+        json!({ "id": host, "to": to, "confirm": true }),
+    )?;
+    if !json_out {
+        println!("{} → {}", s(&started["from"]), s(&started["to"]));
+    }
+    let mut shown = 0;
+    let ended = loop {
+        let now = call("db_host_updates", json!({ "id": host }))?;
+        let progress = now["progress"].clone();
+        if !json_out {
+            let steps = progress["steps"].as_array().cloned().unwrap_or_default();
+            for step in steps.iter().skip(shown) {
+                println!("  {}", s(step));
+            }
+            shown = steps.len();
+        }
+        if progress["state"] != "running" {
+            break progress;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    };
+    if json_out {
+        print_json(&ended)?;
+    } else {
+        println!("{}", s(&ended["message"]));
+    }
+    match ended["state"].as_str() {
+        Some("done") => Ok(()),
+        _ => bail!("{} wasn't updated", host),
+    }
+}
+
+/// `raptr db reach <host> lan --allow 192.168.1.0/24=Home --port 33306 --no-tls
+/// --upnp --name db.example.com --everyone`.
+fn reach_params(host: &str, mode: &str, args: &[String]) -> Result<Value> {
+    let all = |name: &str| -> Vec<&str> {
+        args.windows(2)
+            .filter(|w| w[0] == name)
+            .map(|w| w[1].as_str())
+            .collect()
+    };
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let allow = all("--allow");
+    let allow = (!allow.is_empty()).then(|| {
+        allow
+            .iter()
+            .map(|a| {
+                let (address, note) = a.split_once('=').unwrap_or((a, ""));
+                json!({ "address": address, "note": note })
+            })
+            .collect::<Vec<_>>()
+    });
+    let names = all("--name");
+    let port = match flag(args, "--port") {
+        Some(p) => Some(
+            p.parse::<u16>()
+                .with_context(|| format!("{p} isn't a port"))?,
+        ),
+        None => None,
+    };
+    let either = |on: &str, off: &str| {
+        if has(on) {
+            Some(true)
+        } else if has(off) {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    Ok(json!({
+        "id": host,
+        "mode": mode,
+        "allow": allow,
+        "port": port,
+        "require_tls": either("--tls", "--no-tls"),
+        "upnp": either("--upnp", "--no-upnp"),
+        "names": (!names.is_empty()).then_some(names),
+        "everyone": has("--everyone"),
+        "confirm": true,
+    }))
+}
+
+fn print_reach(host: &str, r: &Value) {
+    let tls = if r["require_tls"] == true {
+        "TLS required"
+    } else {
+        "TLS not required"
+    };
+    let state = if r["listening"] == true {
+        "listening"
+    } else {
+        "not listening"
+    };
+    match r["mode"].as_str() {
+        Some("lan") => println!(
+            "{host}: open to the local network on port {} ({tls}), {state}",
+            s(&r["port"])
+        ),
+        Some("internet") => println!(
+            "{host}: open to the internet on port {} ({tls}), {state}",
+            s(&r["port"])
+        ),
+        _ => {
+            println!("{host}: only this computer and its linked servers can connect");
+            return;
+        }
+    }
+    for e in r["allow"].as_array().into_iter().flatten() {
+        match e["note"].as_str().filter(|n| !n.is_empty()) {
+            Some(note) => println!("  allow   {} ({note})", s(&e["address"])),
+            None => println!("  allow   {}", s(&e["address"])),
+        }
+    }
+    for a in r["addresses"].as_array().into_iter().flatten() {
+        println!("  connect {}", s(a));
+    }
+    if let Some(problem) = r["problem"].as_str() {
+        println!("  problem {problem}");
+    }
+    if let Some(router) = r["router"].as_str() {
+        println!("  router  {router}");
+    }
+    println!("  refused {} connections", s(&r["refused"]));
+    for c in r["connections"].as_array().into_iter().flatten() {
+        println!("  {}: {}", s(&c["database"]), s(&c["command"]));
+    }
+    if r["require_tls"] == true {
+        println!(
+            "  Save the CA certificate for clients: raptr db ca {host} --out {}",
+            s(&r["ca_file"])
+        );
+    }
+}
+
+/// Runs SQL as the database's user (or its read-only user, `--reader`), read-only unless
+/// `--write`, and prints each statement's rows or how many it changed.
+fn query(paths: &Paths, id: &str, sql: &str, args: &[String], json_out: bool) -> Result<()> {
+    let write = args.iter().any(|a| a == "--write");
+    let timeout = match flag(args, "--timeout") {
+        Some(t) => Some(t.parse::<u32>().context("--timeout takes seconds")?),
+        None => None,
+    };
+    let out = call(
+        paths,
+        "database_query",
+        json!({
+            "id": id,
+            "sql": sql,
+            "write": write,
+            "confirm": write,
+            "as_reader": args.iter().any(|a| a == "--reader"),
+            "timeout_secs": timeout,
+        }),
+    )?;
+    if json_out {
+        return print_json(&out);
+    }
+    for r in out["results"].as_array().into_iter().flatten() {
+        if let Some(n) = r["affected"].as_u64() {
+            println!("{n} {} changed.", if n == 1 { "row" } else { "rows" });
+            continue;
+        }
+        let columns: Vec<String> = r["columns"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(s)
+            .collect();
+        let rows: Vec<Vec<String>> = r["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| {
+                row.as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|v| {
+                        if v.is_null() {
+                            "NULL".into()
+                        } else {
+                            shown(&s(v))
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        print!("{}", table(&columns, &rows));
+        let n = rows.len();
+        let more = if r["more"] == true {
+            " (more left out)"
+        } else {
+            ""
+        };
+        println!("({n} {}{more})", if n == 1 { "row" } else { "rows" });
+    }
+    if out["read_only"] == true && !write {
+        eprintln!("Read-only; pass --write to allow changes.");
+    }
+    Ok(())
+}
+
+/// A value on one line: its tabs and line breaks written out.
+fn shown(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+        .replace('\r', "\\r")
+}
+
+/// Rows as an aligned table, each column at most 40 characters wide.
+fn table(columns: &[String], rows: &[Vec<String>]) -> String {
+    const WIDEST: usize = 40;
+    let cut = |v: &str| -> String {
+        if v.chars().count() > WIDEST {
+            format!("{}…", v.chars().take(WIDEST - 1).collect::<String>())
+        } else {
+            v.to_string()
+        }
+    };
+    let mut widths: Vec<usize> = columns.iter().map(|c| cut(c).chars().count()).collect();
+    for row in rows {
+        for (i, v) in row.iter().enumerate() {
+            if let Some(w) = widths.get_mut(i) {
+                *w = (*w).max(cut(v).chars().count());
+            }
+        }
+    }
+    let line = |values: &[String]| -> String {
+        let cells: Vec<String> = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let w = widths.get(i).copied().unwrap_or(0);
+                format!("{:<w$}", cut(v))
+            })
+            .collect();
+        format!("{}\n", cells.join(" | ").trim_end())
+    };
+    let mut out = String::new();
+    if !columns.is_empty() {
+        out.push_str(&line(columns));
+        let rule: Vec<String> = widths.iter().map(|w| "-".repeat(*w)).collect();
+        out.push_str(&format!("{}\n", rule.join("-+-")));
+    }
+    for row in rows {
+        out.push_str(&line(row));
+    }
+    out
 }
 
 /// A path as the engine wants it: from the top of the disk.
@@ -326,6 +689,15 @@ mod tests {
             assert!(command.iter().any(|a| a.contains("smp_lp")));
         }
         assert_eq!(client(DbEngine::Postgres, "u", "d").1[0], "psql");
+        assert_eq!(shown("a\tb\nc\\"), "a\\tb\\nc\\\\");
+        let t = table(
+            &["id".into(), "name".into()],
+            &[
+                vec!["1".into(), "NULL".into()],
+                vec!["22".into(), "é".into()],
+            ],
+        );
+        assert_eq!(t, "id | name\n---+-----\n1  | NULL\n22 | é\n");
         assert_eq!(
             client(DbEngine::Valkey, "u", "d").1,
             ["valkey-cli", "--user", "u"]

@@ -38,6 +38,18 @@ pub struct SettingsSet {
     /// Also tell the webhook when servers start and stop.
     #[serde(default)]
     pub webhook_power_events: Option<bool>,
+    /// Tell the webhook when a database host stops by itself (default on).
+    #[serde(default)]
+    pub webhook_db_down: Option<bool>,
+    /// Tell the webhook when the disk a database host's data is on is nearly full.
+    #[serde(default)]
+    pub webhook_db_disk: Option<bool>,
+    /// Tell the webhook when a database host's connections stay near the most it takes.
+    #[serde(default)]
+    pub webhook_db_connections: Option<bool>,
+    /// Tell the webhook when a database host's scheduled backup fails.
+    #[serde(default)]
+    pub webhook_db_backups: Option<bool>,
     /// An editor id from tools_list; "" picks one.
     #[serde(default)]
     pub preferred_editor: Option<String>,
