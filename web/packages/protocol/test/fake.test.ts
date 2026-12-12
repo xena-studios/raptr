@@ -14,7 +14,7 @@ describe("the fake engine", () => {
     const hello = await raptr.call("hello");
     expect(hello.protocol).toBe(1);
     const servers = await raptr.call("list_servers");
-    expect(servers.map((s) => s.id)).toEqual(["smp", "valheim", "kuma"]);
+    expect(servers.map((s) => s.id)).toEqual(["smp", "valheim", "kuma", "terraria"]);
     const kuma = await raptr.call("server_status", { id: "kuma" });
     expect(kuma.state).toBe("crashed");
     expect(kuma.diagnosis?.title).toMatch(/port/);
