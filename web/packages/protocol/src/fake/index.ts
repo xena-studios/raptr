@@ -57,6 +57,8 @@ interface FakeServer {
   copyTo: string[];
   copyKeep: Record<string, Retention>;
   copies: Map<string, FakeCopy>;
+  /** Backups hold dumps of its linked databases. */
+  includeDatabases: boolean;
   online: string[];
   people: { whitelist: string[]; ops: string[]; banned: [string, string][]; whitelistOn: boolean };
   error: string | null;
@@ -439,6 +441,19 @@ export class FakeEngine implements Transport {
     server: (id) => this.server(id),
     emit: (e) => this.emit(e),
     later: (ms, run) => this.later(ms, run),
+    serverBackups: (db) =>
+      [...this.servers.values()].flatMap((s) =>
+        s.backups
+          .filter((b) => b.databases?.some((x) => x.id === db && !x.skipped))
+          .map((b) => ({
+            name: b.name,
+            server: s.id,
+            source_name: s.name,
+            created: b.created,
+            automatic: b.automatic,
+            label: b.label,
+          })),
+      ),
   });
 
   constructor(options: FakeOptions = {}) {
@@ -460,6 +475,23 @@ export class FakeEngine implements Transport {
     smp.activity = fakeHistory(smp.game, smp.version);
     smp.domain = "play.example.com";
     smp.backups = fakeBackups();
+    // Its LuckPerms database is in the backups made since it was set up, bar one when
+    // its host couldn't start.
+    for (const [i, b] of smp.backups.entries()) {
+      if (b.legacy || Date.now() - Date.parse(b.created) > 9 * 24 * 3_600_000) continue;
+      b.databases = [
+        {
+          id: "mariadb/smp_luckperms",
+          name: "smp_luckperms",
+          label: "luckperms",
+          engine: "mariadb",
+          skipped:
+            i === 2
+              ? "its host didn't start: no container engine was running (start Docker, or pick one in Settings)"
+              : null,
+        },
+      ];
+    }
     smp.copyTo = ["b2"];
     smp.copyKeep = { b2: { ...REMOTE_KEEP } };
     smp.copies.set("b2", {
@@ -558,6 +590,7 @@ export class FakeEngine implements Transport {
       copyTo: [],
       copyKeep: {},
       copies: new Map(),
+      includeDatabases: true,
       online: [],
       people: {
         whitelist: ["Steve", "Alex", "Notch"],
@@ -804,6 +837,7 @@ export class FakeEngine implements Transport {
         };
         return [{ ...c, name: d.name, kind: d.kind, keep: s.copyKeep[to] ?? REMOTE_KEEP }];
       }),
+      include_databases: s.includeDatabases,
     };
   }
 
@@ -1580,6 +1614,12 @@ export class FakeEngine implements Transport {
     database_password_rotate: (p) => this.databases.rotate(p),
     database_plugins: (p) => this.databases.plugins(p),
     database_use_plugin: (p) => this.databases.usePlugin(p),
+    database_backups: (p) => this.databases.backups(p),
+    database_restore: (p) => this.databases.restore(p),
+    database_import: (p) => this.databases.import(p),
+    database_export: (p) => this.databases.export(p),
+    database_jobs: (p) => this.databases.jobsList(p),
+    database_job_cancel: (p) => this.databases.jobCancel(p),
     backups_list: ({ id }) => this.server(id).backups,
     backup_create: ({ id, label }) => {
       const s = this.server(id);
@@ -1593,6 +1633,15 @@ export class FakeEngine implements Transport {
         label: label?.trim() || null,
         locations: ["local"],
         legacy: false,
+        databases: s.includeDatabases
+          ? this.databases.list({ server: id }).map((d) => ({
+              id: d.id,
+              name: d.name,
+              label: d.links.find((l) => l.server === id)?.label ?? d.name,
+              engine: d.engine,
+              skipped: null,
+            }))
+          : [],
       };
       s.backups.unshift(backup);
       this.record(id, "backup", "Manual backup made (460 MB, 6 MB new)");
@@ -1600,13 +1649,16 @@ export class FakeEngine implements Transport {
       for (const to of s.copyTo) this.copyBackup(s, backup.name, to);
       return backup;
     },
-    backup_restore: ({ id, name, confirm }) => {
+    backup_restore: ({ id, name, databases, confirm }) => {
       if (!confirm)
         throw new RpcError(ErrorCode.NeedsConfirm, `This replaces the files with ${name}.`);
       const backup = this.server(id).backups.find((b) => b.name === name);
       if (backup && !backup.locations.includes("local")) backup.locations.unshift("local");
+      const held = (backup?.databases ?? []).filter((d) => !d.skipped).map((d) => d.id);
+      const back = databases == null ? held : held.filter((d) => databases.includes(d));
       this.emit({ type: "backups_changed", id });
-      return { restored: name };
+      if (back.length) this.emit({ type: "databases_changed" });
+      return { restored: name, databases: back };
     },
     backup_files: ({ id, name, path }) => {
       const s = this.server(id);
@@ -1627,9 +1679,10 @@ export class FakeEngine implements Transport {
       };
     },
     backups_overview: ({ id }) => this.overview(this.server(id)),
-    backup_settings_set: ({ id, keep, copy_to, copy_keep }) => {
+    backup_settings_set: ({ id, keep, copy_to, copy_keep, include_databases }) => {
       const s = this.server(id);
       if (keep) s.backupKeep = retention(keep);
+      if (include_databases != null) s.includeDatabases = include_databases;
       if (copy_to) {
         for (const to of copy_to) this.destination(to);
         const added = copy_to.filter((to) => !s.copyTo.includes(to));

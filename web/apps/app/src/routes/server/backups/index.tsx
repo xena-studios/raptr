@@ -10,6 +10,7 @@ import {
   Cloud,
   CloudDownload,
   Copy,
+  Database as DatabaseIcon,
   FolderSearch,
   HardDrive,
   Laptop,
@@ -40,17 +41,19 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { dayLabel, type Retention, retentionWords, timeOf, untilWords } from "@/lib/backups";
 import { cn } from "@/lib/cn";
 import { ago, bytes, canStart, dateTime } from "@/lib/format";
-import { q, queryClient, refreshServer } from "@/lib/queries";
+import { q, queryClient } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { BrowseDialog } from "./browse-dialog";
 import { DeleteDialog } from "./delete-dialog";
 import { KeepDialog } from "./keep-dialog";
+import { RestoreDialog } from "./restore-dialog";
 
 type Backup = BackupsListResult[number];
 type Overview = BackupsOverviewResult;
@@ -61,6 +64,7 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
   const backups = useQuery(q.backups(id));
   const overview = useQuery(q.backupsOverview(id));
   const destinations = useQuery(q.destinations());
+  const linked = useQuery(q.databases(id));
   const { prompt } = useConfirm();
   const [browsing, setBrowsing] = useState<Backup | null>(null);
   const [deleting, setDeleting] = useState<Backup | null>(null);
@@ -79,6 +83,7 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
       keep?: Retention;
       copy_to?: string[];
       copy_keep?: Record<string, Retention>;
+      include_databases?: boolean;
     }) => raptr.call("backup_settings_set", { id, ...change }),
     failed: "Couldn't change it",
     onDone: (r) => {
@@ -192,6 +197,27 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
             </div>
           </div>
         </div>
+        {o && (linked.data?.length ?? 0) > 0 && (
+          <div className="flex items-center gap-4 border-t px-5 py-3">
+            <DatabaseIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p id="backups-include-databases" className="text-sm font-medium">
+                Include its databases
+              </p>
+              <p className="text-xs text-pretty text-muted-foreground">
+                {o.include_databases
+                  ? `Each backup holds ${linked.data?.map((d) => d.name).join(", ")} too, so a restore can put them back.`
+                  : "Backups hold the server's files only."}
+              </p>
+            </div>
+            <Switch
+              checked={o.include_databases}
+              disabled={settings.isPending}
+              onCheckedChange={(on) => settings.mutate({ include_databases: on })}
+              aria-labelledby="backups-include-databases"
+            />
+          </div>
+        )}
       </section>
 
       {/* Where they're kept. */}
@@ -520,14 +546,9 @@ function Timeline({
   onDelete: (b: Backup) => void;
 }) {
   const id = server.id;
-  const { confirm, prompt } = useConfirm();
+  const { prompt } = useConfirm();
   const [filter, setFilter] = useState<"all" | "manual" | "noted">("all");
-  const restore = useAction({
-    run: (b: Backup) => raptr.call("backup_restore", { id, name: b.name, confirm: true }),
-    done: "Restored",
-    failed: "Couldn't restore it",
-    onDone: () => refreshServer(id),
-  });
+  const [restoring, setRestoring] = useState<Backup | null>(null);
   const label = useAction({
     run: (v: { name: string; label: string }) => raptr.call("backup_label", { id, ...v }),
     done: (r) => r.message,
@@ -613,6 +634,9 @@ function Timeline({
                           <Where key={l} location={l} destination={names.get(l)} />
                         ))}
                       </span>
+                      {b.databases?.map((d) => (
+                        <HeldDatabase key={d.id} db={d} />
+                      ))}
                     </span>
                   </span>
                   <div className="flex items-center gap-1">
@@ -622,17 +646,9 @@ function Timeline({
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={!stopped || restore.isPending}
+                      disabled={!stopped}
                       title={stopped ? undefined : "Stop the server to restore"}
-                      onClick={async () => {
-                        const ok = await confirm({
-                          title: "Restore this backup?",
-                          description: `${server.name}'s files are replaced with the backup from ${b.legacy ? dateTime(b.created) : `${dayLabel(b.created)} ${timeOf(b.created)}`}. The current files are backed up first so you can undo.${local ? "" : " It's downloaded from the destination first."}`,
-                          confirm: "Restore",
-                          destructive: true,
-                        });
-                        if (ok) restore.mutate(b);
-                      }}
+                      onClick={() => setRestoring(b)}
                     >
                       {local ? (
                         <RotateCcw data-icon="inline-start" />
@@ -704,7 +720,32 @@ function Timeline({
           </ul>
         </section>
       ))}
+      <RestoreDialog server={server} backup={restoring} onClose={() => setRestoring(null)} />
     </div>
+  );
+}
+
+/** A linked database in a backup, or one left out of it (and why, on hover). */
+function HeldDatabase({ db }: { db: NonNullable<Backup["databases"]>[number] }) {
+  if (db.skipped)
+    return (
+      <span
+        className="inline-flex items-center gap-1 text-[0.7rem] text-warn-text"
+        title={`Not in this backup: ${db.skipped}`}
+      >
+        <TriangleAlert className="size-3" aria-hidden="true" />
+        Without {db.name}
+        <span className="sr-only">: {db.skipped}</span>
+      </span>
+    );
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-[0.7rem]"
+      title={`With the ${db.name} database`}
+    >
+      <DatabaseIcon className="size-3" aria-hidden="true" />
+      With {db.name}
+    </span>
   );
 }
 

@@ -664,6 +664,88 @@ test("databases: make one from a server, and show its password", async ({ page }
   await expect(card.getByRole("button", { name: "Show password" })).toBeVisible();
 });
 
+test("backups: restore one with its database, or without it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/backups");
+  // Restoring needs the server stopped (asking first if people are playing).
+  const header = page.getByRole("main").locator("header").first();
+  await expect(header.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await header.getByRole("button", { name: "Stop", exact: true }).click();
+  const stopAnyway = page.getByRole("dialog").getByRole("button", { name: "Stop", exact: true });
+  const stopped = header.getByText("Stopped", { exact: true });
+  await expect(stopped.or(stopAnyway)).toBeVisible({ timeout: 10_000 });
+  if (await stopAnyway.isVisible()) await stopAnyway.click();
+  await expect(stopped).toBeVisible({ timeout: 10_000 });
+
+  // Backups say which databases they hold, and which they couldn't.
+  await expect(page.getByText("Without smp_luckperms").first()).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: "Before update to build 130" });
+  await expect(row.getByText("With smp_luckperms")).toBeVisible();
+
+  // Its database is ticked to start with; without it, only the files come back.
+  await row.getByRole("button", { name: "Restore" }).click();
+  let dialog = page.getByRole("dialog", { name: "Restore this backup?" });
+  const box = dialog.getByRole("checkbox", { name: "smp_luckperms" });
+  await expect(box).toBeChecked();
+  await box.click();
+  await expect(box).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(page.getByText("Restored", { exact: true })).toBeVisible();
+
+  // With it.
+  await row.getByRole("button", { name: "Restore" }).click();
+  dialog = page.getByRole("dialog", { name: "Restore this backup?" });
+  await expect(dialog.getByRole("checkbox", { name: "smp_luckperms" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(page.getByText("Restored, with its database")).toBeVisible();
+
+  // And backups can leave the databases out.
+  const include = page.getByRole("switch", { name: "Include its databases" });
+  await expect(include).toBeChecked();
+  await include.click();
+  await expect(page.getByText("Backups hold the server's files only.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("databases: export, import (and stop one), and restore a database", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb");
+  await page.getByRole("textbox", { name: "New database's name" }).fill("scratch");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Delete scratch" }) });
+  await expect(card).toBeVisible();
+
+  // Export: in a browser there's no picker, so the folder is typed.
+  await card.getByRole("button", { name: "Export scratch" }).click();
+  let dialog = page.getByRole("dialog", { name: "Export scratch" });
+  await dialog.getByLabel("Folder or file", { exact: true }).fill("/tmp/exports");
+  await dialog.getByRole("button", { name: "Export", exact: true }).click();
+  const jobs = card.getByRole("list", { name: "Imports and exports" });
+  await expect(jobs.getByText(/\/tmp\/exports\/scratch-.*\.sql\.gz/)).toBeVisible();
+  await expect(page.getByText("Exported scratch")).toBeVisible({ timeout: 10_000 });
+
+  // Import, and stop it partway: the database is put back as it was.
+  await card.getByRole("button", { name: "Import into scratch" }).click();
+  dialog = page.getByRole("dialog", { name: "Import into scratch" });
+  await expect(dialog).toContainText("if the file fails it's put back as it was");
+  await dialog.getByLabel("File", { exact: true }).fill("/tmp/dump.sql.gz");
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(jobs.getByRole("progressbar", { name: "Import progress" })).toBeVisible();
+  await jobs.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("Stopped the import")).toBeVisible({ timeout: 10_000 });
+  await expect(jobs.getByText(/put back as it was/)).toBeVisible();
+
+  // Restore it from one of its host's backups.
+  await card.getByRole("button", { name: "Restore scratch" }).click();
+  dialog = page.getByRole("dialog", { name: "Restore scratch" });
+  await expect(dialog.getByText("MariaDB's own backup").first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(page.getByText(/^Put scratch back as it was/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();

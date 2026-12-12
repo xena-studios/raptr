@@ -158,4 +158,67 @@ describe("the fake engine", () => {
       database: "mariadb/smp_luckperms",
     });
   });
+
+  it("backs databases up with their server, restores, imports and exports them", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const db = "mariadb/smp_luckperms";
+    const backups = await raptr.call("backups_list", { id: "smp" });
+    const withDb = backups.find((b) => b.databases?.some((d) => d.id === db && !d.skipped));
+    expect(withDb).toBeDefined();
+    expect(backups.some((b) => b.databases?.some((d) => d.skipped))).toBe(true);
+    expect((await raptr.call("backups_overview", { id: "smp" })).include_databases).toBe(true);
+    const some = await raptr.call("backup_restore", {
+      id: "smp",
+      name: withDb?.name ?? "",
+      databases: [],
+      confirm: true,
+    });
+    expect(some.databases).toEqual([]);
+    const all = await raptr.call("backup_restore", {
+      id: "smp",
+      name: withDb?.name ?? "",
+      confirm: true,
+    });
+    expect(all.databases).toEqual([db]);
+    const off = await raptr.call("backup_settings_set", { id: "smp", include_databases: false });
+    expect(off.include_databases).toBe(false);
+    expect((await raptr.call("backup_create", { id: "smp" })).databases).toEqual([]);
+
+    const held = await raptr.call("database_backups", { id: db });
+    expect(held.some((b) => b.server === null)).toBe(true);
+    const fromServer = held.find((b) => b.server === "smp");
+    expect(fromServer?.source_name).toBe("Survival SMP");
+    // The SMP runs, so a restore asks for it to stop first.
+    const refused = await raptr
+      .call("database_restore", {
+        id: db,
+        backup: fromServer?.name ?? "",
+        server: "smp",
+        confirm: true,
+      })
+      .catch((e) => e);
+    expect(String((refused as RpcError).message)).toMatch(/^Stop Survival SMP first/);
+
+    const made = await raptr.call("database_create", { label: "spare" });
+    const id = made?.id ?? "";
+    const { job } = await raptr.call("database_import", {
+      id,
+      file: "/tmp/dump.sql.gz",
+      confirm: true,
+    });
+    const out = await raptr.call("database_export", { id, to: "/tmp/exports/" });
+    expect(await raptr.call("database_job_cancel", { job: out.job })).toEqual({ cancelled: true });
+    for (let i = 0; i < 40; i++) {
+      const jobs = await raptr.call("database_jobs", { id });
+      if (jobs.find((j) => j.job === job)?.state !== "running") break;
+      await settle();
+    }
+    const jobs = await raptr.call("database_jobs", { id });
+    expect(jobs.map((j) => [j.kind, j.state])).toEqual([
+      ["export", "cancelled"],
+      ["import", "done"],
+    ]);
+    expect(jobs[0]?.file).toMatch(/^\/tmp\/exports\/spare-\d{4}-\d{2}-\d{2}\.sql\.gz$/);
+  });
 });

@@ -20,6 +20,7 @@ import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { Connection, type Database, HostNotice } from "../databases/shared";
+import { DatabaseTools } from "../databases/tools";
 
 type Plugin = DatabasePluginsResult[number];
 
@@ -141,6 +142,7 @@ function Linked({ db, server }: { db: Database; server: ServerDetails }) {
         </Button>
       </div>
       <Connection db={db} server={server.id} />
+      <DatabaseTools db={db} />
     </li>
   );
 }
