@@ -190,6 +190,38 @@ impl Allowlist {
         self.0.iter().any(Net::is_everyone)
     }
 
+    /// Whether it lets in a large part of the internet: public networks adding up to at
+    /// least a /8 of IPv4 (16 million addresses) or a /32 of IPv6, in one entry or
+    /// several (`0.0.0.0/1` and `128.0.0.0/1` are everyone too). Local networks don't
+    /// count.
+    pub fn is_wide(&self) -> bool {
+        const V4: u128 = 1 << 24;
+        const V6: u128 = 1 << 96;
+        let (mut v4, mut v6) = (0u128, 0u128);
+        for (i, n) in self.0.iter().enumerate() {
+            if n.is_local() {
+                continue;
+            }
+            // Counted once: inside another entry (the first of equal ones) it adds nothing.
+            let inside = self
+                .0
+                .iter()
+                .enumerate()
+                .any(|(j, o)| j != i && o.covers(n) && (o.prefix < n.prefix || j < i));
+            if inside {
+                continue;
+            }
+            let bits = if n.addr.is_ipv4() { 32 } else { 128 } - u32::from(n.prefix);
+            let size = 1u128.checked_shl(bits).unwrap_or(u128::MAX);
+            if n.addr.is_ipv4() {
+                v4 = v4.saturating_add(size);
+            } else {
+                v6 = v6.saturating_add(size);
+            }
+        }
+        v4 >= V4 || v6 >= V6
+    }
+
     pub fn nets(&self) -> &[Net] {
         &self.0
     }
@@ -335,6 +367,27 @@ mod tests {
         assert!(!list.allows(ip("10.0.0.6")));
         assert!(!list.has_everyone());
         assert!(Allowlist::parse(["::/0"]).unwrap().has_everyone());
+    }
+
+    #[test]
+    fn wide_lists_are_told_apart() {
+        let wide = |l: &[&str]| Allowlist::parse(l.iter().copied()).unwrap().is_wide();
+        assert!(wide(&["0.0.0.0/0"]));
+        assert!(wide(&["::/0"]));
+        // Two halves are everyone too, and so is any public /8 or wider.
+        assert!(wide(&["0.0.0.0/1", "128.0.0.0/1"]));
+        assert!(wide(&["0.0.0.0/1"]));
+        assert!(wide(&["44.0.0.0/8"]));
+        assert!(wide(&["2000::/3"]));
+        assert!(wide(&["2001:db8::/32"]));
+        // Several smaller ones adding up.
+        assert!(wide(&["44.0.0.0/9", "45.0.0.0/9"]));
+        // Not: a few addresses, local networks, the same network twice.
+        assert!(!wide(&["203.0.113.0/24", "198.51.100.7"]));
+        assert!(!wide(&["10.0.0.0/8", "192.168.0.0/16", "fc00::/7"]));
+        assert!(!wide(&["44.0.0.0/9", "44.0.0.0/10"]));
+        assert!(!wide(&["2001:db8::/33"]));
+        assert!(!wide(&["44.0.0.0/9"]));
         assert!(Allowlist::parse(["10.0.0.1", "nope"]).is_err());
         let empty = Allowlist::parse([]).unwrap();
         assert!(empty.is_empty() && !empty.allows(ip("127.0.0.1")));

@@ -287,12 +287,45 @@ fn postgres_from_other_computers() {
         .unwrap();
     let c = core.database_connection(&db.id, Some(&server)).unwrap();
     let name = host::docker_name(&paths, "postgres");
+
+    // Its server running on it: TLS needs a restart, which never happens under it. The
+    // setting is kept, and nothing listens until it has TLS.
+    let mut console = Vec::new();
+    core.start(&server).unwrap();
+    common::wait_for(&core, raptr_core::ServerState::Running, &mut console);
+    let said = open(&core, "postgres", &LOCAL);
+    assert!(said.contains("needs a restart to turn TLS on"), "{said}");
+    assert!(!said.contains("restarted"), "{said}");
+    let view = core.block_on(core.db_host_reach("postgres")).unwrap();
+    assert!(!view.listening);
+    assert!(
+        view.problem
+            .as_deref()
+            .is_some_and(|p| p.contains("hasn't got TLS on yet")),
+        "{:?}",
+        view.problem
+    );
+    assert_eq!(view.reach.mode, ReachMode::Lan);
+    core.stop(&server).unwrap();
+    common::wait_for(&core, raptr_core::ServerState::Offline, &mut console);
+
     let said = open(&core, "postgres", &LOCAL);
     assert!(said.contains("restarted to turn TLS on"), "{said}");
     let port = reach_port(&core, "postgres");
     assert!(port >= 35432);
     only_on_loopback(&name);
     put_ca(&core, "postgres", &name);
+    // Its key is the engine's user's only: the browser's clients (nobody) can't read it.
+    for (tool, path) in [
+        ("ls", "/etc/raptr-tls"),
+        ("cat", "/etc/raptr-tls/server.key"),
+        ("ls", "/etc/raptr"),
+        ("cat", "/etc/raptr/pgpass"),
+    ] {
+        let out = docker(&["exec", "-u", "65534:65534", &name, tool, path]);
+        assert!(!out.status.success(), "{path}: {}", text(&out));
+        assert!(!text(&out).contains("PRIVATE KEY"));
+    }
 
     let psql = |host: &str, port: u16, mode: &str| {
         docker(&[

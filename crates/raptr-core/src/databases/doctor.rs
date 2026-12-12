@@ -349,12 +349,13 @@ fn reach_check(inner: &Inner, h: &DbHost, running: bool, title: &str) -> Option<
     };
     let n = list.nets().len();
     let entries = if n == 1 { "entry" } else { "entries" };
-    if list.has_everyone() {
+    if list.is_wide() {
         return Some(check(
             &title,
             Status::Warn,
             format!(
-                "Open to {to} on port {} for anyone ({tls}): anyone may try its passwords.",
+                "Open to {to} on port {} for anyone, or nearly ({tls}): anyone may try its \
+                 passwords.",
                 r.port
             ),
             fix,

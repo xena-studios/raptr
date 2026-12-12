@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -278,10 +278,10 @@ pub fn checked(
              Choose the internet for it, or allow local addresses only."
         )));
     }
-    if mode == ReachMode::Internet && list.has_everyone() && !change.everyone {
+    if mode == ReachMode::Internet && list.is_wide() && !change.everyone {
         return Err(invalid(
-            "Allowing every address (0.0.0.0/0 or ::/0) lets anyone on the internet try to \
-             sign in to these databases, with only the password in the way. Allow just the \
+            "That list lets a large part of the internet (or all of it: 0.0.0.0/0, ::/0) try \
+             to sign in to these databases, with only the password in the way. Allow just the \
              addresses that need it, or confirm opening to everyone.",
         ));
     }
@@ -310,9 +310,11 @@ pub fn widens(old: &Reach, new: &Reach) -> bool {
 
 // The forwarder --------------------------------------------------------------------
 
-/// How long a client has to start TLS, and the most connections at once per host.
+/// How long a client has to say something (and to start TLS), and the most connections
+/// at once per host and per address (IPv6: per /64, what one computer or home is given).
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 200;
+const MAX_PER_SOURCE: usize = 20;
 /// The most new connections one address may open in a minute (so passwords can't be
 /// guessed quickly).
 const PER_MINUTE: u32 = 30;
@@ -330,6 +332,8 @@ pub(crate) struct Rules {
     pub engine: DbEngine,
     /// Where the database is, on 127.0.0.1.
     pub target: u16,
+    /// How long a client has to say something ([`HANDSHAKE_LIMIT`]).
+    pub handshake: Duration,
 }
 
 /// Why a connection was refused.
@@ -367,10 +371,21 @@ impl Rules {
     }
 }
 
-/// Connections per address this minute, and what refusals were written down.
+/// Who a connection is counted against: its address, or for IPv6 its /64 (one
+/// computer or home has a whole /64 to pick addresses from).
+pub(crate) fn source_of(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+        v4 => v4,
+    }
+}
+
+/// Connections per source this minute and open now, and what refusals were written
+/// down.
 #[derive(Debug, Default)]
 struct Gate {
     minute: HashMap<IpAddr, (Instant, u32)>,
+    open: HashMap<IpAddr, usize>,
     /// Per address: when it was last written down, and refusals since.
     logged: HashMap<IpAddr, (Instant, u64)>,
     hour: Option<(Instant, u32)>,
@@ -382,13 +397,33 @@ impl Gate {
             self.minute
                 .retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
         }
-        let (start, count) = self.minute.entry(ip).or_insert((now, 0));
+        let (start, count) = self.minute.entry(source_of(ip)).or_insert((now, 0));
         if now.duration_since(*start) >= Duration::from_secs(60) {
             *start = now;
             *count = 0;
         }
         *count += 1;
         *count > PER_MINUTE
+    }
+
+    /// One more open connection from `ip`'s source, unless it has [`MAX_PER_SOURCE`].
+    fn opened(&mut self, ip: IpAddr) -> bool {
+        let n = self.open.entry(source_of(ip)).or_insert(0);
+        if *n >= MAX_PER_SOURCE {
+            return false;
+        }
+        *n += 1;
+        true
+    }
+
+    fn closed(&mut self, ip: IpAddr) {
+        let source = source_of(ip);
+        if let Some(n) = self.open.get_mut(&source) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                self.open.remove(&source);
+            }
+        }
     }
 
     /// A refusal from `ip`: how many to write down now (this one and those not written
@@ -420,7 +455,7 @@ impl Gate {
 
 /// What a running forwarder shares with its connections.
 pub(crate) struct Shared {
-    rules: RwLock<Arc<Rules>>,
+    rules: tokio::sync::watch::Sender<Arc<Rules>>,
     gate: Mutex<Gate>,
     slots: Arc<tokio::sync::Semaphore>,
     refused: AtomicU64,
@@ -434,7 +469,7 @@ pub(crate) struct Shared {
 impl Shared {
     pub(crate) fn new(rules: Rules, log: Box<dyn Fn(String, String) + Send + Sync>) -> Self {
         Self {
-            rules: RwLock::new(Arc::new(rules)),
+            rules: tokio::sync::watch::Sender::new(Arc::new(rules)),
             gate: Mutex::new(Gate::default()),
             slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS)),
             refused: AtomicU64::new(0),
@@ -445,11 +480,12 @@ impl Shared {
     }
 
     fn rules(&self) -> Arc<Rules> {
-        self.rules.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.rules.borrow().clone()
     }
 
+    /// New rules: open connections they no longer let in are closed.
     fn set_rules(&self, rules: Rules) {
-        *self.rules.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(rules);
+        self.rules.send_replace(Arc::new(rules));
     }
 
     pub(crate) fn refused(&self) -> u64 {
@@ -460,14 +496,14 @@ impl Shared {
         self.passed.load(Ordering::Relaxed)
     }
 
+    fn gate(&self) -> std::sync::MutexGuard<'_, Gate> {
+        self.gate.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn refuse(&self, ip: IpAddr, why: Refusal) {
         self.refused.fetch_add(1, Ordering::Relaxed);
         let ip = ip.to_canonical();
-        let due = self
-            .gate
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .refused(ip, Instant::now());
+        let due = self.gate().refused(ip, Instant::now());
         if let Some(count) = due {
             let detail = if count > 1 {
                 format!("{count} tries in the last 10 minutes")
@@ -479,6 +515,18 @@ impl Shared {
                 detail,
             );
         }
+    }
+}
+
+/// One open connection counted against its source, until dropped.
+struct Counted {
+    shared: Arc<Shared>,
+    ip: IpAddr,
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.shared.gate().closed(self.ip);
     }
 }
 
@@ -541,31 +589,52 @@ pub(crate) async fn serve(listener: std::net::TcpListener, shared: Arc<Shared>) 
                     shared.refuse(ip, why);
                     continue;
                 }
-                let too_often = shared
-                    .gate
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .too_often(ip, Instant::now());
-                if too_often {
+                if shared.gate().too_often(ip, Instant::now()) {
                     shared.refuse(ip, Refusal::TooOften);
                     continue;
                 }
+                if !shared.gate().opened(ip) {
+                    shared.refuse(ip, Refusal::TooMany);
+                    continue;
+                }
+                let counted = Counted { shared: shared.clone(), ip };
                 let Ok(slot) = shared.slots.clone().try_acquire_owned() else {
+                    drop(counted);
                     shared.refuse(ip, Refusal::TooMany);
                     continue;
                 };
                 shared.passed.fetch_add(1, Ordering::Relaxed);
                 let shared = shared.clone();
+                let mut changes = shared.rules.subscribe();
                 connections.spawn(async move {
                     let _slot = slot;
-                    match pass(stream, &rules).await {
-                        Ok(true) => {}
-                        Ok(false) => shared.refuse(ip, Refusal::NoTls),
-                        Err(e) => tracing::debug!("a connection from {ip} ended: {e}"),
+                    let _counted = counted;
+                    tokio::select! {
+                        passed = pass(stream, &rules) => match passed {
+                            Ok(true) => {}
+                            Ok(false) => shared.refuse(ip, Refusal::NoTls),
+                            Err(e) => tracing::debug!("a connection from {ip} ended: {e}"),
+                        },
+                        // Taken off the list (or the network): closed now.
+                        () = revoked(&mut changes, ip) => {
+                            tracing::debug!("closed a connection from {ip}: no longer allowed");
+                        }
                     }
                 });
             }
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
+        }
+    }
+}
+
+/// Returns once the rules no longer let `ip` in.
+async fn revoked(changes: &mut tokio::sync::watch::Receiver<Arc<Rules>>, ip: IpAddr) {
+    loop {
+        if changes.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+        if changes.borrow_and_update().admit(ip).is_err() {
+            return;
         }
     }
 }
@@ -581,53 +650,84 @@ const MYSQL_SSL_REQUEST_LEN: usize = 32;
 
 const NO_TLS: &str = "Raptr: connections from other computers must use TLS. Connect with \
                       TLS and the host's CA certificate (see the host's page in Raptr).";
+const NO_TLS_HERE: &str = "Raptr: this database hasn't got TLS on yet, so connections from \
+                           other computers can't be let in. Restart it in Raptr.";
 
 /// Passes one connection to the database. False when it was refused for not starting
-/// TLS (it's been told why, where the protocol allows).
+/// TLS (it's been told why, where the protocol allows). A client that says nothing for
+/// [`Rules::handshake`] (or doesn't finish starting TLS in it) is let go.
 async fn pass(mut client: TcpStream, rules: &Rules) -> std::io::Result<bool> {
     let _ = client.set_nodelay(true);
-    let connect = || async {
-        let upstream = tokio::time::timeout(
-            HANDSHAKE_LIMIT,
-            TcpStream::connect(("127.0.0.1", rules.target)),
-        )
-        .await
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
-        let _ = upstream.set_nodelay(true);
-        Ok::<_, std::io::Error>(upstream)
-    };
-    // Valkey's target is its TLS-only port when TLS is required: it refuses plain itself.
-    let check = rules.require_tls && rules.engine != DbEngine::Valkey;
-    let mut upstream = if check {
-        match tokio::time::timeout(
-            HANDSHAKE_LIMIT,
-            starts_tls(&mut client, rules.engine, connect),
-        )
-        .await
-        {
-            Ok(Ok(Some(upstream))) => upstream,
-            Ok(Ok(None)) => return Ok(false),
-            Ok(Err(e)) => return Err(e),
-            Err(_) => return Ok(false),
+    let first = tokio::time::timeout(rules.handshake, first_contact(&mut client, rules)).await;
+    let mut upstream = match first {
+        Ok(Ok(Some(upstream))) => upstream,
+        Ok(Ok(None)) => return Ok(false),
+        Ok(Err(e)) => return Err(e),
+        Err(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "it said nothing",
+            ));
         }
-    } else {
-        connect().await?
     };
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(true)
 }
 
+async fn connect_to(target: u16) -> std::io::Result<TcpStream> {
+    let upstream = TcpStream::connect(("127.0.0.1", target)).await?;
+    let _ = upstream.set_nodelay(true);
+    Ok(upstream)
+}
+
+/// Waits for the client to speak (after MariaDB's greeting), and with TLS required for
+/// it to start TLS: the connection to the database then, or `None` (refused for TLS;
+/// the client was told why).
+async fn first_contact(
+    client: &mut TcpStream,
+    rules: &Rules,
+) -> std::io::Result<Option<TcpStream>> {
+    // Valkey's target is its TLS-only port when TLS is required: it refuses plain itself.
+    if rules.require_tls && rules.engine != DbEngine::Valkey {
+        return starts_tls(client, rules.engine, rules.target).await;
+    }
+    let mut upstream = None;
+    if rules.engine == DbEngine::Mariadb {
+        let mut u = connect_to(rules.target).await?;
+        relay_greeting(&mut u, client).await?;
+        upstream = Some(u);
+    }
+    let mut byte = [0u8; 1];
+    if client.peek(&mut byte).await? == 0 {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    match upstream {
+        Some(u) => Ok(Some(u)),
+        None => connect_to(rules.target).await.map(Some),
+    }
+}
+
+/// MariaDB's server speaks first: its greeting, passed to the client.
+async fn relay_greeting(upstream: &mut TcpStream, client: &mut TcpStream) -> std::io::Result<()> {
+    let mut header = [0u8; 4];
+    upstream.read_exact(&mut header).await?;
+    let len = u32::from_le_bytes([header[0], header[1], header[2], 0]) as usize;
+    if len > 64 * 1024 {
+        return Err(std::io::Error::other("the greeting is too long"));
+    }
+    let mut greeting = vec![0u8; len];
+    upstream.read_exact(&mut greeting).await?;
+    client.write_all(&header).await?;
+    client.write_all(&greeting).await
+}
+
 /// Waits for the client to start TLS, telling the database it wants it; the connection
 /// to the database then, or `None` (the client was told why).
-async fn starts_tls<F, Fut>(
+async fn starts_tls(
     client: &mut TcpStream,
     engine: DbEngine,
-    connect: F,
-) -> std::io::Result<Option<TcpStream>>
-where
-    F: Fn() -> Fut,
-    Fut: std::future::Future<Output = std::io::Result<TcpStream>>,
-{
+    target: u16,
+) -> std::io::Result<Option<TcpStream>> {
     match engine {
         DbEngine::Postgres => {
             // At most one GSSAPI request first (answered "no" here), then TLS.
@@ -635,14 +735,24 @@ where
                 let mut first = [0u8; 8];
                 client.read_exact(&mut first[..1]).await?;
                 if first[0] == TLS_HANDSHAKE {
-                    let mut upstream = connect().await?;
+                    // Direct TLS: the database takes the handshake or nothing at all.
+                    let mut upstream = connect_to(target).await?;
                     upstream.write_all(&first[..1]).await?;
                     return Ok(Some(upstream));
                 }
                 client.read_exact(&mut first[1..]).await?;
                 if first == PG_SSL_REQUEST {
-                    let mut upstream = connect().await?;
+                    // Passed on only when the database says it will (`S`): after an `N`
+                    // a client that merely prefers TLS would go on in plain.
+                    let mut upstream = connect_to(target).await?;
                     upstream.write_all(&first).await?;
+                    let mut answer = [0u8; 1];
+                    upstream.read_exact(&mut answer).await?;
+                    if answer[0] != b'S' {
+                        let _ = client.write_all(&pg_error(NO_TLS_HERE)).await;
+                        return Ok(None);
+                    }
+                    client.write_all(&answer).await?;
                     return Ok(Some(upstream));
                 }
                 if first != PG_GSS_REQUEST {
@@ -654,18 +764,8 @@ where
             Ok(None)
         }
         DbEngine::Mariadb => {
-            let mut upstream = connect().await?;
-            // The server's greeting goes first.
-            let mut header = [0u8; 4];
-            upstream.read_exact(&mut header).await?;
-            let len = u32::from_le_bytes([header[0], header[1], header[2], 0]) as usize;
-            if len > 64 * 1024 {
-                return Err(std::io::Error::other("the greeting is too long"));
-            }
-            let mut greeting = vec![0u8; len];
-            upstream.read_exact(&mut greeting).await?;
-            client.write_all(&header).await?;
-            client.write_all(&greeting).await?;
+            let mut upstream = connect_to(target).await?;
+            relay_greeting(&mut upstream, client).await?;
             // The client's answer: a TLS request (its capabilities, nothing about who it
             // is), or straight to signing in.
             let mut answer = [0u8; 8];
@@ -681,7 +781,7 @@ where
                 .await;
             Ok(None)
         }
-        DbEngine::Valkey => connect().await.map(Some),
+        DbEngine::Valkey => connect_to(target).await.map(Some),
     }
 }
 
@@ -774,15 +874,22 @@ fn record(inner: &Inner, host: &str, text: String, detail: String, event: &str) 
     inner.emit(Event::DatabasesChanged);
 }
 
-/// What the forwarder of `h` checks now; an error when it can't run yet.
-fn rules_of(h: &DbHost) -> std::result::Result<Rules, String> {
+/// What the forwarder of `h` checks now (`tls`: its running container has TLS); an
+/// error when it can't run yet. TLS required but not in the container: nothing could
+/// connect, and a PostgreSQL client that only prefers TLS would go on without it.
+fn rules_of(h: &DbHost, tls: bool) -> std::result::Result<Rules, String> {
+    let no_tls = || {
+        format!(
+            "{} hasn't got TLS on yet, so other computers can't connect. Restart it to turn \
+             TLS on.",
+            h.name
+        )
+    };
+    if h.reach.require_tls && !tls {
+        return Err(no_tls());
+    }
     let target = if h.engine == DbEngine::Valkey && h.reach.require_tls {
-        h.tls_port.ok_or_else(|| {
-            format!(
-                "{} hasn't got TLS on yet. Restart it to turn TLS on.",
-                h.name
-            )
-        })?
+        h.tls_port.ok_or_else(no_tls)?
     } else {
         h.port
     };
@@ -792,6 +899,7 @@ fn rules_of(h: &DbHost) -> std::result::Result<Rules, String> {
         require_tls: h.reach.require_tls,
         engine: h.engine,
         target,
+        handshake: HANDSHAKE_LIMIT,
     })
 }
 
@@ -809,7 +917,7 @@ pub(crate) fn sync(inner: &Inner, id: &str) {
         return;
     };
     let upnp = h.reach.mode == ReachMode::Internet && h.reach.upnp;
-    let rules = match rules_of(h) {
+    let rules = match rules_of(h, inner.dbs.has_tls(id)) {
         Ok(r) => r,
         Err(e) => {
             slots.insert(
@@ -1055,6 +1163,22 @@ async fn load_tls(inner: &Arc<Inner>, h: &DbHost) -> Result<Option<String>> {
         .await
         .is_some();
     if !has_tls {
+        // Only a restart turns it on: never under running servers.
+        let running = host::running_of(inner, &host::servers_of(inner, &h.id));
+        if !running.is_empty() {
+            let names = match running.as_slice() {
+                [one] => one.clone(),
+                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+                [] => unreachable!(),
+            };
+            return Ok(Some(format!(
+                "{host} needs a restart to turn TLS on, and {names} {uses} it: stop {them}, \
+                 then restart {host}. Until then other computers can't connect.",
+                host = h.name,
+                uses = if running.len() == 1 { "uses" } else { "use" },
+                them = if running.len() == 1 { "it" } else { "them" },
+            )));
+        }
         host::stop_locked(inner, &h.id).await?;
         host::start_locked(inner, &h.id, &|_| {}).await?;
         return Ok(Some(format!("{} restarted to turn TLS on.", h.name)));
@@ -1288,7 +1412,7 @@ async fn view(inner: &Inner, id: &str) -> Result<ReachView> {
         .iter()
         .filter(|d| d.host == id)
         .flat_map(|d| {
-            let reader = state.reader(&d.id).filter(|r| !r.removed);
+            let reader = state.reader(&d.id).filter(|r| r.shown());
             std::iter::once(&d.user)
                 .chain(reader.map(|r| &r.user))
                 .map(|user| {
@@ -1384,11 +1508,13 @@ async fn set(inner: &Arc<Inner>, id: &str, change: ReachChange) -> Result<(Reach
         public_ip(inner).await;
     }
     let running = inner.dbs.live(id).state == HostState::Running;
+    let mut told_tls = false;
     if running && reach.is_open() && reach.require_tls {
         let refreshed = host::host(inner, id)?;
+        told_tls = true;
         match load_tls(inner, &refreshed).await {
             Ok(Some(message)) => said = format!("{said} {message}"),
-            Ok(None) => {}
+            Ok(None) => told_tls = false,
             Err(e) => said = format!("{said} TLS couldn't be turned on yet: {e}"),
         }
     } else if reach.is_open() && !running {
@@ -1398,9 +1524,13 @@ async fn set(inner: &Arc<Inner>, id: &str, change: ReachChange) -> Result<(Reach
         );
     }
     sync(inner, id);
+    if running && !reach.is_open() && h.reach.is_open() {
+        // Closed: it stops when nothing else uses it, as any host.
+        host::release(inner, id);
+    }
     inner.emit(Event::DatabasesChanged);
     let view = view(inner, id).await?;
-    if let Some(problem) = &view.problem {
+    if let Some(problem) = view.problem.as_ref().filter(|_| !told_tls) {
         said = format!("{said} {problem}");
     }
     Ok((view, said))

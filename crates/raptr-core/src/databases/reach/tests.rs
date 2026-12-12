@@ -67,10 +67,17 @@ fn the_local_network_takes_local_addresses_only() {
 
 #[test]
 fn everyone_on_the_internet_must_be_confirmed() {
-    for all in ["0.0.0.0/0", "::/0"] {
-        let e = open(ReachMode::Internet, &[all]).unwrap_err().to_string();
-        assert!(e.contains("lets anyone on the internet"), "{e}");
-        let mut c = change(ReachMode::Internet, &[all]);
+    for all in [
+        &["0.0.0.0/0"][..],
+        &["::/0"],
+        // As good as everyone: two halves, or a public /8.
+        &["0.0.0.0/1", "128.0.0.0/1"],
+        &["44.0.0.0/8"],
+        &["2000::/3"],
+    ] {
+        let e = open(ReachMode::Internet, all).unwrap_err().to_string();
+        assert!(e.contains("a large part of the internet"), "{e}");
+        let mut c = change(ReachMode::Internet, all);
         c.everyone = true;
         assert!(checked(&Reach::default(), c, DbEngine::Postgres, &[], |_| true).is_ok());
     }
@@ -254,6 +261,7 @@ fn rules_admit_listed_and_local_addresses() {
         require_tls: true,
         engine: DbEngine::Mariadb,
         target: 1,
+        handshake: HANDSHAKE_LIMIT,
     };
     assert_eq!(rules.admit(ip("192.168.1.9")), Ok(()));
     assert_eq!(rules.admit(ip("::ffff:192.168.1.9")), Ok(()));
@@ -281,6 +289,41 @@ fn one_address_cant_connect_too_often() {
     assert!(!gate.too_often(b, now));
     // A minute later it may again.
     assert!(!gate.too_often(a, now + Duration::from_secs(61)));
+    // IPv6 counts per /64: picking another address in it doesn't help.
+    let mut gate = Gate::default();
+    for n in 0..PER_MINUTE {
+        let ip: IpAddr = format!("2001:db8:1:2::{:x}", n + 1).parse().unwrap();
+        assert!(!gate.too_often(ip, now));
+    }
+    assert!(gate.too_often("2001:db8:1:2:ffff::9".parse().unwrap(), now));
+    assert!(!gate.too_often("2001:db8:1:3::1".parse().unwrap(), now));
+}
+
+#[test]
+fn one_address_cant_hold_every_connection() {
+    let mut gate = Gate::default();
+    let a: IpAddr = "203.0.113.1".parse().unwrap();
+    for _ in 0..MAX_PER_SOURCE {
+        assert!(gate.opened(a));
+    }
+    assert!(!gate.opened(a));
+    assert!(gate.opened("203.0.113.2".parse().unwrap()));
+    gate.closed(a);
+    assert!(gate.opened(a));
+    // IPv6: per /64.
+    for n in 0..MAX_PER_SOURCE {
+        let ip: IpAddr = format!("2001:db8::{:x}", n + 1).parse().unwrap();
+        assert!(gate.opened(ip));
+    }
+    assert!(!gate.opened("2001:db8::ffff:1".parse().unwrap()));
+    assert_eq!(
+        source_of("2001:db8::ffff:1".parse().unwrap()),
+        "2001:db8::".parse::<IpAddr>().unwrap()
+    );
+    assert_eq!(
+        source_of("::ffff:203.0.113.9".parse().unwrap()),
+        "203.0.113.9".parse::<IpAddr>().unwrap()
+    );
 }
 
 #[test]
@@ -392,6 +435,31 @@ async fn echo(greeting: &'static [u8]) -> u16 {
     port
 }
 
+/// A stand-in PostgreSQL: answers an SSLRequest with `answer`, then echoes.
+async fn pg_stub(answer: u8) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut request = [0u8; 8];
+                if s.read_exact(&mut request).await.is_err() || request != PG_SSL_REQUEST {
+                    return;
+                }
+                if s.write_all(&[answer]).await.is_err() {
+                    return;
+                }
+                let (mut r, mut w) = s.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    port
+}
+
 struct Forwarder {
     port: u16,
     shared: Arc<Shared>,
@@ -406,6 +474,16 @@ impl Drop for Forwarder {
 }
 
 async fn forwarder(allow: &[&str], engine: DbEngine, require_tls: bool, target: u16) -> Forwarder {
+    forwarder_with(allow, engine, require_tls, target, HANDSHAKE_LIMIT).await
+}
+
+async fn forwarder_with(
+    allow: &[&str],
+    engine: DbEngine,
+    require_tls: bool,
+    target: u16,
+    handshake: Duration,
+) -> Forwarder {
     let listener = bind(0).unwrap();
     let port = listener.local_addr().unwrap().port();
     let logged = Arc::new(AtomicUsize::new(0));
@@ -417,6 +495,7 @@ async fn forwarder(allow: &[&str], engine: DbEngine, require_tls: bool, target: 
             require_tls,
             engine,
             target,
+            handshake,
         },
         Box::new(move |text, _| {
             assert!(text.starts_with("Refused a connection from "), "{text}");
@@ -499,7 +578,7 @@ async fn ipv6_clients_are_checked_too() {
 
 #[tokio::test]
 async fn postgres_clients_must_start_tls() {
-    let target = echo(b"").await;
+    let target = pg_stub(b'S').await;
     let f = forwarder(&["127.0.0.1"], DbEngine::Postgres, true, target).await;
 
     // A plain StartupMessage (sslmode=disable): told why, and closed.
@@ -512,25 +591,41 @@ async fn postgres_clients_must_start_tls() {
     assert!(String::from_utf8_lossy(&said).contains("must use TLS"));
     assert_eq!(f.shared.refused(), 1);
 
-    // SSLRequest: passed to the database as it is.
+    // SSLRequest: passed to the database, and its "yes" (S) back; then both ways.
     let mut c = connect(f.port).await;
     c.write_all(&PG_SSL_REQUEST).await.unwrap();
-    assert_eq!(read_some(&mut c, 8).await, PG_SSL_REQUEST);
+    assert_eq!(read_some(&mut c, 1).await, b"S");
+    c.write_all(b"hello").await.unwrap();
+    assert_eq!(read_some(&mut c, 5).await, b"hello");
 
     // GSSAPI first: answered "no" here, then TLS.
     let mut c = connect(f.port).await;
     c.write_all(&PG_GSS_REQUEST).await.unwrap();
     assert_eq!(read_some(&mut c, 1).await, b"N");
     c.write_all(&PG_SSL_REQUEST).await.unwrap();
-    assert_eq!(read_some(&mut c, 8).await, PG_SSL_REQUEST);
+    assert_eq!(read_some(&mut c, 1).await, b"S");
 
-    // Direct TLS (PostgreSQL 17's sslnegotiation=direct).
-    let mut c = connect(f.port).await;
+    assert_eq!(f.shared.refused(), 1);
+
+    // Direct TLS (PostgreSQL 17's sslnegotiation=direct): the database's handshake.
+    let direct = forwarder(&["127.0.0.1"], DbEngine::Postgres, true, echo(b"").await).await;
+    let mut c = connect(direct.port).await;
     c.write_all(&[0x16, 3, 1, 0, 5]).await.unwrap();
     assert_eq!(read_some(&mut c, 5).await, [0x16, 3, 1, 0, 5]);
+
+    // A database without TLS answers "no" (N): the client isn't told to go on in plain
+    // (sslmode=prefer would), it's refused.
+    let plain_db = pg_stub(b'N').await;
+    let f = forwarder(&["127.0.0.1"], DbEngine::Postgres, true, plain_db).await;
+    let mut c = connect(f.port).await;
+    c.write_all(&PG_SSL_REQUEST).await.unwrap();
+    let said = read_some(&mut c, 400).await;
+    assert_eq!(said.first(), Some(&b'E'), "{said:?}");
+    assert!(String::from_utf8_lossy(&said).contains("hasn't got TLS on"));
     assert_eq!(f.shared.refused(), 1);
 
     // Without TLS required, anything passes.
+    let target = echo(b"").await;
     let plain = forwarder(&["127.0.0.1"], DbEngine::Postgres, false, target).await;
     let mut c = connect(plain.port).await;
     c.write_all(&startup).await.unwrap();
@@ -591,6 +686,93 @@ async fn a_client_that_never_speaks_is_let_go() {
 }
 
 #[tokio::test]
+async fn silent_clients_are_let_go_on_every_path() {
+    let limit = Duration::from_millis(300);
+    for (engine, tls, greeting) in [
+        (DbEngine::Postgres, false, &b""[..]),
+        (DbEngine::Valkey, false, b""),
+        (DbEngine::Valkey, true, b""),
+        (DbEngine::Mariadb, false, GREETING),
+        (DbEngine::Mariadb, true, GREETING),
+        (DbEngine::Postgres, true, b""),
+    ] {
+        let target = echo(greeting).await;
+        let f = forwarder_with(&["127.0.0.1"], engine, tls, target, limit).await;
+        let mut c = connect(f.port).await;
+        // MariaDB's greeting comes; then nothing from the client, and it's closed.
+        let got = tokio::time::timeout(Duration::from_secs(3), async {
+            let mut all = Vec::new();
+            let mut buf = [0u8; 64];
+            loop {
+                match c.read(&mut buf).await {
+                    Ok(0) | Err(_) => return all,
+                    Ok(n) => all.extend_from_slice(&buf[..n]),
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{engine:?} (TLS {tls}) kept a silent client"));
+        assert_eq!(got, greeting, "{engine:?}");
+    }
+}
+
+#[tokio::test]
+async fn one_address_can_hold_only_so_many_connections() {
+    let target = echo(b"").await;
+    let f = forwarder(&["127.0.0.1"], DbEngine::Valkey, false, target).await;
+    let mut held = Vec::new();
+    for _ in 0..MAX_PER_SOURCE {
+        let mut c = connect(f.port).await;
+        c.write_all(b"x").await.unwrap();
+        assert_eq!(read_some(&mut c, 1).await, b"x");
+        held.push(c);
+    }
+    let mut c = connect(f.port).await;
+    let _ = c.write_all(b"x").await;
+    assert!(read_some(&mut c, 1).await.is_empty());
+    assert_eq!(f.shared.refused(), 1);
+    // One closed: room for another.
+    drop(held.pop());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut c = connect(f.port).await;
+    c.write_all(b"y").await.unwrap();
+    assert_eq!(read_some(&mut c, 1).await, b"y");
+}
+
+#[tokio::test]
+async fn taking_an_address_off_the_list_closes_its_connections() {
+    let target = echo(b"").await;
+    let f = forwarder(
+        &["127.0.0.1", "192.168.1.0/24"],
+        DbEngine::Valkey,
+        false,
+        target,
+    )
+    .await;
+    let mut c = connect(f.port).await;
+    c.write_all(b"x").await.unwrap();
+    assert_eq!(read_some(&mut c, 1).await, b"x");
+    // Another change that still lets it in leaves it open.
+    let rules = |allow: &[&str]| Rules {
+        allow: Allowlist::parse(allow.iter().copied()).unwrap(),
+        lan_only: true,
+        require_tls: false,
+        engine: DbEngine::Valkey,
+        target,
+        handshake: HANDSHAKE_LIMIT,
+    };
+    f.shared.set_rules(rules(&["127.0.0.1"]));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    c.write_all(b"y").await.unwrap();
+    assert_eq!(read_some(&mut c, 1).await, b"y");
+    // Off the list: closed.
+    f.shared.set_rules(rules(&["192.168.1.0/24"]));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let _ = c.write_all(b"z").await;
+    assert!(read_some(&mut c, 1).await.is_empty());
+}
+
+#[tokio::test]
 async fn closing_stops_listening_and_cuts_connections() {
     let target = echo(b"").await;
     let f = forwarder(&["127.0.0.1"], DbEngine::Valkey, false, target).await;
@@ -616,4 +798,26 @@ fn a_taken_port_is_reported_clearly() {
         "{e}"
     );
     assert!(!port_free(port));
+}
+
+#[test]
+fn no_forwarder_requires_tls_the_database_hasnt_got() {
+    let mut h = DbHost {
+        engine: DbEngine::Postgres,
+        port: 15432,
+        ..DbHost::test()
+    };
+    h.reach = open(ReachMode::Lan, &["192.168.1.0/24"]).unwrap();
+    let e = rules_of(&h, false).unwrap_err();
+    assert!(e.contains("hasn't got TLS on yet"), "{e}");
+    assert_eq!(rules_of(&h, true).unwrap().target, 15432);
+    // Without TLS required, it needn't have it.
+    h.reach.require_tls = false;
+    assert!(rules_of(&h, false).is_ok());
+    // Valkey's goes to its TLS port.
+    h.engine = DbEngine::Valkey;
+    h.reach.require_tls = true;
+    h.tls_port = Some(7380);
+    assert!(rules_of(&h, false).is_err());
+    assert_eq!(rules_of(&h, true).unwrap().target, 7380);
 }
