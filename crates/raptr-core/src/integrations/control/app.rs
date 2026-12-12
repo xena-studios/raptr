@@ -273,6 +273,7 @@ fn apply(mut s: AppSettings, q: p::SettingsSet) -> Result<AppSettings, RpcError>
         webhook_db_backups,
         prefer_containers,
         keep_awake,
+        look_up_internet_address,
         collapsed_groups
     );
     if let Some(v) = q.preferred_editor {

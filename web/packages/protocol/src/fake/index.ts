@@ -131,6 +131,7 @@ const APP_SETTINGS = {
   prefer_containers: false,
   container_engine: null as string | null,
   keep_awake: true,
+  look_up_internet_address: true,
 };
 
 /** A Minecraft server starts with EssentialsX (an update waiting) and a datapack. */

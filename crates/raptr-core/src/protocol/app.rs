@@ -68,6 +68,10 @@ pub struct SettingsSet {
     /// Keep the computer awake while a server runs.
     #[serde(default)]
     pub keep_awake: Option<bool>,
+    /// Ask public services for this network's internet address (for databases open to
+    /// the internet). Default on.
+    #[serde(default)]
+    pub look_up_internet_address: Option<bool>,
     /// Sidebar groups that are folded shut.
     #[serde(default)]
     pub collapsed_groups: Option<Vec<String>>,

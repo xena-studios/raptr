@@ -22,6 +22,106 @@ pub fn lan_ip() -> Option<IpAddr> {
     (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
+// This network's internet address -----------------------------------------------------
+
+/// How a service answers with the address it sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// The address alone, as text.
+    Plain,
+    /// `key=value` lines, the address as `ip=` (Cloudflare's trace).
+    Trace,
+}
+
+/// The services asked for this network's internet address, in order. Each is sent a bare
+/// request (no cookies, nothing about the person or the computer, a plain user agent),
+/// over IPv4.
+const ADDRESS_SERVICES: &[(&str, Answer)] = &[
+    ("https://api.ipify.org", Answer::Plain),
+    ("https://icanhazip.com", Answer::Plain),
+    ("https://ifconfig.me/ip", Answer::Plain),
+    ("https://1.1.1.1/cdn-cgi/trace", Answer::Trace),
+];
+
+/// How long each service gets to answer.
+const ADDRESS_WAIT: Duration = Duration::from_secs(3);
+
+/// An address a service answered with: a public IPv4 address, or nothing.
+fn read_answer(how: Answer, body: &str) -> Option<Ipv4Addr> {
+    let text = match how {
+        Answer::Plain => body.trim(),
+        Answer::Trace => body
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("ip="))?
+            .trim(),
+    };
+    let ip: Ipv4Addr = text.parse().ok()?;
+    let public = !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_documentation());
+    public.then_some(ip)
+}
+
+/// The address the services agree on so far: one that two of them gave, or `None` (ask
+/// another).
+fn agreed(answers: &[Ipv4Addr]) -> Option<Ipv4Addr> {
+    answers
+        .iter()
+        .find(|ip| answers.iter().filter(|a| a == ip).count() >= 2)
+        .copied()
+}
+
+/// Once every service was asked: what they agree on, or the one answer when only one
+/// answered at all; `None` when none did or they all disagree.
+fn settled(answers: &[Ipv4Addr]) -> Option<Ipv4Addr> {
+    match answers {
+        [one] => Some(*one),
+        _ => agreed(answers),
+    }
+}
+
+/// This network's internet (IPv4) address, as the services in [`ADDRESS_SERVICES`] see
+/// it: asked in order, a few seconds each, until two agree. Nothing is asked when the
+/// computer has no network to ask over (offline), and `None` when no answer can be
+/// trusted.
+pub async fn internet_address() -> Option<Ipv4Addr> {
+    if lan_ip().is_none() {
+        return None;
+    }
+    let client = reqwest::Client::builder()
+        // IPv4 only: the services that do IPv6 would answer with another address.
+        .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+        .user_agent("raptr")
+        .timeout(ADDRESS_WAIT)
+        .connect_timeout(ADDRESS_WAIT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+    let mut answers = Vec::new();
+    for (url, how) in ADDRESS_SERVICES {
+        let body = async {
+            client
+                .get(*url)
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await
+        };
+        match body.await {
+            Ok(text) => answers.extend(read_answer(*how, &text)),
+            Err(e) => tracing::debug!("{url} didn't say this network's address: {e}"),
+        }
+        if let Some(ip) = agreed(&answers) {
+            return Some(ip);
+        }
+    }
+    settled(&answers)
+}
+
 #[derive(Debug, Clone)]
 pub struct RouterInfo {
     /// What the router says its internet address is.
@@ -288,6 +388,49 @@ pub async fn unforward(port: u16, protocol: Protocol) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn internet_address_answers_are_read_and_must_agree() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        assert_eq!(
+            read_answer(Answer::Plain, "203.0.114.7\n"),
+            Some(ip("203.0.114.7"))
+        );
+        assert_eq!(
+            read_answer(
+                Answer::Trace,
+                "fl=12f\nh=1.1.1.1\nip=198.51.101.9\nts=1.2\nloc=NL\n"
+            ),
+            Some(ip("198.51.101.9"))
+        );
+        // Not an address, IPv6, private or made up: no answer.
+        for bad in [
+            "<html>",
+            "2001:db8::1",
+            "192.168.1.2",
+            "10.0.0.1",
+            "127.0.0.1",
+            "",
+            "0.0.0.0",
+        ] {
+            assert_eq!(read_answer(Answer::Plain, bad), None, "{bad}");
+        }
+        assert_eq!(read_answer(Answer::Trace, "h=1.1.1.1\n"), None);
+        let (a, b) = (ip("203.0.114.7"), ip("198.51.101.9"));
+        // Two that agree settle it; one alone doesn't until every service was asked.
+        assert_eq!(agreed(&[a]), None);
+        assert_eq!(agreed(&[a, a]), Some(a));
+        assert_eq!(agreed(&[a, b, b]), Some(b));
+        assert_eq!(settled(&[a]), Some(a));
+        assert_eq!(settled(&[a, b]), None);
+        assert_eq!(settled(&[]), None);
+        // Every service is asked over HTTPS, and none is told anything.
+        assert!(
+            ADDRESS_SERVICES
+                .iter()
+                .all(|(u, _)| u.starts_with("https://") && !u.contains('?'))
+        );
+    }
 
     #[test]
     fn bedrock_answers_carry_the_player_count() {

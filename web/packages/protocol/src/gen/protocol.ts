@@ -2713,14 +2713,15 @@ export interface DatabaseRestoreResult {
   message: string;
 }
 
-/** Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first. */
+/** Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. For Valkey the file is a .rdb snapshot that replaces all its data (checked by Valkey first). Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first. */
 export interface DatabaseImportParams {
   /**
    * The database's id, from databases_list.
    */
   id: string;
   /**
-   * A .sql or .sql.gz file on this computer (absolute path).
+   * A .sql or .sql.gz file on this computer (absolute path); for Valkey, a .rdb
+   * snapshot, which replaces all its data.
    */
   file: string;
   /**
@@ -2736,15 +2737,15 @@ export interface DatabaseImportResult {
   job: number;
 }
 
-/** Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm. */
+/** Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Valkey's is a .rdb snapshot of its keys. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm. */
 export interface DatabaseExportParams {
   /**
    * The database's id, from databases_list.
    */
   id: string;
   /**
-   * A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a
-   * new file's path ending in .sql.gz. Nothing there is replaced.
+   * A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in (Valkey:
+   * `.rdb`), or a new file's path ending in .sql.gz (.rdb). Nothing there is replaced.
    */
   to: string;
   /**
@@ -3529,7 +3530,7 @@ export type DatabaseReaderResult = {
   created: string;
 } | null;
 
-/** Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped). */
+/** Give a database a read-only user: it can read that database and nothing else. */
 export interface DatabaseReaderAddParams {
   /**
    * The database's id (`<host>/<name>`), from databases_list.
@@ -6995,6 +6996,11 @@ export interface SettingsSetParams {
    * Keep the computer awake while a server runs.
    */
   keep_awake?: boolean | null;
+  /**
+   * Ask public services for this network's internet address (for databases open to
+   * the internet). Default on.
+   */
+  look_up_internet_address?: boolean | null;
   /**
    * Sidebar groups that are folded shut.
    */

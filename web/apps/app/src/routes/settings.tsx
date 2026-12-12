@@ -250,6 +250,16 @@ function General({ s }: { s: AppSettings }) {
           </div>
         </Rows>
       </Section>
+      <Section title="Internet address">
+        <Rows>
+          <SwitchRow
+            label="Look up this network's internet address"
+            help="For databases open to the internet, to show the address other computers use. Raptr asks api.ipify.org, icanhazip.com, ifconfig.me and Cloudflare in turn, until two agree. Nothing about you is sent."
+            checked={s.look_up_internet_address !== false}
+            onChange={(on) => set.mutate({ look_up_internet_address: on })}
+          />
+        </Rows>
+      </Section>
     </>
   );
 }
