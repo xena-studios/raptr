@@ -1,4 +1,4 @@
-// The Databases page: the database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each
+// The Databases page: the database hosts Raptr runs (MariaDB, PostgreSQL, Valkey or MongoDB, each
 // in a container), each with
 // its state, port on this computer, memory, databases and size, to start, stop or delete,
 // and "New database host" for those who want more than one. Most people never need this
@@ -82,11 +82,12 @@ export function DatabasesPage() {
 
 function HostCard({ host: h }: { host: DbHost }) {
   const del = useDeleteHost(h);
+  const Icon = engineInfo(h.engine).icon;
   return (
     <li className="flex flex-col gap-3 rounded-lg border bg-card p-4">
       <div className="flex flex-wrap items-center gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-wash text-brand">
-          <DatabaseIcon className="size-5" aria-hidden="true" />
+          <Icon className="size-5" aria-hidden="true" />
         </span>
         <Link
           to="/databases/$host"

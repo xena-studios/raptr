@@ -1,16 +1,18 @@
 // The fake engine's database browser: a few tables of made-up rows for MariaDB and
 // PostgreSQL databases (LuckPerms' for smp_luckperms), a tiny SQL reader for the editor
 // (SELECT * FROM a table, and changes refused unless allowed, like the engine), running
-// queries, Valkey keys of each type, and read-only users. All in memory.
+// queries, Valkey keys of each type, MongoDB documents (in ./documents) and read-only
+// users. All in memory.
 
 import type { MethodName, Methods } from "../gen/protocol";
 import { ErrorCode, RpcError } from "../transport";
+import { FakeDocuments } from "./documents";
 
 type Result<M extends MethodName> = Methods[M]["result"];
 type Params<M extends MethodName> = Methods[M]["params"];
 type Structure = Result<"database_table">;
 type KeyType = Result<"database_keys">["keys"][number]["type"];
-type Engine = "mariadb" | "postgres" | "valkey";
+type Engine = "mariadb" | "postgres" | "valkey" | "mongodb";
 
 /** What the browser needs to know of a database, from the fake databases. */
 export interface BrowserWorld {
@@ -184,6 +186,7 @@ export class FakeBrowser {
   private readonly keys = new Map<string, Map<string, FakeKey>>();
   private readonly readers = new Map<string, { user: string; password: string; created: string }>();
   private readonly running = new Map<string, Result<"database_queries">>();
+  private readonly mongo = new Map<string, FakeDocuments>();
 
   constructor(private readonly world: BrowserWorld) {}
 
@@ -191,6 +194,10 @@ export class FakeBrowser {
     const info = this.world.info(id);
     if (info.engine === "valkey")
       throw failed("Valkey has keys, not tables: browse its keys instead.");
+    if (info.engine === "mongodb")
+      throw failed(
+        "MongoDB has collections of documents, not tables: browse its documents instead.",
+      );
     let tables = this.tables.get(id);
     if (!tables) {
       tables = info.name === "smp_luckperms" ? sampleTables(info.engine) : new Map();
@@ -211,6 +218,23 @@ export class FakeBrowser {
     return keys;
   }
 
+  private documentsOf(id: string): FakeDocuments {
+    const info = this.world.info(id);
+    if (info.engine !== "mongodb")
+      throw failed("Only MongoDB databases have documents: browse its tables instead.");
+    let docs = this.mongo.get(id);
+    if (!docs) {
+      docs = new FakeDocuments(info.name);
+      this.mongo.set(id, docs);
+    }
+    return docs;
+  }
+
+  /** Finds run as a read-only user: the one added, or one made for them (not shown). */
+  private readOnlyUser(id: string): string {
+    return this.readers.get(id)?.user ?? `${this.world.info(id).user.slice(0, 29)}_ro`;
+  }
+
   private table(id: string, name: string): FakeTable {
     const t = this.sql(id).tables.get(name);
     if (!t) throw failed(`There's no table ${name} in ${this.world.info(id).name}.`);
@@ -228,6 +252,7 @@ export class FakeBrowser {
 
   tablesList({ id, as_reader }: Params<"database_tables">): Result<"database_tables"> {
     this.reader(id, as_reader);
+    if (this.world.info(id).engine === "mongodb") return this.documentsOf(id).tables();
     return [...this.sql(id).tables.values()]
       .map((t) => ({
         name: t.structure.name,
@@ -416,8 +441,13 @@ export class FakeBrowser {
   }
 
   queries({ id }: Params<"database_queries">): Result<"database_queries"> {
-    const { info } = this.sql(id);
+    const mongo = this.world.info(id).engine === "mongodb";
+    const info = mongo ? this.world.info(id) : this.sql(id).info;
     let list = this.running.get(id);
+    if (!list && mongo) {
+      list = this.documentsOf(id).operations(info.user);
+      this.running.set(id, list);
+    }
     if (!list) {
       list = [
         {
@@ -502,15 +532,40 @@ export class FakeBrowser {
     return { message: "Deleted." };
   }
 
+  documents(p: Params<"database_documents">): Result<"database_documents"> {
+    this.reader(p.id, p.as_reader);
+    return this.documentsOf(p.id).documents(p);
+  }
+
+  documentSave(p: Params<"database_document_save">): Result<"database_document_save"> {
+    return this.documentsOf(p.id).save(p);
+  }
+
+  documentDelete(p: Params<"database_document_delete">): Result<"database_document_delete"> {
+    this.needsConfirm(p.confirm, `This deletes a document of ${p.collection}.`);
+    this.documentsOf(p.id).delete(p);
+    return { message: "Deleted." };
+  }
+
+  find(p: Params<"database_find">): Result<"database_find"> {
+    this.reader(p.id, p.as_reader);
+    const found = this.documentsOf(p.id).find(p);
+    return { ...found, user: this.readOnlyUser(p.id), elapsed_ms: 8 };
+  }
+
   readerView({ id }: Params<"database_reader">): Result<"database_reader"> {
     const r = this.readers.get(id);
     if (!r) return null;
     const info = this.world.info(id);
-    const scheme = { mariadb: "mysql", postgres: "postgres", valkey: "redis" }[info.engine];
+    const scheme = { mariadb: "mysql", postgres: "postgres", valkey: "redis", mongodb: "mongodb" }[
+      info.engine
+    ];
     const url =
       info.engine === "valkey"
         ? `redis://${r.user}@127.0.0.1:${info.port}`
-        : `${scheme}://${r.user}@127.0.0.1:${info.port}/${info.name}`;
+        : info.engine === "mongodb"
+          ? `mongodb://${r.user}@127.0.0.1:${info.port}/${info.name}?authSource=${info.name}`
+          : `${scheme}://${r.user}@127.0.0.1:${info.port}/${info.name}`;
     return {
       user: r.user,
       host: "127.0.0.1",

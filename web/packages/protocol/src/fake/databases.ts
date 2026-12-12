@@ -1,4 +1,4 @@
-// The fake engine's databases: MariaDB, PostgreSQL and Valkey hosts in made-up
+// The fake engine's databases: MariaDB, PostgreSQL, Valkey and MongoDB hosts in made-up
 // containers, their databases, links to servers, passwords, logs and backups, all in
 // memory. Like the real one, each Valkey database gets a host of its own.
 
@@ -68,6 +68,28 @@ const ENGINES: Record<
     lines: [
       { line: "8.1", releases: ["8.1.10", "8.1.11"] },
       { line: "9.1", releases: ["9.1.2", "9.1.3"] },
+    ],
+  },
+  mongodb: {
+    name: "MongoDB",
+    version: "8.0",
+    port: 27017,
+    firstPort: 17017,
+    memory: 512,
+    scheme: "mongodb",
+    variables: [
+      "DB_HOST",
+      "DB_PORT",
+      "DB_NAME",
+      "DB_USER",
+      "DB_PASSWORD",
+      "DATABASE_URL",
+      "MONGODB_URI",
+    ],
+    ready: "Waiting for connections",
+    lines: [
+      { line: "8.0", releases: ["8.0.34", "8.0.38"] },
+      { line: "9.0", releases: ["9.0.4", "9.0.8"] },
     ],
   },
 };
@@ -216,33 +238,56 @@ export interface DatabaseWorld {
 }
 
 /** Plugins whose database settings Raptr knows how to write (plugins-db.yaml). */
-const PLUGINS = [
-  { id: "luckperms", name: "LuckPerms", can_move_data: true, notes: null },
+const PLUGINS: {
+  id: string;
+  name: string;
+  can_move_data: boolean;
+  notes: string | null;
+  engines: Engine[];
+}[] = [
+  // LuckPerms takes MongoDB too; the rest want MariaDB.
+  {
+    id: "luckperms",
+    name: "LuckPerms",
+    can_move_data: true,
+    notes: null,
+    engines: ["mariadb", "mongodb"],
+  },
   {
     id: "coreprotect",
     name: "CoreProtect",
     can_move_data: false,
     notes: "https://github.com/PlayPro/CoreProtect/blob/master/docs/database-migration.md",
+    engines: ["mariadb"],
   },
   {
     id: "litebans",
     name: "LiteBans",
     can_move_data: false,
     notes: "https://gitlab.com/ruany/LiteBans/-/wikis/Importing#litebans",
+    engines: ["mariadb"],
   },
   {
     id: "plan",
     name: "Plan",
     can_move_data: true,
     notes: "https://github.com/plan-player-analytics/Plan/wiki/Database-management",
+    engines: ["mariadb"],
   },
   {
     id: "advancedban",
     name: "AdvancedBan",
     can_move_data: false,
     notes: "https://github.com/DevLeoko/AdvancedBan/wiki",
+    engines: ["mariadb"],
   },
-  { id: "cmi", name: "CMI", can_move_data: false, notes: "https://www.zrips.net/cmi/first-run/" },
+  {
+    id: "cmi",
+    name: "CMI",
+    can_move_data: false,
+    notes: "https://www.zrips.net/cmi/first-run/",
+    engines: ["mariadb"],
+  },
 ];
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -270,6 +315,9 @@ const RESERVED = [
   "root",
   "healthcheck",
   "default",
+  "admin",
+  "local",
+  "config",
 ];
 
 /** A blueprint database's name: `network_luckperms`. */
@@ -1246,7 +1294,7 @@ export class FakeDatabases {
       if (link) {
         const prefix = link.label.toUpperCase();
         variables = spec.variables.map((k) => `${prefix}_${k}`);
-        // The first of its kind (SQL, or Valkey) also gets them unprefixed.
+        // The first of its kind (DB_: SQL or MongoDB; or Valkey) also gets them unprefixed.
         const kind = (e: Engine) => ENGINES[e].variables[0];
         if (links.find((l) => kind(l.engine) === kind(h.engine))?.id === id)
           variables.push(...spec.variables);
@@ -1258,7 +1306,12 @@ export class FakeDatabases {
       port,
       database: d.name,
       user: d.user,
-      url: h.engine === "valkey" ? `redis://${at}` : `${spec.scheme}://${at}/${d.name}`,
+      url:
+        h.engine === "valkey"
+          ? `redis://${at}`
+          : h.engine === "mongodb"
+            ? `mongodb://${at}/${d.name}?authSource=${d.name}`
+            : `${spec.scheme}://${at}/${d.name}`,
       variables,
     };
   }
@@ -1308,9 +1361,10 @@ export class FakeDatabases {
     const link = d.links.find((l) => l.server === server);
     if (!link) throw failed(`${d.name} isn't linked to ${this.serverName(server)}.`);
     const engine = this.host(d.host).engine;
-    if (engine !== "mariadb")
+    const takes = p.engines;
+    if (!takes.includes(engine))
       throw failed(
-        `Raptr writes ${p.name}'s settings for MariaDB databases only, and ${d.name} is a ${ENGINES[engine].name} one.`,
+        `Raptr writes ${p.name}'s settings for ${takes.map((e) => ENGINES[e].name).join(" and ")} databases only, and ${d.name} is a ${ENGINES[engine].name} one.`,
       );
     const local = this.installed.get(server)?.get(plugin);
     const leftBehind = local?.local && !p.can_move_data;
@@ -1397,7 +1451,12 @@ export class FakeDatabases {
     const d = this.db(id);
     this.sqlFiles(d, "imported");
     if (!file.startsWith("/")) throw failed("Give the file's full path, starting with /.");
-    if (!/\.sql(\.gz)?$/i.test(file)) throw failed("Pick a .sql or .sql.gz file.");
+    if (this.host(d.host).engine === "mongodb") {
+      if (!/\.(archive|json)(\.gz)?$/i.test(file))
+        throw failed(
+          "Pick a mongodump archive (.archive or .archive.gz) or a collection's documents as JSON (.json or .json.gz).",
+        );
+    } else if (!/\.sql(\.gz)?$/i.test(file)) throw failed("Pick a .sql or .sql.gz file.");
     this.needsConfirm(confirm, `Run ${file} in ${d.name}?`);
     this.needsStopped(d, "import into it");
     // A file named like "broken.sql" fails halfway, to show what that looks like.
@@ -1409,11 +1468,12 @@ export class FakeDatabases {
     this.sqlFiles(d, "exported");
     if (!to.startsWith("/")) throw failed("Give the folder's full path, starting with /.");
     let file: string;
-    if (/\.sql\.gz$/i.test(to)) file = to;
+    const ext = this.host(d.host).engine === "mongodb" ? ".archive.gz" : ".sql.gz";
+    if (to.toLowerCase().endsWith(ext)) file = to;
     else if (/\.[a-z0-9]+$/i.test(to))
-      throw failed("Give a folder, or a file name ending in .sql.gz.");
+      throw failed(`Give a folder, or a file name ending in ${ext}.`);
     else
-      file = `${to.replace(/\/+$/, "")}/${d.name}-${new Date().toISOString().slice(0, 10)}.sql.gz`;
+      file = `${to.replace(/\/+$/, "")}/${d.name}-${new Date().toISOString().slice(0, 10)}${ext}`;
     return { job: this.run(id, "export", file, null, false) };
   }
 
@@ -1530,6 +1590,17 @@ function remoteConnection(
       command: tls
         ? `psql "host=${address} port=${port} user=${user} dbname=${database} sslmode=verify-full sslrootcert=${caFile}"`
         : `psql "host=${address} port=${port} user=${user} dbname=${database}"`,
+    };
+  if (engine === "mongodb")
+    return {
+      database,
+      user,
+      url: tls
+        ? `mongodb://${user}@${at}:${port}/${database}?authSource=${database}&tls=true&tlsCAFile=${caFile}`
+        : `mongodb://${user}@${at}:${port}/${database}?authSource=${database}`,
+      command: tls
+        ? `mongosh "mongodb://${at}:${port}/${database}?authSource=${database}" --tls --tlsCAFile ${caFile} --username ${user}`
+        : `mongosh "mongodb://${at}:${port}/${database}?authSource=${database}" --username ${user}`,
     };
   return {
     database,

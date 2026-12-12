@@ -1,7 +1,8 @@
 // One database's own tools, on its host's page and a server's Databases tab: browse it
 // (its own page), put it back
-// from any backup that holds it, run a .sql file into it, save it to one, and follow the
-// imports and exports under way (with a way to stop them).
+// from any backup that holds it, run a .sql file into it, save it to one (MongoDB: a
+// mongodump archive, or a collection's JSON), and follow the imports and exports under
+// way (with a way to stop them).
 import type { DatabaseJobsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -202,8 +203,9 @@ function RestoreDialog({
   );
 }
 
-/** Import from a .sql file, or export to a folder or a .sql.gz file: a path, picked on
- *  the desktop or typed in a browser. */
+/** Import from a .sql file, or export to a folder or a .sql.gz file (MongoDB: a mongodump
+ *  archive or a collection's JSON in, an .archive.gz out): a path, picked on the desktop
+ *  or typed in a browser. */
 function PathDialog({
   db,
   kind,
@@ -220,6 +222,8 @@ function PathDialog({
     if (open) setPath("");
   }, [open]);
   const importing = kind === "import";
+  const mongo = db.engine === "mongodb";
+  const ext = mongo ? ".archive.gz" : ".sql.gz";
   const start = useAction({
     run: () =>
       importing
@@ -236,7 +240,9 @@ function PathDialog({
       importing
         ? {
             title: `Pick a file to import into ${db.name}`,
-            filters: [{ name: "SQL", extensions: ["sql", "gz"] }],
+            filters: mongo
+              ? [{ name: "mongodump archive or JSON", extensions: ["archive", "json", "gz"] }]
+              : [{ name: "SQL", extensions: ["sql", "gz"] }],
           }
         : { folder: true, title: `Pick a folder to save ${db.name} in` },
     );
@@ -256,8 +262,10 @@ function PathDialog({
             <DialogTitle>{importing ? `Import into ${db.name}` : `Export ${db.name}`}</DialogTitle>
             <DialogDescription>
               {importing
-                ? `The file's SQL runs in ${db.name}, as its own user. Its host is backed up first, and if the file fails it's put back as it was.${servers ? ` ${servers} must be stopped.` : ""}`
-                : "Its tables and data, saved as a .sql.gz file. Nothing there is replaced."}
+                ? `${mongo ? "The file's documents go" : "The file's SQL runs"} in ${db.name}, as its own user. Its host is backed up first, and if the file fails it's put back as it was.${servers ? ` ${servers} must be stopped.` : ""}`
+                : mongo
+                  ? "Its collections and documents, saved as a mongodump archive (.archive.gz). Nothing there is replaced."
+                  : "Its tables and data, saved as a .sql.gz file. Nothing there is replaced."}
             </DialogDescription>
           </DialogHeader>
           <Field
@@ -265,15 +273,23 @@ function PathDialog({
             htmlFor={inputId}
             help={
               importing
-                ? "A .sql or .sql.gz file on this computer."
-                : `In a folder it's saved as ${db.name}-<date>.sql.gz; or give a file name ending in .sql.gz.`
+                ? mongo
+                  ? "A mongodump archive (.archive or .archive.gz), or a collection's documents as .json or .json.gz (one per line, or an array). JSON goes into a collection named after the file."
+                  : "A .sql or .sql.gz file on this computer."
+                : `In a folder it's saved as ${db.name}-<date>${ext}; or give a file name ending in ${ext}.`
             }
           >
             <div className="flex gap-2">
               <Input
                 id={inputId}
                 autoFocus={!canPick}
-                placeholder={importing ? "/path/to/dump.sql.gz" : "/path/to/folder"}
+                placeholder={
+                  importing
+                    ? mongo
+                      ? "/path/to/dump.archive.gz"
+                      : "/path/to/dump.sql.gz"
+                    : "/path/to/folder"
+                }
                 value={path}
                 onChange={(e) => setPath(e.target.value)}
                 className="font-mono text-xs"

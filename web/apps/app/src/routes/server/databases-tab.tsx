@@ -1,12 +1,12 @@
 // A server's Databases tab: the databases it uses, with how it reaches each (its address
 // depends on how the server runs), the variables it gets, the password and Unlink; "New
-// database" (one click: Raptr makes the MariaDB host the first time; PostgreSQL and Valkey
-// a choice away), "Link an existing one", and "Use for a plugin" for plugins whose
+// database" (one click: Raptr makes the MariaDB host the first time; PostgreSQL, Valkey
+// and MongoDB a choice away), "Link an existing one", and "Use for a plugin" for plugins whose
 // database settings Raptr can write.
 import type { DatabasePluginsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Database as DatabaseIcon, ExternalLink, Link2, Plus, Unlink } from "lucide-react";
+import { ExternalLink, Link2, Plus, Unlink } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Failed, Loading } from "@/components/empty";
@@ -83,12 +83,11 @@ export default function DatabasesTab({ server }: { server: ServerDetails }) {
         >
           <ul className="divide-y rounded-lg border bg-card">
             {installed.map((p) => (
-              // Raptr writes plugins' MariaDB settings so far.
               <PluginRow
                 key={p.id}
                 plugin={p}
                 server={server}
-                linked={list.filter((d) => d.engine === "mariadb")}
+                linked={list.filter((d) => p.engines.includes(d.engine))}
               />
             ))}
           </ul>
@@ -102,6 +101,7 @@ function Linked({ db, server }: { db: Database; server: ServerDetails }) {
   const { confirm } = useConfirm();
   const link = db.links.find((l) => l.server === server.id);
   const others = db.links.filter((l) => l.server !== server.id);
+  const Icon = engineInfo(db.engine).icon;
   const unlink = useAction({
     run: () => raptr.call("database_unlink", { id: db.id, server: server.id }),
     done: (r) => r.message,
@@ -112,7 +112,7 @@ function Linked({ db, server }: { db: Database; server: ServerDetails }) {
     <li className="flex flex-col gap-4 rounded-lg border bg-card p-4">
       <div className="flex flex-wrap items-start gap-3">
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-wash text-brand">
-          <DatabaseIcon className="size-4" aria-hidden="true" />
+          <Icon className="size-4" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2">
