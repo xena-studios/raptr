@@ -162,6 +162,32 @@ export interface ServerStatusResult {
    */
   takes_commands: boolean;
   /**
+   * The config files its egg names, and the keys Raptr writes into them before
+   * each start.
+   *
+   * Items: A config file a server's egg names.
+   */
+  config_files: {
+    /**
+     * Relative to the server's folder.
+     */
+    path: string;
+    /**
+     * properties, ini, json, yaml, xml, or file (lines that start with each key).
+     */
+    format: string;
+    /**
+     * Keys Raptr sets before each start: a hand edit to one of these is replaced.
+     */
+    managed: {
+      key: string;
+      /**
+       * The server setting it comes from (its label), when it's one.
+       */
+      setting: string | null;
+    }[];
+  }[];
+  /**
    * What else Raptr can do for it: what its egg lists that Raptr can do for its
    * game. Each has its own page.
    *

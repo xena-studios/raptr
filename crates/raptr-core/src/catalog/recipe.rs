@@ -523,6 +523,19 @@ pub enum ConfigFormat {
     Xml,
 }
 
+impl ConfigFormat {
+    pub fn name(self) -> &'static str {
+        match self {
+            ConfigFormat::Properties => "properties",
+            ConfigFormat::File => "file",
+            ConfigFormat::Ini => "ini",
+            ConfigFormat::Json => "json",
+            ConfigFormat::Yaml => "yaml",
+            ConfigFormat::Xml => "xml",
+        }
+    }
+}
+
 impl Recipe {
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.id.is_empty()

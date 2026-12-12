@@ -35,7 +35,8 @@ export const TABS: Tab[] = [
     id: "config",
     label: "Config",
     component: lazy(() => import("./config")),
-    shows: (s) => has(s, "properties"),
+    // Minecraft's server.properties page, or any game's own config files.
+    shows: (s) => has(s, "properties") || s.config_files.length > 0,
   },
   {
     id: "addons",

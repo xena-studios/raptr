@@ -238,6 +238,7 @@
           "autostart",
           "addon_kinds",
           "takes_commands",
+          "config_files",
           "features",
           "java_needed",
           "diagnosis"
@@ -415,6 +416,52 @@
           "takes_commands": {
             "description": "Its game's console takes commands (some, like Valheim's, take none).",
             "type": "boolean"
+          },
+          "config_files": {
+            "description": "The config files its egg names, and the keys Raptr writes into them before\neach start.",
+            "type": "array",
+            "items": {
+              "description": "A config file a server's egg names.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "Relative to the server's folder.",
+                  "type": "string"
+                },
+                "format": {
+                  "description": "properties, ini, json, yaml, xml, or file (lines that start with each key).",
+                  "type": "string"
+                },
+                "managed": {
+                  "description": "Keys Raptr sets before each start: a hand edit to one of these is replaced.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "setting": {
+                        "description": "The server setting it comes from (its label), when it's one.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "setting"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "path",
+                "format",
+                "managed"
+              ]
+            }
           },
           "features": {
             "description": "What else Raptr can do for it: what its egg lists that Raptr can do for its\ngame. Each has its own page.",
