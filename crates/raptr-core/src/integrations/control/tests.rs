@@ -102,3 +102,25 @@ fn features_follow_the_egg() {
     valheim.features = vec![Players, Worlds, Properties, Tuning];
     assert_eq!(super::methods::features(&valheim), [Properties]);
 }
+
+/// Any game's config files show, with the keys Raptr writes and the settings they
+/// come from.
+#[test]
+fn config_files_name_their_settings() {
+    use crate::catalog::library;
+    let rust = super::methods::config_files(&library::recipe("steam/rust").unwrap());
+    let cfg = rust
+        .iter()
+        .find(|f| f.path == "server/rust/cfg/server.cfg")
+        .unwrap();
+    assert_eq!(cfg.format, "file");
+    let hostname = cfg
+        .managed
+        .iter()
+        .find(|k| k.key == "server.hostname")
+        .unwrap();
+    assert!(hostname.setting.is_some(), "{hostname:?}");
+    // Minecraft's too.
+    let paper = super::methods::config_files(&library::recipe("minecraft/paper").unwrap());
+    assert!(paper.iter().any(|f| f.path == "server.properties"));
+}

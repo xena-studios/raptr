@@ -479,6 +479,7 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
         autostart: s.config.autostart,
         addon_kinds: core.addon_kinds(&s.config.id),
         takes_commands: recipe.as_ref().is_none_or(|r| r.takes_commands()),
+        config_files: recipe.as_ref().map(config_files).unwrap_or_default(),
         features: recipe.as_ref().map(features).unwrap_or_default(),
         java_needed: s.java_hint,
         diagnosis: s.diagnosis.as_deref().map(diagnosis_view),
@@ -507,6 +508,30 @@ pub fn features(recipe: &crate::catalog::recipe::Recipe) -> Vec<p::Feature> {
         recipe.features.clone()
     };
     wanted.into_iter().filter(|f| can(*f)).collect()
+}
+
+/// The config files a server's egg names, and which setting fills each key.
+pub fn config_files(recipe: &crate::catalog::recipe::Recipe) -> Vec<p::ConfigFileView> {
+    recipe
+        .config_files
+        .iter()
+        .map(|f| p::ConfigFileView {
+            path: f.path.clone(),
+            format: f.format.name().into(),
+            managed: f
+                .set
+                .iter()
+                .map(|(key, value)| p::ManagedKey {
+                    key: key.trim().to_string(),
+                    setting: recipe
+                        .variables
+                        .iter()
+                        .find(|v| !v.hidden && value.contains(&format!("{{{{{}}}}}", v.key)))
+                        .map(|v| v.label.clone()),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// A diagnosis as the protocol shows it.
