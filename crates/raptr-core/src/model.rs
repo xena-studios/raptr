@@ -312,6 +312,9 @@ pub enum Event {
     BackupsChanged {
         id: String,
     },
+    /// A database host, database or link changed (or a host's state). Re-read
+    /// [`crate::Core::db_hosts`] and [`crate::Core::databases`].
+    DatabasesChanged,
     /// Sent every ~10 seconds for running Minecraft servers; `None` when it stops.
     Players {
         id: String,

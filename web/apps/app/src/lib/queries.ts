@@ -193,6 +193,37 @@ export const q = {
   engines: () =>
     queryOptions({ queryKey: ["engines"], queryFn: () => raptr.call("container_engines") }),
   doctor: () => queryOptions({ queryKey: ["doctor"], queryFn: () => raptr.call("doctor") }),
+  /** Database hosts; databases_changed refreshes everything under ["db-hosts"]. */
+  dbHosts: () =>
+    queryOptions({ queryKey: ["db-hosts"], queryFn: () => raptr.call("db_hosts_list") }),
+  dbBackups: (host: string) =>
+    queryOptions({
+      queryKey: ["db-hosts", host, "backups"],
+      queryFn: () => raptr.call("db_host_backups", { id: host }),
+    }),
+  /** Fetched when asked (the Logs section's Refresh), not on every change. */
+  dbLogs: (host: string) =>
+    queryOptions({
+      queryKey: ["db-logs", host],
+      queryFn: () => raptr.call("db_host_logs", { id: host, lines: 200 }),
+      staleTime: 0,
+    }),
+  /** Every database, or one server's; databases_changed refreshes everything under ["databases"]. */
+  databases: (server: string | null = null) =>
+    queryOptions({
+      queryKey: ["databases", "list", server],
+      queryFn: () => raptr.call("databases_list", { server }),
+    }),
+  dbConnection: (id: string, server: string | null = null) =>
+    queryOptions({
+      queryKey: ["databases", "connection", id, server],
+      queryFn: () => raptr.call("database_connection", { id, server }),
+    }),
+  dbPlugins: (server: string) =>
+    queryOptions({
+      queryKey: ["databases", "plugins", server],
+      queryFn: () => raptr.call("database_plugins", { server }),
+    }),
   updateCheck: (id: string) =>
     queryOptions({
       queryKey: ["update-check", id],

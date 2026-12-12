@@ -1583,6 +1583,131 @@
         "type": "object"
       }
     },
+    "start_without_databases": {
+      "description": "Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "game",
+          "recipe",
+          "version",
+          "state",
+          "port",
+          "players",
+          "group"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "description": "`Minecraft: Java Edition`, `Valheim`, …",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipe": {
+            "description": "The server type it's made from.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "port": {
+            "description": "The port players join on.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "players": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "online": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "names": {
+                "description": "Who's on (in server_status), when the server shares it.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "online",
+              "max"
+            ]
+          },
+          "group": {
+            "description": "The sidebar group it's in, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "A server, briefly.",
+        "type": "object"
+      }
+    },
     "stop": {
       "description": "Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it).",
       "readOnly": false,
@@ -3635,6 +3760,1238 @@
             }
           },
           "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_hosts_list": {
+      "description": "The database hosts Raptr runs (MariaDB in a container), with their state, port on this computer, memory and how many databases each holds.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "engine": {
+              "description": "A database engine. MariaDB for now.",
+              "type": "string",
+              "enum": [
+                "mariadb"
+              ]
+            },
+            "version": {
+              "description": "The version line: \"11.4\".",
+              "type": "string"
+            },
+            "port": {
+              "description": "Its port on this computer (127.0.0.1 only).",
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "memory_mb": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "keep_running": {
+              "description": "Stays on when no linked server runs.",
+              "type": "boolean"
+            },
+            "state": {
+              "description": "What a database host is doing.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "stopped",
+                    "starting",
+                    "running",
+                    "stopping"
+                  ]
+                },
+                {
+                  "description": "It didn't start, or stopped by itself (see last_error).",
+                  "type": "string",
+                  "const": "failed"
+                },
+                {
+                  "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                  "type": "string",
+                  "const": "data_gone"
+                },
+                {
+                  "description": "No container engine is running.",
+                  "type": "string",
+                  "const": "no_engine"
+                }
+              ]
+            },
+            "last_error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "databases": {
+              "description": "How many databases it holds.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "size_bytes": {
+              "description": "Bytes on disk, when known.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "created": {
+              "description": "RFC 3339.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "engine",
+            "version",
+            "port",
+            "memory_mb",
+            "keep_running",
+            "state",
+            "last_error",
+            "databases",
+            "size_bytes",
+            "created"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "db_host_create": {
+      "description": "Make a database host (MariaDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "A name; defaults to the engine's (\"MariaDB\").",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "engine": {
+            "description": "mariadb (the only one so far).",
+            "type": "string",
+            "enum": [
+              "mariadb"
+            ],
+            "default": "mariadb"
+          },
+          "memory_mb": {
+            "description": "Defaults to the engine's (512 for MariaDB).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "required": [
+          "id",
+          "name",
+          "engine",
+          "version",
+          "port",
+          "memory_mb",
+          "keep_running",
+          "state",
+          "last_error",
+          "databases",
+          "size_bytes",
+          "created"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "engine": {
+            "description": "A database engine. MariaDB for now.",
+            "type": "string",
+            "enum": [
+              "mariadb"
+            ]
+          },
+          "version": {
+            "description": "The version line: \"11.4\".",
+            "type": "string"
+          },
+          "port": {
+            "description": "Its port on this computer (127.0.0.1 only).",
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "keep_running": {
+            "description": "Stays on when no linked server runs.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "What a database host is doing.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "starting",
+                  "running",
+                  "stopping"
+                ]
+              },
+              {
+                "description": "It didn't start, or stopped by itself (see last_error).",
+                "type": "string",
+                "const": "failed"
+              },
+              {
+                "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                "type": "string",
+                "const": "data_gone"
+              },
+              {
+                "description": "No container engine is running.",
+                "type": "string",
+                "const": "no_engine"
+              }
+            ]
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "databases": {
+            "description": "How many databases it holds.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "size_bytes": {
+            "description": "Bytes on disk, when known.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          }
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "db_host_power": {
+      "description": "Start, stop or restart a database host. Hosts also start with the servers linked to their databases.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "action"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "action": {
+            "description": "start, stop or restart.",
+            "type": "string",
+            "enum": [
+              "start",
+              "stop",
+              "restart"
+            ]
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_settings": {
+      "description": "A database host's memory (used from its next start) and whether it keeps running when no linked server runs.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "memory_mb": {
+            "description": "Used from its next start.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "keep_running": {
+            "description": "Stay on when no linked server runs.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_delete": {
+      "description": "Delete a database host and every database in it (a final backup is kept for 30 days). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_logs": {
+      "description": "A database host's recent log lines, newest last.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "lines": {
+            "description": "How many of the newest lines (default 200).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "db_host_keep_data": {
+      "description": "For a database host whose data is gone: use the data the container engine has for it now (it's back after switching engines back), and start it.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_backups": {
+      "description": "A database host's backups (dumps of its databases), newest first.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "description": "Pass it to backup_restore.",
+              "type": "string"
+            },
+            "created": {
+              "description": "RFC 3339.",
+              "type": "string"
+            },
+            "size": {
+              "description": "The size of everything in it.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "automatic": {
+              "type": "boolean"
+            },
+            "added": {
+              "description": "How much new data it stored (compressed); the rest it shares with other backups.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "default": 0
+            },
+            "label": {
+              "description": "Why Raptr made it, when it says (\"Before update to build 130\"), or the user's note.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "locations": {
+              "description": "Where it is: \"local\" and/or destination ids. A backup only at a destination is\ndownloaded when it's restored.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
+            },
+            "legacy": {
+              "description": "A .zip from an older version of Raptr: kept on this computer only.",
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "name",
+            "created",
+            "size",
+            "automatic",
+            "added",
+            "label",
+            "locations",
+            "legacy"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "db_host_backup": {
+      "description": "Back up a database host's databases now.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "name",
+          "created",
+          "size",
+          "automatic",
+          "added",
+          "label",
+          "locations",
+          "legacy"
+        ],
+        "properties": {
+          "name": {
+            "description": "Pass it to backup_restore.",
+            "type": "string"
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The size of everything in it.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "automatic": {
+            "type": "boolean"
+          },
+          "added": {
+            "description": "How much new data it stored (compressed); the rest it shares with other backups.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "default": 0
+          },
+          "label": {
+            "description": "Why Raptr made it, when it says (\"Before update to build 130\"), or the user's note.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "locations": {
+            "description": "Where it is: \"local\" and/or destination ids. A backup only at a destination is\ndownloaded when it's restored.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "legacy": {
+            "description": "A .zip from an older version of Raptr: kept on this computer only.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_restore": {
+      "description": "Put a database host's databases back as they were in one of its backups (what's there now is backed up first). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "backup"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "backup": {
+            "description": "The backup's name, from db_host_backups.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "databases_list": {
+      "description": "Databases, or one server's linked databases: their host, name, user, size and the servers they're linked to. Never their passwords.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "description": "Only this server's linked databases.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "`<host>/<name>`.",
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "host_name": {
+              "type": "string"
+            },
+            "engine": {
+              "description": "A database engine. MariaDB for now.",
+              "type": "string",
+              "enum": [
+                "mariadb"
+              ]
+            },
+            "name": {
+              "description": "Its name in the engine.",
+              "type": "string"
+            },
+            "user": {
+              "description": "Its user in the engine.",
+              "type": "string"
+            },
+            "links": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "type": "string"
+                  },
+                  "server_name": {
+                    "description": "The server's name in Raptr.",
+                    "type": "string"
+                  },
+                  "label": {
+                    "description": "How the server knows it: its variables' prefix and its templates' name.",
+                    "type": "string"
+                  },
+                  "plugins": {
+                    "description": "Plugins whose settings Raptr writes for it (\"luckperms\").",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "server",
+                  "server_name",
+                  "label",
+                  "plugins"
+                ]
+              }
+            },
+            "size_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "created": {
+              "description": "RFC 3339.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "host",
+            "host_name",
+            "engine",
+            "name",
+            "user",
+            "links",
+            "size_bytes",
+            "created"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_create": {
+      "description": "Make a database with its own user (in a MariaDB host, made the first time), and link it to a server: the server gets its address and password as environment variables and {{db.<label>.*}} in templates from its next start. database_use_plugin puts it in a plugin's settings.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "label"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "host": {
+            "description": "The host to make it in; empty: the MariaDB host, made the first time.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "label": {
+            "description": "What it's for: \"luckperms\". Letters, digits and _.",
+            "type": "string"
+          },
+          "server": {
+            "description": "Link it to this server (its name becomes `<server>_<label>`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "host",
+          "host_name",
+          "engine",
+          "name",
+          "user",
+          "links",
+          "size_bytes",
+          "created"
+        ],
+        "properties": {
+          "id": {
+            "description": "`<host>/<name>`.",
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "host_name": {
+            "type": "string"
+          },
+          "engine": {
+            "description": "A database engine. MariaDB for now.",
+            "type": "string",
+            "enum": [
+              "mariadb"
+            ]
+          },
+          "name": {
+            "description": "Its name in the engine.",
+            "type": "string"
+          },
+          "user": {
+            "description": "Its user in the engine.",
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "server": {
+                  "type": "string"
+                },
+                "server_name": {
+                  "description": "The server's name in Raptr.",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "How the server knows it: its variables' prefix and its templates' name.",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins whose settings Raptr writes for it (\"luckperms\").",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "server",
+                "server_name",
+                "label",
+                "plugins"
+              ]
+            }
+          },
+          "size_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "created": {
+            "description": "RFC 3339.",
+            "type": "string"
+          }
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "database_delete": {
+      "description": "Delete a database and everything in it (its host is backed up first). Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_link": {
+      "description": "Link a database to another server (a network sharing one LuckPerms database). Used from the server's next start.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "server"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "server": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "label": {
+            "description": "How the server knows it; defaults to the database's name.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_unlink": {
+      "description": "Stop a server using a database; the database stays.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "server"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "server": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_connection": {
+      "description": "How to reach a database, for a server (its address depends on how the server runs) or from this computer, and the variables the server gets. Without its password.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "server": {
+            "description": "For this server (its address depends on how it runs); empty: from this computer.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "host",
+          "port",
+          "database",
+          "user",
+          "url",
+          "variables"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "database": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "url": {
+            "description": "`mysql://user@host:port/database`, without the password.",
+            "type": "string"
+          },
+          "variables": {
+            "description": "The environment variables the server gets (when asked for a server).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "How to reach a database, without its password (database_password has it).",
+        "type": "object"
+      }
+    },
+    "database_password": {
+      "description": "A database's password. Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_password_rotate": {
+      "description": "Give a database a new password; linked servers get it from their next start and plugin settings Raptr wrote are updated.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_plugins": {
+      "description": "The plugins on a server whose database settings Raptr can write (LuckPerms…), whether each has data of its own, and the database it uses.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "server"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "server": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "A plugin on a server whose database settings Raptr can write.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "\"luckperms\".",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "installed": {
+              "description": "It's in the server's plugins or mods.",
+              "type": "boolean"
+            },
+            "has_local_data": {
+              "description": "It already keeps data in its own files, which would be moved across (or, for\nplugins Raptr can't move, left behind).",
+              "type": "boolean"
+            },
+            "can_move_data": {
+              "description": "Raptr can move its data across.",
+              "type": "boolean"
+            },
+            "database": {
+              "description": "The database it uses now, when Raptr set it up.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "installed",
+            "has_local_data",
+            "can_move_data",
+            "database"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "database_use_plugin": {
+      "description": "Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "server",
+          "plugin"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (linked to the server).",
+            "type": "string"
+          },
+          "server": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "plugin": {
+            "description": "The plugin's id, from database_plugins.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
             "type": "string"
           }
         },
@@ -11828,6 +13185,19 @@
         "required": [
           "type",
           "id"
+        ]
+      },
+      {
+        "description": "A database host, database or link changed (or a host's state): re-read\ndb_hosts_list and databases_list.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "databases_changed"
+          }
+        },
+        "required": [
+          "type"
         ]
       },
       {

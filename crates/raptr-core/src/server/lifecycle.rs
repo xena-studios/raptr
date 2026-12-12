@@ -147,6 +147,12 @@ impl Core {
             lock(&inner.servers).remove(&id);
             // Not shared any more, and its tunnel isn't handed to a new server.
             crate::integrations::playit::forget(&inner, &id);
+            // Its links go; the databases stay, for another server or a restore.
+            match crate::databases::servers::forget_server(&inner, &id) {
+                Ok(true) => inner.emit(Event::DatabasesChanged),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("couldn't remove {id}'s database links: {e}"),
+            }
             inner.emit(Event::ServerDeleted { id: id.clone() });
             inner.emit(Event::ServersChanged);
             Ok(())
@@ -155,6 +161,12 @@ impl Core {
 
     pub fn start(&self, id: &str) -> Result<()> {
         self.inner.start(id)
+    }
+
+    /// Starts the server once without getting its linked databases ready: for when a
+    /// database host won't start and the server should run anyway.
+    pub fn start_without_databases(&self, id: &str) -> Result<()> {
+        self.inner.start_as(id, false, false)
     }
 
     /// Sends the stop command, and kills the server if it hasn't exited in time.
@@ -199,15 +211,15 @@ impl Core {
 
 impl Inner {
     pub fn start(self: &Arc<Self>, id: &str) -> Result<()> {
-        self.start_as(id, false)
+        self.start_as(id, false, true)
     }
 
     /// Starts the server as a step of a job that holds its busy state (a safe update).
     pub(crate) fn start_for_job(self: &Arc<Self>, id: &str) -> Result<()> {
-        self.start_as(id, true)
+        self.start_as(id, true, true)
     }
 
-    fn start_as(self: &Arc<Self>, id: &str, job: bool) -> Result<()> {
+    fn start_as(self: &Arc<Self>, id: &str, job: bool, databases: bool) -> Result<()> {
         {
             let mut servers = lock(&self.servers);
             let entry = servers
@@ -237,7 +249,8 @@ impl Inner {
             state: ServerState::Starting,
             error: None,
         });
-        self.rt.spawn(supervisor::run(self.clone(), id.to_string()));
+        self.rt
+            .spawn(supervisor::run(self.clone(), id.to_string(), databases));
         Ok(())
     }
 
