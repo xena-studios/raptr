@@ -247,7 +247,7 @@ pub(crate) fn password(inner: &Inner, id: &str) -> Result<String> {
 /// The host's users file again (Valkey), with its read-only users, read at once.
 async fn rewrite_users(inner: &Inner, h: &DbHost, then: &str) -> Result<()> {
     let users = host::file_users(inner, h)?;
-    host::reload_users(inner, h, &users, then).await
+    host::reload_users(inner, h, &users, &users, then).await
 }
 
 pub(crate) async fn add(inner: &Arc<Inner>, id: &str) -> Result<DatabaseReader> {

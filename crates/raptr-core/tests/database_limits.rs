@@ -390,6 +390,11 @@ fn valkey_append_only_files_and_import_export() {
     core.block_on(core.rotate_database_reader(id)).unwrap();
     core.block_on(core.remove_database_reader(id)).unwrap();
     assert!(as_reader(&["GET", "d"]).contains("WRONGPASS"));
+    // So is a new password for its own user: the new one works, the old one doesn't.
+    let old = core.database_connection(id, None).unwrap().password;
+    core.block_on(core.rotate_database_password(id)).unwrap();
+    assert_ne!(core.database_connection(id, None).unwrap().password, old);
+    assert_eq!(get("d").as_deref(), Some("4"));
     assert_eq!(started(), before, "the host restarted");
     // The users file is what the next start reads: still no read-only user.
     core.block_on(core.db_host_power(&db.host, HostAction::Restart))

@@ -891,12 +891,13 @@ pub(crate) async fn restart_with(
 /// read-only users, and has it read the file again at once (`ACL LOAD`), so nothing
 /// restarts and the file is what its next start reads. A host started before its users
 /// could do that restarts instead, which needs the servers using it stopped (`then`:
-/// what that's for). Raptr signs in as the host's first user, unchanged by this. The
-/// caller holds its lock and has started it.
+/// what that's for). Raptr signs in as `before` (the users as the running host knows
+/// them). The caller holds its lock and has started it.
 pub(crate) async fn reload_users(
     inner: &Inner,
     host: &DbHost,
     users: &[(String, String)],
+    before: &[(String, String)],
     then: &str,
 ) -> Result<()> {
     let docker = docker::connect().await?;
@@ -908,9 +909,10 @@ pub(crate) async fn reload_users(
         &engines::config_files(host.engine, users, &readers),
     )
     .await?;
-    match admin_sql(inner, host, "ACL LOAD\n", &[]).await {
+    match admin_sql_as(inner, host, "ACL LOAD\n", &[], before).await {
         Ok(_) => Ok(()),
-        Err(e) if e.to_string().contains("NOPERM") => {
+        // Users from before they could (`NOPERM`), or none to sign in as yet.
+        Err(e) if e.to_string().contains("NOPERM") || before.is_empty() => {
             require_stopped(&running_of(inner, &servers_of(inner, &host.id)), then)?;
             restart_with(inner, host, users, &[]).await
         }
@@ -1087,10 +1089,22 @@ pub(crate) async fn admin_sql(
     sql: &str,
     hide: &[&str],
 ) -> Result<String> {
+    let users = file_users(inner, host)?;
+    admin_sql_as(inner, host, sql, hide, &users).await
+}
+
+/// [`admin_sql`], signed in (Valkey) as the first of `users` rather than as the host's
+/// users are saved now (a password that's being changed).
+async fn admin_sql_as(
+    inner: &Inner,
+    host: &DbHost,
+    sql: &str,
+    hide: &[&str],
+    users: &[(String, String)],
+) -> Result<String> {
     let docker = docker::connect().await?;
     let name = docker_name(&inner.paths, &host.id);
-    let users = file_users(inner, host)?;
-    let auth = auth_of(&users);
+    let auth = auth_of(users);
     let mut hide = hide.to_vec();
     hide.extend(auth.map(|(_, p)| p));
     let input = engines::admin_input(host.engine, auth, sql);
