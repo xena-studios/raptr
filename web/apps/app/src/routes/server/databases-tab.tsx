@@ -82,11 +82,12 @@ export default function DatabasesTab({ server }: { server: ServerDetails }) {
         >
           <ul className="divide-y rounded-lg border bg-card">
             {installed.map((p) => (
+              // Raptr writes plugins' MariaDB settings so far.
               <PluginRow
                 key={p.id}
                 plugin={p}
                 server={server}
-                linked={list.filter((d) => d.engine !== "valkey")}
+                linked={list.filter((d) => d.engine === "mariadb")}
               />
             ))}
           </ul>
