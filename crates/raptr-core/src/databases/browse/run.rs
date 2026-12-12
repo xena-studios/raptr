@@ -149,6 +149,14 @@ fn token() -> String {
     format!("raptr{}", hex::encode(bytes))
 }
 
+/// A random word short enough for the mariadb client's delimiter (at most 15
+/// characters).
+fn short_token() -> String {
+    let mut bytes = [0u8; 5];
+    getrandom::fill(&mut bytes).expect("the system has a random number source");
+    format!("raptr{}", hex::encode(bytes))
+}
+
 /// The run's folder in the container: made by the run (as `nobody`, so only it can read
 /// it), removed after.
 fn run_folder() -> String {
@@ -455,10 +463,18 @@ async fn sql_once(
                 script
                     .push_str("SET SESSION TRANSACTION READ ONLY;\nSTART TRANSACTION READ ONLY;\n");
             }
+            // A statement with a `;` in it (a procedure's body) gets a delimiter of its
+            // own: one none of the SQL holds.
+            let delimiter = loop {
+                let d = short_token();
+                if statements.iter().all(|s| !s.contains(&d)) {
+                    break d;
+                }
+            };
             for s in statements {
-                script.push_str(s);
+                script.push_str(&mariadb_statement(s, &delimiter));
                 script.push_str(&format!(
-                    "\n;\nSELECT '{mark}' AS raptr_mark, ROW_COUNT() AS raptr_rows;\n"
+                    "SELECT '{mark}' AS raptr_mark, ROW_COUNT() AS raptr_rows;\n"
                 ));
             }
             if read_only {
@@ -532,6 +548,17 @@ async fn sql_once(
         cut: ran.over,
         refused_sign_in,
     })
+}
+
+/// A statement as the mariadb client reads it: ended by `;` on a line of its own, or,
+/// when it holds a `;` (a procedure's, function's or trigger's body), by `delimiter`
+/// for it alone, as a `DELIMITER` line sets.
+fn mariadb_statement(statement: &str, delimiter: &str) -> String {
+    if statement.contains(';') {
+        format!("DELIMITER {delimiter}\n{statement}\n{delimiter}\nDELIMITER ;\n")
+    } else {
+        format!("{statement}\n;\n")
+    }
 }
 
 /// PostgreSQL's statements go to `psql` as `-c` arguments: none may start with `\`
@@ -792,6 +819,17 @@ mod tests {
             false,
         );
         assert!(e.contains("longer than 5 seconds"));
+    }
+
+    #[test]
+    fn mariadb_bodies_with_semicolons_get_a_delimiter_of_their_own() {
+        assert_eq!(mariadb_statement("SELECT 1", "raptrx"), "SELECT 1\n;\n");
+        // The client keeps 15 characters of a delimiter.
+        assert!(short_token().len() <= 15);
+        assert_eq!(
+            mariadb_statement("CREATE PROCEDURE p() BEGIN SELECT 1; END", "raptrx"),
+            "DELIMITER raptrx\nCREATE PROCEDURE p() BEGIN SELECT 1; END\nraptrx\nDELIMITER ;\n"
+        );
     }
 
     #[test]
