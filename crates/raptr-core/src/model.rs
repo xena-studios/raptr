@@ -115,6 +115,10 @@ pub struct BlueprintLink {
     /// The newest commit on its branch, when it was last looked at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest: Option<String>,
+    /// Dev mode (a folder on this computer only): plugins come from your own builds
+    /// (`dev` paths), and a change syncs by itself.
+    #[serde(default)]
+    pub dev: bool,
 }
 
 /// What a linked server does about new commits on its branch.

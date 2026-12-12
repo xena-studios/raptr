@@ -54,6 +54,7 @@ const UNLINKED: BlueprintStatusResult = {
   auto: "notify",
   latest: null,
   behind: false,
+  dev: false,
 };
 
 /** "owner/repo" for a GitHub link; anything else as it is. */

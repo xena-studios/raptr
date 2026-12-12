@@ -84,6 +84,7 @@ fn a_server_links_previews_and_syncs_from_git() {
         pinned: None,
         auto: Default::default(),
         latest: None,
+        dev: false,
     };
     assert!(
         core.block_on(core.blueprint_link(&id, link("nope")))
@@ -192,6 +193,7 @@ fn a_folder_on_this_computer_syncs_as_it_is() {
         pinned: None,
         auto: Default::default(),
         latest: None,
+        dev: false,
     };
     let preview = core.block_on(core.blueprint_link(&id, link)).unwrap();
     assert_eq!(preview.commit, "folder");
@@ -224,6 +226,7 @@ fn a_sync_that_breaks_the_server_is_undone() {
         pinned: None,
         auto: Default::default(),
         latest: None,
+        dev: false,
     };
     core.block_on(core.blueprint_link(&id, link)).unwrap();
     core.block_on(core.blueprint_sync(&id, vec![], false))
@@ -336,6 +339,7 @@ fn releases_pins_promotion_and_new_commits() {
         pinned: None,
         auto: Default::default(),
         latest: None,
+        dev: false,
     };
     let preview = core
         .block_on(core.blueprint_link(&dev, link.clone()))
@@ -425,4 +429,187 @@ fn releases_pins_promotion_and_new_commits() {
         core.server(&prod).unwrap().config.blueprint.unwrap().pinned,
         Some(promoted)
     );
+}
+
+fn link_to(repo: &Path, server: &str) -> BlueprintLink {
+    BlueprintLink {
+        repo: repo.display().to_string(),
+        r#ref: None,
+        path: None,
+        server: server.into(),
+        sync_before_start: false,
+        sync_at_next_start: false,
+        synced: None,
+        pinned: None,
+        auto: Default::default(),
+        latest: None,
+        dev: false,
+    }
+}
+
+fn new_fake(core: &raptr_core::Core, name: &str) -> String {
+    core.create(raptr_core::NewServer {
+        name: name.into(),
+        recipe: "fake-native".into(),
+        version: String::new(),
+        values: [("PORT".to_string(), free_port().to_string())].into(),
+        eula_accepted: true,
+        backend: None,
+        modpack: None,
+        loader_version: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_network_shares_ports_and_secrets_and_starts_in_order() {
+    let (dir, core, proxy) = setup();
+    let repo = dir.path().join("net");
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        r#"format = 1
+name = "Net"
+[network]
+proxy = "proxy"
+fallback = "limbo"
+
+[servers.proxy]
+egg = "minecraft/velocity"
+after = ["game", "limbo"]
+files = { copy = "proxy" }
+secrets = ["FORWARDING_SECRET"]
+
+[servers.game]
+egg = "minecraft/paper"
+files = { copy = "game" }
+secrets = ["FORWARDING_SECRET"]
+
+[servers.limbo]
+egg = "minecraft/paper"
+
+[secrets]
+FORWARDING_SECRET = { generate = true }
+"#,
+    );
+    write(
+        &repo,
+        "proxy/velocity.toml.tmpl",
+        "game = \"${servers.game.address}\"\nsecret = \"${FORWARDING_SECRET}\"\n",
+    );
+    write(&repo, "game/secret.txt.tmpl", "${FORWARDING_SECRET}");
+    let game = new_fake(&core, "Game");
+    let limbo = new_fake(&core, "Limbo");
+    let mut console: Vec<String> = Vec::new();
+    for (id, server) in [(&proxy, "proxy"), (&game, "game"), (&limbo, "limbo")] {
+        core.block_on(core.blueprint_link(id, link_to(&repo, server)))
+            .unwrap();
+    }
+    // Wait for the two new servers to install (the fake one installs at once).
+    for id in [&game, &limbo] {
+        while core.server(id).unwrap().state != raptr_core::ServerState::Offline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    // In start order: the proxy goes last.
+    let order: Vec<String> = core
+        .block_on(core.blueprint_network(&proxy))
+        .unwrap()
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect();
+    assert_eq!(order, ["game", "limbo", "proxy"]);
+
+    for id in [&proxy, &game] {
+        core.block_on(core.blueprint_sync(id, vec![], false))
+            .unwrap();
+    }
+    let read =
+        |id: &str, f: &str| std::fs::read_to_string(core.paths().server(id).join(f)).unwrap();
+    let game_port = core.server(&game).unwrap().config.values["PORT"].clone();
+    let velocity = read(&proxy, "velocity.toml");
+    assert!(
+        velocity.contains(&format!("game = \"127.0.0.1:{game_port}\"")),
+        "{velocity}"
+    );
+    // One secret for the whole network.
+    let secret = read(&game, "secret.txt");
+    assert!(
+        velocity.contains(&format!("secret = \"{secret}\"")),
+        "{velocity} vs {secret}"
+    );
+
+    // Start all, then sync the game while everything runs: its players go to limbo.
+    core.block_on(
+        core.blueprint_network_power(&proxy, raptr_core::server::blueprint::NetworkAction::Start),
+    )
+    .unwrap();
+    for id in [&proxy, &game, &limbo] {
+        assert_eq!(
+            core.server(id).unwrap().state,
+            raptr_core::ServerState::Running
+        );
+    }
+    let events = core.events();
+    write(&repo, "game/extra.txt", "new\n");
+    core.block_on(core.blueprint_sync(&game, vec![], true))
+        .unwrap();
+    let mut proxy_console = Vec::new();
+    while let Ok(e) = events.try_recv() {
+        if let raptr_core::Event::Console { id, line } = e
+            && id == proxy
+        {
+            proxy_console.push(line.text);
+        }
+    }
+    assert!(
+        proxy_console.iter().any(|l| l.contains("send game limbo")),
+        "{proxy_console:#?}"
+    );
+    core.block_on(
+        core.blueprint_network_power(&proxy, raptr_core::server::blueprint::NetworkAction::Stop),
+    )
+    .unwrap();
+    for id in [&proxy, &game, &limbo] {
+        assert_eq!(
+            core.server(id).unwrap().state,
+            raptr_core::ServerState::Offline,
+            "{console:?}"
+        );
+    }
+    console.clear();
+}
+
+#[test]
+fn dev_mode_picks_up_a_new_build() {
+    let (dir, core, id) = setup();
+    let repo = dir.path().join("dev");
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nplugins = [\"ours\"]\n[plugins.ours]\npath = \"jars/Ours.jar\"\ndev = \"build/libs/Ours.jar\"\n",
+    );
+    write(&repo, "jars/Ours.jar", "released");
+    write(&repo, "build/libs/Ours.jar", "build 1");
+    core.block_on(core.blueprint_link(&id, link_to(&repo, "game")))
+        .unwrap();
+    core.blueprint_dev(&id, true).unwrap();
+    core.block_on(core.blueprint_sync(&id, vec![], false))
+        .unwrap();
+    let jar = core.paths().server(&id).join("plugins/Ours.jar");
+    assert_eq!(std::fs::read_to_string(&jar).unwrap(), "build 1");
+
+    // A new build: synced by itself within a few seconds.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    write(&repo, "build/libs/Ours.jar", "build 2");
+    let began = std::time::Instant::now();
+    while std::fs::read_to_string(&jar).unwrap() != "build 2" {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(20),
+            "not synced"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    // Dev mode is for folders on this computer only.
+    assert!(core.blueprint_dev(&id, false).is_ok());
 }

@@ -22,6 +22,9 @@ pub struct Blueprint {
     /// What it's called in Raptr; its servers are grouped under it.
     #[serde(default)]
     pub name: Option<String>,
+    /// How the servers work together, when they're a network.
+    #[serde(default)]
+    pub network: Option<Network>,
     /// The servers, by name (`survival`, `proxy`), in this order.
     pub servers: IndexMap<String, Server>,
     /// Groups of files servers share, by name.
@@ -33,6 +36,18 @@ pub struct Blueprint {
     /// Values that never go in Git, by name.
     #[serde(default)]
     pub secrets: BTreeMap<String, Secret>,
+}
+
+/// A network's proxy, and where its players wait while a server restarts.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Network {
+    /// The server players join through (Velocity, BungeeCord).
+    #[serde(default)]
+    pub proxy: Option<String>,
+    /// Where the proxy sends a server's players while it restarts (a lobby or limbo).
+    #[serde(default)]
+    pub fallback: Option<String>,
 }
 
 /// One server.
@@ -488,6 +503,18 @@ impl Blueprint {
                 }
             }
         }
+        if let Some(network) = &self.network {
+            for (key, name) in [("proxy", &network.proxy), ("fallback", &network.fallback)] {
+                if let Some(name) = name
+                    && !self.servers.contains_key(name)
+                {
+                    problem(
+                        format!("network.{key}"),
+                        format!("{name:?} isn't one of the servers"),
+                    );
+                }
+            }
+        }
         if let Some(cycle) = after_cycle(self) {
             problem(
                 "servers".into(),
@@ -770,6 +797,30 @@ fn after_cycle(blueprint: &Blueprint) -> Option<Vec<String>> {
         }
     }
     None
+}
+
+impl Blueprint {
+    /// The servers in the order to start them: each after the ones in its `after`
+    /// (stop in the reverse order). The blueprint's own order otherwise.
+    pub fn start_order(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        fn visit(b: &Blueprint, name: &str, out: &mut Vec<String>, seen: &mut BTreeSet<String>) {
+            if !seen.insert(name.to_string()) {
+                return;
+            }
+            if let Some(s) = b.servers.get(name) {
+                for before in &s.after {
+                    visit(b, before, out, seen);
+                }
+            }
+            out.push(name.to_string());
+        }
+        let mut seen = BTreeSet::new();
+        for name in self.servers.keys() {
+            visit(self, name, &mut out, &mut seen);
+        }
+        out
+    }
 }
 
 /// `*` matches any part of a name: `AnchoredSMP-*.jar`.

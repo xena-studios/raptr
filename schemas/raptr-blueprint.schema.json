@@ -18,6 +18,18 @@
       ],
       "default": null
     },
+    "network": {
+      "description": "How the servers work together, when they're a network.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Network"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "servers": {
       "description": "The servers, by name (`survival`, `proxy`), in this order.",
       "type": "object",
@@ -56,6 +68,29 @@
     "servers"
   ],
   "$defs": {
+    "Network": {
+      "description": "A network's proxy, and where its players wait while a server restarts.",
+      "type": "object",
+      "properties": {
+        "proxy": {
+          "description": "The server players join through (Velocity, BungeeCord).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fallback": {
+          "description": "Where the proxy sends a server's players while it restarts (a lobby or limbo).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
     "Server": {
       "description": "One server.",
       "type": "object",
