@@ -83,35 +83,65 @@ fn guide(paths: &Paths, config: &ServerConfig, recipe: &Recipe, file: &str) -> S
     if let Some(port) = recipe.main_port(&config.values) {
         let _ = writeln!(s, "Main port: {port}.\n");
     }
+    let example = if recipe.runtime == crate::catalog::recipe::RuntimeKind::Java
+        || recipe.game.starts_with("Minecraft: Java")
+    {
+        "`java -jar …`, `./start.sh`"
+    } else {
+        "running the game's own program or script"
+    };
     let _ = writeln!(
         s,
         "Raptr owns this server's process. Don't start the server yourself \
-         (`java -jar …`, `./start.sh`): two copies would fight over the files and the port. \
+         ({example}): two copies would fight over the files and the port. \
          Use the tools below.\n"
     );
 
     s.push_str("## Controlling it\n\n");
+    let commands = if !recipe.takes_commands() {
+        format!(
+            "{} takes no console commands: change it through its settings and config files",
+            recipe.name
+        )
+    } else if let Some(line) = recipe.announce_line("hello") {
+        format!("type a console command (`{line}` tells every player something)")
+    } else {
+        "type a console command".to_string()
+    };
+    let addons = if recipe.addons.is_empty() {
+        String::new()
+    } else {
+        "- `addons_search`, `addon_project`, `addons_install`, `addons_list` (Modrinth; \
+         `addon_project` shows one add-on's page and versions)\n"
+            .to_string()
+    };
     let _ = writeln!(
         s,
         "With the `raptr` MCP tools (Claude Code, Codex, Cursor and others, once set up in \
          Raptr's settings; each takes `\"id\": \"{id}\"`):\n\n\
          - `server_status`: state, players, port, address, memory and CPU\n\
          - `start`, `stop`, `restart`, `kill` (kill loses unsaved changes)\n\
-         - `send_command`: type a console command\n\
+         - `send_command`: {commands}\n\
          - `console_tail`: recent console output; pass the returned `cursor` as `since` for only new lines\n\
          - `list_files`, `read_file`, `write_file`, `delete_file` (paths are relative to this folder)\n\
          - `backups_list`, `backup_create` (with an optional `label`), `backup_restore`\n\
          - `backup_files` and `backup_restore_files`: look inside a backup and put back only some files\n\
-         - `backups_overview`: space used, which backups are kept, and copies to destinations\n\
-         - `addons_search`, `addon_project`, `addons_install`, `addons_list` (Modrinth; `addon_project` shows one add-on's page and versions)\n"
+         - `backups_overview`: space used, which backups are kept, and copies to destinations\n{addons}"
     );
+    let send = match recipe
+        .announce_line("hello")
+        .filter(|_| recipe.takes_commands())
+    {
+        Some(line) => format!("raptr send {id} \"{line}\"\n"),
+        None => String::new(),
+    };
     let _ = writeln!(
         s,
         "From a terminal (with Raptr open, or `raptr serve` running):\n\n\
          ```sh\n\
          raptr status {id}\n\
          raptr start {id}\n\
-         raptr send {id} \"say hello\"\n\
+         {send}\
          raptr console {id} --tail 50 --follow\n\
          raptr stop {id}\n\
          ```\n"
@@ -159,9 +189,18 @@ fn guide(paths: &Paths, config: &ServerConfig, recipe: &Recipe, file: &str) -> S
     let _ = writeln!(
         s,
         "- Backups are kept outside this folder, in `{}` (and copied to any destinations \
-         set up in the Backups tab).\n",
+         set up in the Backups tab).",
         paths.backups(id).display()
     );
+    if recipe.backup_skip.is_empty() {
+        s.push('\n');
+    } else {
+        let _ = writeln!(
+            s,
+            "- Backups leave out the game's own files (`{}`), which a reinstall puts back.\n",
+            recipe.backup_skip.join("`, `")
+        );
+    }
 
     s.push_str("## Safe to edit\n\n");
     if minecraft {
@@ -203,5 +242,52 @@ mod tests {
         assert!(is_ours_unchanged(&ours));
         assert!(!is_ours_unchanged(&ours.replace("Text", "Mine")));
         assert!(!is_ours_unchanged("# Hand written\n"));
+    }
+
+    /// Each game's guide says what works for it: Minecraft's commands and add-ons, a
+    /// game with no console, a Steam game's backups.
+    #[test]
+    fn guides_follow_the_game() {
+        use crate::catalog::library;
+        let paths = Paths::at(std::env::temp_dir().join("raptr-guide-test"));
+        let config = |recipe: &Recipe| ServerConfig {
+            id: "s".into(),
+            name: "S".into(),
+            recipe: recipe.id.clone(),
+            version: String::new(),
+            values: recipe.default_values(),
+            eula_accepted: false,
+            installed: None,
+            auto_restart: false,
+            upnp: false,
+            backend: Default::default(),
+            autostart: false,
+            restart_at: None,
+            group: None,
+            schedules: Vec::new(),
+            modpack: None,
+            loader_version: None,
+            stop_when_empty_minutes: None,
+            domain: None,
+            backups: Default::default(),
+            install_pending: None,
+        };
+        let paper = library::recipe("minecraft/paper").unwrap();
+        let text = guide(&paths, &config(&paper), &paper, CLAUDE_FILE);
+        assert!(text.contains("`say hello` tells every player"), "{text}");
+        assert!(text.contains("addons_search"));
+        assert!(text.contains("java -jar"));
+
+        let valheim = library::recipe("steam/valheim").unwrap();
+        let text = guide(&paths, &config(&valheim), &valheim, CLAUDE_FILE);
+        assert!(text.contains("Valheim takes no console commands"), "{text}");
+        assert!(!text.contains("raptr send"), "{text}");
+        assert!(!text.contains("addons_search"), "{text}");
+        assert!(!text.contains("java -jar"), "{text}");
+        assert!(text.contains("leave out the game's own files"), "{text}");
+
+        let ark = library::recipe("steam/ark").unwrap();
+        let text = guide(&paths, &config(&ark), &ark, CLAUDE_FILE);
+        assert!(text.contains("raptr send s \"ServerChat hello\""), "{text}");
     }
 }
