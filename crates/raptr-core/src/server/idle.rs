@@ -1,5 +1,5 @@
 //! Stopping a server after N minutes with nobody on, from the player counts the stats
-//! loop reads every 10 seconds (Minecraft's status ping, Steam's A2S query).
+//! loop reads every 10 seconds (Minecraft's pings, Steam's A2S query, console lines).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,10 +12,12 @@ use super::{Core, Inner, lock};
 /// The choices the app offers, in minutes.
 pub const STOP_WHEN_EMPTY_CHOICES: [u32; 5] = [5, 10, 15, 30, 60];
 
-/// Whether Raptr can count a server's players: Minecraft Java servers, Steam games
-/// that answer Valve's query, and games counted from their console.
+/// Whether Raptr can count a server's players: Minecraft Java and Bedrock servers,
+/// Steam games that answer Valve's query, and games counted from their console.
 pub(crate) fn reports_players(recipe: &Recipe) -> bool {
     recipe.game.starts_with("Minecraft: Java")
+        || crate::minecraft::players::Edition::of(recipe)
+            == Some(crate::minecraft::players::Edition::Bedrock)
         || recipe.console_players.is_some()
         || recipe
             .egg
