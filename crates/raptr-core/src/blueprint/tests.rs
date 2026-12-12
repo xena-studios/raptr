@@ -85,6 +85,7 @@ async fn plan_for(
         &Options {
             cache: folder.parent().unwrap().join("cache"),
             github_token: None,
+            commit: None,
             locked: false,
             take: take.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>(),
             values: Some(&values),
@@ -281,6 +282,7 @@ fn missing_values_are_all_named() {
             &Options {
                 cache: server.path().join("cache"),
                 github_token: None,
+                commit: None,
                 locked: false,
                 take: BTreeSet::new(),
                 values: Some(&none),

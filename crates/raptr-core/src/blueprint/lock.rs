@@ -92,6 +92,27 @@ impl Lock {
     }
 }
 
+/// The blueprint's commit, for plugins built from the same repo: its `owner/name` on
+/// GitHub, and the commit synced.
+#[derive(Debug, Clone)]
+pub struct Commit {
+    pub repo: String,
+    pub sha: String,
+}
+
+/// `https://github.com/owner/name(.git)`, `git@github.com:owner/name.git` → `owner/name`.
+pub fn github_repo_of(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://github.com/")
+        .or_else(|| url.strip_prefix("http://github.com/"))
+        .or_else(|| url.strip_prefix("git@github.com:"))
+        .or_else(|| url.strip_prefix("ssh://git@github.com/"))?;
+    let rest = rest.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = rest.split('/');
+    let (owner, name) = (parts.next()?, parts.next()?);
+    (!owner.is_empty() && !name.is_empty()).then(|| format!("{owner}/{name}"))
+}
+
 /// What a server's plugins are looked up for: its loaders and game version.
 #[derive(Debug, Clone, Default)]
 pub struct Fit {
@@ -150,6 +171,7 @@ pub async fn resolve(
     plugin: &Plugin,
     fit: &Fit,
     github_token: Option<&str>,
+    at: Option<&Commit>,
 ) -> Result<Pin> {
     let loaders = match &plugin.loader {
         Some(l) => vec![l.clone()],
@@ -193,6 +215,9 @@ pub async fn resolve(
             inside: None,
             private: false,
         },
+        Source::GitHub(repo) if plugin.artifact.is_some() => {
+            github_artifact(http, repo, plugin, github_token, at, wants).await?
+        }
         Source::GitHub(repo) => github_release(http, repo, plugin, github_token, wants).await?,
         Source::Path(_) => {
             return Err(Error::InvalidState(
@@ -234,7 +259,7 @@ pub async fn lock(
             let kept = old.get(name, plugin_name, &want).filter(|_| !update);
             let pin = match kept {
                 Some(pin) => pin.clone(),
-                None => resolve(http, plugin, &fit, None)
+                None => resolve(http, plugin, &fit, None, None)
                     .await
                     .map_err(|e| Error::InvalidState(format!("{name}'s {plugin_name}: {e}")))?,
             };
@@ -573,6 +598,110 @@ async fn github_release(
         inside: None,
         private: token.is_some(),
     })
+}
+
+#[derive(Deserialize)]
+struct WorkflowRuns {
+    #[serde(default)]
+    workflow_runs: Vec<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct WorkflowRun {
+    id: u64,
+    #[serde(default)]
+    head_sha: String,
+}
+
+#[derive(Deserialize)]
+struct Artifacts {
+    #[serde(default)]
+    artifacts: Vec<Artifact>,
+}
+
+#[derive(Deserialize)]
+struct Artifact {
+    name: String,
+    archive_download_url: String,
+    #[serde(default)]
+    expired: bool,
+    /// `sha256:<hex>` of the zip.
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+/// An Actions artifact: from the run for the blueprint's own commit when the plugin is
+/// built in the same repo, otherwise from the newest successful run that has it.
+async fn github_artifact(
+    http: &reqwest::Client,
+    repo: &str,
+    plugin: &Plugin,
+    token: Option<&str>,
+    at: Option<&Commit>,
+    wants: String,
+) -> Result<Pin> {
+    let name = plugin.artifact.as_deref().unwrap_or_default();
+    let Some(token) = token else {
+        return Err(Error::InvalidState(
+            "GitHub only gives Actions artifacts to someone signed in: run `gh auth login`, or set GITHUB_TOKEN.".into(),
+        ));
+    };
+    let same_repo = at.filter(|c| c.repo.eq_ignore_ascii_case(repo));
+    let mut url = format!("{GITHUB}/repos/{repo}/actions/runs?status=success&per_page=15");
+    if let Some(c) = same_repo {
+        url.push_str(&format!("&head_sha={}", c.sha));
+    }
+    let runs: WorkflowRuns = github_get(http, &url, Some(token))
+        .send()
+        .await
+        .map_err(offline("GitHub"))?
+        .error_for_status()?
+        .json()
+        .await?;
+    for run in &runs.workflow_runs {
+        let list: Artifacts = github_get(
+            http,
+            &format!("{GITHUB}/repos/{repo}/actions/runs/{}/artifacts", run.id),
+            Some(token),
+        )
+        .send()
+        .await
+        .map_err(offline("GitHub"))?
+        .error_for_status()?
+        .json()
+        .await?;
+        if let Some(a) = list
+            .artifacts
+            .into_iter()
+            .find(|a| !a.expired && super::format::glob_match(name, &a.name))
+        {
+            return Ok(Pin {
+                wants,
+                version: Some(format!(
+                    "run {} ({})",
+                    run.id,
+                    &run.head_sha[..run.head_sha.len().min(7)]
+                )),
+                file: format!("{}.zip", a.name),
+                url: a.archive_download_url,
+                sha512: None,
+                sha256: a
+                    .digest
+                    .as_deref()
+                    .and_then(|d| d.strip_prefix("sha256:"))
+                    .map(str::to_ascii_lowercase),
+                inside: None,
+                private: true,
+            });
+        }
+    }
+    Err(Error::InvalidState(match same_repo {
+        Some(c) => format!(
+            "No successful Actions run for {} has an artifact {name:?} (it may still be building, or have expired).",
+            &c.sha[..c.sha.len().min(7)]
+        ),
+        None => format!("No recent successful Actions run in {repo} has an artifact {name:?}."),
+    }))
 }
 
 // ---- Downloading ----

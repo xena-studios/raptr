@@ -222,6 +222,7 @@ fn apply_cmd(
         &Options {
             cache,
             github_token: token,
+            commit: checkout_commit(&loaded.root),
             locked,
             take,
             values: Some(&values),
@@ -320,4 +321,23 @@ fn init(id: &str, folder: &Path, link: bool) -> Result<()> {
         println!("{id} now follows it.");
     }
     Ok(())
+}
+
+/// The commit and GitHub repo of a checkout (CI's), for plugins built from it.
+fn checkout_commit(root: &Path) -> Option<lock::Commit> {
+    let git = |args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let sha = git(&["rev-parse", "HEAD"])?;
+    let repo = std::env::var("GITHUB_REPOSITORY")
+        .ok()
+        .or_else(|| lock::github_repo_of(&git(&["remote", "get-url", "origin"])?))?;
+    Some(lock::Commit { repo, sha })
 }

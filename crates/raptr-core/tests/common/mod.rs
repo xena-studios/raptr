@@ -96,6 +96,7 @@ pub fn setup_with_egg(edit: impl Fn(String) -> String) -> (tempfile::TempDir, Co
         backups: Default::default(),
         install_pending: None,
         blueprint: None,
+        java: None,
     };
     store::save(&paths, &config).unwrap();
     let core = Core::new(paths).unwrap();

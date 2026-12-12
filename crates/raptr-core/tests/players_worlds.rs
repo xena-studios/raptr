@@ -70,6 +70,7 @@ native:
         domain: None,
         install_pending: None,
         blueprint: None,
+        java: None,
     };
     store::save(&paths, &config).unwrap();
     std::fs::write(

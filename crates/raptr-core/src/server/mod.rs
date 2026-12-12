@@ -262,6 +262,7 @@ impl Core {
         });
         runtime.spawn(stats::run(inner.clone()));
         runtime.spawn(crate::schedules::scheduler(inner.clone()));
+        runtime.spawn(blueprint::watcher(inner.clone()));
         runtime.spawn(find_orphan_containers(inner.clone()));
         // Database hosts' daily dumps (it does nothing while there are none).
         {
