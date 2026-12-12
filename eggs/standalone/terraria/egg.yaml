@@ -87,6 +87,14 @@ raptr:
     query: console
     join: '^(?:: )?(?P<name>[^()<>]+?)(?: \([^)]*\))? has joined\.$'
     leave: '^(?:: )?(?P<name>[^()<>]+?)(?: \([^)]*\))? has left\.$'
+  worlds:
+    dirs:
+    - saves/Worlds
+    - worlds
+    files: '*.wld'
+    variables:
+    - WORLD_NAME
+    - WORLD
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/terraria

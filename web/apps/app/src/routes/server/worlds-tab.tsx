@@ -32,6 +32,8 @@ import { useAction } from "@/lib/use-action";
 import { settingFor } from "./config/catalog";
 import { PropertyRow, SaveBar, useDraft } from "./config/properties-form";
 import { useServerProperties } from "./config/use-config";
+import GameWorlds from "./game-worlds";
+import { has } from "./tabs";
 
 type World = {
   name: string;
@@ -49,6 +51,14 @@ function dimension(folder: string): string {
 }
 
 export default function WorldsTab({ server }: { server: ServerDetails }) {
+  return has(server, "worlds") ? (
+    <MinecraftWorlds server={server} />
+  ) : (
+    <GameWorlds server={server} />
+  );
+}
+
+function MinecraftWorlds({ server }: { server: ServerDetails }) {
   const id = server.id;
   const worlds = useQuery(q.worlds(id));
   const { confirm } = useConfirm();

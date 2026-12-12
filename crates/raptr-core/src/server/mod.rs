@@ -8,6 +8,7 @@ pub mod diagnose;
 pub mod doctor;
 mod files;
 pub mod game_mods;
+pub mod game_worlds;
 mod idle;
 pub mod import;
 mod install;

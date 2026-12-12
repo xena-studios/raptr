@@ -265,6 +265,17 @@
         "workshop": {
           "description": "Steam Workshop items: the setting holding them, and when a change is used."
         },
+        "worlds": {
+          "description": "Where the game keeps its worlds and the setting that picks one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GameWorlds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "mods": {
           "description": "Where the game's mods come from (Thunderstore, uMod) and where they go.",
           "anyOf": [
@@ -475,6 +486,36 @@
         }
       }
     },
+    "GameWorlds": {
+      "description": "Where a game keeps its worlds, and the setting that picks the one it plays.",
+      "type": "object",
+      "properties": {
+        "dirs": {
+          "description": "Folders its worlds may be in, relative to the server's folder (`\"\"` is the\nfolder itself).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "description": "A world's main file: `*.wld`, `*.db`. The world is its name without the `.ext`;\nother files with the same name before a dot are part of it.",
+          "type": "string"
+        },
+        "variables": {
+          "description": "The settings that hold the world's name; the first the server has is used.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dirs",
+        "files",
+        "variables"
+      ]
+    },
     "GameMods": {
       "description": "Where a game's mods come from and where they go.",
       "type": "object",
@@ -683,6 +724,18 @@
               "type": "null"
             }
           ]
+        },
+        "worlds": {
+          "description": "Where its worlds are and the setting that picks one, for games other than\nMinecraft.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GameWorlds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "announce": {
           "description": "The command that tells every player something, with `{text}` for the message:\n`say {text}`, `ServerChat {text}`. Minecraft has `say` without it.",

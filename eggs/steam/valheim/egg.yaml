@@ -111,6 +111,13 @@ raptr:
   backup:
     skip:
     - valheim_server_Data
+  worlds:
+    dirs:
+    - saves/worlds_local
+    - .config/unity3d/IronGate/Valheim/worlds_local
+    files: '*.db'
+    variables:
+    - WORLD
   mods:
     source: thunderstore
     community: valheim

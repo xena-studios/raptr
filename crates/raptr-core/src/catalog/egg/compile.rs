@@ -680,6 +680,7 @@ pub fn compile(
         arch: settings.arch.iter().map(|a| normal_arch(a)).collect(),
         commands: settings.console.as_ref().and_then(|c| c.commands),
         console_players: settings.players.as_ref().and_then(console_players),
+        worlds: settings.worlds.clone(),
         backup_skip: settings
             .backup
             .as_ref()

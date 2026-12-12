@@ -378,6 +378,49 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                 message: "Removed. It's gone from the next start.".into(),
             })
         }
+        "game_worlds_list" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            let list = core.game_worlds(&q.id)?;
+            reply(p::GameWorldsList {
+                worlds: list
+                    .worlds
+                    .into_iter()
+                    .map(|w| p::GameWorldView {
+                        name: w.name,
+                        files: w.files,
+                        size: w.size,
+                        modified: w.modified,
+                        active: w.active,
+                    })
+                    .collect(),
+                setting: list.setting,
+                active: list.active,
+            })
+        }
+        "game_world_switch" => {
+            let q: p::GameWorldSwitch = parse(params)?;
+            server(core, &q.id)?;
+            core.switch_game_world(&q.id, &q.name)?;
+            reply(p::Done {
+                message: format!("It plays {} from its next start.", q.name.trim()),
+            })
+        }
+        "game_world_delete" => {
+            let q: p::GameWorldDelete = parse(params)?;
+            server(core, &q.id)?;
+            confirm(
+                q.confirm,
+                &format!(
+                    "This moves the world {} to the server's trash (restorable for 7 days).",
+                    q.name
+                ),
+            )?;
+            core.delete_game_world(&q.id, &q.name)?;
+            reply(p::Done {
+                message: format!("Deleted {}. It's in the server's trash for 7 days.", q.name),
+            })
+        }
         "workshop_list" => {
             let q: p::ServerId = parse(params)?;
             server(core, &q.id)?;
@@ -602,6 +645,7 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
                 ready: m.dir.is_some(),
                 note: m.off_reason(&recipe),
             }),
+        game_worlds: core.has_game_worlds(&s.config.id),
         workshop: core
             .workshop_of(&s.config.id)
             .map(|(w, _)| p::WorkshopInfo {
