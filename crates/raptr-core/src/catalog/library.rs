@@ -665,6 +665,35 @@ mod tests {
     }
 
     #[test]
+    fn steam_games_know_their_app() {
+        let native = |id: &str| natives().iter().find(|r| r.id == id).unwrap().clone();
+        let valheim = recipe("steam/valheim").unwrap();
+        let mut values = valheim.default_values();
+        let app = valheim.steam_app(&values).unwrap();
+        assert_eq!((app.app_id, app.beta), (896_660, None));
+        values.insert("SRCDS_BETAID".into(), "public-test".into());
+        assert_eq!(
+            valheim.steam_app(&values).unwrap().beta.as_deref(),
+            Some("public-test")
+        );
+        let on_this_computer = native("steam-valheim");
+        assert_eq!(
+            on_this_computer
+                .steam_app(&on_this_computer.default_values())
+                .unwrap()
+                .app_id,
+            896_660
+        );
+        // Not a Steam game.
+        assert!(
+            recipe("minecraft/quilt")
+                .unwrap()
+                .steam_app(&values)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn consoles_follow_the_game() {
         let native = |id: &str| natives().iter().find(|r| r.id == id).unwrap().clone();
         // Valheim has no console, in a container or not.

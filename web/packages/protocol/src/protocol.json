@@ -4551,7 +4551,7 @@
       }
     },
     "update_check": {
-      "description": "Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true.",
+      "description": "Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock, and Steam games' builds), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -4578,6 +4578,7 @@
           "build",
           "new_build",
           "new_version",
+          "steam",
           "next"
         ],
         "properties": {
@@ -4604,6 +4605,10 @@
               "string",
               "null"
             ]
+          },
+          "steam": {
+            "description": "A Steam game: an update backs up its saves and settings, but if the new build\ndoesn't run, Steam can't put the older one back.",
+            "type": "boolean"
           },
           "next": {
             "type": "string"

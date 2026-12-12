@@ -185,6 +185,12 @@ pub(super) async fn install(inner: &Arc<Inner>, id: &str, extras: &Extras) -> Re
     if !extras.addons.is_empty() {
         add_preset_addons(inner, id, &recipe, &config.version, &extras.addons).await;
     }
+    // Steam games: the build SteamCMD put in, so updates can tell when there's a newer one.
+    if let Some(app) = recipe.steam_app(&config.values)
+        && let Some(build) = steam::installed_build(&folder, app.app_id)
+    {
+        installed.build = Some(format!("build {build}"));
+    }
     // Edits made during the install (name, settings) must survive: set only what it made.
     inner.modify_config(id, |config| {
         config.installed = Some(installed);
