@@ -122,3 +122,49 @@ pub struct WorkshopSaved {
     pub items: Vec<String>,
     pub note: String,
 }
+
+// Other games' worlds ----------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct GameWorldView {
+    pub name: String,
+    /// Its files, relative to the server's folder.
+    pub files: Vec<String>,
+    /// Bytes.
+    pub size: u64,
+    /// When it was last saved (RFC 3339).
+    pub modified: Option<String>,
+    /// The one the server plays.
+    pub active: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GameWorldsList {
+    pub worlds: Vec<GameWorldView>,
+    /// The setting that picks the world ("World name").
+    pub setting: String,
+    /// The world it's set to, even before it's made.
+    pub active: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GameWorldSwitch {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// A world from game_worlds_list, or a new name (made at the next start).
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GameWorldDelete {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// The world, from game_worlds_list.
+    pub name: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}

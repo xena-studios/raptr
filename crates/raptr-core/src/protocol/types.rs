@@ -224,6 +224,9 @@ pub struct ServerDetails {
     pub mods: Option<super::ModsInfo>,
     /// Its Steam Workshop setting, for games that have one.
     pub workshop: Option<super::WorkshopInfo>,
+    /// Raptr knows where its game keeps its worlds (game_worlds_list), for games other
+    /// than Minecraft.
+    pub game_worlds: bool,
     /// What else Raptr can do for it: what its egg lists that Raptr can do for its
     /// game. Each has its own page.
     pub features: Vec<Feature>,

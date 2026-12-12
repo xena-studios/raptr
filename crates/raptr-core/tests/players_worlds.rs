@@ -277,3 +277,40 @@ fn write_zip(path: &Path, files: &[(&str, &[u8])]) {
     }
     zip.finish().unwrap();
 }
+
+/// Another game's worlds: listed from their files, switched by their setting, and
+/// deleted to the trash.
+#[test]
+fn another_games_worlds_list_switch_and_delete() {
+    let (dir, core, id) = setup_with_egg(|egg| {
+        egg.replace(
+            "native:\n",
+            "native:\n  worlds:\n    dirs: [saves]\n    files: '*.wld'\n    variables: [WORLD]\n",
+        )
+        .replace(
+            "  variables:\n  - key: PORT",
+            "  variables:\n  - key: WORLD\n    label: World name\n    default: World\n  - key: PORT",
+        )
+    });
+    let saves = dir.path().join("servers").join(&id).join("saves");
+    std::fs::create_dir_all(&saves).unwrap();
+    for file in ["World.wld", "World.wld.bak", "Second.wld"] {
+        std::fs::write(saves.join(file), "x").unwrap();
+    }
+    assert!(core.has_game_worlds(&id));
+    let list = core.game_worlds(&id).unwrap();
+    assert_eq!(list.setting, "World name");
+    assert_eq!(list.active, "World");
+    let names: Vec<&str> = list.worlds.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(names, ["World", "Second"]);
+    assert_eq!(list.worlds[0].files.len(), 2);
+
+    core.switch_game_world(&id, "Second").unwrap();
+    assert_eq!(core.server(&id).unwrap().config.values["WORLD"], "Second");
+    assert!(core.switch_game_world(&id, "../x").is_err());
+
+    core.delete_game_world(&id, "World").unwrap();
+    assert!(!saves.join("World.wld").exists() && !saves.join("World.wld.bak").exists());
+    assert!(saves.join("Second.wld").exists());
+    assert!(core.delete_game_world(&id, "World").is_err());
+}

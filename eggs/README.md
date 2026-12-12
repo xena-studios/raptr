@@ -82,6 +82,10 @@ raptr:
     dirs: { bepinex: BepInEx/plugins }
     skip: [denikson-BepInExPack_Valheim]
   workshop: { app_id: 346110, variable: MOD_ID, apply: restart }   # Steam Workshop items
+  worlds:                                   # other games' worlds: where their files
+    dirs: [saves/Worlds]                    # are, a world's main file, and the
+    files: '*.wld'                          # setting that picks the one it plays
+    variables: [WORLD_NAME]
   addons:                                   # Modrinth add-ons and where they go
     plugins: { loaders: [paper, spigot, bukkit], dir: plugins, version: MINECRAFT_VERSION }
   backup:                                   # around a backup of a running server
