@@ -244,3 +244,56 @@ fn a_sync_that_breaks_the_server_is_undone() {
     core.stop(&id).unwrap();
     wait_for(&core, raptr_core::ServerState::Offline, &mut console);
 }
+
+#[test]
+fn a_server_saves_as_a_blueprint_and_follows_it() {
+    let (dir, core, id) = setup();
+    let folder = core.paths().server(&id);
+    write(
+        &folder,
+        "server.properties",
+        "motd=Hi\nrcon.password=s3cret\n",
+    );
+    write(
+        &folder,
+        "plugins/Thing/config.yml",
+        "database:\n  password: 'hunter2'\n  host: db\n",
+    );
+    write(&folder, "plugins/OurOwn.jar", "our own plugin");
+    write(&folder, "world/level.dat", "\0");
+    write(&folder, "eula.txt", "eula=true\n");
+
+    let out = dir.path().join("bp");
+    let saved = core
+        .block_on(core.blueprint_save(&id, out.clone(), true))
+        .unwrap();
+    assert_eq!(saved.jars, ["OurOwn.jar"]);
+    assert_eq!(saved.secrets.len(), 2, "{:?}", saved.secrets);
+    let text = std::fs::read_to_string(out.join("raptr-blueprint.toml")).unwrap();
+    assert!(text.contains("egg = { path = \"eggs/fake\" }"), "{text}");
+    assert!(out.join("eggs/fake/egg.yaml").is_file());
+    let props = std::fs::read_to_string(out.join("server/files/server.properties.tmpl")).unwrap();
+    assert_eq!(props, "motd=Hi\nrcon.password=${SERVER_PASSWORD}\n");
+    assert!(!out.join("server/files/eula.txt").exists());
+    assert!(!out.join("server/files/world").exists());
+    assert!(out.join("jars/OurOwn.jar").is_file());
+    // Not empty any more: a second save there is refused.
+    assert!(
+        core.block_on(core.blueprint_save(&id, out.clone(), false))
+            .is_err()
+    );
+
+    // Linked, with its secrets kept: nothing to change.
+    let preview = core.block_on(core.blueprint_preview(&id)).unwrap();
+    assert!(
+        preview.secrets.iter().all(|s| s.set),
+        "{:?}",
+        preview.secrets
+    );
+    // Only the templates themselves arrive: the files they fill in are already right.
+    assert!(
+        preview.changes.iter().all(|c| c.path.ends_with(".tmpl")),
+        "{:?}",
+        preview.changes
+    );
+}

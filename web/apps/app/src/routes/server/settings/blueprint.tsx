@@ -49,6 +49,7 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
   const { status, preview } = useBlueprint(id);
   const [linking, setLinking] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const b = status.data;
 
   return (
@@ -84,11 +85,17 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
             A blueprint describes a server's files, plugins and settings. Link one and Raptr brings
             this server in line with it, whenever you like.
           </p>
-          <Button variant="outline" onClick={() => setLinking(true)}>
-            Link a blueprint
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={() => setSaving(true)}>
+              Save as blueprint
+            </Button>
+            <Button variant="outline" onClick={() => setLinking(true)}>
+              Link a blueprint
+            </Button>
+          </div>
         </div>
       )}
+      {saving && <SaveDialog server={server} onClose={() => setSaving(false)} />}
       {linking && (
         <LinkDialog
           id={id}
@@ -386,4 +393,146 @@ function LinkDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Saves the server as a new blueprint in a folder, and shows what went in. */
+function SaveDialog({ server, onClose }: { server: ServerDetails; onClose: () => void }) {
+  const id = server.id;
+  const slug = server.name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  const [folder, setFolder] = useState(`~/Projects/${slug || "server"}`);
+  const [follow, setFollow] = useState(true);
+  const save = useMutation({
+    mutationFn: () =>
+      raptr.call("blueprint_save", { id, folder: folder.trim(), link: follow, confirm: true }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["blueprint", id] }),
+  });
+  const done = save.data;
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{done ? "Saved as a blueprint" : "Save as blueprint"}</DialogTitle>
+          <DialogDescription>
+            {done
+              ? "Put the folder in Git to share it or keep its history."
+              : "Raptr writes what this server runs, its plugins and its config files into a new folder. Passwords and tokens are taken out and kept in Raptr."}
+          </DialogDescription>
+        </DialogHeader>
+        {done ? (
+          <ul className="flex flex-col gap-1.5 text-sm">
+            <li>
+              <span className="font-medium">{done.files.length}</span>{" "}
+              <span className="text-muted-foreground">
+                {plural(done.files.length, "config file")}
+              </span>
+            </li>
+            <li>
+              <span className="font-medium">{done.plugins.length}</span>{" "}
+              <span className="text-muted-foreground">
+                {plural(done.plugins.length, "plugin")} pinned to exact versions
+              </span>
+            </li>
+            {done.jars.length > 0 && (
+              <li>
+                <span className="font-medium">{done.jars.length}</span>{" "}
+                <span className="text-muted-foreground">
+                  {plural(done.jars.length, "jar")} copied as{" "}
+                  {done.jars.length === 1 ? "it is" : "they are"} (not on Modrinth):{" "}
+                  {done.jars.join(", ")}
+                </span>
+              </li>
+            )}
+            {done.secrets.length > 0 && (
+              <li className="flex flex-col gap-1">
+                <span>
+                  <span className="font-medium">{done.secrets.length}</span>{" "}
+                  <span className="text-muted-foreground">
+                    {plural(done.secrets.length, "secret")} taken out:
+                  </span>
+                </span>
+                <ul className="flex flex-col gap-0.5 pl-3 font-mono text-xs text-muted-foreground">
+                  {done.secrets.map((s) => (
+                    <li key={s} className="flex items-center gap-1.5">
+                      <KeyRound className="size-3 shrink-0" /> {s}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            )}
+            <li className="mt-1 font-mono text-xs break-all text-muted-foreground selectable">
+              {done.file}
+            </li>
+          </ul>
+        ) : (
+          <form
+            id="save-blueprint"
+            className="flex flex-col gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (folder.trim()) save.mutate();
+            }}
+          >
+            <Field label="New folder" htmlFor="bp-folder" help="It must be new or empty.">
+              <Input
+                id="bp-folder"
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                value={folder}
+                onChange={(e) => {
+                  setFolder(e.target.value);
+                  save.reset();
+                }}
+              />
+            </Field>
+            <div className="flex items-center justify-between gap-4 text-sm">
+              <span id="bp-follow-label">
+                Follow it from now on
+                <span className="block text-xs text-muted-foreground">
+                  Changes to the blueprint can then sync to this server.
+                </span>
+              </span>
+              <Switch
+                checked={follow}
+                onCheckedChange={setFollow}
+                aria-labelledby="bp-follow-label"
+              />
+            </div>
+            {save.error && (
+              <p role="alert" className="text-xs text-danger-text">
+                {message(save.error)}
+              </p>
+            )}
+          </form>
+        )}
+        <DialogFooter>
+          {done ? (
+            <Button onClick={onClose}>Done</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="save-blueprint"
+                disabled={!folder.trim() || save.isPending}
+              >
+                {save.isPending ? "Saving…" : "Save"}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** "file" or "files", for a count shown before it. */
+function plural(n: number, word: string): string {
+  return n === 1 ? word : `${word}s`;
 }

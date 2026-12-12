@@ -18,6 +18,9 @@ raptr blueprint apply <server> <folder> [path] [--locked] [--dry-run] [--take <f
                                    Put one of its servers into a folder: copies, merges,
                                    plugins and filled-in templates (values from the
                                    environment, or the folder's .env)
+raptr blueprint init <server-id> <folder> [--link]
+                                   Save one of your servers as a blueprint in a new folder:
+                                   its egg, plugins (pinned), configs and secrets taken out
 raptr blueprint schema             The JSON Schema, for editors
 
 [path] is the repo or the blueprint file; default: here. The blueprint is looked for at
@@ -53,6 +56,19 @@ pub(crate) fn blueprint(args: &[String]) -> Result<()> {
                 args.iter().any(|a| a == "--locked"),
                 args.iter().any(|a| a == "--dry-run"),
                 take,
+            )
+        }
+        Some("init") => {
+            let id = rest
+                .first()
+                .context("which server? its id, from `raptr list`")?;
+            let folder = rest
+                .get(1)
+                .context("which folder? a new one for the blueprint")?;
+            init(
+                id,
+                Path::new(folder.as_str()),
+                args.iter().any(|a| a == "--link"),
             )
         }
         Some("schema") => {
@@ -279,4 +295,29 @@ fn read_env(path: &Path) -> Vec<(String, String)> {
             Some((k.trim().to_string(), v.to_string()))
         })
         .collect()
+}
+
+fn init(id: &str, folder: &Path, link: bool) -> Result<()> {
+    let paths = raptr_core::storage::paths::Paths::default_location()?;
+    if crate::commands::remote::try_connect(&paths)?.is_some() {
+        bail!(crate::APP_IS_OPEN);
+    }
+    let core = raptr_core::Core::new(paths)?;
+    let folder = std::path::absolute(folder)?;
+    let saved = core.block_on(core.blueprint_save(id, folder, link))?;
+    println!("Wrote {}", saved.file);
+    println!("  {} config file(s)", saved.files.len());
+    for p in &saved.plugins {
+        println!("  plugin {p} (pinned)");
+    }
+    for j in &saved.jars {
+        println!("  jar {j} (copied: not on Modrinth)");
+    }
+    for s in &saved.secrets {
+        println!("  secret {s}");
+    }
+    if saved.linked {
+        println!("{id} now follows it.");
+    }
+    Ok(())
 }

@@ -161,3 +161,36 @@ pub struct BlueprintSettings {
     /// Sync before every start.
     pub sync_before_start: bool,
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintSave {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// A new (or empty) folder on this computer to write the blueprint in.
+    pub folder: String,
+    /// Have the server follow the new blueprint, with its secrets kept in Raptr.
+    #[serde(default)]
+    pub link: bool,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct BlueprintSaved {
+    /// The blueprint file written.
+    pub file: String,
+    /// The server's name in the blueprint.
+    pub server: String,
+    /// Config files kept (".tmpl" when secrets were taken out).
+    pub files: Vec<String>,
+    /// Plugins found on Modrinth and pinned in the lock ("viaversion 5.12.3").
+    pub plugins: Vec<String>,
+    /// Jars nobody publishes, copied into the blueprint's jars/ folder.
+    pub jars: Vec<String>,
+    /// Secrets taken out, by name and where they were.
+    pub secrets: Vec<String>,
+    /// The server now follows it.
+    pub linked: bool,
+}

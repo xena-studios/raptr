@@ -655,6 +655,74 @@ pub(crate) async fn resolve_file(
     })
 }
 
+/// Files Modrinth knows, by their SHA-512: for each, its project's slug and version,
+/// and the file as a blueprint pins it. Unknown files aren't in the answer.
+pub(crate) async fn identify(
+    http: &reqwest::Client,
+    sha512s: &[String],
+) -> Result<HashMap<String, (String, PinnedFile)>> {
+    if sha512s.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let known: HashMap<String, Version> = http
+        .post(format!("{API}/version_files"))
+        .json(&serde_json::json!({ "hashes": sha512s, "algorithm": "sha512" }))
+        .send()
+        .await
+        .map_err(offline)?
+        .error_for_status()?
+        .json()
+        .await?;
+    let ids: Vec<String> = known
+        .values()
+        .map(|v| v.project_id.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let projects: HashMap<String, Project> = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        let list: Vec<Project> = http
+            .get(format!("{API}/projects"))
+            .query(&[("ids", serde_json::to_string(&ids).expect("serialize"))])
+            .send()
+            .await
+            .map_err(offline)?
+            .error_for_status()?
+            .json()
+            .await?;
+        list.into_iter().map(|p| (p.id.clone(), p)).collect()
+    };
+    let mut out = HashMap::new();
+    for (hash, version) in known {
+        let Some(file) = version.files.iter().find(|f| {
+            f.hashes
+                .get("sha512")
+                .is_some_and(|h| h.eq_ignore_ascii_case(&hash))
+        }) else {
+            continue;
+        };
+        let slug = projects
+            .get(&version.project_id)
+            .map(|p| p.slug.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| version.project_id.clone());
+        out.insert(
+            hash.to_ascii_lowercase(),
+            (
+                slug,
+                PinnedFile {
+                    version: version.version_number.clone(),
+                    filename: file.filename.clone(),
+                    url: file.url.clone(),
+                    checksum: Checksum::Sha512(hash.to_ascii_lowercase()),
+                },
+            ),
+        );
+    }
+    Ok(out)
+}
+
 /// Downloads a version's main file into `dir`, checked against Modrinth's SHA-512.
 async fn download_version(
     http: &reqwest::Client,
