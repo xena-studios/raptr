@@ -103,6 +103,8 @@ raptr:
     default: 2456
     protocol: udp
   stop_timeout: 90s
+  console:
+    commands: false
   players:
     query: source
     port: '+1'

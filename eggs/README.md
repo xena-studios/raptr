@@ -61,6 +61,8 @@ raptr:
   arch: [amd64, arm64]                      # CPU types it runs on
   port: { default: 25565, protocol: tcp }   # the port players join on; tcp, udp or both
   stop_timeout: 2m                          # how long a stop may take (30s when left out)
+  console: { announce: 'say {text}' }       # how to tell every player something; and
+                                            # `commands: false` when the game takes none
   players: { query: minecraft }             # or `source` (Steam's A2S), with `port`: a
                                             # variable, or `+1` / `-1` next to the game's
   addons:                                   # Modrinth add-ons and where they go

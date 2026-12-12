@@ -162,11 +162,15 @@ pub enum Step {
     Command {
         text: String,
     },
+    /// Tells every player `text`, with the game's own command (`say`, `ServerChat`).
+    Say {
+        text: String,
+    },
     Wait {
         seconds: u32,
     },
     /// Tells players "<about> in N minutes", again at 1 minute and at 10 seconds, and
-    /// takes exactly `minutes`. Minecraft only (it uses `say`).
+    /// takes exactly `minutes`. Only games that can announce (see [`Step::Say`]).
     Warn {
         minutes: u32,
         about: String,
@@ -191,6 +195,7 @@ impl Step {
     pub fn label(&self) -> &'static str {
         match self {
             Step::Command { .. } => "COMMAND",
+            Step::Say { .. } => "SAY",
             Step::Wait { .. } => "WAIT",
             Step::Warn { .. } => "WARN",
             Step::WaitForEmpty { .. } => "WAIT FOR EMPTY",
@@ -206,6 +211,7 @@ impl Step {
     pub fn summary(&self) -> String {
         match self {
             Step::Command { text } => text.clone(),
+            Step::Say { text } => format!("say {}", text.trim()),
             Step::Wait { seconds } => format!("wait {}", short_duration(*seconds)),
             Step::Warn { minutes, about } => format!("warn {minutes}m: {}", about.trim()),
             Step::WaitForEmpty { max_minutes } => {
@@ -223,6 +229,9 @@ impl Step {
         match self {
             Step::Command { text } if text.trim().is_empty() => {
                 Some("Type the command to send.".into())
+            }
+            Step::Say { text } if text.trim().is_empty() => {
+                Some("Type what to tell players.".into())
             }
             Step::Wait { seconds } if *seconds == 0 || *seconds > MAX_WAIT_SECONDS => Some(
                 format!("Wait between 1 and {MAX_WAIT_SECONDS} seconds (a day)."),
@@ -745,7 +754,10 @@ impl Schedule {
 
     /// Uses what only some games have: announcing to players, or counting them.
     fn needs(&self) -> (bool, bool) {
-        let announce = self.steps.iter().any(|s| matches!(s, Step::Warn { .. }));
+        let announce = self
+            .steps
+            .iter()
+            .any(|s| matches!(s, Step::Warn { .. } | Step::Say { .. }));
         let players = self.players != PlayersCondition::Any
             || matches!(self.when, When::Empty { .. })
             || self
@@ -875,9 +887,7 @@ pub fn game_problem(
 }
 
 fn say(text: &str) -> Step {
-    Step::Command {
-        text: format!("say {text}"),
-    }
+    Step::Say { text: text.into() }
 }
 
 fn warn(minutes: u32, about: &str) -> Step {
@@ -897,8 +907,8 @@ pub fn automatic_backup(hours: u32) -> Schedule {
     }
 }
 
-/// "Daily restart" at `time` ("HH:MM"): backs up and restarts. With `warn` (games with
-/// Minecraft's `say`), it first warns players and waits 5 minutes.
+/// "Daily restart" at `time` ("HH:MM"): backs up and restarts. With `warn` (games that
+/// can announce), it first warns players and waits 5 minutes.
 pub fn daily_restart(time: &str, warn: bool) -> Schedule {
     let mut steps = Vec::new();
     if warn {
@@ -1143,11 +1153,12 @@ impl crate::Core {
         daily_restart(time, self.can_announce(id))
     }
 
-    /// Whether the server's game takes Minecraft's `say` to warn players.
+    /// Whether the server's game can tell players something (`say`, `ServerChat`), so
+    /// warn and say steps work.
     pub fn can_announce(&self, id: &str) -> bool {
         self.server(id)
             .and_then(|s| self.recipe(&s.config.recipe))
-            .is_some_and(|r| crate::server::tools::is_minecraft(&r))
+            .is_some_and(|r| r.announce_line("").is_some())
     }
 
     /// What's wrong with a timing for this server, if anything: its own problem, or an

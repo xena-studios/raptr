@@ -56,6 +56,24 @@ fn a_signal_stop_is_sent_as_a_signal() {
     );
 }
 
+/// A game whose console takes no commands says so, instead of typing into nothing.
+#[test]
+fn a_game_without_console_commands_says_so() {
+    let (_dir, core, id) =
+        setup_with_egg(|egg| egg.replace("native:\n", "native:\n  commands: false\n"));
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, ServerState::Running, &mut console);
+    let err = core.send_command(&id, "hello").unwrap_err().to_string();
+    assert!(err.contains("takes no console commands"), "{err}");
+    core.kill(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+    assert!(
+        !console.iter().any(|l| l.contains("echo: hello")),
+        "{console:#?}"
+    );
+}
+
 #[test]
 fn typing_stop_is_not_a_crash() {
     let (_dir, core, id) = setup();

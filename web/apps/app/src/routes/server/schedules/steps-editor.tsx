@@ -121,12 +121,12 @@ function Controls({
   keyOf: StepKey;
   onChange: (s: Step) => void;
 }) {
-  if (step.type === "command" && keyOf === "say")
+  if (step.type === "say")
     return (
       <Input
         aria-label="Message"
-        value={step.text.replace(/^say\s?/i, "")}
-        onChange={(e) => onChange({ type: "command", text: `say ${e.target.value}` })}
+        value={step.text}
+        onChange={(e) => onChange({ type: "say", text: e.target.value })}
         placeholder="Thanks for playing!"
         className="h-7 text-xs"
       />

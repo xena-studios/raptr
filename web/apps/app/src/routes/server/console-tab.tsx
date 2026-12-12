@@ -32,6 +32,11 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
             ? `${server.name} is stopped. Start it to see what it's doing here.`
             : undefined
         }
+        noCommands={
+          server.takes_commands
+            ? undefined
+            : `${server.recipe_name ?? "This game"} takes no console commands. Change it under Settings.`
+        }
         className="min-w-0 flex-1"
         toolbar={
           running && (

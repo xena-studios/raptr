@@ -1141,6 +1141,7 @@ export class FakeEngine implements Transport {
         auto_restart: true,
         autostart: false,
         addon_kinds: s.egg.startsWith("minecraft/") ? ["plugin", "datapack"] : [],
+        takes_commands: s.egg !== "steam/valheim",
         java_needed: null,
         diagnosis: s.diagnosis,
       };

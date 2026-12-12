@@ -105,6 +105,8 @@ raptr:
     default: 17777
     protocol: udp
   stop_timeout: 2m
+  console:
+    commands: false
   players:
     query: source
     port: QUERY_PORT

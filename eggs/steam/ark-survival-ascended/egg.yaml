@@ -105,6 +105,8 @@ raptr:
     default: 7777
     protocol: udp
   stop_timeout: 3m
+  console:
+    announce: ServerChat {text}
   backup:
     pre:
     - SaveWorld

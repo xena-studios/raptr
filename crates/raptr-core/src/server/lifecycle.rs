@@ -362,10 +362,31 @@ impl Inner {
     }
 
     /// Types `command` into the server's console.
+    /// Tells every player `text` with the game's own command (`say`, `ServerChat`).
+    pub fn announce(&self, id: &str, text: &str) -> Result<()> {
+        let line = self
+            .config(id)
+            .ok()
+            .and_then(|c| self.recipe(&c.recipe))
+            .and_then(|r| r.announce_line(text.trim()))
+            .ok_or_else(|| {
+                Error::InvalidState("This game can't show messages to players.".into())
+            })?;
+        self.send_command(id, &line)
+    }
+
     pub fn send_command(&self, id: &str, command: &str) -> Result<()> {
         let command = command.trim();
         if command.is_empty() {
             return Ok(());
+        }
+        if let Some(recipe) = self.config(id).ok().and_then(|c| self.recipe(&c.recipe))
+            && !recipe.takes_commands()
+        {
+            return Err(Error::InvalidState(format!(
+                "{} takes no console commands; change its settings instead.",
+                recipe.name
+            )));
         }
         let (process, stopping) = {
             let mut servers = lock(&self.servers);

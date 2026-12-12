@@ -211,6 +211,8 @@ pub struct ServerDetails {
     pub autostart: bool,
     /// The add-on kinds it takes.
     pub addon_kinds: Vec<AddonKind>,
+    /// Its game's console takes commands (some, like Valheim's, take none).
+    pub takes_commands: bool,
     /// The Java version it needs, when it's missing.
     pub java_needed: Option<u32>,
     pub diagnosis: Option<DiagnosisView>,
