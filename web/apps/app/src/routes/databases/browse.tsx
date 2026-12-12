@@ -826,11 +826,7 @@ export function SqlEditor({ db, asReader }: { db: Database; asReader: boolean })
 type QueryResult = DatabaseQueryResult["results"][number];
 
 /** The result at `i` with the rows of its next page after its own. */
-function withMore(
-  outcome: DatabaseQueryResult,
-  i: number,
-  page: QueryResult,
-): DatabaseQueryResult {
+function withMore(outcome: DatabaseQueryResult, i: number, page: QueryResult): DatabaseQueryResult {
   const results = outcome.results.map((r, n) => {
     if (n !== i) return r;
     const shift = r.rows.length;
