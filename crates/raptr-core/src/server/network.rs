@@ -276,13 +276,7 @@ fn probe_for(recipe: &Recipe, config: &ServerConfig) -> Probe {
     if recipe.game == MINECRAFT_BEDROCK {
         return Probe::Bedrock;
     }
-    if let Some(port) = recipe
-        .egg
-        .as_ref()
-        .and_then(|e| e.source_query.as_ref())
-        .and_then(|key| config.values.get(key))
-        .and_then(|v| v.trim().parse().ok())
-    {
+    if let Some(port) = recipe.source_query_port(&config.values) {
         return Probe::SourceQuery(port);
     }
     match main_protocol(recipe) {
@@ -1049,7 +1043,7 @@ impl Core {
                     "Start the server first: ports are forwarded while it runs.".into(),
                 ));
             }
-            let ports = s.recipe.ports(&s.config.values);
+            let ports = s.recipe.public_ports(&s.config.values);
             forward_logged(&inner, &id, &s.config.name, &ports).await?;
             if !s.config.upnp
                 && let Some(process) = inner.process(&id)
@@ -1080,6 +1074,7 @@ impl Core {
         let id = id.to_string();
         self.spawn(async move {
             let s = subject(&inner, &id)?;
+            // Every port, so admin ports an older Raptr forwarded come off too.
             let ports = s.recipe.ports(&s.config.values);
             for (port, protocol) in &ports {
                 network::unforward(*port, *protocol).await;

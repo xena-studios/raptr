@@ -87,6 +87,10 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 26900
+    protocol: both
+  stop_timeout: 2m
   players:
     query: source
   backup:

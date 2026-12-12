@@ -187,8 +187,7 @@ impl Inner {
             .into_iter()
             .filter_map(|(id, config)| {
                 let recipe = self.recipe(&config.recipe)?;
-                let key = recipe.egg.as_ref()?.source_query.as_ref()?;
-                Some((id, config.values.get(key)?.parse().ok()?))
+                Some((id, recipe.source_query_port(&config.values)?))
             })
             .collect()
     }

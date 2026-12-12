@@ -12,7 +12,8 @@ use crate::storage::{activity, store, trash};
 use crate::{ConsoleLine, Error, Event, LineSource, PendingInstall, Result, ServerState};
 
 use super::install::{Extras, install};
-use super::{Core, Inner, STOP_TIMEOUT, blocking, lock};
+use super::{Core, Inner, blocking, lock};
+use crate::catalog::recipe::{DEFAULT_STOP_TIMEOUT, StopSignal};
 
 impl Core {
     /// Starts every server marked to start with the app. The app calls this once; the
@@ -156,7 +157,7 @@ impl Core {
         self.inner.start(id)
     }
 
-    /// Sends the stop command, and kills the server if it hasn't exited after 30 seconds.
+    /// Sends the stop command, and kills the server if it hasn't exited in time.
     pub fn stop(&self, id: &str) -> Result<()> {
         self.inner.stop(id)
     }
@@ -248,17 +249,15 @@ impl Inner {
         }
         self.say(id, "Restarting…".into());
         let process = self.process(id);
-        let stop = self
-            .recipe(&self.config(id)?.recipe)
-            .map_or_else(|| "stop".to_string(), |r| r.startup.stop);
+        let (stop, timeout) = self.stop_of(id);
         if let Some(entry) = lock(&self.servers).get_mut(id) {
             entry.state = ServerState::Stopping;
         }
         self.note_power(id, Some("restart"));
         self.emit_state(id);
         if let Some(process) = &process {
-            if stop == "^C" {
-                process.interrupt.notify_one();
+            if StopSignal::of(&stop).is_some() {
+                process.signal.notify_one();
             } else {
                 let _ = process.stdin.send(stop);
             }
@@ -271,12 +270,12 @@ impl Inner {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 match inner.state(&id) {
                     Ok(ServerState::Offline) => break,
-                    Ok(ServerState::Stopping) if started.elapsed() > STOP_TIMEOUT => {
+                    Ok(ServerState::Stopping) if started.elapsed() > timeout => {
                         if let Some(p) = inner.process(&id) {
                             p.kill.notify_one();
                         }
                     }
-                    Ok(_) if started.elapsed() > STOP_TIMEOUT * 2 => return,
+                    Ok(_) if started.elapsed() > timeout * 2 => return,
                     Err(_) => return,
                     _ => {}
                 }
@@ -288,7 +287,8 @@ impl Inner {
         Ok(())
     }
 
-    /// Sends the stop command, and kills the server if it hasn't exited after 30 seconds.
+    /// Sends the stop command, and kills the server if it hasn't exited in time (30
+    /// seconds, or the recipe's `stop_timeout`).
     pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> {
         if self.cancel_install(id) {
             return Ok(());
@@ -322,26 +322,39 @@ impl Inner {
         }
     }
 
-    fn send_stop(self: &Arc<Self>, id: &str, process: ProcessHandle) {
-        let stop_command = self
-            .config(id)
+    /// The server's stop (a console command or a signal) and how long it may take.
+    pub(crate) fn stop_of(&self, id: &str) -> (String, Duration) {
+        self.config(id)
             .ok()
             .and_then(|c| self.recipe(&c.recipe))
-            .map_or_else(|| "stop".to_string(), |r| r.startup.stop);
+            .map_or_else(
+                || ("stop".to_string(), DEFAULT_STOP_TIMEOUT),
+                |r| {
+                    let timeout = r.stop_timeout();
+                    (r.startup.stop, timeout)
+                },
+            )
+    }
+
+    fn send_stop(self: &Arc<Self>, id: &str, process: ProcessHandle) {
+        let (stop_command, timeout) = self.stop_of(id);
         self.say(id, "Stopping the server…".into());
-        if stop_command == "^C" {
-            process.interrupt.notify_one();
+        if StopSignal::of(&stop_command).is_some() {
+            process.signal.notify_one();
         } else {
             let _ = process.stdin.send(stop_command);
         }
         let inner = self.clone();
         let id = id.to_string();
         self.rt.spawn(async move {
-            tokio::time::sleep(STOP_TIMEOUT).await;
+            tokio::time::sleep(timeout).await;
             if inner.is_same_process(&id, process.generation) {
                 inner.say(
                     &id,
-                    "The server didn't stop in 30 seconds, so it was killed.".into(),
+                    format!(
+                        "The server didn't stop in {}, so it was killed.",
+                        crate::catalog::recipe::duration_text(timeout)
+                    ),
                 );
                 process.kill.notify_one();
             }

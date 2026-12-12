@@ -122,6 +122,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 27015
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/steam/the-forest

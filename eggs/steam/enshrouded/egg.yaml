@@ -91,6 +91,7 @@ variables:
 raptr:
   arch:
   - amd64
+  stop_timeout: 2m
   players:
     query: source
   install:

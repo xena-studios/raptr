@@ -46,6 +46,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 42420
+    protocol: both
   backup:
     pre:
     - /autosavenow

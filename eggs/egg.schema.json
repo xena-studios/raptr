@@ -198,6 +198,20 @@
             "type": "string"
           }
         },
+        "port": {
+          "description": "The port players join on, when it isn't the library's guess for its kind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GamePort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stop_timeout": {
+          "description": "How long a stop may take before the server is killed: `90s`, `3m` (30 seconds\nwhen left out). Games that save a big world on the way out need longer."
+        },
         "players": {
           "description": "How to count players.",
           "anyOf": [
@@ -276,6 +290,40 @@
         }
       }
     },
+    "GamePort": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "The port a new server suggests.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "protocol": {
+          "description": "`tcp`, `udp` or `both` (when left out: `both`, or the library's guess).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Protocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp",
+        "both"
+      ]
+    },
     "PlayerQuery": {
       "type": "object",
       "properties": {
@@ -284,7 +332,7 @@
           "type": "string"
         },
         "port": {
-          "description": "The variable holding the port that answers; the game's port otherwise.",
+          "description": "The variable holding the port that answers, or `+1` / `-1` for the one next to\nthe game's port; the game's port otherwise.",
           "type": [
             "string",
             "null"
@@ -573,9 +621,19 @@
           "default": []
         },
         "stop": {
-          "description": "Typed into the console to stop the server. `^C` sends Ctrl-C instead.",
+          "description": "Typed into the console to stop the server. `^C` sends Ctrl-C instead, and\n`^SIGTERM` (or another `^SIG…`) that signal.",
           "type": "string",
           "default": "stop"
+        },
+        "stop_timeout": {
+          "description": "How long a stop may take before the server is killed, in seconds (30 when left\nout). Games that save a big world on the way out need longer.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -632,7 +690,8 @@
         },
         "protocol": {
           "description": "For ports: what players' traffic uses. Decides what UPnP forwards.",
-          "$ref": "#/$defs/Protocol"
+          "$ref": "#/$defs/Protocol",
+          "default": "tcp"
         },
         "min": {
           "type": [
@@ -711,14 +770,6 @@
           "type": "string",
           "const": "port"
         }
-      ]
-    },
-    "Protocol": {
-      "type": "string",
-      "enum": [
-        "tcp",
-        "udp",
-        "both"
       ]
     },
     "ConfigFile": {

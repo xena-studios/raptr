@@ -6,7 +6,7 @@ use std::process::Stdio;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::catalog::recipe::Protocol;
+use crate::catalog::recipe::{Protocol, StopSignal};
 use crate::{Error, Result};
 
 /// What to run.
@@ -18,6 +18,8 @@ pub(crate) struct Launch {
     /// Extra environment: the recipe's variables, plus `STARTUP`, `SERVER_PORT`, …
     pub env: Vec<(String, String)>,
     pub ports: Vec<(u16, Protocol)>,
+    /// Of `ports`, the admin ones (RCON): Docker publishes them on this computer only.
+    pub local_ports: Vec<u16>,
     pub memory_mb: Option<u64>,
 }
 
@@ -127,11 +129,12 @@ impl ServerChild {
         }
     }
 
-    /// Ctrl-C: how some servers (eggs with `stop = "^C"`) want to be stopped.
-    pub fn interrupt(&mut self) {
+    /// A stop signal: how some servers (eggs with `stop: ^C` or `^SIGTERM`) want to be
+    /// stopped.
+    pub fn signal(&mut self, signal: StopSignal) {
         match self {
-            ServerChild::Native(c) => c.interrupt(),
-            ServerChild::Docker(c) => c.kill("SIGINT"),
+            ServerChild::Native(c) => c.signal(signal),
+            ServerChild::Docker(c) => c.kill(signal.name()),
         }
     }
 }
@@ -218,18 +221,20 @@ mod native {
             self.child.wait().await
         }
 
-        pub fn interrupt(&mut self) {
+        pub fn signal(&mut self, signal: StopSignal) {
             #[cfg(unix)]
             if let Some(pid) = self.group {
                 // SAFETY: plain syscall to our own child process group.
                 unsafe {
-                    libc::kill(-(pid as i32), libc::SIGINT);
+                    libc::kill(-(pid as i32), signal.number());
                 }
             }
-            // Windows: Ctrl-C goes to the server's hidden console. If that fails, the
-            // stop timeout kills it as usual.
+            // Windows has no signals: Ctrl-C (the gentlest) goes to the server's hidden
+            // console. If that fails, it's killed.
             #[cfg(windows)]
-            if let Some(pid) = self.child.id()
+            if signal == StopSignal::Kill {
+                self.kill_tree();
+            } else if let Some(pid) = self.child.id()
                 && let Err(e) = windows_job::send_ctrl_c(pid)
             {
                 tracing::warn!("couldn't send Ctrl-C to the server: {e}");

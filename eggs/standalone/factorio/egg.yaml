@@ -87,6 +87,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 34197
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/factorio

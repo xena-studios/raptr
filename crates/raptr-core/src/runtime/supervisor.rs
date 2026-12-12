@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::sync::{Notify, broadcast, mpsc};
 
-use crate::catalog::recipe::{Recipe, RuntimeKind, TemplateContext};
+use crate::catalog::recipe::{Recipe, RuntimeKind, StopSignal, TemplateContext};
 use crate::model::BackendKind;
 use crate::runtime::backend::{Backend, Launch};
 use crate::server::{Inner, ensure_java};
@@ -25,8 +25,8 @@ pub(crate) struct ProcessHandle {
     /// Lines to type into the console.
     pub stdin: mpsc::UnboundedSender<String>,
     pub kill: Arc<Notify>,
-    /// Sends Ctrl-C (for servers whose stop command is `^C`).
-    pub interrupt: Arc<Notify>,
+    /// Sends the recipe's stop signal (for servers whose stop is `^C`, `^SIGTERM`, …).
+    pub signal: Arc<Notify>,
     /// Tells this run apart from the next one, so a late stop timeout can't kill it.
     pub generation: u64,
     pub pid: Option<u32>,
@@ -150,6 +150,7 @@ async fn prepare(
         cwd: folder,
         env,
         ports: recipe.ports(&config.values),
+        local_ports: recipe.admin_ports(&config.values),
         memory_mb: config.values.get("MEMORY").and_then(|m| m.parse().ok()),
     })
 }
@@ -219,7 +220,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
 
     let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<String>();
     let kill = Arc::new(Notify::new());
-    let interrupt = Arc::new(Notify::new());
+    let signal = Arc::new(Notify::new());
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
     let (lines, _) = broadcast::channel(256);
     let stop_pressed = inner.attach_process(
@@ -227,7 +228,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
         Some(ProcessHandle {
             stdin: stdin_tx,
             kill: kill.clone(),
-            interrupt: interrupt.clone(),
+            signal: signal.clone(),
             generation,
             pid: child.pid(),
             container: child.container(),
@@ -253,6 +254,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
             }
         }
     });
+    let stop_signal = StopSignal::of(&recipe.startup.stop).unwrap_or(StopSignal::Interrupt);
     let recipe = Arc::new(recipe);
     let readers = [
         spawn_reader(
@@ -273,7 +275,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
         ),
     ];
     let forwarding = config.upnp.then(|| {
-        let ports = recipe.ports(&config.values);
+        let ports = recipe.public_ports(&config.values);
         tokio::spawn(keep_forwarded(
             inner.clone(),
             id.to_string(),
@@ -308,7 +310,7 @@ async fn run_inner(inner: &Arc<Inner>, id: &str) -> Result<()> {
                 child.kill_tree();
                 break child.wait().await;
             }
-            _ = interrupt.notified() => child.interrupt(),
+            _ = signal.notified() => child.signal(stop_signal),
         }
     };
     // Anything the server left behind in its process group goes too.

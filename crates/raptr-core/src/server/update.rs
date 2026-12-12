@@ -21,7 +21,7 @@ use crate::storage::activity::Kind;
 use crate::storage::backup;
 use crate::{Error, Event, PendingInstall, Result, ServerConfig, ServerState};
 
-use super::{Core, Inner, STOP_TIMEOUT, blocking, install::install, lock};
+use super::{Core, Inner, blocking, install::install, lock};
 
 /// How long a check's answer is kept before the providers are asked again.
 pub const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
@@ -74,6 +74,11 @@ pub enum UpdateOutcome {
     },
     /// Stopped or killed during the update: the old build was put back.
     Cancelled,
+    /// Raptr has no builds to compare for this kind of server (Steam games, most eggs):
+    /// what it said instead of "up to date".
+    CantCheck {
+        why: String,
+    },
 }
 
 impl UpdateOutcome {
@@ -85,6 +90,7 @@ impl UpdateOutcome {
                 format!("Update failed, rolled back. {reason}")
             }
             UpdateOutcome::Cancelled => "Update cancelled; the old build was put back.".into(),
+            UpdateOutcome::CantCheck { why } => why.clone(),
         }
     }
 }
@@ -203,6 +209,10 @@ async fn check(inner: &Arc<Inner>, id: &str, force: bool) -> Result<ServerUpdate
 /// Finds the newest build and installs it safely. For the "Update server (safe)"
 /// schedule step and [`Core::safe_update`].
 pub(crate) async fn run(inner: &Arc<Inner>, id: &str, watch: Duration) -> Result<UpdateOutcome> {
+    if let Some(why) = cant_check(inner, id) {
+        inner.say(id, why.clone());
+        return Ok(UpdateOutcome::CantCheck { why });
+    }
     let update = check(inner, id, true).await?;
     let Some(to) = update.new_build else {
         let mut text = "No newer build is out; it's up to date.".to_string();
@@ -215,6 +225,30 @@ pub(crate) async fn run(inner: &Arc<Inner>, id: &str, watch: Duration) -> Result
         return Ok(UpdateOutcome::UpToDate);
     };
     safe_update(inner, id, to, Installer::Download, watch).await
+}
+
+/// Why Raptr can't tell whether this server is up to date, when it can't: it has no
+/// builds to compare (Steam games, most eggs). Never claim "up to date" for those.
+fn cant_check(inner: &Arc<Inner>, id: &str) -> Option<String> {
+    let config = inner.config(id).ok()?;
+    let recipe = inner.recipe(&config.recipe)?;
+    if recipe.provider.has_versions() {
+        return None;
+    }
+    let steam = recipe.steam.is_some() || recipe.uses_steamcmd();
+    Some(if steam {
+        format!(
+            "Raptr can't check {} for updates yet. Steam games download their updates \
+             when they start, if their auto update setting is on, or when reinstalled.",
+            recipe.name
+        )
+    } else {
+        format!(
+            "Raptr can't check {} for updates: it has no versions to compare. \
+             Reinstall it to get the newest.",
+            recipe.name
+        )
+    })
 }
 
 async fn safe_update(
@@ -563,6 +597,7 @@ async fn stop_and_wait(inner: &Arc<Inner>, id: &str) -> Result<()> {
         inner.stop(id)?;
     }
     let began = Instant::now();
+    let timeout = inner.stop_of(id).1;
     let mut killed = false;
     loop {
         if !matches!(
@@ -571,7 +606,7 @@ async fn stop_and_wait(inner: &Arc<Inner>, id: &str) -> Result<()> {
         ) {
             return Ok(());
         }
-        if began.elapsed() > STOP_TIMEOUT + Duration::from_secs(10) {
+        if began.elapsed() > timeout + Duration::from_secs(10) {
             if killed {
                 return Err(Error::InvalidState("The server didn't stop.".into()));
             }

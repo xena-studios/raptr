@@ -63,9 +63,17 @@ pub fn setup_empty() -> (tempfile::TempDir, Core) {
 
 /// A data folder with one installed fake server (`fake`) on a free port.
 pub fn setup() -> (tempfile::TempDir, Core, String) {
+    setup_with_egg(|egg| egg)
+}
+
+/// [`setup`], with the fake egg changed first (`stop: stop` → `stop: ^SIGTERM`).
+pub fn setup_with_egg(edit: impl Fn(String) -> String) -> (tempfile::TempDir, Core, String) {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
     write_fake_recipe(&paths);
+    let file = paths.eggs().join("fake").join("egg.yaml");
+    let egg = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, edit(egg)).unwrap();
     let config = ServerConfig {
         id: "fake".into(),
         name: "Fake".into(),

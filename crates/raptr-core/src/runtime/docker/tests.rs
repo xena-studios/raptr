@@ -63,16 +63,26 @@ fn intel_only_eggs_run_emulated_on_arm() {
 
 #[test]
 fn ports_map_both_protocols_once() {
-    let (exposed, bindings) = port_config(&[
-        (25565, Protocol::Both),
-        (25565, Protocol::Tcp),
-        (19132, Protocol::Udp),
-    ]);
-    assert_eq!(exposed, ["19132/udp", "25565/tcp", "25565/udp"]);
-    assert_eq!(bindings.len(), 3);
+    let (exposed, bindings) = port_config(
+        &[
+            (25565, Protocol::Both),
+            (25565, Protocol::Tcp),
+            (19132, Protocol::Udp),
+            (27020, Protocol::Tcp),
+        ],
+        &[27020],
+    );
+    assert_eq!(
+        exposed,
+        ["19132/udp", "25565/tcp", "25565/udp", "27020/tcp"]
+    );
+    assert_eq!(bindings.len(), 4);
     let binding = &bindings["19132/udp"].as_ref().unwrap()[0];
     assert_eq!(binding.host_ip.as_deref(), Some("0.0.0.0"));
     assert_eq!(binding.host_port.as_deref(), Some("19132"));
+    // RCON: this computer only.
+    let rcon = &bindings["27020/tcp"].as_ref().unwrap()[0];
+    assert_eq!(rcon.host_ip.as_deref(), Some("127.0.0.1"));
 }
 
 fn launch(memory_mb: Option<u64>) -> Launch {
@@ -81,6 +91,7 @@ fn launch(memory_mb: Option<u64>) -> Launch {
         cwd: PathBuf::from("/srv/one"),
         env: vec![("SERVER_PORT".into(), "25565".into())],
         ports: vec![(25565, Protocol::Tcp)],
+        local_ports: Vec::new(),
         memory_mb,
     }
 }

@@ -145,6 +145,10 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 28015
+    protocol: udp
+  stop_timeout: 2m
   players:
     query: source
     port: QUERY_PORT
