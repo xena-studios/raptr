@@ -698,7 +698,10 @@ test("databases: make a PostgreSQL one and a Valkey one from a server", async ({
   await page.goto("/#/databases");
   await expect(page.getByText(/PostgreSQL 17 · port 15432 on this computer/)).toBeVisible();
   await expect(page.getByText(/Valkey 8\.1 · port 16379 on this computer/)).toBeVisible();
-  await page.getByRole("main").getByRole("link", { name: /^Valkey smp_cache/ }).click();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^Valkey smp_cache/ })
+    .click();
   await expect(page.getByRole("heading", { name: "Database", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "New database", exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
