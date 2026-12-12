@@ -105,6 +105,11 @@ raptr:
     announce: say {text}
   players:
     query: source
+  backup:
+    skip:
+    - game/bin
+    - game/core
+    - game/csgo/*.vpk
   install:
     timeout: 4h
   workshop:

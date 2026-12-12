@@ -18,7 +18,7 @@ export default function GameConfig({ server }: { server: ServerDetails }) {
     <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
       <Section
         title="Config files"
-        description={`${server.recipe_name ?? "This game"}'s settings files. Open one in the editor; changes are used from the next start.`}
+        description={`${server.game ?? "This game"}'s settings files. Open one in the editor; changes are used from the next start.`}
         actions={
           <Button
             nativeButton={false}

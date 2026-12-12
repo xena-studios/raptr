@@ -409,21 +409,48 @@ pub(crate) fn restore_paths(
     Ok(wanted.len())
 }
 
-/// Replaces everything in `folder` (except the server's own settings) with a backup.
-pub(crate) fn restore_all(paths: &Paths, id: &str, name: &str, folder: &Path) -> Result<()> {
+/// Replaces everything in `folder` with a backup, except the server's own settings and
+/// the game's own files backups leave out (`skip`, from its recipe), which stay as they
+/// are.
+pub(crate) fn restore_all(
+    paths: &Paths,
+    id: &str,
+    name: &str,
+    folder: &Path,
+    skip: &[String],
+) -> Result<()> {
     let mut source = Source::open(paths, id, name)?;
     let items = source.items();
     source.check_complete(&items)?;
-    for entry in std::fs::read_dir(folder)
-        .map_err(Error::io("read", folder))?
+    clear(folder, "", skip)?;
+    write_items(&mut source, &items, folder)
+}
+
+/// Removes what's in `dir` (`rel` from the server's folder), keeping the server's own
+/// settings and what `skip` leaves out; folders holding some of that are gone into.
+fn clear(dir: &Path, rel: &str, skip: &[String]) -> Result<()> {
+    for entry in std::fs::read_dir(dir)
+        .map_err(Error::io("read", dir))?
         .flatten()
     {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if SKIP.contains(&name.as_str()) {
+        if rel.is_empty() && SKIP.contains(&name.as_str()) {
+            continue;
+        }
+        let here = if rel.is_empty() {
+            name
+        } else {
+            format!("{rel}/{name}")
+        };
+        if super::left_out(&here, skip) {
             continue;
         }
         let path = entry.path();
         let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if is_dir && super::holds_left_out(&here, skip) {
+            clear(&path, &here, skip)?;
+            continue;
+        }
         let removed = if is_dir {
             std::fs::remove_dir_all(&path)
         } else {
@@ -431,7 +458,7 @@ pub(crate) fn restore_all(paths: &Paths, id: &str, name: &str, folder: &Path) ->
         };
         removed.map_err(Error::io("delete", &path))?;
     }
-    write_items(&mut source, &items, folder)
+    Ok(())
 }
 
 /// Replaces the server's files with a backup's, after backing up the current ones.
@@ -448,6 +475,17 @@ pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, name: &str) -> Result<
     let _ = inner.set_busy(id, None);
     inner.emit(Event::BackupsChanged { id: id.into() });
     result
+}
+
+impl Inner {
+    /// What the server's backups leave out (its recipe's `backup_skip`).
+    pub(crate) fn backup_skip(&self, id: &str) -> Vec<String> {
+        self.config(id)
+            .ok()
+            .and_then(|c| self.recipe(&c.recipe))
+            .map(|r| r.backup_skip)
+            .unwrap_or_default()
+    }
 }
 
 async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()> {
@@ -477,7 +515,8 @@ async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()>
     let result = {
         let (paths, id, name) = (inner.paths.clone(), id.to_string(), name.clone());
         let folder = inner.paths.server(&id);
-        tokio::task::spawn_blocking(move || restore_all(&paths, &id, &name, &folder))
+        let skip = inner.backup_skip(&id);
+        tokio::task::spawn_blocking(move || restore_all(&paths, &id, &name, &folder, &skip))
             .await
             .map_err(|e| Error::Other(format!("restore task failed: {e}")))
             .and_then(|r| r)

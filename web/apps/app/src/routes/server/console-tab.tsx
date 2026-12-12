@@ -35,7 +35,7 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
         noCommands={
           server.takes_commands
             ? undefined
-            : `${server.recipe_name ?? "This game"} takes no console commands. Change it under Settings.`
+            : `${server.game ?? "This game"} takes no console commands. Change it under Settings.`
         }
         className="min-w-0 flex-1"
         toolbar={

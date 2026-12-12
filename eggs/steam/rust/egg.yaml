@@ -159,6 +159,8 @@ raptr:
     - server.save
     wait_for: regex:Saved [0-9,]+ ents
     timeout: 5m
+    skip:
+    - RustDedicated_Data
   source:
     repo: xena-studios/raptr
     path: eggs/steam/rust

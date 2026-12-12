@@ -106,7 +106,7 @@ async fn copy_delete_restore(store: Arc<dyn Store>, key: Option<Key>) {
         .await
         .unwrap();
     assert_eq!(list(&paths, "s").len(), 1);
-    restore_all(&paths, "s", &made.name, &paths.server("s")).unwrap();
+    restore_all(&paths, "s", &made.name, &paths.server("s"), &[]).unwrap();
     assert_eq!(
         std::fs::read(paths.server("s").join("server.properties")).unwrap(),
         b"motd=one"
@@ -275,7 +275,7 @@ async fn retention_and_collecting_at_the_destination() {
         sync::download(&paths2, "s", &repo, name, true)
             .await
             .unwrap();
-        restore_all(&paths2, "s", name, &paths2.server("s")).unwrap();
+        restore_all(&paths2, "s", name, &paths2.server("s"), &[]).unwrap();
     }
     assert_eq!(
         std::fs::read(paths2.server("s").join("server.properties")).unwrap(),
