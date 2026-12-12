@@ -99,6 +99,15 @@ test("make a server from the library", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a game's yes/no settings are switches when making a server", async ({ page }) => {
+  await page.goto("/#/new");
+  await page.getByRole("button", { name: /^Valheim/ }).click();
+  const listed = page.getByRole("checkbox", { name: /List publicly/ });
+  await expect(listed).toBeChecked();
+  await listed.click();
+  await expect(listed).not.toBeChecked();
+});
+
 test("start and stop from the server page", async ({ page }) => {
   await page.goto("/#/servers/valheim/console");
   // The sidebar says the state too, so look in the server's header.

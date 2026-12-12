@@ -9,14 +9,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
+import { toggleOf } from "@/lib/toggle";
 import { useAction } from "@/lib/use-action";
 import type { Entry, Preset } from "../new";
 
 type Runtime = "native" | "container";
 type Variable = Entry["variables"][number];
 
-// Memory and ports have good defaults; they wait under Advanced (unless one must be filled).
-const tucked = (v: Variable) => !(v.required && !v.default) && /^(MEMORY|.*PORT)$/.test(v.key);
+// Memory, ports and what the egg marks advanced wait under Advanced (unless one must be
+// filled).
+const tucked = (v: Variable) =>
+  !(v.required && !v.default) && (v.advanced || /^(MEMORY|.*PORT)$/.test(v.key));
 // Words for variables whose egg label says less than it could.
 const LABELS: Record<string, string> = { MOTD: "Message in the server list" };
 
@@ -74,29 +77,49 @@ export function Configure({
     if (ready) create.mutate();
   }
 
-  const variable = (v: Variable) => (
-    <Field key={v.key} label={LABELS[v.key] ?? v.label} htmlFor={`v-${v.key}`} help={v.help}>
-      {v.options && v.options.length > 0 ? (
-        <Select
-          id={`v-${v.key}`}
-          value={values[v.key] ?? v.default}
-          onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
+  const variable = (v: Variable) => {
+    const toggle = toggleOf(v.options);
+    if (toggle)
+      return (
+        <CheckRow
+          key={v.key}
+          checked={(values[v.key] ?? v.default) === toggle.on}
+          onChange={(on) => setValues({ ...values, [v.key]: on ? toggle.on : toggle.off })}
         >
-          {v.options.map((o) => (
-            <option key={o}>{o}</option>
-          ))}
-        </Select>
-      ) : (
-        <Input
-          id={`v-${v.key}`}
-          placeholder={v.default}
-          value={values[v.key] ?? ""}
-          required={v.required && !v.default}
-          onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
-        />
-      )}
-    </Field>
-  );
+          <span className="font-medium">{LABELS[v.key] ?? v.label}</span>
+          {v.help && (
+            <span className="mt-0.5 block text-xs text-pretty text-muted-foreground">{v.help}</span>
+          )}
+        </CheckRow>
+      );
+    return (
+      <Field key={v.key} label={LABELS[v.key] ?? v.label} htmlFor={`v-${v.key}`} help={v.help}>
+        {v.options && v.options.length > 0 ? (
+          <Select
+            id={`v-${v.key}`}
+            value={values[v.key] ?? v.default}
+            onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
+          >
+            {v.options.map((o) => (
+              <option key={o}>{o}</option>
+            ))}
+          </Select>
+        ) : (
+          <Input
+            id={`v-${v.key}`}
+            type={v.kind === "text" ? "text" : "number"}
+            min={v.min ?? (v.kind === "port" ? 1 : undefined)}
+            max={v.max ?? (v.kind === "port" ? 65535 : undefined)}
+            placeholder={v.default}
+            value={values[v.key] ?? ""}
+            required={v.required && !v.default}
+            onChange={(e) => setValues({ ...values, [v.key]: e.target.value })}
+            className={v.kind === "text" ? undefined : "font-mono"}
+          />
+        )}
+      </Field>
+    );
+  };
 
   return (
     <form onSubmit={submit} className="flex max-w-2xl flex-col gap-6">

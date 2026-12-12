@@ -571,6 +571,15 @@ pub(super) fn settings_of(r: &crate::Recipe) -> Vec<p::Setting> {
             help: v.help.clone(),
             options: v.options.clone(),
             required: v.required,
+            kind: match v.kind {
+                crate::catalog::recipe::VariableKind::String => "text",
+                crate::catalog::recipe::VariableKind::Int => "number",
+                crate::catalog::recipe::VariableKind::Port => "port",
+            }
+            .into(),
+            advanced: v.advanced,
+            min: v.min,
+            max: v.max,
         })
         .collect()
 }
