@@ -132,7 +132,10 @@ const PG_SOCKET: &str = "/var/run/postgresql";
 /// - MariaDB: half for InnoDB's buffer pool, about a hundred connections at 512 MB.
 /// - PostgreSQL: a quarter for shared buffers, as many connections as MariaDB.
 /// - Valkey: three quarters for data (room to save in the background), never evicting
-///   (a plugin's data isn't a cache), saved every minute something changed and at stop.
+///   (a plugin's data isn't a cache). Every change goes to its append-only file, flushed
+///   to disk every second (so a crash loses about a second at most), which starts with a
+///   snapshot of the data and is rewritten as it grows; a snapshot (`dump.rdb`) is also
+///   saved every minute something changed and at stop.
 pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
     let connections = (memory_mb / 5).clamp(50, 500);
     match engine {
@@ -168,7 +171,9 @@ pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
                 ("--maxmemory", format!("{data}mb")),
                 ("--maxmemory-policy", "noeviction".into()),
                 ("--save", "60 1".into()),
-                ("--appendonly", "no".into()),
+                ("--appendonly", "yes".into()),
+                ("--appendfsync", "everysec".into()),
+                ("--aof-use-rdb-preamble", "yes".into()),
                 // Backups ask for the data as a replica would: written to disk first, so
                 // the copy is exactly the file.
                 ("--repl-diskless-sync", "no".into()),
@@ -179,6 +184,42 @@ pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
             .into_iter()
             .flat_map(|(k, v)| [k.to_string(), v])
             .collect()
+        }
+    }
+}
+
+/// Asks a Valkey host's next start to load its `dump.rdb` (a backup or import just put
+/// there) in place of its append-only file: put in its data folder with the file.
+pub const VALKEY_LOAD_MARK: &str = ".raptr-load-rdb";
+/// Valkey's append-only files (its defaults for `appenddirname` and `appendfilename`).
+const VALKEY_AOF_DIR: &str = "appendonlydir";
+const VALKEY_AOF_FILE: &str = "appendonly.aof";
+
+/// The container's command: the engine's server with `args` (its image's entrypoint
+/// starts it). Valkey's first makes its `dump.rdb` the base of its append-only file when
+/// it has none (a host from before Raptr turned it on) or [`VALKEY_LOAD_MARK`] asks for
+/// it, since with the file on, Valkey reads only it and would start empty. Then its
+/// entrypoint gives the data to its own user and starts it as that user.
+pub fn container_cmd(engine: DbEngine, args: Vec<String>) -> Vec<String> {
+    match engine {
+        DbEngine::Mariadb | DbEngine::Postgres => args,
+        DbEngine::Valkey => {
+            let (dir, file) = (VALKEY_AOF_DIR, VALKEY_AOF_FILE);
+            let script = format!(
+                "set -e; cd {data}; \
+                 if [ -f {mark} ] || {{ [ ! -f {dir}/{file}.manifest ] && [ -f {dump} ]; }}; then \
+                 rm -rf {dir}.raptr && mkdir {dir}.raptr; \
+                 if [ -f {dump} ]; then cp {dump} {dir}.raptr/{file}.1.base.rdb && \
+                 printf 'file {file}.1.base.rdb seq 1 type b\\n' > {dir}.raptr/{file}.manifest; fi; \
+                 rm -rf {dir} && mv {dir}.raptr {dir} && rm -f {mark}; fi; \
+                 exec docker-entrypoint.sh valkey-server \"$@\"",
+                data = VALKEY.data_dir,
+                mark = VALKEY_LOAD_MARK,
+                dump = VALKEY_DUMP_FILE,
+            );
+            let mut cmd = vec!["sh".to_string(), "-c".into(), script, "raptr".into()];
+            cmd.extend(args);
+            cmd
         }
     }
 }
@@ -1117,6 +1158,29 @@ mod tests {
         assert!(pair("--maxmemory-policy", "noeviction"));
         assert!(pair("--aclfile", "/etc/raptr-users.acl"));
         assert!(pair("--save", "60 1"));
+        // Every change on disk within a second.
+        assert!(pair("--appendonly", "yes"));
+        assert!(pair("--appendfsync", "everysec"));
+        assert!(pair("--aof-use-rdb-preamble", "yes"));
+    }
+
+    #[test]
+    fn valkey_starts_from_its_snapshot_when_it_has_no_append_only_file() {
+        let args = vec!["--maxmemory".to_string(), "96mb".into()];
+        assert_eq!(container_cmd(DbEngine::Mariadb, args.clone()), args);
+        let cmd = container_cmd(DbEngine::Valkey, args.clone());
+        assert_eq!(cmd[..2], ["sh", "-c"]);
+        assert_eq!(cmd[3], "raptr");
+        assert_eq!(cmd[4..], args);
+        let script = &cmd[2];
+        assert!(script.contains("[ -f .raptr-load-rdb ]"), "{script}");
+        assert!(
+            script.contains("[ ! -f appendonlydir/appendonly.aof.manifest ] && [ -f dump.rdb ]")
+        );
+        assert!(script.contains("cp dump.rdb appendonlydir.raptr/appendonly.aof.1.base.rdb"));
+        assert!(script.contains("'file appendonly.aof.1.base.rdb seq 1 type b\\n'"));
+        // Started by the image's entrypoint, so as its own user.
+        assert!(script.ends_with("exec docker-entrypoint.sh valkey-server \"$@\""));
     }
 
     #[test]

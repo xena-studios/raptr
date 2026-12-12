@@ -657,7 +657,7 @@ async fn start_container(
         image: image.clone(),
         labels: container_labels.clone(),
         env: engines::env(host.engine, init),
-        cmd: cmd.clone(),
+        cmd: engines::container_cmd(host.engine, cmd.clone()),
         volume: volume.clone(),
         data_dir: spec.data_dir.to_string(),
         network: name.clone(),

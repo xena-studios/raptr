@@ -356,7 +356,12 @@ async fn put_one(
         engines::Restore::DataFile(data_file) => {
             let bytes = std::fs::read(file).map_err(Error::io("read", file))?;
             let users = host::file_users(inner, h)?;
-            return host::restart_with(inner, h, &users, &[(data_file, &bytes)]).await;
+            // Loaded in place of its append-only file at the start.
+            let files = [
+                (data_file, bytes.as_slice()),
+                (engines::VALKEY_LOAD_MARK, &[][..]),
+            ];
+            return host::restart_with(inner, h, &users, &files).await;
         }
     }
     // Its user, with its saved password (dumps leave users out), and its read-only user.
