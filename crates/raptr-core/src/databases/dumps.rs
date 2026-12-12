@@ -343,6 +343,21 @@ pub(crate) async fn restore_database(
         .database(id)
         .cloned()
         .ok_or_else(|| Error::InvalidState(format!("There's no database {id}.")))?;
+    // A server's backup says what it holds: checked before anything starts.
+    if let DumpSource::Server { server, backup } = from {
+        let holds = backup::list(&inner.paths, server).iter().any(|b| {
+            b.name == *backup
+                && b.databases
+                    .iter()
+                    .any(|held| held.id == id && held.file.is_some())
+        });
+        if !holds {
+            return Err(Error::InvalidState(format!(
+                "The backup {backup} doesn't hold {}.",
+                d.name
+            )));
+        }
+    }
     let lock = inner.dbs.host_lock(&d.host);
     let guard = lock.lock().await;
     let users: Vec<String> = inner
