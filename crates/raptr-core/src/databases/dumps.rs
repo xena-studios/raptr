@@ -214,6 +214,21 @@ pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, backup_name: &str) -> 
     result.map_err(|e| Error::Other(format!("Restoring {} failed: {e}", host.name)))
 }
 
+/// Puts one of the host's backups into the running host (its users with their saved
+/// passwords too), with nothing dumped first: a host just set up on a new volume, or one
+/// an update is rolling back. The caller holds its lock.
+pub(crate) async fn load_backup(
+    inner: &Arc<Inner>,
+    host: &DbHost,
+    backup_name: &str,
+) -> Result<()> {
+    let dir = temp_dir(&inner.paths, &host.id);
+    let result = load(inner, host, backup_name, &dir).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = host::refresh_sizes(inner, &host.id).await;
+    result
+}
+
 async fn load(
     inner: &Arc<Inner>,
     host: &DbHost,
@@ -646,6 +661,7 @@ async fn tick(inner: &Arc<Inner>) {
     let paths = inner.paths.clone();
     let hosts: Vec<String> = state.hosts.iter().map(|h| h.id.clone()).collect();
     let _ = tokio::task::spawn_blocking(move || prune_deleted(&paths, &hosts)).await;
+    super::updates::prune_old_volumes(inner).await;
 }
 
 /// Deletes, after 30 days, the backups of hosts that are gone and the safety dumps

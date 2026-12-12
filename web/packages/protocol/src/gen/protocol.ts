@@ -1567,6 +1567,11 @@ export type DbHostsListResult = {
    */
   version: string;
   /**
+   * The release it runs: "11.4.14" (its line, when Raptr's versions table doesn't
+   * have its image).
+   */
+  release: string;
+  /**
    * Its port on this computer (127.0.0.1 only).
    */
   port: number;
@@ -1608,6 +1613,11 @@ export interface DbHostCreateParams {
    * Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).
    */
   memory_mb?: number | null;
+  /**
+   * A version ("11.4", "11.8", "17", "18", "8.1", "9.1") or one of its tested
+   * releases; defaults to the engine's first version, newest release.
+   */
+  version?: string | null;
 }
 
 export type DbHostCreateResult = {
@@ -1622,6 +1632,11 @@ export type DbHostCreateResult = {
    * The version line: "11.4", "17", "8.1".
    */
   version: string;
+  /**
+   * The release it runs: "11.4.14" (its line, when Raptr's versions table doesn't
+   * have its image).
+   */
+  release: string;
   /**
    * Its port on this computer (127.0.0.1 only).
    */
@@ -1897,6 +1912,129 @@ export interface DbHostRestoreParams {
 }
 
 export interface DbHostRestoreResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** What a database host can update to: a newer patch release of its version (an update in place) and newer versions (major moves), plus how its latest update went (steps, and whether it rolled back) and, after a major move, the version it can go back to. */
+export interface DbHostUpdatesParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+}
+
+/**
+ * What a database host can update to.
+ */
+export interface DbHostUpdatesResult {
+  id: string;
+  /**
+   * The version line: "11.4".
+   */
+  version: string;
+  /**
+   * The release it runs: "11.4.13".
+   */
+  release: string;
+  /**
+   * A newer release of its version, which db_host_update installs in place (backed up
+   * first, rolled back if it doesn't check clean).
+   */
+  patch: string | null;
+  /**
+   * Newer versions ("11.8"): each a major move with db_host_update's to, into a new
+   * volume, with every linked server stopped first.
+   */
+  majors: string[];
+  /**
+   * After a major move: the version db_host_go_back returns to, for 7 days.
+   */
+  go_back: {
+    /**
+     * The version it ran before: "11.4".
+     */
+    version: string;
+    /**
+     * Until when its old data is kept (RFC 3339).
+     */
+    until: string;
+  } | null;
+  /**
+   * Its latest update since Raptr started.
+   */
+  progress: {
+    /**
+     * The release it ran: "11.4.13".
+     */
+    from: string;
+    /**
+     * The release it's going to: "11.4.14".
+     */
+    to: string;
+    /**
+     * A move to another version, into a new volume.
+     */
+    major: boolean;
+    /**
+     * How a host's update is going.
+     */
+    state: ("running" | "done") | "rolled_back" | "failed";
+    /**
+     * What it did so far, oldest first.
+     */
+    steps: string[];
+    /**
+     * What it's doing right now (a download's progress).
+     */
+    detail: string | null;
+    /**
+     * How it ended, in a sentence.
+     */
+    message: string | null;
+  } | null;
+}
+
+/** Update a database host. Without to: its newer patch release, in place (backed up first, checked after, rolled back to the old release and the backup if it doesn't check clean). With to (a newer version from db_host_updates, e.g. "11.8"): a major move, with every linked server stopped first, into a new volume, the old one kept 7 days for db_host_go_back. Returns at once; follow it with db_host_updates. Ask the user first and pass confirm. */
+export interface DbHostUpdateParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * Empty: its newer patch release. Or a version from db_host_updates' majors ("11.8")
+   * for a major move, or one of its releases.
+   */
+  to?: string | null;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DbHostUpdateResult {
+  id: string;
+  from: string;
+  to: string;
+  major: boolean;
+  next: string;
+}
+
+/** Within 7 days of a major move, put a database host back on the version and data it had before. What was written since the move is backed up, then left behind. Linked servers must be stopped. Destructive: ask the user first. */
+export interface DbHostGoBackParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DbHostGoBackResult {
   /**
    * What happened, in a sentence.
    */
@@ -7056,6 +7194,9 @@ export interface Methods {
   db_host_backups: { params: DbHostBackupsParams; result: DbHostBackupsResult; readOnly: true; destructive: false };
   db_host_backup: { params: DbHostBackupParams; result: DbHostBackupResult; readOnly: false; destructive: false };
   db_host_restore: { params: DbHostRestoreParams; result: DbHostRestoreResult; readOnly: false; destructive: true };
+  db_host_updates: { params: DbHostUpdatesParams; result: DbHostUpdatesResult; readOnly: true; destructive: false };
+  db_host_update: { params: DbHostUpdateParams; result: DbHostUpdateResult; readOnly: false; destructive: false };
+  db_host_go_back: { params: DbHostGoBackParams; result: DbHostGoBackResult; readOnly: false; destructive: true };
   databases_list: { params: DatabasesListParams; result: DatabasesListResult; readOnly: true; destructive: false };
   database_create: { params: DatabaseCreateParams; result: DatabaseCreateResult; readOnly: false; destructive: false };
   database_delete: { params: DatabaseDeleteParams; result: DatabaseDeleteResult; readOnly: false; destructive: true };
@@ -7177,4 +7318,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_backups","db_host_backup","db_host_restore","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];

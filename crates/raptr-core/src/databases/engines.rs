@@ -860,6 +860,79 @@ pub fn drop_for_restore_sql(engine: DbEngine, name: &str) -> String {
     }
 }
 
+// Checks after an update ------------------------------------------------------------
+
+/// MariaDB's check of every table in `databases` (`mariadb-check`), as the admin.
+/// [`check_problem`] reads its output.
+pub fn mariadb_check_command(databases: &[String]) -> Vec<String> {
+    let mut cmd = vec![
+        "mariadb-check".into(),
+        format!("--defaults-extra-file={SECRETS_DIR}/{ROOT_OPTIONS_FILE}"),
+        "--databases".into(),
+    ];
+    cmd.extend(databases.iter().cloned());
+    cmd
+}
+
+/// What the admin client runs to check a host after an update ([`admin_command`]): a
+/// query in each PostgreSQL database (connecting to it reads its catalog), Valkey's
+/// `PING` and `DBSIZE`. MariaDB's is [`mariadb_check_command`].
+pub fn check_sql(engine: DbEngine, databases: &[String]) -> String {
+    match engine {
+        DbEngine::Mariadb => "SELECT 1;\n".into(),
+        DbEngine::Postgres => {
+            let mut sql = String::new();
+            for d in databases {
+                sql.push_str(&format!(
+                    "\\connect {}\nSELECT count(*) FROM pg_catalog.pg_class;\n",
+                    psql_arg(d)
+                ));
+            }
+            if sql.is_empty() {
+                sql.push_str("SELECT 1;\n");
+            }
+            sql
+        }
+        DbEngine::Valkey => "PING\nDBSIZE\n".into(),
+    }
+}
+
+/// What's wrong according to a check's output, if anything: a table `mariadb-check`
+/// reports an error for, a PostgreSQL database with no answer, Valkey not answering
+/// `PONG` and a number of keys.
+pub fn check_problem(engine: DbEngine, databases: &[String], output: &str) -> Option<String> {
+    let lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    match engine {
+        DbEngine::Mariadb => {
+            // "db.table   OK", or the table's name and then "error    : Corrupt".
+            let mut table = "";
+            for line in &lines {
+                if line.starts_with("error") {
+                    let what = line.split_once(':').map_or(*line, |(_, w)| w.trim());
+                    return Some(format!("{table}: {what}"));
+                }
+                if !line.starts_with("note") && !line.starts_with("warning") {
+                    table = line.split_whitespace().next().unwrap_or_default();
+                }
+            }
+            None
+        }
+        DbEngine::Postgres => {
+            let answers = lines.iter().filter(|l| l.parse::<u64>().is_ok()).count();
+            let wanted = databases.len().max(1);
+            (answers < wanted).then(|| format!("{answers} of {wanted} databases answered"))
+        }
+        DbEngine::Valkey => match lines.as_slice() {
+            ["PONG", keys] if keys.parse::<u64>().is_ok() => None,
+            _ => Some(format!("it answered \"{}\"", lines.join(" "))),
+        },
+    }
+}
+
 /// `'user'@'%'`: from any address, since servers reach it from this computer (through
 /// the published port) or from their containers.
 fn account(user: &str) -> String {
@@ -887,6 +960,31 @@ mod tests {
         assert_eq!(spec(DbEngine::Postgres).first_port, 15432);
         assert_eq!(spec(DbEngine::Valkey).first_port, 16379);
         assert_eq!(spec(DbEngine::Valkey).default_memory_mb, 128);
+    }
+
+    #[test]
+    fn checks_after_an_update() {
+        let dbs = vec!["a".to_string(), "b".to_string()];
+        let cmd = mariadb_check_command(&dbs);
+        assert_eq!(cmd[0], "mariadb-check");
+        assert!(cmd.ends_with(&["--databases".into(), "a".into(), "b".into()]));
+        let ok = "a.t1                                               OK\nb.t2\nnote     : The storage engine for the table doesn't support check\n";
+        assert_eq!(check_problem(DbEngine::Mariadb, &dbs, ok), None);
+        let bad = "a.t1   OK\nb.t2\nerror    : Corrupt\n";
+        assert_eq!(
+            check_problem(DbEngine::Mariadb, &dbs, bad).as_deref(),
+            Some("b.t2: Corrupt")
+        );
+
+        let sql = check_sql(DbEngine::Postgres, &dbs);
+        assert_eq!(sql.matches("\\connect").count(), 2, "{sql}");
+        assert!(sql.contains("\\connect 'b'"));
+        assert_eq!(check_problem(DbEngine::Postgres, &dbs, "12\n14\n"), None);
+        assert!(check_problem(DbEngine::Postgres, &dbs, "12\n").is_some());
+        assert_eq!(check_problem(DbEngine::Postgres, &[], "1\n"), None);
+
+        assert_eq!(check_problem(DbEngine::Valkey, &dbs, "PONG\n3\n"), None);
+        assert!(check_problem(DbEngine::Valkey, &dbs, "LOADING\n").is_some());
     }
 
     #[test]

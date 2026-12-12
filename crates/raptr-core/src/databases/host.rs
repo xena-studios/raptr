@@ -57,12 +57,29 @@ pub fn docker_name(paths: &Paths, host: &str) -> String {
     format!("raptr-db-{}-{host}", scope(paths))
 }
 
+/// The volume holding a host's data: named like its container, or (after a major move)
+/// its own.
+pub fn volume_of(paths: &Paths, host: &DbHost) -> String {
+    host.volume
+        .clone()
+        .unwrap_or_else(|| docker_name(paths, &host.id))
+}
+
+/// The image a host runs (pinned by digest).
+pub(crate) fn image_of(host: &DbHost) -> String {
+    if host.image.is_empty() {
+        engines::spec(host.engine).image.to_string()
+    } else {
+        host.image.clone()
+    }
+}
+
 /// The name container servers reach a host by, on its network.
 pub fn alias(host: &str) -> String {
     format!("db-{host}")
 }
 
-fn labels(paths: &Paths, host: &str) -> HashMap<String, String> {
+pub(crate) fn labels(paths: &Paths, host: &str) -> HashMap<String, String> {
     HashMap::from([
         ("raptr.db".to_string(), host.to_string()),
         ("raptr.data".to_string(), scope(paths)),
@@ -532,8 +549,10 @@ async fn start_container(
     let paths = &inner.paths;
     let spec = engines::spec(host.engine);
     let name = docker_name(paths, &host.id);
+    let volume = volume_of(paths, host);
+    let image = image_of(host);
     let labels = labels(paths, &host.id);
-    let exists = db::volume_exists(docker, &name).await?;
+    let exists = db::volume_exists(docker, &volume).await?;
     if setup == Setup::Keep && !exists {
         return Err(Error::InvalidState(format!(
             "There's no volume of {} to keep. Restore a backup instead.",
@@ -553,7 +572,7 @@ async fn start_container(
         .await);
     }
     let password = secrets::require(paths, &admin_key(&host.id))?;
-    docker::ensure_image(docker, spec.image, None, say).await?;
+    docker::ensure_image(docker, &image, None, say).await?;
     db::ensure_network(docker, &name, &labels).await?;
     // The old container goes first: it holds the volume, and its port. (It isn't running:
     // a running one is never replaced.)
@@ -564,16 +583,16 @@ async fn start_container(
     // setup made; never over one that may hold data.
     let mut made_now = false;
     if !exists {
-        db::create_volume(docker, &name, &labels).await?;
+        db::create_volume(docker, &volume, &labels).await?;
         made_now = true;
     }
     let make = |init: bool, port: u16| DbContainer {
         name: name.clone(),
-        image: spec.image.to_string(),
+        image: image.clone(),
         labels: labels.clone(),
         env: engines::env(host.engine, init),
         cmd: engines::server_args(host.engine, host.memory_mb),
-        volume: name.clone(),
+        volume: volume.clone(),
         data_dir: spec.data_dir.to_string(),
         network: name.clone(),
         alias: alias(&host.id),
@@ -601,7 +620,7 @@ async fn start_container(
                     &format!(
                         "its volume was replaced by an empty or different one. If that's the \
                          data it had, choose Keep it; to restore a backup instead, remove the \
-                         volume first (docker volume rm {name})"
+                         volume first (docker volume rm {volume})"
                     ),
                 )
                 .await);
@@ -609,8 +628,8 @@ async fn start_container(
             (None, _) if unfinished && !data => {
                 // Raptr's own setup that never got going: nothing in it to keep.
                 docker::remove(docker, &name).await;
-                db::remove_volume(docker, &name).await?;
-                db::create_volume(docker, &name, &labels).await?;
+                db::remove_volume(docker, &volume).await?;
+                db::create_volume(docker, &volume, &labels).await?;
                 made_now = true;
                 init = true;
             }
@@ -618,9 +637,9 @@ async fn start_container(
             (None, _) => {
                 docker::remove(docker, &name).await;
                 return Err(Error::InvalidState(format!(
-                    "A volume called {name} is already there and holds data Raptr didn't set \
+                    "A volume called {volume} is already there and holds data Raptr didn't set \
                      up for {}. Choose Keep it to use it as this host's data, or remove it \
-                     (docker volume rm {name}) to set the host up afresh.",
+                     (docker volume rm {volume}) to set the host up afresh.",
                     host.name
                 )));
             }
@@ -708,7 +727,7 @@ async fn start_container(
     if result.is_err() && made_now {
         // Made in this attempt and never set up: nothing in it to keep.
         docker::remove(docker, &name).await;
-        let _ = db::remove_volume(docker, &name).await;
+        let _ = db::remove_volume(docker, &volume).await;
         let _ = inner.dbs.modify(paths, |s| {
             if let Some(h) = s.hosts.iter_mut().find(|h| h.id == host.id) {
                 h.setup_mark = None;
@@ -1002,10 +1021,17 @@ pub(crate) async fn refresh_sizes(inner: &Inner, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Removes the host's container, volume and network.
+/// Removes the host's container, volumes (with one kept for "Go back") and network.
 pub(crate) async fn remove_all(inner: &Inner, docker: &Docker, id: &str) -> Result<()> {
     let name = docker_name(&inner.paths, id);
     docker::remove(docker, &name).await;
+    if let Ok(h) = host(inner, id) {
+        db::remove_volume(docker, &volume_of(&inner.paths, &h)).await?;
+        if let Some(p) = &h.previous {
+            let old = p.volume.clone().unwrap_or_else(|| name.clone());
+            db::remove_volume(docker, &old).await?;
+        }
+    }
     db::remove_volume(docker, &name).await?;
     // Its own network and those it shares with servers.
     for network in db::networks_of(docker, &labels(&inner.paths, id)).await {
@@ -1025,6 +1051,7 @@ pub(crate) async fn remove_all(inner: &Inner, docker: &Docker, id: &str) -> Resu
 /// At launch: each host's state as the container engine has it (without starting the
 /// engine), and a stop scheduled for running hosts no server needs.
 pub(crate) async fn reconcile(inner: &Arc<Inner>) {
+    super::updates::finish_cut_short(inner).await;
     let state = inner.dbs.snapshot();
     let docker = docker::connect().await.ok();
     for h in &state.hosts {

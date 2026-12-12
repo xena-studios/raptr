@@ -340,6 +340,21 @@ pub static METHODS: &[Method] = &[
         "Put a database host's databases back as they were in one of its backups (what's there now is backed up first). Destructive: ask the user first.",
     )
     .destructive(),
+    method::<DbHostId, DbHostUpdates>(
+        "db_host_updates",
+        "What a database host can update to: a newer patch release of its version (an update in place) and newer versions (major moves), plus how its latest update went (steps, and whether it rolled back) and, after a major move, the version it can go back to.",
+    )
+    .read_only(),
+    method::<DbHostUpdate, DbHostUpdateStarted>(
+        "db_host_update",
+        "Update a database host. Without to: its newer patch release, in place (backed up first, checked after, rolled back to the old release and the backup if it doesn't check clean). With to (a newer version from db_host_updates, e.g. \"11.8\"): a major move, with every linked server stopped first, into a new volume, the old one kept 7 days for db_host_go_back. Returns at once; follow it with db_host_updates. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DbHostGoBack, Done>(
+        "db_host_go_back",
+        "Within 7 days of a major move, put a database host back on the version and data it had before. What was written since the move is backed up, then left behind. Linked servers must be stopped. Destructive: ask the user first.",
+    )
+    .destructive(),
     method::<DatabasesList, Vec<DatabaseView>>(
         "databases_list",
         "Databases, or one server's linked databases: their host, name, user, size and the servers they're linked to. Never their passwords.",
