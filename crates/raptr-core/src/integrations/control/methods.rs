@@ -336,6 +336,13 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             let q: p::UpdateCheck = parse(params)?;
             server(core, &q.id)?;
             let update = core.check_server_update(&q.id, q.force).await?;
+            let steam = core
+                .server(&q.id)
+                .and_then(|s| {
+                    core.recipe(&s.config.recipe)
+                        .map(|r| r.steam_app(&s.config.values).is_some())
+                })
+                .unwrap_or(false);
             let next = if update.new_build.is_some() {
                 "Call update_server to install the new build safely (it backs up first and \
                  rolls back if it doesn't run). A newer game version is never installed by \
@@ -349,6 +356,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                 build: update.build,
                 new_build: update.new_build,
                 new_version: update.new_version,
+                steam,
                 next: next.into(),
             })
         }

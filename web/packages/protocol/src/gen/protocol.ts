@@ -1927,7 +1927,7 @@ export interface BackupDestinationDeleteResult {
   message: string;
 }
 
-/** Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true. */
+/** Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock, and Steam games' builds), and whether a newer game version exists (reported only: changing version is the user's call). Cached for a few hours unless force is true. */
 export interface UpdateCheckParams {
   /**
    * The server's id, from list_servers.
@@ -1953,6 +1953,11 @@ export interface UpdateCheckResult {
    * A newer game version: the user's call, never installed by update_server.
    */
   new_version: string | null;
+  /**
+   * A Steam game: an update backs up its saves and settings, but if the new build
+   * doesn't run, Steam can't put the older one back.
+   */
+  steam: boolean;
   next: string;
 }
 

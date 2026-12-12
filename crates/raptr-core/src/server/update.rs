@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::catalog::providers;
+use crate::runtime::steam;
 use crate::schedules::{self, Schedule};
 use crate::storage::activity::Kind;
 use crate::storage::backup;
@@ -156,6 +157,27 @@ async fn check(inner: &Arc<Inner>, id: &str, force: bool) -> Result<ServerUpdate
         build: build.clone(),
         ..Default::default()
     };
+    // Steam games: the installed build against Steam's newest on the same branch.
+    if let Some(app) = recipe.steam_app(&config.values)
+        && config.installed.is_some()
+    {
+        let folder = inner.paths.server(id);
+        let Some(installed) = steam::installed_build(&folder, app.app_id) else {
+            return Ok(update);
+        };
+        update.build = Some(format!("build {installed}"));
+        match steam::latest_build(&inner.http, app.app_id, app.beta.as_deref()).await {
+            Ok(latest) => {
+                update.new_build = (latest > installed).then(|| format!("build {latest}"));
+            }
+            Err(e) => {
+                tracing::debug!("update check for {id}: {e}");
+                return previous.map(|(_, u)| u).ok_or(e);
+            }
+        }
+        remember(inner, id, key, &update);
+        return Ok(update);
+    }
     if !recipe.provider.has_versions() || config.installed.is_none() {
         return Ok(update);
     }
@@ -189,6 +211,12 @@ async fn check(inner: &Arc<Inner>, id: &str, force: bool) -> Result<ServerUpdate
         update.new_build = providers::newer_build(installed, &latest).then_some(latest);
     }
     update.new_version = providers::newer_version(&config.version, &versions);
+    remember(inner, id, key, &update);
+    Ok(update)
+}
+
+/// Keeps a check's answer for [`CHECK_EVERY`].
+fn remember(inner: &Arc<Inner>, id: &str, key: String, update: &ServerUpdate) {
     CACHE
         .lock()
         .unwrap()
@@ -201,7 +229,6 @@ async fn check(inner: &Arc<Inner>, id: &str, force: bool) -> Result<ServerUpdate
                 update: update.clone(),
             },
         );
-    Ok(update)
 }
 
 // The update job --------------------------------------------------------------------
@@ -232,7 +259,7 @@ pub(crate) async fn run(inner: &Arc<Inner>, id: &str, watch: Duration) -> Result
 fn cant_check(inner: &Arc<Inner>, id: &str) -> Option<String> {
     let config = inner.config(id).ok()?;
     let recipe = inner.recipe(&config.recipe)?;
-    if recipe.provider.has_versions() {
+    if recipe.provider.has_versions() || recipe.steam_app(&config.values).is_some() {
         return None;
     }
     let steam = recipe.steam.is_some() || recipe.uses_steamcmd();
@@ -538,11 +565,23 @@ async fn rollback(
                 ))
             })?;
     }
+    // Steam can't install an older build: the game stays new, its saves go back.
+    let steam_build = inner.recipe(&before.recipe).and_then(|r| {
+        let app = r.steam_app(&before.values)?;
+        steam::installed_build(&inner.paths.server(id), app.app_id)
+    });
     inner.modify_config(id, |config| {
         config.installed = before.installed.clone();
+        if let (Some(build), Some(installed)) = (steam_build, config.installed.as_mut()) {
+            installed.build = Some(format!("build {build}"));
+        }
         config.install_pending = None;
         Ok(())
     })?;
+    let reason_note = steam_build.map(|_| {
+        " Steam can't put the older build back, so the game stays updated; its saves and \
+         settings were put back."
+    });
     if inner.state(id)? != ServerState::Offline {
         inner.set_state(id, ServerState::Offline, None);
     }
@@ -560,6 +599,7 @@ async fn rollback(
             UpdateOutcome::Cancelled
         }
         Fail::Broken(reason) => {
+            let reason = format!("{reason}{}", reason_note.unwrap_or_default());
             inner.log(
                 id,
                 crate::storage::activity::Event::new(

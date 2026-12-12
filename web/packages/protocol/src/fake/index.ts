@@ -1524,13 +1524,17 @@ export class FakeEngine implements Transport {
           : `Removed ${d.name}; the backups there stay.`,
       };
     },
-    update_check: ({ id }) => ({
-      id,
-      build: "build 130",
-      new_build: "build 132",
-      new_version: "1.21.5",
-      next: "",
-    }),
+    update_check: ({ id }) => {
+      const steam = this.server(id).egg.startsWith("steam/");
+      return {
+        id,
+        build: steam ? "build 20221240" : "build 130",
+        new_build: steam ? "build 27032955" : "build 132",
+        new_version: steam ? null : "1.21.5",
+        steam,
+        next: "",
+      };
+    },
     update_server: ({ id }) => ({ id, updating: true, from: "build 130", to: "build 132" }),
     settings_get: () => ({ data_dir: "/fake/Raptr", settings: { ...this.appSettings } }),
     players_list: ({ id }) => {

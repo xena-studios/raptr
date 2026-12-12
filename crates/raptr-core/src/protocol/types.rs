@@ -750,6 +750,9 @@ pub struct UpdateCheckResult {
     pub new_build: Option<String>,
     /// A newer game version: the user's call, never installed by update_server.
     pub new_version: Option<String>,
+    /// A Steam game: an update backs up its saves and settings, but if the new build
+    /// doesn't run, Steam can't put the older one back.
+    pub steam: bool,
     pub next: String,
 }
 
