@@ -189,9 +189,11 @@ impl Loaded {
                     .map_err(Error::InvalidState)?;
                 // Its container side, or (an egg that only runs on a computer) its native one.
                 crate::catalog::egg::compile(&imported.egg, imported.install.as_deref(), None)
-                    .or_else(|e| match crate::catalog::egg::native::compile(&imported.egg, "repo") {
-                        Some(native) => native,
-                        None => Err(e),
+                    .or_else(|e| {
+                        match crate::catalog::egg::native::compile(&imported.egg, "repo") {
+                            Some(native) => native,
+                            None => Err(e),
+                        }
                     })
                     .map_err(Error::InvalidState)
             }
