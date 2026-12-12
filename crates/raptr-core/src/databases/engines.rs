@@ -728,7 +728,28 @@ pub fn export_command(engine: DbEngine, database: &str) -> Vec<String> {
     }
 }
 
-/// The file (in [`SECRETS_DIR`]) a database's user signs in with during an import.
+/// Who runs a client fed a file Raptr didn't write (an import): `nobody`, which can't
+/// read [`SECRETS_DIR`] (root's only) nor the engine's data (its own user's), so client
+/// commands in the file (`\!`, `system`, `\copy … from`, `LOAD DATA LOCAL INFILE`) find
+/// nothing to take, and which the engine trusts no more than anyone else (MariaDB's
+/// root takes a password unless the OS user is root; PostgreSQL's socket wants one).
+pub const UNPRIVILEGED_USER: &str = "65534:65534";
+
+/// Makes a folder only [`UNPRIVILEGED_USER`] can read in the container's `/tmp`, writes
+/// stdin (a sign-in file) into it as `file` (0600) and prints the folder. Run as that
+/// user.
+pub fn job_folder_command(file: &str) -> Vec<String> {
+    vec![
+        "sh".into(),
+        "-c".into(),
+        format!(
+            "umask 077 && d=$(mktemp -d /tmp/raptr-job.XXXXXXXX) && cat > \"$d/{file}\" && printf %s \"$d\""
+        ),
+    ]
+}
+
+/// The file a database's user signs in with during an import, in the job's folder
+/// ([`job_folder_command`]).
 pub fn user_options_file(engine: DbEngine, user: &str) -> String {
     match engine {
         DbEngine::Postgres => format!("user-{user}.pgpass"),
@@ -747,9 +768,11 @@ pub fn user_options(engine: DbEngine, user: &str, password: &str) -> String {
 }
 
 /// Runs SQL from stdin in `database` as its own `user` (never the admin), so a file
-/// can't reach anything that user can't. Stops at the first error.
-pub fn import_command(engine: DbEngine, database: &str, user: &str) -> Vec<String> {
-    let options = format!("{SECRETS_DIR}/{}", user_options_file(engine, user));
+/// can't reach anything that user can't, signing in with `options` (the user's file,
+/// [`user_options`]). Run as [`UNPRIVILEGED_USER`]. Stops at the first error. MariaDB's
+/// client also refuses the file's commands that reach files (`--sandbox`) and local
+/// files for `LOAD DATA`.
+pub fn import_command(engine: DbEngine, database: &str, user: &str, options: &str) -> Vec<String> {
     match engine {
         DbEngine::Valkey => vec!["false".into()],
         DbEngine::Mariadb => vec![
@@ -759,6 +782,8 @@ pub fn import_command(engine: DbEngine, database: &str, user: &str) -> Vec<Strin
             "--protocol=tcp".into(),
             "--host=127.0.0.1".into(),
             "--batch".into(),
+            "--sandbox".into(),
+            "--local-infile=0".into(),
             format!("--database={database}"),
         ],
         // Over TCP too: the socket would do, but servers come this way.
@@ -846,7 +871,13 @@ pub fn restore_command(engine: DbEngine, database: &str) -> Vec<String> {
             "--exit-on-error".into(),
             "--single-transaction".into(),
         ],
-        DbEngine::Mariadb | DbEngine::Valkey => admin_command(engine),
+        // A dump runs as the admin: no client command in it may reach a file.
+        DbEngine::Mariadb => {
+            let mut cmd = admin_command(engine);
+            cmd.push("--sandbox".into());
+            cmd
+        }
+        DbEngine::Valkey => admin_command(engine),
     }
 }
 
@@ -1115,10 +1146,14 @@ mod tests {
         assert_eq!(export.last().map(String::as_str), Some("a"));
         assert!(!export.contains(&"--databases".to_string()));
         assert!(!export.iter().any(|a| a.contains("all-databases")));
-        let import = import_command(e, "a", "a_user");
+        let import = import_command(e, "a", "a_user", "/tmp/raptr-job.x/user-a_user.cnf");
         assert_eq!(import[0], "mariadb");
-        assert!(import.contains(&"--defaults-extra-file=/etc/raptr/user-a_user.cnf".into()));
+        assert!(import.contains(&"--defaults-extra-file=/tmp/raptr-job.x/user-a_user.cnf".into()));
         assert!(import.contains(&"--database=a".into()));
+        // A file's client commands reach no file, nor local files for LOAD DATA.
+        assert!(import.contains(&"--sandbox".into()));
+        assert!(import.contains(&"--local-infile=0".into()));
+        assert!(restore_command(e, "a").contains(&"--sandbox".into()));
         // The admin never runs an import.
         assert!(!import.iter().any(|a| a.contains(ROOT_OPTIONS_FILE)));
         for cmd in [one, export, import, restore_command(e, "a")] {
@@ -1144,11 +1179,11 @@ mod tests {
             export.contains(&"--no-owner".to_string())
                 && export.contains(&"--format=plain".to_string())
         );
-        let import = import_command(pg, "a", "a_user");
+        let import = import_command(pg, "a", "a_user", "/tmp/raptr-job.x/user-a_user.pgpass");
         assert_eq!(import[0], "psql");
         assert_eq!(
             import[1],
-            "host=127.0.0.1 user='a_user' dbname='a' passfile=/etc/raptr/user-a_user.pgpass"
+            "host=127.0.0.1 user='a_user' dbname='a' passfile=/tmp/raptr-job.x/user-a_user.pgpass"
         );
         assert!(import.contains(&"--set=ON_ERROR_STOP=1".to_string()));
         assert!(!import.iter().any(|a| a.contains("postgres")));
