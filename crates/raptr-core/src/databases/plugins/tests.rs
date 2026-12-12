@@ -317,7 +317,7 @@ impl Server for Fake {
         let rx = self.lines.subscribe();
         self.commands.lock().unwrap().push(command.to_string());
         let _ = self.lines.send(format!("echo: {command}"));
-        if command == "lp export raptr-move.json.gz" && self.exports {
+        if command == "lp export raptr-move" && self.exports {
             std::fs::write(self.file.with_file_name("raptr-move.json.gz"), "data").unwrap();
             let _ = self.lines.send("[LP] Export > Starting.".into());
             let _ = self
@@ -449,10 +449,7 @@ async fn moves_data_from_a_stopped_server_and_stops_it_again() {
     );
     assert_eq!(
         *fake.commands.lock().unwrap(),
-        [
-            "lp export raptr-move.json.gz",
-            "lp import raptr-move.json.gz"
-        ]
+        ["lp export raptr-move", "lp import raptr-move.json.gz"]
     );
     // The import ran with the new settings, and the server is stopped as it was.
     assert_eq!(fake.import_saw.lock().unwrap().as_deref(), Some("MariaDB"));

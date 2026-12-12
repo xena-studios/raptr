@@ -77,7 +77,8 @@ plugins:
         - toml-storage
     move:
       file: raptr-move.json.gz
-      export: "{command} export raptr-move.json.gz"
+      # LuckPerms adds `.json.gz` to the name it's given (ExportCommand.java).
+      export: "{command} export raptr-move"
       # "[LP] Successfully exported to …/raptr-move.json.gz"
       exported: [Successfully exported to]
       import: "{command} import raptr-move.json.gz"
