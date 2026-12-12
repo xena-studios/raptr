@@ -709,36 +709,220 @@ fn password_spots<'a>(text: &str, passwords: &'a [String]) -> Vec<(usize, &'a st
     spots
 }
 
+/// `bytes` with each of `passwords` replaced by [`PASSWORD_HIDDEN`], byte for byte (a
+/// file that isn't UTF-8 stays as it is around them).
+fn hide_in_bytes(bytes: &[u8], passwords: &[String]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    for p in passwords
+        .iter()
+        .map(|p| p.as_bytes())
+        .filter(|p| !p.is_empty())
+    {
+        if !out.windows(p.len()).any(|w| w == p) {
+            continue;
+        }
+        let mut next = Vec::with_capacity(out.len());
+        let mut i = 0;
+        while i < out.len() {
+            if out[i..].starts_with(p) {
+                next.extend_from_slice(PASSWORD_HIDDEN.as_bytes());
+                i += p.len();
+            } else {
+                next.push(out[i]);
+                i += 1;
+            }
+        }
+        out = next;
+    }
+    out
+}
+
+/// Whether `head` (a file's first bytes) starts a compressed file or archive: zip,
+/// gzip, bzip2, xz, zstd, 7z, rar or lz4. (A plain tar keeps its files as they are.)
+fn is_packed(head: &[u8]) -> bool {
+    matches!(
+        head,
+        [0x1f, 0x8b, ..]
+            | [b'P', b'K', 3 | 5 | 7, 4 | 6 | 8, ..]
+            | [b'B', b'Z', b'h', ..]
+            | [0xfd, b'7', b'z', b'X', b'Z', 0, ..]
+            | [0x28, 0xb5, 0x2f, 0xfd, ..]
+            | [b'7', b'z', 0xbc, 0xaf, 0x27, 0x1c, ..]
+            | [b'R', b'a', b'r', b'!', ..]
+            | [0x04, 0x22, 0x4d, 0x18, ..]
+    )
+}
+
+/// The most an archive's content is unpacked to look for a password in it.
+const MAX_UNPACKED: u64 = 256 * 1024 * 1024;
+
+/// Whether `bytes` hold one of `passwords`, looking inside zip and gzip archives (and
+/// tar, which keeps its files as they are). `None`: it can't tell (another compression,
+/// an encrypted or broken archive, too much to unpack).
+fn holds_password(bytes: &[u8], passwords: &[String], depth: u8) -> Option<bool> {
+    use std::io::Read;
+    let found = |b: &[u8]| {
+        passwords
+            .iter()
+            .map(|p| p.as_bytes())
+            .any(|p| !p.is_empty() && b.windows(p.len()).any(|w| w == p))
+    };
+    if found(bytes) {
+        return Some(true);
+    }
+    let unpacked = |r: &mut dyn Read| -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        r.take(MAX_UNPACKED + 1).read_to_end(&mut out).ok()?;
+        (out.len() as u64 <= MAX_UNPACKED).then_some(out)
+    };
+    match bytes {
+        [0x1f, 0x8b, ..] | [b'P', b'K', 3 | 5 | 7, 4 | 6 | 8, ..] if depth >= 3 => None,
+        [0x1f, 0x8b, ..] => {
+            let inner = unpacked(&mut flate2::read::MultiGzDecoder::new(bytes))?;
+            holds_password(&inner, passwords, depth + 1)
+        }
+        [b'P', b'K', 3 | 5 | 7, 4 | 6 | 8, ..] => {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+            let mut total = 0u64;
+            for i in 0..zip.len() {
+                let mut entry = zip.by_index(i).ok()?;
+                let inner = unpacked(&mut entry)?;
+                total += inner.len() as u64;
+                if total > MAX_UNPACKED {
+                    return None;
+                }
+                if holds_password(&inner, passwords, depth + 1)? {
+                    return Some(true);
+                }
+            }
+            Some(false)
+        }
+        // bzip2, xz, zstd, 7z, rar, lz4: packed in a way Raptr doesn't look into.
+        _ if is_packed(bytes) => None,
+        _ => Some(false),
+    }
+}
+
+/// Whether a file on disk holds one of `passwords`, read in pieces (an archive is read
+/// whole and looked into, see [`holds_password`]). `None`: it can't tell.
+fn file_holds_password(path: &Path, passwords: &[String]) -> Option<bool> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 8];
+    let n = file.read(&mut head).ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
+    if is_packed(&head[..n]) {
+        let mut all = Vec::new();
+        file.by_ref()
+            .take(MAX_UNPACKED + 1)
+            .read_to_end(&mut all)
+            .ok()?;
+        if all.len() as u64 > MAX_UNPACKED {
+            return None;
+        }
+        return holds_password(&all, passwords, 0);
+    }
+    let keep = passwords.iter().map(String::len).max().unwrap_or(0);
+    let mut window: Vec<u8> = Vec::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            return Some(false);
+        }
+        window.extend_from_slice(&buf[..n]);
+        if holds_password(&window, passwords, 3) == Some(true) {
+            return Some(true);
+        }
+        let cut = window.len().saturating_sub(keep);
+        window.drain(..cut);
+    }
+}
+
 impl Core {
     /// For AI tools: a file read from `server` with its linked databases' passwords shown
-    /// as ‹password hidden›.
+    /// as ‹password hidden›. Read as base64, the bytes are changed (nothing else in the
+    /// file is); an archive (zip, gzip, tar.gz…) can't have them hidden inside, so one
+    /// that holds a password, or one Raptr can't look into, is refused.
+    ///
+    /// Best effort: it keeps a linked password from being read back plainly, but a tool
+    /// that can run commands or reads the database's settings in another form (split,
+    /// encoded) isn't stopped by it.
     pub fn hide_database_passwords(
         &self,
         server: &str,
         mut read: crate::storage::files::FileRead,
-    ) -> crate::storage::files::FileRead {
+    ) -> Result<crate::storage::files::FileRead> {
         use base64::Engine;
         let passwords = linked_passwords(&self.inner, server);
         if passwords.is_empty() {
-            return read;
+            return Ok(read);
         }
-        let hide = |text: &str| {
-            passwords.iter().fold(text.to_string(), |t, p| {
-                t.replace(p.as_str(), PASSWORD_HIDDEN)
-            })
-        };
         if read.base64 {
             let engine = base64::engine::general_purpose::STANDARD;
-            if let Ok(bytes) = engine.decode(&read.content) {
-                let text = String::from_utf8_lossy(&bytes);
-                if passwords.iter().any(|p| text.contains(p.as_str())) {
-                    read.content = engine.encode(hide(&text));
+            let bytes = engine
+                .decode(&read.content)
+                .map_err(|e| Error::Other(format!("couldn't read the file: {e}")))?;
+            if is_packed(&bytes) && holds_password(&bytes, &passwords, 0) != Some(false) {
+                return Err(Error::InvalidState(
+                    "This archive holds (or may hold) a linked database's password, which AI \
+                     tools don't get to see. Read the files in it one by one instead."
+                        .into(),
+                ));
+            }
+            read.content = engine.encode(hide_in_bytes(&bytes, &passwords));
+        } else {
+            read.content = passwords
+                .iter()
+                .fold(read.content, |t, p| t.replace(p.as_str(), PASSWORD_HIDDEN));
+        }
+        Ok(read)
+    }
+
+    /// For AI tools: refuses to pack `names` (in `dir` of `server`) when one of them holds
+    /// a linked database's password, or might (an archive Raptr can't look into): the
+    /// archive could then be read without the passwords hidden. Best effort, like
+    /// [`Core::hide_database_passwords`].
+    pub fn refuse_packing_database_passwords(
+        &self,
+        server: &str,
+        dir: &str,
+        names: &[String],
+    ) -> Result<()> {
+        let passwords = linked_passwords(&self.inner, server);
+        if passwords.is_empty() {
+            return Ok(());
+        }
+        let dir = dir.trim_matches('/');
+        for name in names {
+            let name = crate::storage::files::check_name(name)?;
+            let rel = if dir.is_empty() {
+                name.to_string()
+            } else {
+                format!("{dir}/{name}")
+            };
+            let top = crate::storage::files::resolve(&self.inner.paths, server, &rel)?;
+            for entry in walkdir::WalkDir::new(&top).follow_links(false) {
+                let Ok(entry) = entry else { continue };
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                if file_holds_password(entry.path(), &passwords) != Some(false) {
+                    let shown = entry
+                        .path()
+                        .strip_prefix(self.inner.paths.server(server))
+                        .unwrap_or(entry.path())
+                        .display()
+                        .to_string();
+                    return Err(Error::InvalidState(format!(
+                        "{shown} holds (or may hold) a linked database's password, which AI \
+                         tools don't get to see, so it can't be packed by one. Leave it out, \
+                         or ask the person to pack it in Raptr."
+                    )));
                 }
             }
-        } else {
-            read.content = hide(&read.content);
         }
-        read
+        Ok(())
     }
 
     /// For AI tools: `text` to write to `rel` on `server` with each ‹password hidden› put

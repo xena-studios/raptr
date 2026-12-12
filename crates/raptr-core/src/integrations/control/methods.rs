@@ -244,7 +244,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             server(core, &q.id)?;
             let mut read = core.read_file(&q.id, &q.path, q.as_base64)?;
             if is_ai() {
-                read = core.hide_database_passwords(&q.id, read);
+                read = core.hide_database_passwords(&q.id, read)?;
             }
             reply(p::FileText {
                 path: q.path,
