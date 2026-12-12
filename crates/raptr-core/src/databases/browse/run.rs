@@ -19,6 +19,10 @@
 //!   backslash commands, variables and `\gexec`) never sees the SQL. A statement that
 //!   starts with `\` is refused. The SQL is in the client's arguments: inside the
 //!   container only, holding nothing but what the person typed.
+//! - **MongoDB**'s `mongosh` runs a script Raptr writes, from stdin, signing in with its
+//!   first line (the password a JSON string in it). What the person typed (a filter, a
+//!   document) is only ever in it as a JSON string, given to `EJSON.parse`: never as
+//!   code. Its home is the run's folder.
 //!
 //! Read-only queries run as the database's read-only user ([`As::ReadOnly`]; one is made
 //! for them when the database has none), so the engine's rights, not the checks in
@@ -143,7 +147,7 @@ pub(crate) async fn target(inner: &Arc<Inner>, id: &str, who: As) -> Result<Targ
 }
 
 /// A random word that no value holds: marks where results end, and NULL.
-fn token() -> String {
+pub(crate) fn token() -> String {
     let mut bytes = [0u8; 12];
     getrandom::fill(&mut bytes).expect("the system has a random number source");
     format!("raptr{}", hex::encode(bytes))
@@ -166,6 +170,8 @@ fn wrapped(engine: DbEngine, folder: &str, program: Vec<String>) -> Vec<String> 
         DbEngine::Valkey => {
             "IFS= read -r REDISCLI_AUTH || exit 2; export REDISCLI_AUTH".to_string()
         }
+        // Signed in by the script itself; its config and history in the run's folder.
+        DbEngine::Mongodb => "export HOME=\"$d\"".to_string(),
         _ => format!(
             "while IFS= read -r l && [ -n \"$l\" ]; do printf '%s\\n' \"$l\"; done > \"$d/{SIGN_IN}\""
         ),
@@ -189,6 +195,12 @@ fn wrapped(engine: DbEngine, folder: &str, program: Vec<String>) -> Vec<String> 
 fn sign_in(t: &Target) -> String {
     match t.host.engine {
         DbEngine::Valkey => format!("{}\n", t.password),
+        DbEngine::Mongodb => format!(
+            "db.getSiblingDB({}).auth({}, {});\n",
+            engines::js_str(&t.database.name),
+            engines::js_str(&t.user),
+            engines::js_str(&t.password)
+        ),
         engine => format!(
             "{}\n",
             engines::user_options(engine, &t.user, &t.password).trim_end()
@@ -256,11 +268,16 @@ fn client(
             t.user.clone(),
             "--json".into(),
         ],
+        DbEngine::Mongodb => {
+            let uri = format!("mongodb://127.0.0.1:{port}/{}", t.database.name);
+            engines::mongosh_command(&uri)[3..].to_vec()
+        }
     };
     let name = match t.host.engine {
         DbEngine::Mariadb => "mariadb",
         DbEngine::Postgres => "psql",
         DbEngine::Valkey => "valkey-cli",
+        DbEngine::Mongodb => "mongosh",
     };
     let mut cmd = vec![name.to_string()];
     cmd.extend(program);
@@ -327,7 +344,7 @@ where
 {
     let docker = docker::connect().await?;
     let mut input = sign_in(t).into_bytes();
-    if t.host.engine != DbEngine::Valkey {
+    if !matches!(t.host.engine, DbEngine::Valkey | DbEngine::Mongodb) {
         input.push(b'\n');
     }
     input.extend_from_slice(script.as_bytes());
@@ -491,6 +508,11 @@ async fn sql_once(
         DbEngine::Valkey => {
             return Err(Error::InvalidState(
                 "Valkey has no SQL: browse its keys instead.".into(),
+            ));
+        }
+        DbEngine::Mongodb => {
+            return Err(Error::InvalidState(
+                "MongoDB has no SQL: look for documents with a find instead.".into(),
             ));
         }
     }
@@ -693,7 +715,7 @@ async fn end_connection(inner: &Inner, t: &Target, connection: Option<u64>, app_
             engines::pg_str(app_name),
             engines::pg_str(&t.user)
         ),
-        (DbEngine::Valkey, _) => return,
+        (DbEngine::Valkey | DbEngine::Mongodb, _) => return,
     };
     let ended = host::admin_sql(inner, &t.host, &sql, &[]).await;
     if let (DbEngine::Mariadb, None, Ok(kills)) = (t.host.engine, connection, &ended)
@@ -704,6 +726,107 @@ async fn end_connection(inner: &Inner, t: &Target, connection: Option<u64>, app_
     if let Err(e) = ended {
         tracing::warn!("couldn't end a query that ran too long: {e}");
     }
+}
+
+/// What a MongoDB script printed for Raptr: the JSON after its mark.
+pub(crate) enum Answer {
+    Value(serde_json::Value),
+    /// The script threw (MongoDB refused something): why.
+    Refused(String),
+}
+
+/// Runs `body` (JavaScript Raptr wrote, every value in it a JSON string) in `mongosh` as
+/// the target's user, within `limit`. The body prints its answer as `mark` and JSON on
+/// one line ([`mongo_print`]); what it throws comes back as [`Answer::Refused`]. Left
+/// running (too long, too much), its operations are ended by the admin, found by `mark`
+/// (finds and aggregations carry it as their comment). A read-only user that can't sign
+/// in gets its saved password and rights back, and it runs again.
+pub(crate) async fn mongo(
+    inner: &Inner,
+    t: &Target,
+    body: &str,
+    mark: &str,
+    limit: Duration,
+) -> Result<Answer> {
+    let ran = mongo_once(inner, t, body, mark, limit).await?;
+    if matches!(&ran, Err(e) if e.contains("Authentication failed")) && t.user != t.database.user {
+        super::readers::restore(inner, &t.host, Some(&t.database.id)).await?;
+        return answer(t, mongo_once(inner, t, body, mark, limit).await?);
+    }
+    answer(t, ran)
+}
+
+fn answer(t: &Target, ran: std::result::Result<Answer, String>) -> Result<Answer> {
+    ran.map_err(|e| Error::Other(format!("{} refused: {e}", t.host.name)))
+}
+
+/// JavaScript that prints `value` (a JavaScript expression) as Raptr's answer.
+pub(crate) fn mongo_print(mark: &str, value: &str) -> String {
+    format!(
+        "print({} + JSON.stringify({value}));\n",
+        engines::js_str(mark)
+    )
+}
+
+async fn mongo_once(
+    inner: &Inner,
+    t: &Target,
+    body: &str,
+    mark: &str,
+    limit: Duration,
+) -> Result<std::result::Result<Answer, String>> {
+    let folder = run_folder();
+    let cmd = client(t, true, "", &folder, &[]);
+    let refused = format!("{mark}!");
+    let script = format!(
+        "try {{\n{body}}} catch (e) {{\n  print({} + JSON.stringify(String((e && e.message) || e)));\n}}\n",
+        engines::js_str(&refused)
+    );
+    let end = move |_: Vec<u8>| async move {
+        let js = format!(
+            "db.getSiblingDB(\"admin\").aggregate([{{ $currentOp: {{ allUsers: true }} }}, \
+             {{ $match: {{ \"command.comment\": {} }} }}]).forEach(function (op) {{ db.killOp(op.opid); }});\n",
+            engines::js_str(mark)
+        );
+        if let Err(e) = host::admin_sql(inner, &t.host, &js, &[]).await {
+            tracing::warn!("couldn't end a find that ran too long: {e}");
+        }
+    };
+    let ran = run_client(t, &cmd, &folder, &script, limit + GRACE, end).await?;
+    if ran.timed_out {
+        return Ok(Err(format!(
+            "it ran longer than {} seconds, so it was stopped",
+            limit.as_secs()
+        )));
+    }
+    if ran.over {
+        return Ok(Err("the answer was too long to show".into()));
+    }
+    let text = String::from_utf8_lossy(&ran.stdout);
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix(&refused) {
+            let why: String = serde_json::from_str(rest).unwrap_or_else(|_| rest.to_string());
+            return Ok(Ok(Answer::Refused(why)));
+        }
+        if let Some(rest) = line.strip_prefix(mark) {
+            let value = serde_json::from_str(rest).map_err(|e| {
+                Error::Other(format!(
+                    "{} gave an answer Raptr can't read: {e}",
+                    t.host.name
+                ))
+            })?;
+            return Ok(Ok(Answer::Value(value)));
+        }
+    }
+    let why = ran
+        .stderr
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("it stopped without an answer")
+        .trim()
+        .to_string();
+    Ok(Err(why))
 }
 
 /// Runs Valkey commands (one per line, arguments quoted with

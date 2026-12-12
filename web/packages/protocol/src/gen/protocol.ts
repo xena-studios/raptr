@@ -1548,7 +1548,7 @@ export interface WorkshopSetResult {
   note: string;
 }
 
-/** The database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds. */
+/** The database hosts Raptr runs (MariaDB, PostgreSQL, Valkey or MongoDB, each in a container), with their engine, state, port on this computer, memory and how many databases each holds. */
 /**
  * No parameters.
  */
@@ -1558,10 +1558,10 @@ export type DbHostsListResult = {
   id: string;
   name: string;
   /**
-   * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
-   * host).
+   * A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
+   * host) or MongoDB (documents, not tables).
    */
-  engine: "mariadb" | "postgres" | "valkey";
+  engine: "mariadb" | "postgres" | "valkey" | "mongodb";
   /**
    * The version line: "11.4", "17", "8.1".
    */
@@ -1604,22 +1604,23 @@ export type DbHostsListResult = {
   created: string;
 }[];
 
-/** Make a database host (MariaDB, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed. */
+/** Make a database host (MariaDB, PostgreSQL, Valkey or MongoDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed. */
 export interface DbHostCreateParams {
   /**
    * A name; defaults to the engine's ("MariaDB").
    */
   name?: string | null;
   /**
-   * mariadb (the default), postgres or valkey. A Valkey host holds one database.
+   * mariadb (the default), postgres, valkey or mongodb. A Valkey host holds one
+   * database.
    */
-  engine?: "mariadb" | "postgres" | "valkey";
+  engine?: "mariadb" | "postgres" | "valkey" | "mongodb";
   /**
-   * Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).
+   * Defaults to the engine's (512 for MariaDB, PostgreSQL and MongoDB, 128 for Valkey).
    */
   memory_mb?: number | null;
   /**
-   * A version ("11.4", "11.8", "17", "18", "8.1", "9.1") or one of its tested
+   * A version ("11.4", "11.8", "17", "18", "8.1", "9.1", "8.0") or one of its tested
    * releases; defaults to the engine's first version, newest release.
    */
   version?: string | null;
@@ -1629,10 +1630,10 @@ export type DbHostCreateResult = {
   id: string;
   name: string;
   /**
-   * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
-   * host).
+   * A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
+   * host) or MongoDB (documents, not tables).
    */
-  engine: "mariadb" | "postgres" | "valkey";
+  engine: "mariadb" | "postgres" | "valkey" | "mongodb";
   /**
    * The version line: "11.4", "17", "8.1".
    */
@@ -1844,7 +1845,7 @@ export interface DbHostReachResult {
     user: string;
     /**
      * For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,
-     * `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.
+     * `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`, `mongodb://…?tls=true&…`.
      */
     url: string;
     /**
@@ -1894,7 +1895,8 @@ export interface DbHostReachSetParams {
     | null;
   /**
    * The port other computers connect to. Empty: the current one, or the next free one
-   * from Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey).
+   * from Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey,
+   * 37017+ for MongoDB).
    */
   port?: number | null;
   /**
@@ -1998,7 +2000,7 @@ export interface DbHostReachSetResult {
       user: string;
       /**
        * For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,
-       * `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.
+       * `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`, `mongodb://…?tls=true&…`.
        */
       url: string;
       /**
@@ -2113,10 +2115,10 @@ export type DbHostBackupsResult = {
      */
     label: string;
     /**
-     * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
-     * host).
+     * A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
+     * host) or MongoDB (documents, not tables).
      */
-    engine: "mariadb" | "postgres" | "valkey";
+    engine: "mariadb" | "postgres" | "valkey" | "mongodb";
     /**
      * Why it isn't in the backup ("its host didn't start: …"); empty when it is.
      */
@@ -2183,10 +2185,10 @@ export interface DbHostBackupResult {
      */
     label: string;
     /**
-     * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
-     * host).
+     * A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
+     * host) or MongoDB (documents, not tables).
      */
-    engine: "mariadb" | "postgres" | "valkey";
+    engine: "mariadb" | "postgres" | "valkey" | "mongodb";
     /**
      * Why it isn't in the backup ("its host didn't start: …"); empty when it is.
      */
@@ -2356,10 +2358,10 @@ export type DatabasesListResult = {
   host: string;
   host_name: string;
   /**
-   * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
-   * host).
+   * A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
+   * host) or MongoDB (documents, not tables).
    */
-  engine: "mariadb" | "postgres" | "valkey";
+  engine: "mariadb" | "postgres" | "valkey" | "mongodb";
   /**
    * Its name in the engine.
    */
@@ -2390,7 +2392,7 @@ export type DatabasesListResult = {
   created: string;
 }[];
 
-/** Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings. */
+/** Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB, PostgreSQL and MongoDB, with LABEL_MONGODB_URI for MongoDB; LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), postgres, valkey or mongodb; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings. */
 export interface DatabaseCreateParams {
   /**
    * The host to make it in; empty: the engine's first host, made the first time (for
@@ -2398,9 +2400,10 @@ export interface DatabaseCreateParams {
    */
   host?: string | null;
   /**
-   * Which engine when no host is given: mariadb (the default), postgres or valkey.
+   * Which engine when no host is given: mariadb (the default), postgres, valkey or
+   * mongodb.
    */
-  engine?: "mariadb" | "postgres" | "valkey" | null;
+  engine?: "mariadb" | "postgres" | "valkey" | "mongodb" | null;
   /**
    * What it's for: "luckperms". Letters, digits and _.
    */
@@ -2419,10 +2422,10 @@ export type DatabaseCreateResult = {
   host: string;
   host_name: string;
   /**
-   * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
-   * host).
+   * A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
+   * host) or MongoDB (documents, not tables).
    */
-  engine: "mariadb" | "postgres" | "valkey";
+  engine: "mariadb" | "postgres" | "valkey" | "mongodb";
   /**
    * Its name in the engine.
    */
@@ -2535,8 +2538,8 @@ export interface DatabaseConnectionResult {
   database: string;
   user: string;
   /**
-   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
-   * without the password.
+   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`,
+   * `mongodb://user@host:port/database?authSource=database`), without the password.
    */
   url: string;
   /**
@@ -2615,6 +2618,14 @@ export type DatabasePluginsResult = {
    * The database it uses now, when Raptr set it up.
    */
   database: string | null;
+  /**
+   * The engines whose databases Raptr sets it up for: mariadb, and mongodb for
+   * LuckPerms.
+   *
+   * Items: A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
+   * host) or MongoDB (documents, not tables).
+   */
+  engines: ("mariadb" | "postgres" | "valkey" | "mongodb")[];
 }[];
 
 /** Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Data is moved only into a database no other server uses and with no tables yet, and its host is backed up first. Ask the user first and pass confirm. */
@@ -2713,14 +2724,16 @@ export interface DatabaseRestoreResult {
   message: string;
 }
 
-/** Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first. */
+/** Run a .sql or .sql.gz file on this computer into a database (MongoDB: a mongodump .archive or .archive.gz, or a collection's documents as .json), as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first. */
 export interface DatabaseImportParams {
   /**
    * The database's id, from databases_list.
    */
   id: string;
   /**
-   * A .sql or .sql.gz file on this computer (absolute path).
+   * A .sql or .sql.gz file on this computer (absolute path). MongoDB: a mongodump
+   * archive (.archive, .archive.gz) or a collection's documents as JSON (.json,
+   * .json.gz: one per line, or an array), named after the collection.
    */
   file: string;
   /**
@@ -2736,7 +2749,7 @@ export interface DatabaseImportResult {
   job: number;
 }
 
-/** Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm. */
+/** Save a database to a .sql.gz file on this computer (MongoDB: a mongodump .archive.gz), in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm. */
 export interface DatabaseExportParams {
   /**
    * The database's id, from databases_list.
@@ -2744,7 +2757,8 @@ export interface DatabaseExportParams {
   id: string;
   /**
    * A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a
-   * new file's path ending in .sql.gz. Nothing there is replaced.
+   * new file's path ending in .sql.gz (MongoDB: `.archive.gz`, a mongodump archive).
+   * Nothing there is replaced.
    */
   to: string;
   /**
@@ -2929,7 +2943,7 @@ export type DbHostActivityResult = {
   tab: string | null;
 }[];
 
-/** The tables and views in a MariaDB or PostgreSQL database, with the engine's estimate of their rows and their size. */
+/** The tables and views in a MariaDB or PostgreSQL database (a MongoDB database's collections and views), with the engine's estimate of their rows (documents) and their size. */
 export interface DatabaseTablesParams {
   /**
    * The database's id (`<host>/<name>`), from databases_list.
@@ -3283,7 +3297,7 @@ export interface DatabaseQueryResult {
   elapsed_ms: number;
 }
 
-/** The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL). */
+/** The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL; MongoDB: their operations). */
 export interface DatabaseQueriesParams {
   /**
    * The database's id, from databases_list (MariaDB or PostgreSQL).
@@ -3501,6 +3515,218 @@ export interface DatabaseKeyDeleteResult {
   message: string;
 }
 
+/** A page of a MongoDB collection's documents (50 by default) as extended JSON, optionally filtered and sorted, read-only. Each has its _id for database_document_save and database_document_delete. */
+export interface DatabaseDocumentsParams {
+  /**
+   * The database's id, from databases_list (MongoDB).
+   */
+  id: string;
+  /**
+   * The collection's name, from database_tables.
+   */
+  collection: string;
+  /**
+   * Only the documents that match this filter: a JSON object in MongoDB's extended
+   * JSON (`{"name": "Steve"}`, `{"age": {"$gt": 18}}`). Empty: all of them.
+   */
+  filter?: string | null;
+  /**
+   * Sort by this JSON object (`{"_id": -1}`). Empty: by `_id`.
+   */
+  sort?: string | null;
+  /**
+   * Documents to skip (default 0).
+   */
+  offset?: number | null;
+  /**
+   * How many documents (default 50, at most 500).
+   */
+  limit?: number | null;
+  /**
+   * Run as the database's read-only user instead of its own user.
+   */
+  as_reader?: boolean;
+}
+
+/**
+ * A page of a collection's documents.
+ */
+export interface DatabaseDocumentsResult {
+  /**
+   * Items: A MongoDB document, as extended JSON.
+   */
+  documents: {
+    /**
+     * Its `_id` in canonical extended JSON (`{"$oid": "…"}`, `{"$numberInt": "1"}`):
+     * pass it back as document_id to change or delete it. Empty when it has none (an
+     * aggregation's result).
+     */
+    id: string | null;
+    /**
+     * The document in relaxed extended JSON, indented, for reading.
+     */
+    json: string;
+    /**
+     * The document in canonical extended JSON (every type kept exactly), for editing:
+     * send it back changed to database_document_save. Empty when cut.
+     */
+    canonical: string | null;
+    /**
+     * Too big to show whole (cut short, and not editable here).
+     */
+    cut: boolean;
+  }[];
+  offset: number;
+  /**
+   * There are more documents after these.
+   */
+  more: boolean;
+}
+
+/** Replace one document of a MongoDB collection by its _id, or add one (without document_id). Ask the user first and pass confirm. */
+export interface DatabaseDocumentSaveParams {
+  /**
+   * The database's id, from databases_list (MongoDB).
+   */
+  id: string;
+  /**
+   * The collection's name, from database_tables (a new one is made for a new
+   * document).
+   */
+  collection: string;
+  /**
+   * The document to replace, by its `_id` in canonical extended JSON (a document's id
+   * from database_documents); empty to add a new document.
+   */
+  document_id?: string | null;
+  /**
+   * The whole document as an extended JSON object. Replacing, its `_id` (if given)
+   * must be the same; adding, MongoDB makes one when it has none.
+   */
+  document: string;
+  /**
+   * Must be true when an AI tool calls this: it changes data. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface DatabaseDocumentSaveResult {
+  /**
+   * What happened: "Saved.", "Added."
+   */
+  message: string;
+  /**
+   * The document's `_id` in canonical extended JSON.
+   */
+  document_id: string;
+}
+
+/** Delete one document of a MongoDB collection by its _id. Destructive: ask the user first. */
+export interface DatabaseDocumentDeleteParams {
+  /**
+   * The database's id, from databases_list (MongoDB).
+   */
+  id: string;
+  /**
+   * The collection's name, from database_tables.
+   */
+  collection: string;
+  /**
+   * The document's `_id` in canonical extended JSON, from database_documents.
+   */
+  document_id: string;
+  /**
+   * Must be true. Ask the user first.
+   */
+  confirm?: true;
+}
+
+export interface DatabaseDocumentDeleteResult {
+  /**
+   * What happened, in a sentence.
+   */
+  message: string;
+}
+
+/** Look for documents in a MongoDB collection: a find (filter, projection, sort, limit) or an aggregation pipeline, written as extended JSON. Always read-only: it runs as the database's read-only user, so it can't change anything. */
+export interface DatabaseFindParams {
+  /**
+   * The database's id, from databases_list (MongoDB).
+   */
+  id: string;
+  /**
+   * The collection to look in, from database_tables.
+   */
+  collection: string;
+  /**
+   * A find's filter: a JSON object in extended JSON (`{"age": {"$gt": 18}}`).
+   */
+  filter?: string | null;
+  /**
+   * A find's projection: which fields to return (`{"name": 1, "_id": 0}`).
+   */
+  projection?: string | null;
+  /**
+   * A find's sort (`{"age": -1}`).
+   */
+  sort?: string | null;
+  /**
+   * An aggregation pipeline instead of a find: a JSON array of stages
+   * (`[{"$group": {"_id": "$type", "n": {"$sum": 1}}}]`). Stages that write ($out,
+   * $merge) are refused: finds are read-only.
+   */
+  pipeline?: string | null;
+  /**
+   * The most documents to return (default 500, at most 5000).
+   */
+  limit?: number | null;
+  /**
+   * Run as the database's read-only user that was added (database_reader_add); it
+   * runs read-only either way.
+   */
+  as_reader?: boolean;
+  /**
+   * Stop it after this many seconds (default 30, at most 300).
+   */
+  timeout_secs?: number | null;
+}
+
+export interface DatabaseFindResult {
+  /**
+   * Items: A MongoDB document, as extended JSON.
+   */
+  documents: {
+    /**
+     * Its `_id` in canonical extended JSON (`{"$oid": "…"}`, `{"$numberInt": "1"}`):
+     * pass it back as document_id to change or delete it. Empty when it has none (an
+     * aggregation's result).
+     */
+    id: string | null;
+    /**
+     * The document in relaxed extended JSON, indented, for reading.
+     */
+    json: string;
+    /**
+     * The document in canonical extended JSON (every type kept exactly), for editing:
+     * send it back changed to database_document_save. Empty when cut.
+     */
+    canonical: string | null;
+    /**
+     * Too big to show whole (cut short, and not editable here).
+     */
+    cut: boolean;
+  }[];
+  /**
+   * There were more than limit (the rest were left out).
+   */
+  more: boolean;
+  /**
+   * The user it ran as (a read-only one: finds can't change anything).
+   */
+  user: string;
+  elapsed_ms: number;
+}
+
 /** A database's read-only user (for a dashboard or a report) and how to reach the database as it from this computer, if it has one. Without its password. */
 export interface DatabaseReaderParams {
   /**
@@ -3519,8 +3745,8 @@ export type DatabaseReaderResult = {
   port: number;
   database: string;
   /**
-   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
-   * without the password.
+   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`,
+   * `mongodb://…`), without the password.
    */
   url: string;
   /**
@@ -3547,8 +3773,8 @@ export interface DatabaseReaderAddResult {
   port: number;
   database: string;
   /**
-   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
-   * without the password.
+   * `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`,
+   * `mongodb://…`), without the password.
    */
   url: string;
   /**
@@ -3671,10 +3897,10 @@ export type BackupsListResult = {
      */
     label: string;
     /**
-     * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
-     * host).
+     * A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
+     * host) or MongoDB (documents, not tables).
      */
-    engine: "mariadb" | "postgres" | "valkey";
+    engine: "mariadb" | "postgres" | "valkey" | "mongodb";
     /**
      * Why it isn't in the backup ("its host didn't start: …"); empty when it is.
      */
@@ -3745,10 +3971,10 @@ export interface BackupCreateResult {
      */
     label: string;
     /**
-     * A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per
-     * host).
+     * A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
+     * host) or MongoDB (documents, not tables).
      */
-    engine: "mariadb" | "postgres" | "valkey";
+    engine: "mariadb" | "postgres" | "valkey" | "mongodb";
     /**
      * Why it isn't in the backup ("its host didn't start: …"); empty when it is.
      */
@@ -8461,6 +8687,10 @@ export interface Methods {
   database_key: { params: DatabaseKeyParams; result: DatabaseKeyResult; readOnly: true; destructive: false };
   database_key_set: { params: DatabaseKeySetParams; result: DatabaseKeySetResult; readOnly: false; destructive: false };
   database_key_delete: { params: DatabaseKeyDeleteParams; result: DatabaseKeyDeleteResult; readOnly: false; destructive: true };
+  database_documents: { params: DatabaseDocumentsParams; result: DatabaseDocumentsResult; readOnly: true; destructive: false };
+  database_document_save: { params: DatabaseDocumentSaveParams; result: DatabaseDocumentSaveResult; readOnly: false; destructive: false };
+  database_document_delete: { params: DatabaseDocumentDeleteParams; result: DatabaseDocumentDeleteResult; readOnly: false; destructive: true };
+  database_find: { params: DatabaseFindParams; result: DatabaseFindResult; readOnly: true; destructive: false };
   database_reader: { params: DatabaseReaderParams; result: DatabaseReaderResult; readOnly: true; destructive: false };
   database_reader_add: { params: DatabaseReaderAddParams; result: DatabaseReaderAddResult; readOnly: false; destructive: false };
   database_reader_password: { params: DatabaseReaderPasswordParams; result: DatabaseReaderPasswordResult; readOnly: false; destructive: false };
@@ -8571,4 +8801,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_documents","database_document_save","database_document_delete","database_find","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];

@@ -7,13 +7,15 @@
 //!   something still restore.
 //! - **Valkey**: an ACL user with the read commands only (`+@read -@write -@dangerous`)
 //!   on every key, in the users file the host reads as it starts (so it restarts).
+//! - **MongoDB**: a user in the database with its `read` role and nothing else.
 //!
 //! Its password is sealed like the others (`reader:<database id>`), and it's made again
 //! after a restore along with the database's own user.
 //!
 //! The SQL editor's read-only queries run as it too, so what they can do is settled by
-//! the engine's rights, not by reading their SQL: a MariaDB or PostgreSQL database
-//! without one gets one made for them, not shown (`internal`) until one is asked for.
+//! the engine's rights, not by reading their SQL: a MariaDB, PostgreSQL or MongoDB
+//! database without one gets one made for them, not shown (`internal`) until one is
+//! asked for. MongoDB's finds run as it, always.
 
 use std::sync::Arc;
 
@@ -100,6 +102,12 @@ pub(crate) fn create_sql(
             ))
         }
         DbEngine::Valkey => None,
+        DbEngine::Mongodb => Some(engines::mongo_user_js(
+            database,
+            reader,
+            password,
+            &["read"],
+        )),
     }
 }
 
@@ -134,6 +142,16 @@ pub(crate) fn remove_sql(
             ))
         }
         DbEngine::Valkey => None,
+        DbEngine::Mongodb => {
+            let (d, r) = (engines::js_str(database), engines::js_str(reader));
+            Some(format!(
+                "(function () {{\n\
+                 \x20 const d = db.getSiblingDB({d});\n\
+                 \x20 if (d.getUser({r})) {{ d.dropUser({r}); }}\n\
+                 \x20 db.adminCommand({{ killAllSessionsByPattern: [{{ users: [{{ user: {r}, db: {d} }}] }}] }});\n\
+                 }})();\n"
+            ))
+        }
     }
 }
 
@@ -472,6 +490,12 @@ pub(crate) async fn drop_with(inner: &Inner, h: &DbHost, d: &Database) {
         DbEngine::Mariadb => format!("DROP USER IF EXISTS {}@'%';\n", engines::quote_str(&r.user)),
         DbEngine::Postgres => format!("DROP ROLE IF EXISTS {};\n", engines::pg_ident(&r.user)),
         DbEngine::Valkey => String::new(),
+        DbEngine::Mongodb => {
+            let (db_s, r) = (engines::js_str(&d.name), engines::js_str(&r.user));
+            format!(
+                "(function () {{ const d = db.getSiblingDB({db_s}); if (d.getUser({r})) {{ d.dropUser({r}); }} }})();\n"
+            )
+        }
     };
     if !sql.is_empty()
         && let Err(e) = host::admin_sql(inner, h, &sql, &[]).await
@@ -519,6 +543,13 @@ mod tests {
         ));
         assert!(!sql.contains("INSERT") && !sql.contains("ALL PRIVILEGES"));
         assert!(create_sql(DbEngine::Valkey, "c", "c", "c_ro", "pw").is_none());
+        let js = create_sql(DbEngine::Mongodb, "shop", "shop", "shop_ro", "p\"w").unwrap();
+        assert!(js.contains("db.getSiblingDB(\"shop\")"), "{js}");
+        assert!(js.contains("[{ role: \"read\", db: \"shop\" }]"), "{js}");
+        assert!(js.contains("pwd: \"p\\\"w\""), "{js}");
+        assert!(!js.contains("readWrite") && !js.contains("dbAdmin"));
+        let js = remove_sql(DbEngine::Mongodb, "shop", "shop", "shop_ro").unwrap();
+        assert!(js.contains("dropUser(\"shop_ro\")") && js.contains("killAllSessionsByPattern"));
         let sql = remove_sql(DbEngine::Postgres, "smp", "smp", "smp_ro").unwrap();
         assert!(sql.contains("NOLOGIN PASSWORD NULL") && sql.contains("DROP OWNED BY \"smp_ro\""));
         assert!(!sql.contains("DROP ROLE"));
