@@ -373,3 +373,118 @@ fn text(out: &Output) -> String {
         String::from_utf8_lossy(&out.stderr).trim()
     )
 }
+
+/// Edits a data folder's saved database state (Raptr closed).
+fn edit_state(paths: &Paths, f: impl FnOnce(&mut serde_json::Value)) {
+    let file = paths.root().join("databases/state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    f(&mut state);
+    std::fs::write(&file, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+}
+
+/// A patch update Raptr closed during is picked up before the host runs again: finished
+/// with its check when it was on the new image, and its going back done again (with the
+/// backup from before put back) when it was going back. Never the new image unchecked.
+#[test]
+fn a_patch_update_cut_short_is_finished_or_rolled_back() {
+    use raptr_core::databases::api::HostAction;
+    use raptr_core::databases::updates::{self, UpdateState};
+    if !enabled() {
+        return;
+    }
+    let (dir, core) = common::setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    core.block_on(core.create_db_host(None, DbEngine::Mariadb, None, Some("11.4.13".into())))
+        .unwrap();
+    let db = core
+        .block_on(core.create_database_with(None, Some("mariadb".into()), "kept", None))
+        .unwrap();
+    run(
+        &core,
+        &db.id,
+        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'one')",
+        write(),
+    )
+    .unwrap();
+    let old_image = core
+        .db_hosts()
+        .into_iter()
+        .find(|h| h.host.id == "mariadb")
+        .unwrap()
+        .host
+        .image;
+    let new_image = raptr_core::databases::versions::find(DbEngine::Mariadb, &old_image)
+        .and_then(|(line, _)| line.releases.last().cloned())
+        .unwrap()
+        .image;
+    assert_ne!(old_image, new_image);
+    let backup = core.block_on(core.backup_db_host("mariadb")).unwrap();
+    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+        .unwrap();
+    drop(core);
+
+    // Closed after switching to the new image, before its check.
+    let cut_short = |going_back: bool| {
+        let (old, new, backup) = (old_image.clone(), new_image.clone(), backup.name.clone());
+        move |state: &mut serde_json::Value| {
+            state["hosts"][0]["image"] = new.clone().into();
+            state["patches"] = serde_json::json!([{
+                "host": "mariadb",
+                "from": "11.4.13",
+                "from_image": old,
+                "to": "11.4.14",
+                "to_image": new,
+                "backup": backup,
+                "going_back": going_back,
+            }]);
+        }
+    };
+    edit_state(&paths, cut_short(false));
+    let core = Core::new(paths.clone()).unwrap();
+    core.block_on(core.db_host_power("mariadb", HostAction::Start))
+        .unwrap();
+    let h = core
+        .db_hosts()
+        .into_iter()
+        .find(|h| h.host.id == "mariadb")
+        .unwrap();
+    assert_eq!(updates::running_version(&h.host), "11.4.14");
+    let p = core.db_host_updates("mariadb").unwrap().progress.unwrap();
+    assert_eq!(p.state, UpdateState::Done, "{p:?}");
+    assert!(
+        p.steps.iter().any(|s| s.starts_with("Checking 11.4.14")),
+        "{p:?}"
+    );
+    let out = run(&core, &db.id, "SELECT v FROM t", Default::default()).unwrap();
+    assert_eq!(values(&out), ["one"]);
+    run(&core, &db.id, "INSERT INTO t VALUES (2, 'after')", write()).unwrap();
+    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+        .unwrap();
+    drop(core);
+    let state = std::fs::read_to_string(paths.root().join("databases/state.json")).unwrap();
+    assert!(!state.contains("\"patches\""), "{state}");
+
+    // Closed while going back: back on 11.4.13, with the backup from before put back.
+    edit_state(&paths, cut_short(true));
+    let core = Core::new(paths.clone()).unwrap();
+    core.block_on(core.db_host_power("mariadb", HostAction::Start))
+        .unwrap();
+    let h = core
+        .db_hosts()
+        .into_iter()
+        .find(|h| h.host.id == "mariadb")
+        .unwrap();
+    assert_eq!(updates::running_version(&h.host), "11.4.13");
+    let p = core.db_host_updates("mariadb").unwrap().progress.unwrap();
+    assert_eq!(p.state, UpdateState::RolledBack, "{p:?}");
+    let out = run(
+        &core,
+        &db.id,
+        "SELECT v FROM t ORDER BY id",
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(values(&out), ["one"]);
+}

@@ -449,8 +449,25 @@ pub(crate) async fn start_locked(
     start_with(inner, id, say, Setup::Normal).await
 }
 
-/// [`start_locked`], treating the volume as `setup` says. Bounded as a whole.
+/// [`start_locked`], treating the volume as `setup` says. Bounded as a whole. A patch
+/// update that was cut short is picked up first, so the host never runs an image that
+/// wasn't checked.
 pub(crate) async fn start_with(
+    inner: &Arc<Inner>,
+    id: &str,
+    say: &(dyn Fn(String) + Send + Sync),
+    setup: Setup,
+) -> Result<()> {
+    if super::updates::cut_short(inner, id) {
+        let name = host(inner, id).map_or_else(|_| id.to_string(), |h| h.name);
+        say(format!("Finishing an update of {name} that was cut short…"));
+        super::updates::resume_patch(inner, id).await?;
+    }
+    start_now(inner, id, say, setup).await
+}
+
+/// [`start_with`] without looking for an update cut short: for the update itself.
+pub(crate) async fn start_now(
     inner: &Arc<Inner>,
     id: &str,
     say: &(dyn Fn(String) + Send + Sync),
