@@ -511,9 +511,63 @@ fn clear(dir: &Path, rel: &str, skip: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// The databases of a server's backup to put back: `wanted` (ids), or all it holds when
+/// `None`. Only a database still linked to `server`, and the same one (not deleted and
+/// made again under its name since): one that isn't is left out when all are put back,
+/// with why (the second list), and refused when asked for.
+pub(crate) fn pick_databases(
+    state: &crate::databases::store::DbState,
+    server: &str,
+    held: Vec<super::BackupDatabase>,
+    wanted: Option<&[String]>,
+) -> Result<(Vec<super::BackupDatabase>, Vec<String>)> {
+    let held: Vec<super::BackupDatabase> = held.into_iter().filter(|d| d.file.is_some()).collect();
+    if let Some(want) = wanted
+        && let Some(missing) = want.iter().find(|w| !held.iter().any(|d| &d.id == *w))
+    {
+        return Err(Error::InvalidState(format!(
+            "The backup doesn't hold the database {missing}."
+        )));
+    }
+    let mut chosen = Vec::new();
+    let mut left = Vec::new();
+    for d in held {
+        if wanted.is_some_and(|w| !w.contains(&d.id)) {
+            continue;
+        }
+        let why = match state.database(&d.id) {
+            None => Some(format!(
+                "The database {} isn't in Raptr any more, so it can't be put back.",
+                d.name
+            )),
+            Some(now) if d.created.as_ref().is_some_and(|c| *c != now.created) => Some(format!(
+                "The database {} was deleted and made again since this backup: it's another \
+                 database now, so it's left as it is.",
+                d.name
+            )),
+            Some(_) if !state.servers_of(&d.id).iter().any(|l| l.server == server) => {
+                Some(format!(
+                    "The database {} isn't linked to this server any more, so it's left as \
+                     it is.",
+                    d.name
+                ))
+            }
+            Some(_) => None,
+        };
+        match why {
+            None => chosen.push(d),
+            Some(why) if wanted.is_some() => {
+                return Err(Error::InvalidState(format!("{why} Restore without it.")));
+            }
+            Some(why) => left.push(why),
+        }
+    }
+    Ok((chosen, left))
+}
+
 /// Replaces the server's files with a backup's, after backing up the current ones, and
 /// puts back the linked databases it holds: `databases` (ids), or all of them when
-/// `None`. Returns the databases put back.
+/// `None` (see [`pick_databases`]). Returns the databases put back.
 pub(crate) async fn restore(
     inner: &Arc<Inner>,
     id: &str,
@@ -534,28 +588,12 @@ pub(crate) async fn restore(
         })
         .await
         .unwrap_or_default();
-        let held: Vec<super::BackupDatabase> =
-            held.into_iter().filter(|d| d.file.is_some()).collect();
-        let chosen: Vec<super::BackupDatabase> = match &databases {
-            None => held,
-            Some(want) => {
-                if let Some(missing) = want.iter().find(|w| !held.iter().any(|d| &d.id == *w)) {
-                    return Err(Error::InvalidState(format!(
-                        "The backup doesn't hold the database {missing}."
-                    )));
-                }
-                held.into_iter().filter(|d| want.contains(&d.id)).collect()
-            }
-        };
         let state = inner.dbs.snapshot();
+        let (chosen, left) = pick_databases(&state, id, held, databases.as_deref())?;
+        for why in left {
+            inner.say(id, why);
+        }
         for d in &chosen {
-            if state.database(&d.id).is_none() {
-                return Err(Error::InvalidState(format!(
-                    "The database {} isn't in Raptr any more, so it can't be put back. \
-                     Restore without it.",
-                    d.name
-                )));
-            }
             let users: Vec<String> = state
                 .servers_of(&d.id)
                 .iter()

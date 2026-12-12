@@ -4,8 +4,9 @@
 //! whose data isn't SQL.
 //!
 //! An import runs as the database's own user (never the admin), the file streamed over
-//! the client's stdin; the user's password goes in a file Raptr puts in the container for
-//! the job and removes after. The host is dumped first, the servers using the database
+//! the client's stdin, by a client running as `nobody` (which can't read the admin's
+//! sign-in files, so a client command in the file finds nothing); the user's password
+//! goes in a file only `nobody` can read, made for the job and removed after. The host is dumped first, the servers using the database
 //! must be stopped, and if the file fails or the job is cancelled the database is put
 //! back from that dump. An export holds that database alone: no other database, no
 //! users or passwords.
@@ -364,14 +365,25 @@ async fn run_import(
     let name = host::docker_name(&inner.paths, &h.id);
     let options = engines::user_options(h.engine, &d.user, &password);
     let options_file = engines::user_options_file(h.engine, &d.user);
-    db::put_files(
+    // The file runs as `nobody`, which can't read the admin's sign-in files: its sign-in
+    // file goes in a folder of its own (made by it, so only it can read it).
+    let nobody = Some(engines::UNPRIVILEGED_USER);
+    let made = db::exec_as(
         &docker,
         &name,
-        engines::SECRETS_DIR,
-        None,
-        &[(&options_file, options.as_bytes(), 0o600)],
+        nobody,
+        &engines::job_folder_command(&options_file),
+        Input::Bytes(options.as_bytes()),
+        Output::Keep,
     )
     .await?;
+    let folder = made.stdout_text();
+    if !made.ok() || !folder.starts_with("/tmp/raptr-job.") {
+        return Err(Error::Other(format!(
+            "couldn't get the import ready: {}",
+            made.stderr
+        )));
+    }
     let result = async {
         let file = std::fs::File::open(path).map_err(Error::io("open", path))?;
         let counted = Counted {
@@ -385,11 +397,17 @@ async fn run_import(
         } else {
             Box::new(BufReader::new(counted))
         };
-        let cmd = engines::import_command(h.engine, &d.name, &d.user);
+        let cmd = engines::import_command(
+            h.engine,
+            &d.name,
+            &d.user,
+            &format!("{folder}/{options_file}"),
+        );
         let mut sink = std::io::sink();
-        let run = db::exec(
+        let run = db::exec_as(
             &docker,
             &name,
+            nobody,
             &cmd,
             Input::Reader(input),
             Output::Writer(&mut sink),
@@ -407,12 +425,8 @@ async fn run_import(
         }
     }
     .await;
-    let rm = vec![
-        "rm".to_string(),
-        "-f".to_string(),
-        format!("{}/{options_file}", engines::SECRETS_DIR),
-    ];
-    let _ = db::exec(&docker, &name, &rm, Input::None, Output::Keep).await;
+    let rm = vec!["rm".to_string(), "-rf".to_string(), folder];
+    let _ = db::exec_as(&docker, &name, nobody, &rm, Input::None, Output::Keep).await;
     result
 }
 

@@ -139,6 +139,9 @@ then CoreProtect, LiteBans, Plan, AdvancedBan, CMI), the server's Databases tab 
    - **Others** without a migration Raptr can drive (CoreProtect's is Patreon-only,
      LiteBans' and CMI's give nothing to wait for, AdvancedBan has none): asks first
      (`start_empty`), keeps the old files, and links the plugin's own migration notes.
+
+   A move replaces what's in the database, so it goes only into one no other server
+   uses and with no tables yet, after a dump of its host ("Before moving …'s data").
 2. **Write the settings** (storage type, address, database, user, password) and keep
    them in step: a new password or port is rewritten into the file.
 
@@ -187,9 +190,14 @@ data, its migration steps), like eggs, so adding one is a pull request without c
   the same.
 - **With its servers** (stage 2): a server's backup includes dumps of its linked
   databases, so restoring a server can bring its data back to the same moment; restoring
-  one database alone is a choice in the restore dialog, after a safety dump.
+  one database alone is a choice in the restore dialog, after a safety dump. Only a
+  database still linked to that server, and the same one (not deleted and made again
+  under its name), goes back; one shared with other servers isn't ticked to start with.
 - **Import and export** (stage 2): run a `.sql` / `.sql.gz` (or Postgres dump) from a
-  file, or export one, as a job with progress and cancel.
+  file, or export one, as a job with progress and cancel. The file runs as the
+  database's own user, from a client running as `nobody` (MariaDB's with `--sandbox`
+  and no local files), so client commands in it (`\!`, `\copy`, `LOAD DATA LOCAL`)
+  can't read the admin's sign-in files.
 
 ### Updates
 

@@ -256,3 +256,57 @@ fn ai_tools_ask_before_opening_a_database_host() {
             .contains("closed")
     );
 }
+
+/// AI tools can't pack a file holding a linked database's password (the archive would
+/// show it), and must ask before exporting a database; the app needn't.
+#[test]
+fn ai_tools_ask_before_data_leaves_and_cant_pack_passwords() {
+    use crate::databases::{dumps::password_key, secrets};
+    use crate::storage::activity::Actor;
+    let (_dir, core) = crate::databases::plugins::tests::core_with_link(&["luckperms"]);
+    secrets::set(
+        core.paths(),
+        &password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    std::fs::write(
+        core.paths().server("s").join("config.yml"),
+        "password: 'LpPass123'\n",
+    )
+    .unwrap();
+    let ctx = Ctx {
+        core: core.clone(),
+        consoles: Arc::new(Consoles::default()),
+        events: broadcast::channel(4).0,
+        token: None,
+        on_show: None,
+    };
+    let pack = |actor| {
+        core.block_on(call_as(
+            &ctx,
+            actor,
+            "files_compress",
+            &json!({ "id": "s", "dir": "", "names": ["config.yml"], "format": "zip" }),
+        ))
+    };
+    let e = pack(Actor::Ai).unwrap_err();
+    assert!(format!("{e:?}").contains("password"), "{e:?}");
+    pack(Actor::You).unwrap();
+
+    let export = |actor, confirm: bool| {
+        let e = core
+            .block_on(call_as(
+                &ctx,
+                actor,
+                "database_export",
+                &json!({ "id": "mariadb/nope", "to": "/tmp", "confirm": confirm }),
+            ))
+            .unwrap_err();
+        format!("{e:?}")
+    };
+    assert!(export(Actor::Ai, false).contains("confirm"));
+    // Confirmed, or from the app: on to the export (no such database here).
+    assert!(export(Actor::Ai, true).contains("no database"));
+    assert!(export(Actor::You, false).contains("no database"));
+}

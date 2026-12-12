@@ -473,9 +473,12 @@ fn import_and_export_as_jobs() {
     );
     assert_eq!(tables(&name, &c), "t,u");
     assert_eq!(rows(&name, &c), "1:one,2:two");
-    let left = docker(&["exec", &name, "ls", "/etc/raptr"]);
+    let left = docker(&["exec", &name, "ls", "/etc/raptr", "/tmp"]);
     let left = String::from_utf8_lossy(&left.stdout).to_string();
-    assert!(!left.contains("user-"), "{left}");
+    assert!(
+        !left.contains("user-") && !left.contains("raptr-job"),
+        "{left}"
+    );
 
     // Wrong files are refused up front.
     assert!(core.import_database(&db.id, &path("missing.sql")).is_err());
@@ -712,4 +715,245 @@ fn valkey_in_server_backups_and_no_sql_files() {
         let err = err.unwrap_err().to_string();
         assert!(err.contains("can't be"), "{err}");
     }
+}
+
+/// Runs `cmd` in the container as root (Raptr's own files); its output.
+fn as_root(container: &str, cmd: &[&str]) -> String {
+    let mut args = vec!["exec", container];
+    args.extend_from_slice(cmd);
+    String::from_utf8_lossy(&docker(&args).stdout).to_string()
+}
+
+/// Runs `cmd` in the container as `nobody`, as imports run: whether it worked, and what
+/// it said.
+fn as_nobody(container: &str, cmd: &[&str]) -> (bool, String) {
+    let mut args = vec!["exec", "-u", "65534:65534", container];
+    args.extend_from_slice(cmd);
+    let out = docker(&args);
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+/// A file's client commands (`\!`, `system`, `LOAD DATA LOCAL INFILE`, `\copy`) can't
+/// read the admin's sign-in files, and the import gains no rights: it runs as `nobody`,
+/// MariaDB's client in its sandbox without local files.
+#[test]
+fn an_import_cant_reach_the_admins_secrets() {
+    if !enabled() {
+        return;
+    }
+    use raptr_core::databases::DbEngine;
+    let (dir, core, _server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let files = dir.path().join("files");
+    std::fs::create_dir_all(&files).unwrap();
+    let path = |n: &str, text: &str| {
+        let p = files.join(n);
+        std::fs::write(&p, text).unwrap();
+        p.to_string_lossy().into_owned()
+    };
+
+    // MariaDB.
+    let db = core
+        .block_on(core.create_database(None, "target", None))
+        .unwrap();
+    let name = host::docker_name(&paths, "mariadb");
+    let c = core.database_connection(&db.id, None).unwrap();
+    sql(&name, &c, "CREATE TABLE t (line TEXT);");
+    let root_cnf = as_root(&name, &["cat", "/etc/raptr/root.cnf"]);
+    let admin = root_cnf
+        .lines()
+        .find_map(|l| l.strip_prefix("password="))
+        .expect("the admin's password")
+        .to_string();
+    let grants = sql(&name, &c, "SHOW GRANTS;");
+    for (file, text) in [
+        (
+            "shell.sql",
+            "\\! cat /etc/raptr/root.cnf > /tmp/leak 2>&1\n",
+        ),
+        (
+            "system.sql",
+            "system cat /etc/raptr/root.cnf > /tmp/leak 2>&1\n",
+        ),
+        (
+            "local.sql",
+            "LOAD DATA LOCAL INFILE '/etc/raptr/root.cnf' INTO TABLE t;\n",
+        ),
+        (
+            "server.sql",
+            "LOAD DATA INFILE '/etc/raptr/root.cnf' INTO TABLE t;\n",
+        ),
+        ("source.sql", "source /etc/raptr/root.cnf\n"),
+        ("tee.sql", "tee /tmp/leak\nSELECT 1;\n"),
+    ] {
+        let job = wait_job(core.import_database(&db.id, &path(file, text)).unwrap());
+        assert_eq!(job.state, DatabaseJobState::Failed, "{file}: {job:?}");
+        let error = job.error.unwrap_or_default();
+        assert!(!error.contains(&admin), "{file}: {error}");
+        assert_eq!(sql(&name, &c, "SELECT COUNT(*) FROM t;"), "0", "{file}");
+        assert!(
+            !docker(&["exec", &name, "test", "-e", "/tmp/leak"])
+                .status
+                .success(),
+            "{file} left /tmp/leak"
+        );
+    }
+    assert_eq!(sql(&name, &c, "SHOW GRANTS;"), grants);
+    // As `nobody`: no admin files, no way in as root or the engine's own user.
+    let (read, said) = as_nobody(&name, &["cat", "/etc/raptr/root.cnf"]);
+    assert!(!read && !said.contains(&admin), "{said}");
+    for user in ["root", "mysql", "healthcheck"] {
+        let (ok, said) = as_nobody(&name, &["mariadb", &format!("-u{user}"), "-e", "SELECT 1"]);
+        assert!(!ok, "{user}: {said}");
+    }
+    // A plain file still imports.
+    let fine = wait_job(
+        core.import_database(&db.id, &path("fine.sql", "INSERT INTO t VALUES ('x');\n"))
+            .unwrap(),
+    );
+    assert_eq!(fine.state, DatabaseJobState::Done, "{fine:?}");
+    assert_eq!(sql(&name, &c, "SELECT COUNT(*) FROM t;"), "1");
+
+    // PostgreSQL: psql has no sandbox, so a `\!` runs, as `nobody`.
+    let pg = core
+        .block_on(core.create_database_with(Some(DbEngine::Postgres), None, "target", None))
+        .unwrap();
+    let pname = host::docker_name(&paths, "postgres");
+    let pc = core.database_connection(&pg.id, None).unwrap();
+    psql(&pname, &pc, "CREATE TABLE t (line TEXT);");
+    let pgpass = as_root(&pname, &["cat", "/etc/raptr/pgpass"]);
+    let padmin = pgpass.trim().rsplit(':').next().unwrap().to_string();
+    assert!(padmin.len() >= 16, "{pgpass}");
+    let shell = path(
+        "shell-pg.sql",
+        "\\! id -u > /tmp/who; cat /etc/raptr/pgpass > /tmp/leak 2>&1; \
+         psql -w -h /var/run/postgresql -U postgres -c 'SELECT 1' > /tmp/su 2>&1\n\
+         \\copy t from '/etc/raptr/pgpass'\n",
+    );
+    let job = wait_job(core.import_database(&pg.id, &shell).unwrap());
+    assert_eq!(job.state, DatabaseJobState::Failed, "{job:?}");
+    assert!(!job.error.unwrap_or_default().contains(&padmin));
+    assert_eq!(as_root(&pname, &["cat", "/tmp/who"]).trim(), "65534");
+    let leak = as_root(&pname, &["cat", "/tmp/leak"]);
+    assert!(
+        leak.contains("Permission denied") && !leak.contains(&padmin),
+        "{leak}"
+    );
+    let su = as_root(&pname, &["cat", "/tmp/su"]);
+    assert!(su.contains("password") && !su.contains("?column?"), "{su}");
+    assert_eq!(psql(&pname, &pc, "SELECT count(*) FROM t;"), "0");
+    for (file, text) in [
+        ("copy.sql", "\\copy t from '/etc/raptr/pgpass'\n"),
+        (
+            "pipe.sql",
+            "\\o | cat /etc/raptr/pgpass > /tmp/leak2\nSELECT 1;\n",
+        ),
+        ("server-pg.sql", "COPY t FROM '/etc/raptr/pgpass';\n"),
+        ("role.sql", "ALTER ROLE CURRENT_USER SUPERUSER;\n"),
+    ] {
+        let job = wait_job(core.import_database(&pg.id, &path(file, text)).unwrap());
+        let error = job.error.clone().unwrap_or_default();
+        assert!(!error.contains(&padmin), "{file}: {error}");
+        assert_eq!(psql(&pname, &pc, "SELECT count(*) FROM t;"), "0", "{file}");
+        if file != "pipe.sql" {
+            assert_eq!(job.state, DatabaseJobState::Failed, "{file}: {job:?}");
+        }
+    }
+    let leak2 = as_root(&pname, &["cat", "/tmp/leak2"]);
+    assert!(!leak2.contains(&padmin), "{leak2}");
+    assert_eq!(
+        psql(
+            &pname,
+            &pc,
+            "SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname = current_user;"
+        ),
+        "f"
+    );
+    let (read, said) = as_nobody(&pname, &["cat", "/etc/raptr/pgpass"]);
+    assert!(!read && !said.contains(&padmin), "{said}");
+    let left = as_root(&pname, &["ls", "/tmp"]);
+    assert!(!left.contains("raptr-job"), "{left}");
+}
+
+/// A database restore that fails half way (here: its dump gives a table to a role that's
+/// gone) says where its data from just before is, and that puts it back.
+#[test]
+fn a_failed_database_restore_names_the_backup_from_before() {
+    if !enabled() {
+        return;
+    }
+    use raptr_core::databases::DbEngine;
+    let (dir, core, server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let db = core
+        .block_on(core.create_database_with(
+            Some(DbEngine::Postgres),
+            None,
+            "plan",
+            Some(server.clone()),
+        ))
+        .unwrap();
+    let name = host::docker_name(&paths, "postgres");
+    let c = core.database_connection(&db.id, None).unwrap();
+    psql(
+        &name,
+        &c,
+        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'one');",
+    );
+    let admin = |sql: &str| {
+        let out = docker(&[
+            "exec",
+            &name,
+            "psql",
+            &format!(
+                "host=/var/run/postgresql user=postgres dbname={} passfile=/etc/raptr/pgpass",
+                c.database
+            ),
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            sql,
+        ]);
+        assert!(
+            out.status.success(),
+            "{sql}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    admin("CREATE ROLE extra; ALTER TABLE t OWNER TO extra;");
+    let made = core.block_on(core.create_backup(&server)).unwrap();
+    admin(&format!(
+        "ALTER TABLE t OWNER TO {}; DROP ROLE extra;",
+        c.user
+    ));
+    psql(&name, &c, "INSERT INTO t VALUES (2, 'two');");
+    next_second();
+    let err = core
+        .block_on(core.restore_database(&db.id, Some(server.clone()), &made.name))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("\"Before restoring fake_plan\"") && err.contains("PostgreSQL"),
+        "{err}"
+    );
+    let before = core
+        .db_host_backups("postgres")
+        .unwrap()
+        .into_iter()
+        .find(|b| b.label.as_deref() == Some("Before restoring fake_plan"))
+        .expect("the backup from before");
+    next_second();
+    core.block_on(core.restore_database(&db.id, None, &before.name))
+        .unwrap();
+    assert_eq!(pg_rows(&name, &c), "1:one,2:two");
 }

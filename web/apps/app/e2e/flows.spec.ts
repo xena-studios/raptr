@@ -964,6 +964,19 @@ test("backups: restore one with its database, or without it", async ({ page }) =
   await dialog.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(page.getByText("Restored, with its database")).toBeVisible();
 
+  // Shared with another server: said, and not ticked to start with.
+  await page.goto("/#/servers/valheim/databases");
+  await page.getByRole("button", { name: "Link an existing one" }).click();
+  await page.getByRole("combobox", { name: "Database" }).selectOption("mariadb/smp_luckperms");
+  await page.getByRole("button", { name: "Link", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unlink smp_luckperms" })).toBeVisible();
+  await page.goto("/#/servers/smp/backups");
+  await row.getByRole("button", { name: "Restore" }).click();
+  dialog = page.getByRole("dialog", { name: "Restore this backup?" });
+  await expect(dialog.getByText("Shared with Vikings")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "smp_luckperms" })).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
   // And backups can leave the databases out.
   const include = page.getByRole("switch", { name: "Include its databases" });
   await expect(include).toBeChecked();
@@ -1378,9 +1391,15 @@ test("blueprints: a server keeps its own database when its blueprint has one", a
   await expect(page.getByText("Saved DB_PASSWORD")).toBeVisible();
   await part.getByRole("button", { name: "Check for changes" }).click();
   preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
-  // It's running.
+  // It's running (asking first once people are playing).
   await preview.getByRole("button", { name: "Sync and restart" }).click();
-  await expect(part.getByTestId("last-sync")).toContainText("a1b2c3d");
+  const restartAnyway = page
+    .getByRole("dialog", { name: /Restart anyway/ })
+    .getByRole("button", { name: "Restart", exact: true });
+  const synced = part.getByTestId("last-sync");
+  await expect(synced.or(restartAnyway)).toBeVisible({ timeout: 10_000 });
+  if (await restartAnyway.isVisible()) await restartAnyway.click();
+  await expect(synced).toContainText("a1b2c3d");
   const dbs = part.getByRole("list", { name: "Blueprint databases" });
   await expect(dbs).toContainText("smp_luckperms");
   await expect(dbs).toContainText("Only this server so far");

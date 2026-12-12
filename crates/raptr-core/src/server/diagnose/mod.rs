@@ -518,7 +518,10 @@ impl Core {
                     Ok("The EULA is accepted.".into())
                 }
                 Fix::RestoreBackup { name } => {
-                    core.restore_backup(&id, &name).await?;
+                    // The world's files only: a linked database (maybe shared, maybe
+                    // fine) isn't rolled back by a fix for the world.
+                    core.restore_backup_from(&id, &name, None, Some(Vec::new()))
+                        .await?;
                     Ok(format!("Restored the backup {name}."))
                 }
             }

@@ -984,3 +984,79 @@ fn valkey_hosts_databases_passwords_and_dumps() {
     core.block_on(core.delete_database(&other.id)).unwrap();
     assert!(core.db_hosts().is_empty());
 }
+
+/// A plugin's move replaces what's in the database: refused into one with tables
+/// already, and its host is backed up first ("Before moving LuckPerms' data").
+#[test]
+fn a_plugins_data_moves_only_into_an_empty_database_backed_up_first() {
+    if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
+        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
+        return;
+    }
+    // A server that can't start: the move stops right after the backup.
+    let (dir, core, server) = common::setup_with_egg(|egg| {
+        egg.lines()
+            .map(|l| {
+                if l.trim_start().starts_with("command:") {
+                    "    command: 'false'"
+                } else {
+                    l
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let folder = paths.server(&server);
+    let db = core
+        .block_on(core.create_database(None, "luckperms", Some(server.clone())))
+        .unwrap();
+    let c = core.database_connection(&db.id, None).unwrap();
+    let name = host::docker_name(&paths, "mariadb");
+    let lp = folder.join("plugins/LuckPerms");
+    std::fs::create_dir_all(&lp).unwrap();
+    std::fs::write(folder.join("plugins/LuckPerms-Bukkit-5.4.141.jar"), "").unwrap();
+    let config = "storage-method: h2\ndata:\n  address: localhost\n";
+    std::fs::write(lp.join("config.yml"), config).unwrap();
+    std::fs::write(lp.join("luckperms-h2-v2.mv.db"), "data").unwrap();
+    let before_moving = || {
+        core.db_host_backups("mariadb")
+            .unwrap()
+            .iter()
+            .filter(|b| b.label.as_deref() == Some("Before moving LuckPerms' data"))
+            .count()
+    };
+
+    let out = sql_as(
+        &name,
+        &c.user,
+        &c.password,
+        &c.database,
+        "CREATE TABLE x (id INT);",
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let e = core
+        .block_on(core.use_database_for_plugin(&server, &db.id, "luckperms", false))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("has tables in it already"), "{e}");
+    assert_eq!(before_moving(), 0);
+    assert_eq!(
+        std::fs::read_to_string(lp.join("config.yml")).unwrap(),
+        config
+    );
+
+    let out = sql_as(&name, &c.user, &c.password, &c.database, "DROP TABLE x;");
+    assert!(out.status.success(), "{}", text(&out));
+    let e = core
+        .block_on(core.use_database_for_plugin(&server, &db.id, "luckperms", false))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("Nothing was changed"), "{e}");
+    assert_eq!(before_moving(), 1);
+    assert_eq!(
+        std::fs::read_to_string(lp.join("config.yml")).unwrap(),
+        config
+    );
+}

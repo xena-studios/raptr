@@ -456,6 +456,18 @@ pub(crate) async fn exec(
     container: &str,
     cmd: &[String],
     input: Input<'_>,
+    output: Output<'_>,
+) -> Result<ExecOutput> {
+    exec_as(docker, container, None, cmd, input, output).await
+}
+
+/// [`exec`] as `user` (`uid:gid`), or the container's default user when `None`.
+pub(crate) async fn exec_as(
+    docker: &Docker,
+    container: &str,
+    user: Option<&str>,
+    cmd: &[String],
+    input: Input<'_>,
     mut output: Output<'_>,
 ) -> Result<ExecOutput> {
     let has_input = !matches!(input, Input::None);
@@ -468,6 +480,7 @@ pub(crate) async fn exec(
                 attach_stderr: Some(true),
                 tty: Some(false),
                 cmd: Some(cmd.to_vec()),
+                user: user.map(str::to_string),
                 ..Default::default()
             },
         )

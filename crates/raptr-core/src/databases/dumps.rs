@@ -312,10 +312,38 @@ async fn put_one(
     };
     match engines::restore_kind(h.engine) {
         engines::Restore::Script => {
+            // The dump drops the database itself: one that isn't this database's is
+            // refused before it runs.
+            let mut input = std::io::BufReader::new(open()?);
+            let holds = engines::extract_one(h.engine, &d.name, &mut input, &mut std::io::sink())
+                .map_err(|e| Error::Other(format!("the dump can't be read: {e}")))?;
+            if !holds {
+                return Err(Error::InvalidState(format!(
+                    "the dump doesn't hold {}, so nothing was changed",
+                    d.name
+                )));
+            }
             let cmd = engines::restore_command(h.engine, &d.name);
             run_restore(&docker, &name, &cmd, open()?).await?;
         }
         engines::Restore::EachDatabase => {
+            // The database is dropped first: a dump pg_restore can't read is refused
+            // before that.
+            let listed = db::exec_as(
+                &docker,
+                &name,
+                Some(engines::UNPRIVILEGED_USER),
+                &engines::check_dump_command(h.engine),
+                Input::Reader(open()?),
+                Output::Writer(&mut std::io::sink()),
+            )
+            .await?;
+            if !listed.ok() {
+                return Err(Error::InvalidState(format!(
+                    "the dump can't be read ({}), so nothing was changed",
+                    listed.stderr.trim_end_matches('.')
+                )));
+            }
             let password = password.clone().unwrap_or_default();
             let mut sql = engines::drop_for_restore_sql(h.engine, &d.name);
             sql.push_str(
@@ -416,6 +444,7 @@ pub(crate) async fn dump_for_server(
             engine: h.engine,
             file: None,
             skipped: None,
+            created: Some(d.created.clone()),
         };
         match dump_one(inner, h, d, &file).await {
             Ok(()) => {
@@ -517,16 +546,13 @@ pub(crate) async fn restore_database(
         .map(|l| l.server.clone())
         .collect();
     host::require_stopped(&host::running_of(inner, &users), "restore it")?;
+    let label = format!("Before restoring {}", d.name);
+    let mut safety = None;
     let result = async {
         host::start_locked(inner, &d.host, &quiet).await?;
         let h = host::host(inner, &d.host)?;
-        dump(
-            inner,
-            &h,
-            false,
-            Some(format!("Before restoring {}", d.name)),
-        )
-        .await?;
+        dump(inner, &h, false, Some(label.clone())).await?;
+        safety = Some(h.name.clone());
         put_back(inner, &h, &d, from).await
     }
     .await;
@@ -535,8 +561,14 @@ pub(crate) async fn restore_database(
     host::release(inner, &d.host);
     inner.emit(Event::DatabasesChanged);
     result.map_err(|e| {
+        // Where its data from just before is, should this have left it half done.
+        let kept = safety
+            .map(|host| {
+                format!(" Its data from before is in {host}'s backup \"{label}\": restore that to put it back.")
+            })
+            .unwrap_or_default();
         Error::Other(format!(
-            "Restoring {} failed: {}",
+            "Restoring {} failed: {}.{kept}",
             d.name,
             e.to_string().trim_end_matches('.')
         ))

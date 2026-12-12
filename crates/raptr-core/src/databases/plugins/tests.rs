@@ -610,6 +610,9 @@ fn rewrite_updates_connected_plugins() {
     rewrite(&core.inner, "mariadb/s_luckperms", |_| Ok(c.clone())).unwrap();
     let once = std::fs::read_to_string(&file).unwrap();
     assert!(once.contains("password: 's3cret''pw'"));
+    // Only how to connect: where it keeps its data (switched back to its own files
+    // here) stays as it is.
+    assert!(once.contains("storage-method: h2\n"), "{once}");
     c.password = "new".into();
     c.port = 13307;
     rewrite(&core.inner, "mariadb/s_luckperms", |_| Ok(c.clone())).unwrap();
@@ -1197,13 +1200,13 @@ fn ai_tools_see_linked_passwords_hidden() {
     std::fs::write(paths.server("s").join("x.yml"), text).unwrap();
 
     let read = core.read_file("s", "x.yml", false).unwrap();
-    let hidden = core.hide_database_passwords("s", read).content;
+    let hidden = core.hide_database_passwords("s", read).unwrap().content;
     assert_eq!(
         hidden,
         "a: '‹password hidden›'\nb: ‹password hidden›\nc: ‹password hidden›\n"
     );
     let read = core.read_file("s", "x.yml", true).unwrap();
-    let hidden64 = core.hide_database_passwords("s", read).content;
+    let hidden64 = core.hide_database_passwords("s", read).unwrap().content;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(hidden64)
         .unwrap();
@@ -1241,7 +1244,146 @@ fn ai_tools_see_linked_passwords_hidden() {
         base64: false,
     };
     assert_eq!(
-        core.hide_database_passwords("t", plain).content,
+        core.hide_database_passwords("t", plain).unwrap().content,
         "LpPass123"
+    );
+}
+
+/// Base64 reads have the passwords hidden in the bytes (the rest kept as it is, even
+/// when it isn't UTF-8), and an archive that holds one, or can't be looked into, isn't
+/// read at all; nor packed by an AI tool.
+#[test]
+fn ai_tools_cant_read_passwords_through_archives() {
+    use base64::Engine;
+    use std::io::Write;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let (_dir, core) = core_with_link(&["luckperms"]);
+    let paths = &core.inner.paths;
+    super::super::secrets::set(
+        paths,
+        &super::super::dumps::password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    let folder = paths.server("s");
+    let read64 = |rel: &str| {
+        let read = core.read_file("s", rel, true).unwrap();
+        core.hide_database_passwords("s", read)
+            .map(|r| engine.decode(r.content).unwrap())
+    };
+
+    // Not UTF-8: only the password changes.
+    let mut raw = vec![0xff, 0xfe, 0x00];
+    raw.extend_from_slice(b"pw=LpPass123;");
+    raw.push(0x80);
+    std::fs::write(folder.join("raw.bin"), &raw).unwrap();
+    let mut want = vec![0xff, 0xfe, 0x00];
+    want.extend_from_slice("pw=‹password hidden›;".as_bytes());
+    want.push(0x80);
+    assert_eq!(read64("raw.bin").unwrap(), want);
+
+    // A zip or gzip holding it is refused; one without it reads as it is.
+    let zip_of = |text: &str| {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("config.yml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let gz_of = |bytes: &[u8]| {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(bytes).unwrap();
+        gz.finish().unwrap()
+    };
+    std::fs::write(folder.join("a.zip"), zip_of("password: LpPass123\n")).unwrap();
+    std::fs::write(folder.join("b.zip"), zip_of("password: other\n")).unwrap();
+    std::fs::write(folder.join("c.tar.gz"), gz_of(b"x password: LpPass123")).unwrap();
+    // A zip in a gzip.
+    std::fs::write(folder.join("d.gz"), gz_of(&zip_of("password: LpPass123\n"))).unwrap();
+    std::fs::write(folder.join("e.gz"), gz_of(b"nothing")).unwrap();
+    std::fs::write(folder.join("f.bz2"), b"BZh91AY&SY...").unwrap();
+    for refused in ["a.zip", "c.tar.gz", "d.gz", "f.bz2"] {
+        let e = read64(refused).unwrap_err().to_string();
+        assert!(e.contains("archive holds"), "{refused}: {e}");
+    }
+    assert_eq!(read64("b.zip").unwrap(), zip_of("password: other\n"));
+    assert_eq!(read64("e.gz").unwrap(), gz_of(b"nothing"));
+    // Another server's (no linked databases) archives read as they are.
+    let plain = crate::storage::files::FileRead {
+        content: engine.encode(zip_of("password: LpPass123\n")),
+        size: 0,
+        modified: None,
+        binary: true,
+        base64: true,
+    };
+    assert!(core.hide_database_passwords("t", plain).is_ok());
+
+    // Packing: refused when a file in it holds the password (deep in a folder too), or
+    // is an archive that does; fine otherwise.
+    std::fs::create_dir_all(folder.join("plugins/X/deep")).unwrap();
+    std::fs::write(folder.join("plugins/X/deep/c.yml"), "p: LpPass123").unwrap();
+    std::fs::write(folder.join("plugins/X/ok.yml"), "p: other").unwrap();
+    let pack = |dir: &str, names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        core.refuse_packing_database_passwords("s", dir, &names)
+    };
+    let e = pack("", &["plugins"]).unwrap_err().to_string();
+    assert!(e.contains("plugins/X/deep/c.yml"), "{e}");
+    assert!(pack("plugins/X", &["ok.yml"]).is_ok());
+    assert!(pack("", &["a.zip"]).is_err());
+    assert!(pack("", &["b.zip", "e.gz"]).is_ok());
+    assert!(pack("", &["../x"]).is_err());
+    // A password split across the pieces a big file is read in is still found.
+    let mut big = vec![b'a'; 1024 * 1024 - 4];
+    big.extend_from_slice(b"LpPass123");
+    std::fs::write(folder.join("big.log"), &big).unwrap();
+    assert!(pack("", &["big.log"]).is_err());
+}
+
+/// Moving a plugin's data replaces what's in the database: never into one another
+/// server uses too (refused before anything starts or changes).
+#[test]
+fn data_is_never_moved_into_a_shared_database() {
+    let (_dir, core) = core_with_link(&[]);
+    let paths = core.inner.paths.clone();
+    core.inner
+        .dbs
+        .modify(&paths, |s| {
+            s.hosts.push(crate::databases::DbHost {
+                created: String::new(),
+                ..crate::databases::DbHost::test()
+            });
+            s.databases.push(crate::databases::Database {
+                id: "mariadb/s_luckperms".into(),
+                host: "mariadb".into(),
+                name: "s_luckperms".into(),
+                user: "s_luckperms".into(),
+                created: String::new(),
+            });
+            s.links.push(super::super::Link {
+                database: "mariadb/s_luckperms".into(),
+                server: "t".into(),
+                label: "luckperms".into(),
+                plugins: Vec::new(),
+            });
+            Ok(())
+        })
+        .unwrap();
+    super::super::secrets::set(
+        &paths,
+        &super::super::dumps::password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    let folder = paths.server("s").join("plugins/LuckPerms");
+    std::fs::write(folder.join("luckperms-h2-v2.mv.db"), "data").unwrap();
+    let e = core
+        .block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "luckperms", false))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("used by t too") && e.contains("replace"), "{e}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("config.yml")).unwrap(),
+        LUCKPERMS
     );
 }

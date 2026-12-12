@@ -2617,7 +2617,7 @@ export type DatabasePluginsResult = {
   database: string | null;
 }[];
 
-/** Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Ask the user first and pass confirm. */
+/** Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Data is moved only into a database no other server uses and with no tables yet, and its host is backed up first. Ask the user first and pass confirm. */
 export interface DatabaseUsePluginParams {
   /**
    * The database's id, from databases_list (linked to the server).
@@ -2736,7 +2736,7 @@ export interface DatabaseImportResult {
   job: number;
 }
 
-/** Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. */
+/** Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm. */
 export interface DatabaseExportParams {
   /**
    * The database's id, from databases_list.
@@ -2747,6 +2747,11 @@ export interface DatabaseExportParams {
    * new file's path ending in .sql.gz. Nothing there is replaced.
    */
   to: string;
+  /**
+   * AI tools: must be true (the database's data is written to a file on this
+   * computer, which could be a server's folder). Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface DatabaseExportResult {

@@ -285,9 +285,51 @@ pub fn checked_name(text: &str, max: usize) -> crate::Result<String> {
     }
 }
 
+/// Names the engines keep for themselves (their own databases and users, Valkey's
+/// `default` user), never a database's or its user's: `pg_` is PostgreSQL's too.
+const RESERVED: &[&str] = &[
+    "mysql",
+    "sys",
+    "information_schema",
+    "performance_schema",
+    "postgres",
+    "template0",
+    "template1",
+    "public",
+    "none",
+    "root",
+    "healthcheck",
+    "default",
+];
+
+/// Whether `name` (checked, lowercase) is one an engine keeps for itself.
+pub fn reserved_name(name: &str) -> bool {
+    RESERVED.contains(&name) || name.starts_with("pg_")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_names_are_reserved() {
+        for name in [
+            "mysql",
+            "sys",
+            "information_schema",
+            "performance_schema",
+            "postgres",
+            "template0",
+            "template1",
+            "pg_anything",
+            "default",
+        ] {
+            assert!(reserved_name(name), "{name}");
+        }
+        for name in ["luckperms", "mysql_data", "pgdata", "postgres2", "system"] {
+            assert!(!reserved_name(name), "{name}");
+        }
+    }
 
     #[test]
     fn names_are_plain() {
