@@ -532,10 +532,11 @@ pub static METHODS: &[Method] = &[
         "The password of a database's read-only user. Ask the user first and pass confirm.",
     )
     .ask_first(),
-    method::<DatabaseId, Done>(
+    method::<DatabaseReaderRotate, Done>(
         "database_reader_rotate",
-        "Give a database's read-only user a new password.",
-    ),
+        "Give a database's read-only user a new password: whatever signs in with the old one stops working. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<DatabaseReaderRemove, Done>(
         "database_reader_remove",
         "Remove a database's read-only user; whatever signs in as it stops working. Destructive: ask the user first.",

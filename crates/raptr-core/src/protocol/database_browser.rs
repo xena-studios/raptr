@@ -457,6 +457,17 @@ pub struct DatabaseReaderPasswordQuery {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct DatabaseReaderRotate {
+    /// The database's id, from databases_list.
+    pub id: String,
+    /// Must be true when an AI tool calls this. Ask the user first: whatever signs in
+    /// with the old password stops working.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DatabaseReaderRemove {
     /// The database's id, from databases_list.
     pub id: String,

@@ -7957,7 +7957,7 @@
       }
     },
     "database_reader_rotate": {
-      "description": "Give a database's read-only user a new password.",
+      "description": "Give a database's read-only user a new password: whatever signs in with the old one stops working. Ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -7968,8 +7968,13 @@
         "type": "object",
         "properties": {
           "id": {
-            "description": "The database's id (`<host>/<name>`), from databases_list.",
+            "description": "The database's id, from databases_list.",
             "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first: whatever signs in\nwith the old password stops working.",
+            "type": "boolean",
+            "default": false
           }
         }
       },

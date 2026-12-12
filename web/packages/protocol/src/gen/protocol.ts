@@ -3573,12 +3573,17 @@ export interface DatabaseReaderPasswordResult {
   password: string;
 }
 
-/** Give a database's read-only user a new password. */
+/** Give a database's read-only user a new password: whatever signs in with the old one stops working. Ask the user first and pass confirm. */
 export interface DatabaseReaderRotateParams {
   /**
-   * The database's id (`<host>/<name>`), from databases_list.
+   * The database's id, from databases_list.
    */
   id: string;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first: whatever signs in
+   * with the old password stops working.
+   */
+  confirm?: boolean;
 }
 
 export interface DatabaseReaderRotateResult {

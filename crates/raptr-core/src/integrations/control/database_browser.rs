@@ -184,7 +184,15 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             })
         }
         "database_reader_rotate" => {
-            let q: p::DatabaseId = parse(params)?;
+            let q: p::DatabaseReaderRotate = parse(params)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This gives the read-only user of the database {} a new password: whatever \
+                     signs in with the old one stops working.",
+                    q.id
+                ),
+            )?;
             core.rotate_database_reader(&q.id).await?;
             done("New password set for the read-only user.")
         }

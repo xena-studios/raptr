@@ -220,7 +220,7 @@ fn ai_tools_ask_before_opening_a_database_host() {
         json!({ "id": "mariadb", "mode": "internet", "allow": [{ "address": "0.0.0.0/0" }] });
     let e = call(Actor::You, everyone.clone()).unwrap_err();
     assert!(
-        e.message.contains("lets anyone on the internet"),
+        e.message.contains("a large part of the internet"),
         "{}",
         e.message
     );
@@ -309,4 +309,20 @@ fn ai_tools_ask_before_data_leaves_and_cant_pack_passwords() {
     // Confirmed, or from the app: on to the export (no such database here).
     assert!(export(Actor::Ai, true).contains("no database"));
     assert!(export(Actor::You, false).contains("no database"));
+
+    // A read-only user's new password cuts off whatever signs in as it: asked first.
+    let rotate = |actor, confirm: bool| {
+        let e = core
+            .block_on(call_as(
+                &ctx,
+                actor,
+                "database_reader_rotate",
+                &json!({ "id": "mariadb/nope", "confirm": confirm }),
+            ))
+            .unwrap_err();
+        format!("{e:?}")
+    };
+    assert!(rotate(Actor::Ai, false).contains("confirm"));
+    assert!(rotate(Actor::Ai, true).contains("no database"));
+    assert!(rotate(Actor::You, false).contains("no database"));
 }
