@@ -1,6 +1,6 @@
 # 0010: Databases
 
-Status: proposed (2026-12-12)
+Status: accepted (2026-12-12); stage 1 in progress
 
 ## Context
 
@@ -266,20 +266,14 @@ records database actions, never passwords or query text.
    metrics and alerts (down, disk, connections); LAN or internet access with an
    allowlist and TLS (a per-host CA); read-only users; MySQL and MongoDB if wanted.
 
-## Open questions
+## Answers (2026-12-12)
 
-1. **Container engine required.** Fine for a first version? Embedded PostgreSQL could
-   run natively without one, but most Minecraft plugins want MySQL or MariaDB, so it
-   would help less than it seems.
-2. **MariaDB first, then PostgreSQL and Valkey.** MySQL and MongoDB only if asked?
-3. **Hosts start and stop with their servers**, with "Keep running" to opt out. Or
-   always on?
-4. **Server backups include linked databases** by default (stage 2)?
-5. **Where it lives in the app**: a sidebar entry (proposed), or under Settings?
-6. **Windows with Docker Engine in WSL 2** (no Docker Desktop): a port published on
-   127.0.0.1 inside WSL reaches Windows only through WSL's localhost forwarding, which
-   mirrored networking changes. Support it in stage 1, or Docker Desktop and Podman only
-   on Windows at first?
+1. A container engine is required for now; no native database engine.
+2. MariaDB first, then PostgreSQL and Valkey; MySQL and MongoDB only if asked for.
+3. Hosts start and stop with their servers, with "Keep running" to opt out.
+4. Server backups include their linked databases by default (stage 2).
+5. A "Databases" entry in the sidebar.
+6. Windows: Docker Desktop and Podman first; Docker Engine inside WSL 2 later.
 
 ## Consequences
 
