@@ -921,11 +921,20 @@ pub struct Setting {
     pub label: String,
     pub default: String,
     pub help: Option<String>,
-    /// The values it takes, when it's a choice.
+    /// The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
+    /// "text", "number" or "port".
+    pub kind: String,
+    /// Shown under Advanced: most people never change it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub advanced: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]

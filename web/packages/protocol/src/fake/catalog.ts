@@ -8,12 +8,18 @@ const memory: Setting = {
   key: "MEMORY",
   label: "Memory (MB)",
   default: "2048",
+  kind: "number",
+  advanced: true,
+  min: 256,
+  max: 65536,
   help: "2048 is plenty for a few friends; modpacks want 4096 or more.",
 };
 const port = (value: string): Setting => ({
   key: "PORT",
   label: "Port",
   default: value,
+  kind: "port",
+  advanced: true,
   help: "Players join on this port.",
 });
 const eula = { title: "Minecraft End User License Agreement", url: "https://aka.ms/MinecraftEULA" };
@@ -31,7 +37,13 @@ function minecraft(name: string, egg: string, description: string): Entry {
     variables: [
       memory,
       port("25565"),
-      { key: "MOTD", label: "Description", default: "A Minecraft server", help: null },
+      {
+        key: "MOTD",
+        label: "Description",
+        default: "A Minecraft server",
+        help: null,
+        kind: "text",
+      },
     ],
   };
 }
@@ -54,7 +66,10 @@ export const CATALOG: Entry[] = [
     can_run: true,
     has_versions: true,
     eula: null,
-    variables: [{ key: "WORLD", label: "World name", default: "World", help: null }, port("7777")],
+    variables: [
+      { key: "WORLD", label: "World name", default: "World", help: null, kind: "text" },
+      port("7777"),
+    ],
   },
   {
     egg: "steam/valheim",
@@ -67,13 +82,28 @@ export const CATALOG: Entry[] = [
     has_versions: false,
     eula: null,
     variables: [
-      { key: "SERVER_NAME", label: "Server name", default: "My Valheim server", help: null },
+      {
+        key: "SERVER_NAME",
+        label: "Server name",
+        default: "My Valheim server",
+        help: null,
+        kind: "text",
+      },
       {
         key: "PASSWORD",
         label: "Password",
         default: "",
         help: "At least 5 characters.",
         required: true,
+        kind: "text",
+      },
+      {
+        key: "PUBLIC",
+        label: "List publicly",
+        default: "1",
+        help: "Show it in the game's server list.",
+        options: ["1", "0"],
+        kind: "text",
       },
     ],
   },
