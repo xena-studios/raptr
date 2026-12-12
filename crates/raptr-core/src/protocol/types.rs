@@ -8,6 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::catalog::recipe::AddonKind;
+pub use crate::catalog::recipe::Feature;
 use crate::server::diagnose::Fix;
 
 // Shared ---------------------------------------------------------------------------
@@ -211,6 +212,9 @@ pub struct ServerDetails {
     pub autostart: bool,
     /// The add-on kinds it takes.
     pub addon_kinds: Vec<AddonKind>,
+    /// What else Raptr can do for it: what its egg lists that Raptr can do for its
+    /// game. Each has its own page.
+    pub features: Vec<Feature>,
     /// The Java version it needs, when it's missing.
     pub java_needed: Option<u32>,
     pub diagnosis: Option<DiagnosisView>,

@@ -49,7 +49,10 @@ pub struct Egg {
     pub author: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Pterodactyl's features: `eula`, `java_version`, `pid_limit`, `steam_disk_space`, …
+    /// Pterodactyl's features (`eula`, `java_version`, `pid_limit`, `steam_disk_space`,
+    /// …) and Raptr's, which give a server its pages: `players` and `worlds` (Minecraft
+    /// Java and Bedrock), `properties` (server.properties, setting by setting) and
+    /// `tuning` (the optimizer, Minecraft Java). Pterodactyl ignores Raptr's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
     /// The images a server can run in, by label; the first is the default.

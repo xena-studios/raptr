@@ -158,6 +158,15 @@ export interface ServerStatusResult {
    */
   addon_kinds: ("plugin" | "mod" | "datapack")[];
   /**
+   * What else Raptr can do for it: what its egg lists that Raptr can do for its
+   * game. Each has its own page.
+   *
+   * Items: Something Raptr can do for a server beyond running it, its files, backups and
+   * schedules. An egg lists the ones it has in `features:`, next to Pterodactyl's own
+   * (`eula`, `java_version`), which Pterodactyl ignores.
+   */
+  features: ("players" | "worlds" | "properties" | "tuning")[];
+  /**
    * The Java version it needs, when it's missing.
    */
   java_needed: number | null;
