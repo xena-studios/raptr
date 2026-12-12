@@ -1345,3 +1345,60 @@ fn ai_tools_cant_read_passwords_through_archives() {
     std::fs::write(folder.join("big.log"), &big).unwrap();
     assert!(pack("", &["big.log"]).is_err());
 }
+
+/// Moving a plugin's data replaces what's in the database: never into one another
+/// server uses too (refused before anything starts or changes).
+#[test]
+fn data_is_never_moved_into_a_shared_database() {
+    let (_dir, core) = core_with_link(&[]);
+    let paths = core.inner.paths.clone();
+    core.inner
+        .dbs
+        .modify(&paths, |s| {
+            s.hosts.push(crate::databases::DbHost {
+                id: "mariadb".into(),
+                name: "MariaDB".into(),
+                engine: crate::databases::DbEngine::Mariadb,
+                version: "11.4".into(),
+                port: 13306,
+                memory_mb: 512,
+                keep_running: false,
+                volume_mark: None,
+                setup_mark: None,
+                data_gone: false,
+                created: String::new(),
+            });
+            s.databases.push(crate::databases::Database {
+                id: "mariadb/s_luckperms".into(),
+                host: "mariadb".into(),
+                name: "s_luckperms".into(),
+                user: "s_luckperms".into(),
+                created: String::new(),
+            });
+            s.links.push(super::super::Link {
+                database: "mariadb/s_luckperms".into(),
+                server: "t".into(),
+                label: "luckperms".into(),
+                plugins: Vec::new(),
+            });
+            Ok(())
+        })
+        .unwrap();
+    super::super::secrets::set(
+        &paths,
+        &super::super::dumps::password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    let folder = paths.server("s").join("plugins/LuckPerms");
+    std::fs::write(folder.join("luckperms-h2-v2.mv.db"), "data").unwrap();
+    let e = core
+        .block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "luckperms", false))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("used by t too") && e.contains("replace"), "{e}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("config.yml")).unwrap(),
+        LUCKPERMS
+    );
+}

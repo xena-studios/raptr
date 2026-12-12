@@ -1357,6 +1357,71 @@ async fn wait_file(file: &Path, timeout: Duration) -> Result<()> {
     }
 }
 
+/// Before a plugin's data is moved into `database` (its move replaces what's there):
+/// refused when another server uses the database too, or it has tables already; else
+/// its host is backed up ("Before moving <plugin>'s data").
+async fn before_moving(
+    inner: &Arc<Inner>,
+    server: &str,
+    database: &str,
+    plugin: &Plugin,
+) -> Result<()> {
+    let state = inner.dbs.snapshot();
+    let d = state
+        .database(database)
+        .cloned()
+        .ok_or_else(|| Error::InvalidState(format!("There's no database {database}.")))?;
+    let its = possessive(&plugin.name);
+    let mut others: Vec<String> = state
+        .servers_of(database)
+        .iter()
+        .filter(|l| l.server != server)
+        .map(|l| {
+            inner
+                .config(&l.server)
+                .map_or_else(|_| l.server.clone(), |c| c.name)
+        })
+        .collect();
+    if !others.is_empty() {
+        others.sort();
+        return Err(Error::InvalidState(format!(
+            "{} is used by {} too, and moving {its} data into it would replace what's in it. \
+             Make a database for this server alone and use that.",
+            d.name,
+            others.join(", ")
+        )));
+    }
+    let lock = inner.dbs.host_lock(&d.host);
+    let guard = lock.lock().await;
+    let result = async {
+        super::host::start_locked(inner, &d.host, &|line| tracing::debug!("{line}")).await?;
+        let h = super::host::host(inner, &d.host)?;
+        let sql = format!(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = {};\n",
+            super::engines::quote_str(&d.name)
+        );
+        let tables: u64 = super::host::admin_sql(inner, &h, &sql, &[])
+            .await?
+            .trim()
+            .parse()
+            .unwrap_or(u64::MAX);
+        if tables > 0 {
+            return Err(Error::InvalidState(format!(
+                "{} has tables in it already, and moving {its} data into it would replace \
+                 them. Use an empty database (make a new one) instead.",
+                d.name
+            )));
+        }
+        super::dumps::dump(inner, &h, false, Some(format!("Before moving {its} data")))
+            .await
+            .map(|_| ())
+    }
+    .await;
+    drop(guard);
+    super::host::release(inner, &d.host);
+    result
+}
+
 /// Plugins get MySQL/MariaDB settings: another engine's database is refused, saying so.
 fn refuse_other_engines(inner: &Inner, database: &str, plugin: &str) -> Result<()> {
     let state = inner.dbs.snapshot();
@@ -1391,6 +1456,11 @@ impl Core {
         let (server, database) = (server.to_string(), database.to_string());
         self.spawn(async move {
             let (plugin, install, file, label, connection) = ready?;
+            // Its data is moved in with the plugin's own command, which replaces what's in
+            // the database: only into one of this server's own, empty, and backed up first.
+            if has_local_data(plugin, &file) && plugin.r#move.is_some() {
+                before_moving(&inner, &server, &database, plugin).await?;
+            }
             let s = Switch {
                 plugin,
                 install,

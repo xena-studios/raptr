@@ -2180,7 +2180,7 @@ export type DatabasePluginsResult = {
   database: string | null;
 }[];
 
-/** Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Ask the user first and pass confirm. */
+/** Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). Data is moved only into a database no other server uses and with no tables yet, and its host is backed up first. Ask the user first and pass confirm. */
 export interface DatabaseUsePluginParams {
   /**
    * The database's id, from databases_list (linked to the server).
