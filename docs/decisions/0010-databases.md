@@ -243,15 +243,21 @@ images** workflow checks every pinned digest is still there and flags newer patc
 
   As built (stage 3): a database's own page (Browse on its host's page and a server's
   Databases tab). Everything runs as the database's user or its read-only user, never
-  an admin, through the engine's client in the container with the password as the first
-  line of its stdin. Results come in machine-readable form (`mariadb --xml
-  --binary-as-hex`, `psql --csv` with a random NULL word and a line of Raptr's after
-  each statement, `valkey-cli --json`), so NULL, the text `NULL`, tabs, line breaks and
-  bytes come through exactly; values over 16 KB and results over 32 MB are cut. Queries
-  are read-only unless allowed (a read-only transaction, and statements that would leave
-  it or reach outside the database, like `COMMIT`, `SET … TRANSACTION`, `\…` and
-  MariaDB's `use`/`source`, refused before they run), 30 seconds by default (the
-  engine's own limit, and Raptr ends the connection if it's still going), 500 rows per
+  an admin, through the engine's client in the container, run as `nobody` (never root:
+  it can't read `/etc/raptr` or the TLS key) and signed in with a file in a folder only
+  it can read, made for the run and removed after. MariaDB's client is sandboxed;
+  `psql` gets each statement as its own `-c` argument, so its own commands (`\!`,
+  `\copy`) and lexer never see the SQL. Results come in machine-readable form (`mariadb
+  --xml --binary-as-hex`, `psql --csv` with a random NULL word and a line of Raptr's
+  after each statement, `valkey-cli --json`), so NULL, the text `NULL`, tabs, line
+  breaks and bytes come through exactly; values over 16 KB and results over 32 MB are
+  cut. Queries are read-only unless allowed: they run as the database's read-only user
+  (made, not shown, when it has none), so the engine's rights keep them from changing
+  anything whatever their SQL says, in a read-only transaction too; statements that
+  would leave it or reach outside the database (`COMMIT`, `SET … TRANSACTION`, `\…`,
+  MariaDB's `use`/`source`) are refused before they run, for a clear message. 30
+  seconds by default (the engine's own limit, and Raptr ends the connection, by the id
+  the run printed first, and the client if it's still going), 500 rows per
   statement. Rows are edited by primary key only. Running queries (and Kill) are those
   of the database's own and read-only users. Valkey's keys come a page at a time with
   `SCAN`; only strings are set here.
