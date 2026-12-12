@@ -20,6 +20,22 @@ pub struct DbState {
     pub databases: Vec<Database>,
     #[serde(default)]
     pub links: Vec<Link>,
+    /// Databases' read-only users.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readers: Vec<Reader>,
+}
+
+/// A database's read-only user (its password is in `secrets`, `reader:<database>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reader {
+    pub database: String,
+    pub user: String,
+    /// RFC 3339.
+    pub created: String,
+    /// Taken away, but kept as a PostgreSQL role that can't sign in (older backups may
+    /// grant it something).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 impl DbState {
@@ -29,6 +45,11 @@ impl DbState {
 
     pub fn database(&self, id: &str) -> Option<&Database> {
         self.databases.iter().find(|d| d.id == id)
+    }
+
+    /// A database's read-only user (a removed one too).
+    pub fn reader(&self, database: &str) -> Option<&Reader> {
+        self.readers.iter().find(|r| r.database == database)
     }
 
     /// The links of a server, in the order they were made.

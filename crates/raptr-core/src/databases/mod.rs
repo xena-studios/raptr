@@ -14,8 +14,10 @@
 //! - `servers`: what a linked server gets (environment, `{{db.*}}`, start order).
 //! - `plugins`: "Use for LuckPerms": writing a plugin's settings, moving its data.
 //! - `api`: the [`crate::Core`] methods the app, CLI and AI tools call.
+//! - `browse`: the browser (tables, rows, SQL, keys) and read-only users.
 
 pub mod api;
+pub mod browse;
 pub mod dumps;
 pub mod engines;
 pub mod host;

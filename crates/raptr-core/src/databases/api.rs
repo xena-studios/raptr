@@ -459,6 +459,7 @@ async fn delete_database(inner: &Arc<Inner>, id: &str) -> Result<()> {
         .await?;
         let sql = engines::drop_sql(host.engine, &database.name, &database.user);
         host::admin_sql(inner, &host, &sql, &[]).await?;
+        super::browse::readers::drop_with(inner, &host, &database).await;
         log_linked(
             inner,
             id,
@@ -535,10 +536,13 @@ async fn delete_host(inner: &Arc<Inner>, id: &str) -> Result<()> {
         s.links
             .retain(|l| !databases.iter().any(|d| d.id == l.database));
         s.databases.retain(|d| d.host != id);
+        s.readers
+            .retain(|r| !databases.iter().any(|d| d.id == r.database));
         Ok(())
     })?;
     for d in &databases {
         let _ = secrets::remove(&inner.paths, &password_key(&d.id));
+        let _ = secrets::remove(&inner.paths, &super::browse::run::reader_key(&d.id));
     }
     let _ = secrets::remove(&inner.paths, &admin_key(id));
     inner.dbs.set_live(id, HostState::Stopped, None);

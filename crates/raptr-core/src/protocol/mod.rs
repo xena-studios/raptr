@@ -10,6 +10,7 @@
 mod app;
 mod backups;
 mod blueprints;
+mod database_browser;
 mod databases;
 mod manage;
 mod mods;
@@ -23,6 +24,7 @@ use serde_json::Value;
 pub use app::*;
 pub use backups::*;
 pub use blueprints::*;
+pub use database_browser::*;
 pub use databases::*;
 pub use manage::*;
 pub use mods::*;
@@ -414,6 +416,89 @@ pub static METHODS: &[Method] = &[
         "database_job_cancel",
         "Stop a running database import (the database is put back as it was) or export (the unfinished file is removed).",
     ),
+    method::<DatabaseTablesQuery, Vec<DbTable>>(
+        "database_tables",
+        "The tables and views in a MariaDB or PostgreSQL database, with the engine's estimate of their rows and their size.",
+    )
+    .read_only(),
+    method::<DatabaseTableQuery, DbTableStructure>(
+        "database_table",
+        "A table's structure: its columns (type, null or not, default), primary key and indexes.",
+    )
+    .read_only(),
+    method::<DatabaseRowsQuery, DbRows>(
+        "database_rows",
+        "A page of a table's rows (100 by default), sorted and filtered, read-only. NULL comes back as null; bytes as hex.",
+    )
+    .read_only(),
+    method::<DatabaseRowSave, Done>(
+        "database_row_save",
+        "Change one row of a table by its primary key, or add a row (without key). Tables without a primary key can't be changed here. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseRowDelete, Done>(
+        "database_row_delete",
+        "Delete one row of a table by its primary key. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabaseQuery, DbQueryOutcome>(
+        "database_query",
+        "Run SQL in a MariaDB or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseQueriesQuery, Vec<DbRunningQuery>>(
+        "database_queries",
+        "The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL).",
+    )
+    .read_only(),
+    method::<DatabaseQueryKill, Done>(
+        "database_query_kill",
+        "Stop a running query from database_queries (the connection stays). Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseKeysQuery, DbKeys>(
+        "database_keys",
+        "A page of a Valkey database's keys matching a pattern, with each one's type and time to live. Pass cursor back for the next page.",
+    )
+    .read_only(),
+    method::<DatabaseKeyQuery, DbKeyValue>(
+        "database_key",
+        "A Valkey key's value: a string, or a page of a hash's, list's, set's, sorted set's or stream's items.",
+    )
+    .read_only(),
+    method::<DatabaseKeySet, Done>(
+        "database_key_set",
+        "Set a Valkey key to a string, optionally expiring. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseKeyDelete, Done>(
+        "database_key_delete",
+        "Delete a Valkey key. Destructive: ask the user first.",
+    )
+    .destructive(),
+    method::<DatabaseId, Option<DatabaseReader>>(
+        "database_reader",
+        "A database's read-only user (for a dashboard or a report) and how to reach the database as it from this computer, if it has one. Without its password.",
+    )
+    .read_only(),
+    method::<DatabaseId, DatabaseReader>(
+        "database_reader_add",
+        "Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped).",
+    ),
+    method::<DatabaseReaderPasswordQuery, DatabasePassword>(
+        "database_reader_password",
+        "The password of a database's read-only user. Ask the user first and pass confirm.",
+    )
+    .ask_first(),
+    method::<DatabaseId, Done>(
+        "database_reader_rotate",
+        "Give a database's read-only user a new password.",
+    ),
+    method::<DatabaseReaderRemove, Done>(
+        "database_reader_remove",
+        "Remove a database's read-only user; whatever signs in as it stops working. Destructive: ask the user first.",
+    )
+    .destructive(),
     method::<ServerId, Vec<Backup>>("backups_list", "A server's backups, newest first.")
         .read_only(),
     method::<BackupCreate, Backup>(
