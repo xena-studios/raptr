@@ -929,6 +929,82 @@ test("databases: use one for CoreProtect, whose old data stays", async ({ page }
   await expect(cp.getByText("Uses smp_coreprotect")).toBeVisible();
 });
 
+test("databases: make a MySQL one and use it for a plugin that works with it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/databases");
+  const plugins = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Use for a plugin" }) });
+  const row = (name: string) =>
+    plugins.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
+  const name = page.getByRole("textbox", { name: "New database's name" });
+  const engine = page.getByRole("combobox", { name: "Engine" });
+
+  // Only PostgreSQL linked: CoreProtect says what it works with.
+  await page.getByRole("button", { name: "Unlink smp_luckperms" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Unlink" }).click();
+  await expect(page.getByRole("button", { name: "Unlink smp_luckperms" })).toHaveCount(0);
+  await engine.selectOption("postgres");
+  await name.fill("stats");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unlink smp_stats" })).toBeVisible();
+  await expect(
+    row("CoreProtect").getByText("Works with MariaDB or MySQL databases. Make one above first."),
+  ).toBeVisible();
+  await expect(row("LiteBans").getByRole("button", { name: "Use smp_stats" })).toBeVisible();
+
+  // A MySQL one: offered to both.
+  await engine.selectOption("mysql");
+  await expect(page.getByText("Raptr sets up MySQL the first time.")).toBeVisible();
+  await name.fill("litebans");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_litebans" }) });
+  await expect(card.getByText("MySQL", { exact: true }).first()).toBeVisible();
+  await expect(card.getByRole("button", { name: "Copy LITEBANS_DATABASE_URL" })).toBeVisible();
+  await expect(card.getByText("14306")).toBeVisible();
+  await expect(row("CoreProtect").getByRole("button", { name: "Use smp_litebans" })).toBeVisible();
+
+  // The toasts sit over the plugins' buttons: wait for them to go.
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole("region", { name: "Notifications" }).getByRole("dialog")).toHaveCount(
+    0,
+    { timeout: 10_000 },
+  );
+  const lb = row("LiteBans");
+  await lb.getByRole("combobox", { name: "Database for LiteBans" }).selectOption({
+    label: "smp_litebans",
+  });
+  await lb.getByRole("button", { name: "Use it" }).click();
+  await page
+    .getByRole("dialog", { name: "Use smp_litebans for LiteBans?" })
+    .getByRole("button", { name: "Use for LiteBans" })
+    .click();
+  await expect(lb.getByText("Uses smp_litebans")).toBeVisible();
+
+  // Its host, and how other computers connect to it: MySQL's own TLS form.
+  await page.goto("/#/databases");
+  await expect(page.getByText(/MySQL 8\.4 · port 14306 on this computer/)).toBeVisible();
+  await page.goto("/#/databases/mysql");
+  const access = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Access from other computers" }) });
+  await access.getByRole("button", { name: "Open to the local network…" }).click();
+  await access.getByRole("button", { name: "Save" }).click();
+  await page
+    .getByRole("dialog", { name: /Let other computers connect to MySQL/ })
+    .getByRole("button", { name: "Open it" })
+    .click();
+  await expect(
+    access.getByText(/^mysql:\/\/smp_litebans@.+:34306\/smp_litebans\?ssl-mode=VERIFY_IDENTITY/),
+  ).toBeVisible();
+  const download = page.waitForEvent("download");
+  await access.getByRole("button", { name: "Download CA certificate" }).click();
+  expect((await download).suggestedFilename()).toBe("raptr-mysql-ca.pem");
+  expect(errors).toEqual([]);
+});
+
 test("backups: restore one with its database, or without it", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/servers/smp/backups");

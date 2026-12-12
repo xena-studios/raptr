@@ -291,6 +291,8 @@ pub struct DatabasePlugin {
     /// Where the plugin explains moving its data itself (a web page), for plugins
     /// Raptr can't move.
     pub notes: Option<String>,
+    /// The engines Raptr can set it up for (a database of another engine is refused).
+    pub engines: Vec<DbEngine>,
     /// The database it uses now, when Raptr set it up.
     pub database: Option<String>,
 }

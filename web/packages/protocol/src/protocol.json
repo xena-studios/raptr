@@ -5963,6 +5963,20 @@
                 "null"
               ]
             },
+            "engines": {
+              "description": "The engines Raptr can set it up for (a database of another engine is refused).",
+              "type": "array",
+              "items": {
+                "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+                "type": "string",
+                "enum": [
+                  "mariadb",
+                  "mysql",
+                  "postgres",
+                  "valkey"
+                ]
+              }
+            },
             "database": {
               "description": "The database it uses now, when Raptr set it up.",
               "type": [
@@ -5978,6 +5992,7 @@
             "has_local_data",
             "can_move_data",
             "notes",
+            "engines",
             "database"
           ]
         },

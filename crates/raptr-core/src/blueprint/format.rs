@@ -461,17 +461,22 @@ impl Blueprint {
                     ),
                 );
             }
-            if let Some(engine) = database.engine()
-                && engine != crate::databases::DbEngine::Mariadb
-                && !database.plugins.is_empty()
-            {
-                problem(
-                    format!("{at}.plugins"),
-                    format!(
-                        "Raptr sets plugins up for MariaDB databases only, not {}",
-                        engine.name()
-                    ),
-                );
+            if let Some(engine) = database.engine() {
+                for plugin in &database.plugins {
+                    if crate::databases::plugins::known(plugin)
+                        && !crate::databases::plugins::supports(plugin, engine)
+                    {
+                        problem(
+                            format!("{at}.plugins"),
+                            format!(
+                                "{} works with {} databases, not {}",
+                                crate::databases::plugins::name_of(plugin),
+                                crate::databases::plugins::engines_in_words(plugin),
+                                engine.name()
+                            ),
+                        );
+                    }
+                }
             }
             let mut seen = BTreeSet::new();
             for plugin in &database.plugins {

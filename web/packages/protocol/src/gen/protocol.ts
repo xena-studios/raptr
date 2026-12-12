@@ -2614,6 +2614,13 @@ export type DatabasePluginsResult = {
    */
   notes: string | null;
   /**
+   * The engines Raptr can set it up for (a database of another engine is refused).
+   *
+   * Items: A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one
+   * database per host).
+   */
+  engines: ("mariadb" | "mysql" | "postgres" | "valkey")[];
+  /**
    * The database it uses now, when Raptr set it up.
    */
   database: string | null;

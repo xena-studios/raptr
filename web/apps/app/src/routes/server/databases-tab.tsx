@@ -26,6 +26,7 @@ import {
   ENGINES,
   type Engine,
   engineInfo,
+  enginesList,
   HostNotice,
 } from "../databases/shared";
 import { DatabaseTools } from "../databases/tools";
@@ -83,12 +84,12 @@ export default function DatabasesTab({ server }: { server: ServerDetails }) {
         >
           <ul className="divide-y rounded-lg border bg-card">
             {installed.map((p) => (
-              // Raptr writes plugins' MariaDB settings so far.
+              // Only the databases of an engine Raptr can set the plugin up for.
               <PluginRow
                 key={p.id}
                 plugin={p}
                 server={server}
-                linked={list.filter((d) => d.engine === "mariadb")}
+                linked={list.filter((d) => p.engines.includes(d.engine))}
               />
             ))}
           </ul>
@@ -402,7 +403,9 @@ function PluginRow({
         </p>
       </div>
       {linked.length === 0 ? (
-        <span className="text-xs text-muted-foreground">Make a database above first.</span>
+        <span className="text-xs text-muted-foreground">
+          Works with {enginesList(p.engines)} databases. Make one above first.
+        </span>
       ) : (
         <div className="flex items-center gap-2">
           {linked.length > 1 && (

@@ -1834,7 +1834,9 @@ impl SavedDatabases {
             && let Some(link) = self.links.iter().find(|l| l.label == *label)
         {
             for plugin in &link.plugins {
-                if let Some(t) = crate::databases::plugins::templated(plugin, rel, &text, label) {
+                if let Some(t) =
+                    crate::databases::plugins::templated(plugin, link.engine, rel, &text, label)
+                {
                     text = t;
                 }
             }

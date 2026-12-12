@@ -96,6 +96,17 @@ impl DbEngine {
     }
 }
 
+impl From<DbEngine> for crate::protocol::DbEngine {
+    fn from(e: DbEngine) -> Self {
+        match e {
+            DbEngine::Mariadb => crate::protocol::DbEngine::Mariadb,
+            DbEngine::Mysql => crate::protocol::DbEngine::Mysql,
+            DbEngine::Postgres => crate::protocol::DbEngine::Postgres,
+            DbEngine::Valkey => crate::protocol::DbEngine::Valkey,
+        }
+    }
+}
+
 /// A database host: one container running one engine, with its own volume and network.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DbHost {

@@ -227,35 +227,57 @@ export interface DatabaseWorld {
   later(ms: number, run: () => void): void;
 }
 
-/** Plugins whose database settings Raptr knows how to write (plugins-db.yaml). */
-const PLUGINS = [
-  { id: "luckperms", name: "LuckPerms", can_move_data: true, notes: null },
+/** Plugins whose database settings Raptr knows how to write (plugins-db.yaml), and the
+ *  engines it can set each up for. */
+const SQL: Engine[] = ["mariadb", "mysql", "postgres"];
+const MYSQL_ONLY: Engine[] = ["mariadb", "mysql"];
+const PLUGINS: Pick<
+  Result<"database_plugins">[number],
+  "id" | "name" | "can_move_data" | "notes" | "engines"
+>[] = [
+  { id: "luckperms", name: "LuckPerms", can_move_data: true, notes: null, engines: SQL },
   {
     id: "coreprotect",
     name: "CoreProtect",
     can_move_data: false,
     notes: "https://github.com/PlayPro/CoreProtect/blob/master/docs/database-migration.md",
+    engines: MYSQL_ONLY,
   },
   {
     id: "litebans",
     name: "LiteBans",
     can_move_data: false,
     notes: "https://gitlab.com/ruany/LiteBans/-/wikis/Importing#litebans",
+    engines: SQL,
   },
   {
     id: "plan",
     name: "Plan",
     can_move_data: true,
     notes: "https://github.com/plan-player-analytics/Plan/wiki/Database-management",
+    engines: MYSQL_ONLY,
   },
   {
     id: "advancedban",
     name: "AdvancedBan",
     can_move_data: false,
     notes: "https://github.com/DevLeoko/AdvancedBan/wiki",
+    engines: MYSQL_ONLY,
   },
-  { id: "cmi", name: "CMI", can_move_data: false, notes: "https://www.zrips.net/cmi/first-run/" },
+  {
+    id: "cmi",
+    name: "CMI",
+    can_move_data: false,
+    notes: "https://www.zrips.net/cmi/first-run/",
+    engines: MYSQL_ONLY,
+  },
 ];
+
+/** "MariaDB, MySQL or PostgreSQL", like the engine's `engine_names`. */
+function engineNames(engines: Engine[]): string {
+  const names = engines.map((e) => ENGINES[e].name);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names.join("");
+}
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 const backupName = (iso: string, auto: boolean) =>
@@ -1320,9 +1342,9 @@ export class FakeDatabases {
     const link = d.links.find((l) => l.server === server);
     if (!link) throw failed(`${d.name} isn't linked to ${this.serverName(server)}.`);
     const engine = this.host(d.host).engine;
-    if (engine !== "mariadb")
+    if (!p.engines.includes(engine))
       throw failed(
-        `Raptr writes ${p.name}'s settings for MariaDB databases only, and ${d.name} is a ${ENGINES[engine].name} one.`,
+        `${p.name} works with ${engineNames(p.engines)} databases, and ${id} is a ${ENGINES[engine].name} one. Make a ${ENGINES[p.engines[0] ?? "mariadb"].name} database for it.`,
       );
     const local = this.installed.get(server)?.get(plugin);
     const leftBehind = local?.local && !p.can_move_data;

@@ -359,11 +359,15 @@ plugins = ["luckperms"]
 engine = "mariadb"
 [databases.plan]
 engine = "postgres"
+plugins = ["luckperms", "litebans"]
+[databases.logs]
+engine = "mysql"
+plugins = ["coreprotect", "plan"]
 [databases.cache]
 engine = "valkey"
 [servers.survival]
 egg = "minecraft/paper"
-databases = ["luckperms", "stats", "plan", "cache"]
+databases = ["luckperms", "stats", "plan", "logs", "cache"]
 "#,
     )
     .unwrap();
@@ -373,7 +377,11 @@ databases = ["luckperms", "stats", "plan", "cache"]
     assert_eq!(lp.plugins, ["luckperms"]);
     assert_eq!(
         good.servers["survival"].databases,
-        ["luckperms", "stats", "plan", "cache"]
+        ["luckperms", "stats", "plan", "logs", "cache"]
+    );
+    assert_eq!(
+        good.databases["logs"].engine(),
+        Some(crate::databases::DbEngine::Mysql)
     );
     assert_eq!(
         good.databases["plan"].engine(),
@@ -393,6 +401,9 @@ engine = "mongodb"
 [databases.redis]
 engine = "valkey"
 plugins = ["luckperms"]
+[databases.blocks]
+engine = "postgres"
+plugins = ["coreprotect"]
 [databases.lp]
 plugins = ["nope", "luckperms", "luckperms"]
 [servers.survival]
@@ -416,7 +427,12 @@ databases = ["lp", "missing", "lp"]
     has("databases.cache.engine: \"mongodb\" isn't an engine this Raptr runs");
     has("databases.lp.plugins: Raptr can't set up \"nope\" for a database (it knows luckperms");
     has("databases.lp.plugins: \"luckperms\" is listed twice");
-    has("databases.redis.plugins: Raptr sets plugins up for MariaDB databases only, not Valkey");
+    has(
+        "databases.redis.plugins: LuckPerms works with MariaDB, MySQL or PostgreSQL databases, not Valkey",
+    );
+    has(
+        "databases.blocks.plugins: CoreProtect works with MariaDB or MySQL databases, not PostgreSQL",
+    );
     has("servers.survival.databases: \"missing\" isn't one of the [databases]");
     has("servers.survival.databases: \"lp\" is listed twice");
     // An unknown key in a database says where.

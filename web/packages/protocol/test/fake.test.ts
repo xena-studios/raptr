@@ -289,6 +289,82 @@ describe("the fake engine", () => {
     expect(after.some((h) => h.id === "valkey-smp-cache")).toBe(false);
   });
 
+  it("makes MySQL databases like MariaDB's, and sets plugins up only for their engines", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const my = await raptr.call("database_create", {
+      label: "litebans",
+      server: "smp",
+      engine: "mysql",
+    });
+    expect(my).toMatchObject({ id: "mysql/smp_litebans", engine: "mysql" });
+    const host = (await raptr.call("db_hosts_list")).find((h) => h.id === "mysql");
+    expect(host).toMatchObject({ name: "MySQL", port: 14306, memory_mb: 512, version: "8.4" });
+    const second = await raptr.call("db_host_create", { engine: "mysql" });
+    expect(second).toMatchObject({ id: "mysql-2", port: 14307 });
+    const conn = await raptr.call("database_connection", {
+      id: "mysql/smp_litebans",
+      server: "smp",
+    });
+    expect(conn.url).toBe("mysql://smp_litebans@127.0.0.1:14306/smp_litebans");
+    expect(conn.variables).toContain("LITEBANS_DB_PASSWORD");
+    const updates = await raptr.call("db_host_updates", { id: "mysql" });
+    expect(updates).toMatchObject({ version: "8.4", release: "8.4.11" });
+
+    // The browser treats it like MariaDB.
+    const missing = await raptr
+      .call("database_query", { id: "mysql/smp_litebans", sql: "SELECT * FROM `missing`" })
+      .catch((e) => e);
+    expect((missing as RpcError).message).toMatch(/Table 'smp_litebans\.missing' doesn't exist/);
+    const reader = await raptr.call("database_reader_add", { id: "mysql/smp_litebans" });
+    expect(reader.url).toMatch(/^mysql:\/\/smp_litebans_ro@127\.0\.0\.1:14306\/smp_litebans$/);
+
+    // Each plugin says which engines it works with.
+    const plugins = await raptr.call("database_plugins", { server: "smp" });
+    const engines = Object.fromEntries(plugins.map((p) => [p.id, p.engines]));
+    expect(engines.luckperms).toEqual(["mariadb", "mysql", "postgres"]);
+    expect(engines.litebans).toEqual(["mariadb", "mysql", "postgres"]);
+    expect(engines.coreprotect).toEqual(["mariadb", "mysql"]);
+    expect(engines.plan).toEqual(["mariadb", "mysql"]);
+    const used = await raptr.call("database_use_plugin", {
+      id: "mysql/smp_litebans",
+      server: "smp",
+      plugin: "litebans",
+      confirm: true,
+    });
+    expect(used.message).toBeTruthy();
+    await raptr.call("database_create", { label: "plan", server: "smp", engine: "postgres" });
+    const refused = await raptr
+      .call("database_use_plugin", {
+        id: "postgres/smp_plan",
+        server: "smp",
+        plugin: "plan",
+        start_empty: true,
+        confirm: true,
+      })
+      .catch((e) => e);
+    expect((refused as RpcError).message).toBe(
+      "Plan works with MariaDB or MySQL databases, and postgres/smp_plan is a PostgreSQL one. Make a MariaDB database for it.",
+    );
+
+    // Other computers: MySQL's own TLS form, from port 34306.
+    const saved = await raptr.call("db_host_reach_set", {
+      id: "mysql",
+      mode: "lan",
+      allow: [{ address: "192.168.1.0/24", note: "" }],
+      confirm: true,
+    });
+    expect(saved.reach.port).toBe(34306);
+    const c = saved.reach.connections[0];
+    expect(c?.url).toMatch(
+      /^mysql:\/\/smp_litebans@[^/]+:34306\/smp_litebans\?ssl-mode=VERIFY_IDENTITY&ssl-ca=raptr-mysql-ca\.pem$/,
+    );
+    expect(c?.command).toMatch(
+      /^mysql --host=\S+ --port=34306 --user=smp_litebans --password --ssl-ca=raptr-mysql-ca\.pem --ssl-mode=VERIFY_IDENTITY smp_litebans$/,
+    );
+    expect((await raptr.call("db_host_ca", { id: "mysql" })).file_name).toBe("raptr-mysql-ca.pem");
+  });
+
   it("watches a database host's health and follows its backups", async () => {
     engine = new FakeEngine({ speed: 0 });
     const raptr = new RaptrClient(engine);
