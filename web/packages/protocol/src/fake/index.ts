@@ -120,6 +120,10 @@ const APP_SETTINGS = {
   text_size: 16,
   webhook_url: null as string | null,
   webhook_power_events: false,
+  webhook_db_down: true,
+  webhook_db_disk: true,
+  webhook_db_connections: true,
+  webhook_db_backups: true,
   preferred_editor: null as string | null,
   preferred_terminal: null as string | null,
   preferred_assistant: null as string | null,
@@ -1191,10 +1195,12 @@ export class FakeEngine implements Transport {
   }
 
   private emit(event: Event): void {
-    const id = "id" in event ? event.id : null;
+    // Database hosts' events aren't a server's.
+    const id = "id" in event && !event.type.startsWith("db_") ? event.id : null;
     for (const { filter, on } of this.listeners) {
       if (event.type === "console" && !filter.console) continue;
-      if ((event.type === "stats" || event.type === "players") && !filter.stats) continue;
+      const chatty = ["stats", "players", "db_host_stats"].includes(event.type);
+      if (chatty && !filter.stats) continue;
       if (id && filter.servers && !filter.servers.includes(id)) continue;
       on(event);
     }
@@ -1653,6 +1659,8 @@ export class FakeEngine implements Transport {
     database_export: (p) => this.databases.export(p),
     database_jobs: (p) => this.databases.jobsList(p),
     database_job_cancel: (p) => this.databases.jobCancel(p),
+    db_host_metrics: (p) => this.databases.metrics(p),
+    db_host_activity: (p) => this.databases.hostActivity(p),
     backups_list: ({ id }) => this.server(id).backups,
     backup_create: ({ id, label }) => {
       const s = this.server(id);
@@ -2776,6 +2784,7 @@ export class FakeEngine implements Transport {
         fix: "Forward the ports by hand in the router's settings, or use playit.gg.",
       },
       { title: "Disk space", status: "ok", detail: "182 GB free.", fix: null },
+      ...this.databases.doctor(),
     ],
   };
 }

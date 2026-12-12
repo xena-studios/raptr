@@ -59,6 +59,8 @@ const ENGINES: Record<
 };
 type Backup = Result<"db_host_backups">[number];
 type Job = Result<"database_jobs">[number];
+type Entry = Result<"db_host_activity">[number];
+type Metrics = Result<"db_host_metrics">;
 type HeldIn = Result<"database_backups">[number];
 
 /** How long a finished import or export stays listed, like the engine. */
@@ -67,7 +69,16 @@ const KEEP_JOBS_MS = 10 * 60_000;
 interface FakeHost extends Omit<Host, "databases" | "size_bytes"> {
   backups: Backup[];
   logs: string[];
+  /** Newest first, like the engine's. */
+  activity: Entry[];
+  /** When it last started (ms). */
+  startedAt: number;
 }
+
+/** How long one db_host_metrics keeps a host watched, like the engine. */
+const WATCH_MS = 60_000;
+/** Watched hosts are sampled this often (the engine: every 5 s). */
+const SAMPLE_MS = 2000;
 
 interface FakeLink {
   server: string;
@@ -161,6 +172,10 @@ export class FakeDatabases {
   private readonly installed = new Map<string, Map<string, { local: boolean }>>();
   private readonly jobs: (Job & { finished?: number })[] = [];
   private nextJob = 1;
+  /** Watched hosts, until when (ms). */
+  private readonly watched = new Map<string, number>();
+  /** Hosts whose samples are being sent. */
+  private readonly sampling = new Set<string>();
 
   constructor(private readonly world: DatabaseWorld) {
     const host = this.makeHost("MariaDB", 512, "mariadb");
@@ -173,6 +188,19 @@ export class FakeDatabases {
       "2026-12-03 09:12:02 0 [Note] mariadbd: ready for connections.",
       "Version: '11.4.4-MariaDB'  socket: '/run/mysqld/mysqld.sock'  port: 3306  mariadb.org binary distribution",
     ];
+    host.startedAt = Date.now() - 26 * 3_600_000;
+    host.activity = [
+      this.entry("alert", "The disk its data is on has room again: 182 GB free of 494 GB.", {
+        hours: 30,
+        event: "recovered",
+      }),
+      this.entry(
+        "alert",
+        "The disk its data is on is nearly full: 900 MB free of 494 GB. Free some space, or move the container engine's disk somewhere roomier.",
+        { hours: 31, event: "alert" },
+      ),
+    ];
+    host.activity.unshift(this.entry("power", "Started", { hours: 26, event: "start" }));
     host.backups = [
       this.backup(6, true, 182_000),
       this.backup(30, true, 141_000),
@@ -334,9 +362,36 @@ export class FakeDatabases {
       created: new Date().toISOString(),
       backups: [],
       logs: [],
+      activity: [],
+      startedAt: 0,
     };
     this.hosts.set(id, host);
     return host;
+  }
+
+  private entry(
+    kind: string,
+    text: string,
+    {
+      hours = 0,
+      event = null,
+      actor = null,
+    }: { hours?: number; event?: string | null; actor?: string | null } = {},
+  ): Entry {
+    return {
+      time: new Date(Date.now() - hours * 3_600_000).toISOString(),
+      kind,
+      text,
+      actor,
+      detail: null,
+      event,
+      subject: null,
+      tab: null,
+    };
+  }
+
+  private log(h: FakeHost, kind: string, text: string, event: string): void {
+    h.activity.unshift(this.entry(kind, text, { event, actor: "you" }));
   }
 
   private host(id: string): FakeHost {
@@ -352,7 +407,7 @@ export class FakeDatabases {
   }
 
   private view(h: FakeHost): Host {
-    const { backups: _, logs: __, ...rest } = h;
+    const { backups: _, logs: __, activity: ___, startedAt: ____, ...rest } = h;
     const mine = [...this.dbs.values()].filter((d) => d.host === h.id);
     return {
       ...rest,
@@ -392,10 +447,69 @@ export class FakeDatabases {
   }
 
   private setState(h: FakeHost, state: HostState): void {
+    const before = h.state;
     h.state = state;
     const line = state === "running" ? ENGINES[h.engine].ready : `[raptr] state: ${state}`;
     h.logs.push(`${new Date().toISOString().slice(0, 19).replace("T", " ")} 0 [Note] ${line}`);
+    if (state === "running" && before !== "running") {
+      h.startedAt = Date.now();
+      this.log(h, "power", "Started", "start");
+      this.sample(h.id);
+    } else if (state === "stopped" && before !== "stopped") this.log(h, "power", "Stopped", "stop");
+    this.world.emit({ type: "db_host_state", id: h.id, state, error: h.last_error });
     this.changed();
+  }
+
+  /** Made-up but believable numbers for a host. */
+  private metricsOf(h: FakeHost): Metrics {
+    const running = h.state === "running";
+    const mine = [...this.dbs.values()].filter((d) => d.host === h.id);
+    const max =
+      h.engine === "valkey" ? 10_000 : Math.min(500, Math.max(50, Math.floor(h.memory_mb / 5)));
+    const wobble = (base: number, by: number) => Math.round((base + Math.random() * by) * 10) / 10;
+    return {
+      id: h.id,
+      state: h.state,
+      started_at: running ? new Date(h.startedAt).toISOString() : null,
+      cpu_percent: running ? wobble(0.4, 2.2) : null,
+      memory_mb: running ? Math.round(h.memory_mb * 0.38 + Math.random() * 12) : null,
+      memory_limit_mb: h.memory_mb,
+      volume_bytes: running ? mine.reduce((n, d) => n + d.size_bytes, 0) + 98_000_000 : null,
+      disk_free_bytes: running ? 182_000_000_000 : null,
+      disk_total_bytes: running ? 494_000_000_000 : null,
+      connections: running
+        ? mine.reduce((n, d) => n + d.links.length * 4, 2) + Math.floor(Math.random() * 3)
+        : null,
+      max_connections: running ? max : null,
+      databases: mine.map((d) => ({ name: d.name, size_bytes: d.size_bytes })),
+      at: new Date().toISOString(),
+    };
+  }
+
+  /** Sends a watched, running host's numbers every couple of seconds, like the engine. */
+  private sample(id: string): void {
+    if (this.sampling.has(id)) return;
+    const began = Date.now();
+    let n = 0;
+    const tick = () => {
+      const h = this.hosts.get(id);
+      // With delays off (tests), a few samples and no more.
+      const quick = ++n > 3 && Date.now() - began < SAMPLE_MS;
+      if (h?.state !== "running" || (this.watched.get(id) ?? 0) < Date.now() || quick) {
+        this.sampling.delete(id);
+        return;
+      }
+      this.world.emit({ type: "db_host_stats", id, metrics: this.metricsOf(h) });
+      this.world.later(SAMPLE_MS, tick);
+    };
+    if ((this.watched.get(id) ?? 0) < Date.now()) return;
+    this.sampling.add(id);
+    this.world.later(SAMPLE_MS, tick);
+  }
+
+  private jobEvent(job: Job): void {
+    const { finished: _, ...rest } = job as Job & { finished?: number };
+    this.world.emit({ type: "database_job", job: { ...rest } });
   }
 
   private needsConfirm(confirm: boolean | undefined, what: string): void {
@@ -486,10 +600,89 @@ export class FakeDatabases {
   hostBackup({ id }: Params<"db_host_backup">): Result<"db_host_backup"> {
     const h = this.host(id);
     if (h.state !== "running") throw failed(`${h.name} isn't running. Start it first.`);
+    const job: Job & { finished?: number } = {
+      job: this.nextJob++,
+      database: h.id,
+      kind: "backup",
+      file: "Backup",
+      step: `Backing up ${h.name}…`,
+      done: 0,
+      total: null,
+      state: "running",
+      error: null,
+    };
+    this.jobs.push(job);
+    this.jobEvent(job);
     const b = this.backup(0, false, 96_000);
     h.backups.unshift(b);
+    this.finish(job, "done");
     this.changed();
     return b;
+  }
+
+  metrics({ id }: Params<"db_host_metrics">): Result<"db_host_metrics"> {
+    const h = this.host(id);
+    this.watched.set(id, Date.now() + WATCH_MS);
+    this.sample(id);
+    return this.metricsOf(h);
+  }
+
+  /** The doctor's database checks: every host answers and keeps to this computer. */
+  doctor(): Result<"doctor"> {
+    const checks: Result<"doctor"> = [];
+    if (this.hosts.size === 0) return checks;
+    checks.push({ title: "Database passwords", status: "ok", detail: "Readable.", fix: null });
+    for (const h of this.hosts.values()) {
+      const running = h.state === "running";
+      checks.push({
+        title: `${h.name}: answers`,
+        status: running || h.state === "stopped" ? "ok" : "fail",
+        detail: running
+          ? `Running on port ${h.port}.`
+          : h.state === "stopped"
+            ? "Stopped. It starts with the servers that use it."
+            : (h.last_error ?? "It isn't running."),
+        fix:
+          running || h.state === "stopped"
+            ? null
+            : "Start it from Databases, or look at its logs there.",
+      });
+      checks.push(
+        h.state === "data_gone"
+          ? {
+              title: `${h.name}: data`,
+              status: "fail",
+              detail:
+                "Its volume is gone: the container engine was reset, or another one is in use.",
+              fix: "Open it in Databases: restore its newest backup.",
+            }
+          : {
+              title: `${h.name}: data`,
+              status: "ok",
+              detail: "Its volume is there, with its data.",
+              fix: null,
+            },
+      );
+      if (running) {
+        checks.push({
+          title: `${h.name}: disk`,
+          status: "ok",
+          detail: "182 GB free of 494 GB.",
+          fix: null,
+        });
+        checks.push({
+          title: `${h.name}: ports`,
+          status: "ok",
+          detail: "Only this computer can reach it (127.0.0.1).",
+          fix: null,
+        });
+      }
+    }
+    return checks;
+  }
+
+  hostActivity({ id, limit }: Params<"db_host_activity">): Result<"db_host_activity"> {
+    return this.host(id).activity.slice(0, limit ?? 100);
   }
 
   hostRestore({ id, backup, confirm }: Params<"db_host_restore">): Result<"db_host_restore"> {
@@ -797,6 +990,7 @@ export class FakeDatabases {
       error: null,
     };
     this.jobs.push(job);
+    this.jobEvent(job);
     const d = this.db(database);
     if (kind === "import") this.backUpFirst(d);
     const size = total ?? 1_800_000;
@@ -805,6 +999,7 @@ export class FakeDatabases {
       if (job.state !== "running") return;
       if (kind === "import" && n > 0) job.step = "Importing…";
       job.done = Math.round((size * n) / steps);
+      this.jobEvent(job);
       if (breaks && n === steps / 2) {
         this.finish(
           job,
@@ -829,6 +1024,7 @@ export class FakeDatabases {
     job.error = error ?? null;
     job.step = { running: job.step, done: "Done", failed: "Failed", cancelled: "Cancelled" }[state];
     job.finished = Date.now();
+    this.jobEvent(job);
     if (job.kind === "import") this.changed();
   }
 

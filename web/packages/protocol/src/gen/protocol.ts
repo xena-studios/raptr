@@ -2319,7 +2319,7 @@ export interface DatabaseExportResult {
   job: number;
 }
 
-/** Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). */
+/** Database imports, exports and host backups, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). database_job events follow them as they go. */
 export interface DatabaseJobsParams {
   /**
    * Only this database's jobs (its id); empty: every database's.
@@ -2336,12 +2336,12 @@ export type DatabaseJobsResult = {
    */
   job: number;
   /**
-   * The database's id.
+   * The database's id (for a backup, the host's).
    */
   database: string;
-  kind: "import" | "export";
+  kind: ("import" | "export") | "backup";
   /**
-   * The file it reads (import) or writes (export).
+   * The file it reads (import) or writes (export); for a backup, its note.
    */
   file: string;
   /**
@@ -2377,6 +2377,115 @@ export interface DatabaseJobCancelResult {
    */
   cancelled: boolean;
 }
+
+/** How a database host is doing: its state and uptime, CPU and memory, what its data takes on disk and the disk's free space, open connections against the most it takes, and each database's size. While the app keeps asking (at least once a minute), db_host_stats events follow every few seconds. */
+export interface DbHostMetricsParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+}
+
+/**
+ * How a database host is doing. Numbers it couldn't read (it isn't running, or the
+ * engine didn't say) are empty.
+ */
+export interface DbHostMetricsResult {
+  id: string;
+  /**
+   * What a database host is doing.
+   */
+  state: ("stopped" | "starting" | "running" | "stopping") | "failed" | "data_gone" | "no_engine";
+  /**
+   * When it started (RFC 3339), while it runs.
+   */
+  started_at: string | null;
+  /**
+   * Share of the whole computer's CPU, 0 to 100.
+   */
+  cpu_percent: number | null;
+  memory_mb: number | null;
+  /**
+   * The most memory it may use.
+   */
+  memory_limit_mb: number;
+  /**
+   * What its volume (its data) takes on disk.
+   */
+  volume_bytes: number | null;
+  /**
+   * Free space on the container engine's disk, where the volume lives.
+   */
+  disk_free_bytes: number | null;
+  disk_total_bytes: number | null;
+  /**
+   * Open connections (not counting Raptr's own check).
+   */
+  connections: number | null;
+  /**
+   * The most connections it takes.
+   */
+  max_connections: number | null;
+  /**
+   * Each database's size, as last read.
+   *
+   * Items: One database's size.
+   */
+  databases: {
+    /**
+     * Its name in the engine.
+     */
+    name: string;
+    size_bytes: number;
+  }[];
+  /**
+   * When these were read (RFC 3339).
+   */
+  at: string;
+}
+
+/** What happened to a database host, newest first: starts, stops, crashes, backups and alerts (disk nearly full, connections near the most it takes, a scheduled backup that failed) and their recoveries. */
+export interface DbHostActivityParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * At most this many, newest first (default 100).
+   */
+  limit?: number | null;
+}
+
+export type DbHostActivityResult = {
+  time: string;
+  /**
+   * power, crash, install, settings, backup, files, addons, schedule, players, network
+   * or alert (database hosts').
+   */
+  kind: string;
+  text: string;
+  /**
+   * Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto
+   * (automatic backups, updates, restart after a crash, stop when empty) or raptr.
+   */
+  actor: string | null;
+  /**
+   * More about it: the settings changed (old → new), the files, a crash's diagnosis.
+   */
+  detail: string | null;
+  /**
+   * What happened, for grouping: start, stop, crash, join, leave, backup, restore…
+   */
+  event: string | null;
+  /**
+   * Who or what it was about: a player's name, a file, an add-on, a backup's name.
+   */
+  subject: string | null;
+  /**
+   * The server tab it belongs to (backups, files, addons, players, config, network…).
+   */
+  tab: string | null;
+}[];
 
 /** A server's backups, newest first. */
 export interface BackupsListParams {
@@ -3409,7 +3518,7 @@ export interface SubscribeParams {
    */
   console?: boolean;
   /**
-   * CPU, memory and player counts (default true).
+   * CPU, memory and player counts, and database hosts' numbers (default true).
    */
   stats?: boolean;
 }
@@ -5156,7 +5265,8 @@ export interface ActivityListParams {
 export type ActivityListResult = {
   time: string;
   /**
-   * power, crash, install, settings, backup, files, addons, schedule, players or network.
+   * power, crash, install, settings, backup, files, addons, schedule, players, network
+   * or alert (database hosts').
    */
   kind: string;
   text: string;
@@ -5720,6 +5830,22 @@ export interface SettingsSetParams {
    * Also tell the webhook when servers start and stop.
    */
   webhook_power_events?: boolean | null;
+  /**
+   * Tell the webhook when a database host stops by itself (default on).
+   */
+  webhook_db_down?: boolean | null;
+  /**
+   * Tell the webhook when the disk a database host's data is on is nearly full.
+   */
+  webhook_db_disk?: boolean | null;
+  /**
+   * Tell the webhook when a database host's connections stay near the most it takes.
+   */
+  webhook_db_connections?: boolean | null;
+  /**
+   * Tell the webhook when a database host's scheduled backup fails.
+   */
+  webhook_db_backups?: boolean | null;
   /**
    * An editor id from tools_list; "" picks one.
    */
@@ -7004,6 +7130,124 @@ export type Event =
       id: string;
     }
   | {
+      type: "db_host_state";
+      id: string;
+      /**
+       * What a database host is doing.
+       */
+      state: ("stopped" | "starting" | "running" | "stopping") | "failed" | "data_gone" | "no_engine";
+      error: string | null;
+    }
+  | {
+      type: "db_host_stats";
+      id: string;
+      /**
+       * How a database host is doing. Numbers it couldn't read (it isn't running, or the
+       * engine didn't say) are empty.
+       */
+      metrics: {
+        id: string;
+        /**
+         * What a database host is doing.
+         */
+        state: ("stopped" | "starting" | "running" | "stopping") | "failed" | "data_gone" | "no_engine";
+        /**
+         * When it started (RFC 3339), while it runs.
+         */
+        started_at: string | null;
+        /**
+         * Share of the whole computer's CPU, 0 to 100.
+         */
+        cpu_percent: number | null;
+        memory_mb: number | null;
+        /**
+         * The most memory it may use.
+         */
+        memory_limit_mb: number;
+        /**
+         * What its volume (its data) takes on disk.
+         */
+        volume_bytes: number | null;
+        /**
+         * Free space on the container engine's disk, where the volume lives.
+         */
+        disk_free_bytes: number | null;
+        disk_total_bytes: number | null;
+        /**
+         * Open connections (not counting Raptr's own check).
+         */
+        connections: number | null;
+        /**
+         * The most connections it takes.
+         */
+        max_connections: number | null;
+        /**
+         * Each database's size, as last read.
+         *
+         * Items: One database's size.
+         */
+        databases: {
+          /**
+           * Its name in the engine.
+           */
+          name: string;
+          size_bytes: number;
+        }[];
+        /**
+         * When these were read (RFC 3339).
+         */
+        at: string;
+      };
+    }
+  | {
+      type: "database_job";
+      /**
+       * An import or export, and how far it's got.
+       */
+      job: {
+        /**
+         * Pass it to database_job_cancel.
+         */
+        job: number;
+        /**
+         * The database's id (for a backup, the host's).
+         */
+        database: string;
+        kind: ("import" | "export") | "backup";
+        /**
+         * The file it reads (import) or writes (export); for a backup, its note.
+         */
+        file: string;
+        /**
+         * What it's doing now: "Backing up first…", "Importing…".
+         */
+        step: string;
+        /**
+         * Bytes of the file read (import) or written (export) so far.
+         */
+        done: number;
+        /**
+         * The file's size, for an import.
+         */
+        total: number | null;
+        state: "running" | "done" | "failed" | "cancelled";
+        /**
+         * Why it failed, or what happened after a cancel or failure.
+         */
+        error: string | null;
+      };
+    }
+  | {
+      type: "db_alert";
+      id: string;
+      /**
+       * What a database host alert is about.
+       */
+      kind: "down" | "disk" | "connections" | "backup";
+      text: string;
+      ok: boolean;
+    }
+  | {
       type: "lagged";
       missed: number;
     };
@@ -7072,6 +7316,8 @@ export interface Methods {
   database_export: { params: DatabaseExportParams; result: DatabaseExportResult; readOnly: false; destructive: false };
   database_jobs: { params: DatabaseJobsParams; result: DatabaseJobsResult; readOnly: true; destructive: false };
   database_job_cancel: { params: DatabaseJobCancelParams; result: DatabaseJobCancelResult; readOnly: false; destructive: false };
+  db_host_metrics: { params: DbHostMetricsParams; result: DbHostMetricsResult; readOnly: true; destructive: false };
+  db_host_activity: { params: DbHostActivityParams; result: DbHostActivityResult; readOnly: true; destructive: false };
   backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
   backup_create: { params: BackupCreateParams; result: BackupCreateResult; readOnly: false; destructive: false };
   backup_restore: { params: BackupRestoreParams; result: BackupRestoreResult; readOnly: false; destructive: true };
@@ -7177,4 +7423,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_backups","db_host_backup","db_host_restore","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_backups","db_host_backup","db_host_restore","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];

@@ -739,6 +739,14 @@ function AiToolRow({
   );
 }
 
+/** The database hosts' alerts, each with its own switch (all on unless turned off). */
+const DB_ALERTS = [
+  ["webhook_db_down", "When one stops by itself"],
+  ["webhook_db_disk", "When the disk its data is on is nearly full"],
+  ["webhook_db_connections", "When its connections stay near the most it takes"],
+  ["webhook_db_backups", "When a scheduled backup fails"],
+] as const;
+
 function Alerts({ s }: { s: AppSettings }) {
   const set = useSet();
   const has = s.webhook_url != null;
@@ -746,7 +754,7 @@ function Alerts({ s }: { s: AppSettings }) {
   return (
     <Section
       title="Discord or Slack"
-      description="Raptr posts to a webhook when a server crashes, so you hear about it away from the computer."
+      description="Raptr posts to a webhook when a server crashes or a database host needs a look, so you hear about it away from the computer."
     >
       <div className="flex flex-col gap-4 rounded-lg border bg-card p-4">
         <Field
@@ -797,6 +805,16 @@ function Alerts({ s }: { s: AppSettings }) {
           disabled={!has}
           onChange={(on) => set.mutate({ webhook_power_events: on })}
         />
+        <p className="pt-2 text-sm font-medium">Database hosts</p>
+        {DB_ALERTS.map(([key, label]) => (
+          <SwitchRow
+            key={key}
+            label={label}
+            checked={s[key] !== false}
+            disabled={!has}
+            onChange={(on) => set.mutate({ [key]: on })}
+          />
+        ))}
       </div>
     </Section>
   );

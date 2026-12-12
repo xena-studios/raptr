@@ -833,6 +833,42 @@ test("databases: export, import (and stop one), and restore a database", async (
   expect(errors).toEqual([]);
 });
 
+test("databases: a host's health, live, its activity, alerts and checks", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/databases/mariadb");
+  await expect(page.getByRole("heading", { name: "Health" })).toBeVisible();
+  await expect(page.getByText("Live while this page is open.")).toBeVisible();
+  await expect(page.getByText(/^\d+ of 102$/)).toBeVisible();
+  await expect(page.getByText(/^\d+ MB of 512 MB$/)).toBeVisible();
+  await expect(page.getByText(/^170 GB of 460 GB$/)).toBeVisible();
+  await expect(page.getByText(/^1 d 2 h$/)).toBeVisible();
+  // Samples come as events while the page is open: CPU grows a line.
+  const cpu = page
+    .locator("div")
+    .filter({ has: page.getByText("CPU", { exact: true }) })
+    .last();
+  await expect(cpu.locator("svg")).toBeVisible({ timeout: 10_000 });
+
+  // Activity: starts, and the disk alert with its recovery.
+  const activity = page.getByRole("list", { name: "MariaDB's activity" });
+  await expect(activity.getByText(/nearly full: 900 MB free/)).toBeVisible();
+  await expect(activity.getByText(/has room again/)).toBeVisible();
+
+  // Stopped: no numbers, and the stop is in its activity.
+  await page.getByRole("button", { name: "Stop MariaDB" }).click();
+  await expect(page.getByText("Its numbers show while it runs.")).toBeVisible();
+  await expect(page.getByText("Not running")).toBeVisible();
+  await expect(activity.getByText("Stopped", { exact: true })).toBeVisible();
+
+  // Each alert has its own switch, and the checks include the hosts.
+  await page.goto("/#/?settings=alerts");
+  await expect(page.getByRole("switch", { name: "When a scheduled backup fails" })).toBeVisible();
+  await page.goto("/#/?settings=checks");
+  await expect(page.getByText("MariaDB: data")).toBeVisible();
+  await expect(page.getByText("Database passwords")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("change the theme", async ({ page }) => {
   await page.goto("/#/settings/appearance");
   await page.getByRole("button", { name: /Daylight/ }).click();

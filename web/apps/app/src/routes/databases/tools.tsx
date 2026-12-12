@@ -283,12 +283,8 @@ function PathDialog({
 
 /** Imports and exports under way (and just finished), with how far they've got. */
 function Jobs({ db }: { db: Database }) {
-  const jobs = useQuery({
-    ...q.databaseJobs(db.id),
-    // Every second while one runs; otherwise only when asked (a new one starts).
-    refetchInterval: (query) =>
-      query.state.data?.some((j) => j.state === "running") ? 1000 : false,
-  });
+  // database_job events patch it as they go.
+  const jobs = useQuery(q.databaseJobs(db.id));
   const [hidden, setHidden] = useState<Set<number>>(new Set());
   const seen = useRef(new Map<number, Job["state"]>());
 

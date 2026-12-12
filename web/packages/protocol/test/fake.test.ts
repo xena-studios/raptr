@@ -288,4 +288,40 @@ describe("the fake engine", () => {
     const after = await raptr.call("db_hosts_list");
     expect(after.some((h) => h.id === "valkey-smp-cache")).toBe(false);
   });
+
+  it("watches a database host's health and follows its backups", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const events: Event[] = [];
+    raptr.subscribe((e) => events.push(e), { console: false, stats: true });
+    const m = await raptr.call("db_host_metrics", { id: "mariadb" });
+    expect(m).toMatchObject({ id: "mariadb", state: "running", memory_limit_mb: 512 });
+    expect(m.connections).toBeLessThan(m.max_connections ?? 0);
+    expect(m.databases.map((d) => d.name)).toEqual(["smp_luckperms"]);
+    // Watched: samples follow (a few, with delays off).
+    for (let i = 0; i < 20 && !events.some((e) => e.type === "db_host_stats"); i++) await settle();
+    expect(events.some((e) => e.type === "db_host_stats" && e.id === "mariadb")).toBe(true);
+    // A backup is told as a job, to its end.
+    await raptr.call("db_host_backup", { id: "mariadb" });
+    const jobs = events.flatMap((e) => (e.type === "database_job" ? [e.job] : []));
+    expect(jobs.map((j) => [j.kind, j.state])).toEqual([
+      ["backup", "running"],
+      ["backup", "done"],
+    ]);
+    // Stopping it is a state event and an activity entry.
+    await raptr.call("db_host_power", { id: "mariadb", action: "stop" });
+    for (
+      let i = 0;
+      i < 20 && !events.some((e) => e.type === "db_host_state" && e.state === "stopped");
+      i++
+    )
+      await settle();
+    const activity = await raptr.call("db_host_activity", { id: "mariadb" });
+    expect(activity[0]).toMatchObject({ kind: "power", text: "Stopped" });
+    expect(activity.some((e) => e.kind === "alert")).toBe(true);
+    const stopped = await raptr.call("db_host_metrics", { id: "mariadb" });
+    expect(stopped).toMatchObject({ state: "stopped", cpu_percent: null, connections: null });
+    const doctor = await raptr.call("doctor");
+    expect(doctor.find((c) => c.title === "MariaDB: answers")?.status).toBe("ok");
+  });
 });

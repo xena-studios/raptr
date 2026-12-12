@@ -5319,7 +5319,7 @@
       }
     },
     "database_jobs": {
-      "description": "Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes).",
+      "description": "Database imports, exports and host backups, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). database_job events follow them as they go.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -5348,18 +5348,27 @@
               "minimum": 0
             },
             "database": {
-              "description": "The database's id.",
+              "description": "The database's id (for a backup, the host's).",
               "type": "string"
             },
             "kind": {
-              "type": "string",
-              "enum": [
-                "import",
-                "export"
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "import",
+                    "export"
+                  ]
+                },
+                {
+                  "description": "A backup of a whole host: its database is the host's id.",
+                  "type": "string",
+                  "const": "backup"
+                }
               ]
             },
             "file": {
-              "description": "The file it reads (import) or writes (export).",
+              "description": "The file it reads (import) or writes (export); for a backup, its note.",
               "type": "string"
             },
             "step": {
@@ -5443,6 +5452,273 @@
           }
         },
         "type": "object"
+      }
+    },
+    "db_host_metrics": {
+      "description": "How a database host is doing: its state and uptime, CPU and memory, what its data takes on disk and the disk's free space, open connections against the most it takes, and each database's size. While the app keeps asking (at least once a minute), db_host_stats events follow every few seconds.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "state",
+          "started_at",
+          "cpu_percent",
+          "memory_mb",
+          "memory_limit_mb",
+          "volume_bytes",
+          "disk_free_bytes",
+          "disk_total_bytes",
+          "connections",
+          "max_connections",
+          "databases",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What a database host is doing.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "starting",
+                  "running",
+                  "stopping"
+                ]
+              },
+              {
+                "description": "It didn't start, or stopped by itself (see last_error).",
+                "type": "string",
+                "const": "failed"
+              },
+              {
+                "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                "type": "string",
+                "const": "data_gone"
+              },
+              {
+                "description": "No container engine is running.",
+                "type": "string",
+                "const": "no_engine"
+              }
+            ]
+          },
+          "started_at": {
+            "description": "When it started (RFC 3339), while it runs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpu_percent": {
+            "description": "Share of the whole computer's CPU, 0 to 100.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "memory_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "memory_limit_mb": {
+            "description": "The most memory it may use.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "volume_bytes": {
+            "description": "What its volume (its data) takes on disk.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "disk_free_bytes": {
+            "description": "Free space on the container engine's disk, where the volume lives.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "disk_total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "connections": {
+            "description": "Open connections (not counting Raptr's own check).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "max_connections": {
+            "description": "The most connections it takes.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "databases": {
+            "description": "Each database's size, as last read.",
+            "type": "array",
+            "items": {
+              "description": "One database's size.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Its name in the engine.",
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "name",
+                "size_bytes"
+              ]
+            }
+          },
+          "at": {
+            "description": "When these were read (RFC 3339).",
+            "type": "string"
+          }
+        },
+        "description": "How a database host is doing. Numbers it couldn't read (it isn't running, or the\nengine didn't say) are empty.",
+        "type": "object"
+      }
+    },
+    "db_host_activity": {
+      "description": "What happened to a database host, newest first: starts, stops, crashes, backups and alerts (disk nearly full, connections near the most it takes, a scheduled backup that failed) and their recoveries.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "At most this many, newest first (default 100).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "power, crash, install, settings, backup, files, addons, schedule, players, network\nor alert (database hosts').",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "actor": {
+              "description": "Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto\n(automatic backups, updates, restart after a crash, stop when empty) or raptr.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "detail": {
+              "description": "More about it: the settings changed (old → new), the files, a crash's diagnosis.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "event": {
+              "description": "What happened, for grouping: start, stop, crash, join, leave, backup, restore…",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "subject": {
+              "description": "Who or what it was about: a player's name, a file, an add-on, a backup's name.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "tab": {
+              "description": "The server tab it belongs to (backups, files, addons, players, config, network…).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "time",
+            "kind",
+            "text",
+            "actor",
+            "detail",
+            "event",
+            "subject",
+            "tab"
+          ]
+        },
+        "type": "array"
       }
     },
     "backups_list": {
@@ -7640,7 +7916,7 @@
             "default": true
           },
           "stats": {
-            "description": "CPU, memory and player counts (default true).",
+            "description": "CPU, memory and player counts, and database hosts' numbers (default true).",
             "type": "boolean",
             "default": true
           }
@@ -11936,7 +12212,7 @@
               "type": "string"
             },
             "kind": {
-              "description": "power, crash, install, settings, backup, files, addons, schedule, players or network.",
+              "description": "power, crash, install, settings, backup, files, addons, schedule, players, network\nor alert (database hosts').",
               "type": "string"
             },
             "text": {
@@ -13091,6 +13367,38 @@
           },
           "webhook_power_events": {
             "description": "Also tell the webhook when servers start and stop.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "webhook_db_down": {
+            "description": "Tell the webhook when a database host stops by itself (default on).",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "webhook_db_disk": {
+            "description": "Tell the webhook when the disk a database host's data is on is nearly full.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "webhook_db_connections": {
+            "description": "Tell the webhook when a database host's connections stay near the most it takes.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "webhook_db_backups": {
+            "description": "Tell the webhook when a database host's scheduled backup fails.",
             "type": [
               "boolean",
               "null"
@@ -15905,6 +16213,378 @@
         "required": [
           "type",
           "id"
+        ]
+      },
+      {
+        "description": "A database host started, stopped or failed: patch it in db_hosts_list's result.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "db_host_state"
+          },
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What a database host is doing.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "starting",
+                  "running",
+                  "stopping"
+                ]
+              },
+              {
+                "description": "It didn't start, or stopped by itself (see last_error).",
+                "type": "string",
+                "const": "failed"
+              },
+              {
+                "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                "type": "string",
+                "const": "data_gone"
+              },
+              {
+                "description": "No container engine is running.",
+                "type": "string",
+                "const": "no_engine"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "state",
+          "error"
+        ]
+      },
+      {
+        "description": "Every few seconds while a running database host is watched (db_host_metrics).",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "db_host_stats"
+          },
+          "id": {
+            "type": "string"
+          },
+          "metrics": {
+            "description": "How a database host is doing. Numbers it couldn't read (it isn't running, or the\nengine didn't say) are empty.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "description": "What a database host is doing.",
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "stopped",
+                      "starting",
+                      "running",
+                      "stopping"
+                    ]
+                  },
+                  {
+                    "description": "It didn't start, or stopped by itself (see last_error).",
+                    "type": "string",
+                    "const": "failed"
+                  },
+                  {
+                    "description": "Its data is gone (the container engine was reset or switched): restore a backup.",
+                    "type": "string",
+                    "const": "data_gone"
+                  },
+                  {
+                    "description": "No container engine is running.",
+                    "type": "string",
+                    "const": "no_engine"
+                  }
+                ]
+              },
+              "started_at": {
+                "description": "When it started (RFC 3339), while it runs.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cpu_percent": {
+                "description": "Share of the whole computer's CPU, 0 to 100.",
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "memory_mb": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "memory_limit_mb": {
+                "description": "The most memory it may use.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "volume_bytes": {
+                "description": "What its volume (its data) takes on disk.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "disk_free_bytes": {
+                "description": "Free space on the container engine's disk, where the volume lives.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "disk_total_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "connections": {
+                "description": "Open connections (not counting Raptr's own check).",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "max_connections": {
+                "description": "The most connections it takes.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "databases": {
+                "description": "Each database's size, as last read.",
+                "type": "array",
+                "items": {
+                  "description": "One database's size.",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "description": "Its name in the engine.",
+                      "type": "string"
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "size_bytes"
+                  ]
+                }
+              },
+              "at": {
+                "description": "When these were read (RFC 3339).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "started_at",
+              "cpu_percent",
+              "memory_mb",
+              "memory_limit_mb",
+              "volume_bytes",
+              "disk_free_bytes",
+              "disk_total_bytes",
+              "connections",
+              "max_connections",
+              "databases",
+              "at"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "metrics"
+        ]
+      },
+      {
+        "description": "A database import, export or host backup moved on or ended.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "database_job"
+          },
+          "job": {
+            "description": "An import or export, and how far it's got.",
+            "type": "object",
+            "properties": {
+              "job": {
+                "description": "Pass it to database_job_cancel.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "database": {
+                "description": "The database's id (for a backup, the host's).",
+                "type": "string"
+              },
+              "kind": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "import",
+                      "export"
+                    ]
+                  },
+                  {
+                    "description": "A backup of a whole host: its database is the host's id.",
+                    "type": "string",
+                    "const": "backup"
+                  }
+                ]
+              },
+              "file": {
+                "description": "The file it reads (import) or writes (export); for a backup, its note.",
+                "type": "string"
+              },
+              "step": {
+                "description": "What it's doing now: \"Backing up first…\", \"Importing…\".",
+                "type": "string"
+              },
+              "done": {
+                "description": "Bytes of the file read (import) or written (export) so far.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "total": {
+                "description": "The file's size, for an import.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "done",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              "error": {
+                "description": "Why it failed, or what happened after a cancel or failure.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "job",
+              "database",
+              "kind",
+              "file",
+              "step",
+              "done",
+              "total",
+              "state",
+              "error"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "job"
+        ]
+      },
+      {
+        "description": "A database host alert (down, disk, connections, backup), or with ok its recovery.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "db_alert"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "What a database host alert is about.",
+            "oneOf": [
+              {
+                "description": "It stopped by itself (or its container engine did).",
+                "type": "string",
+                "const": "down"
+              },
+              {
+                "description": "The disk its data is on is nearly full.",
+                "type": "string",
+                "const": "disk"
+              },
+              {
+                "description": "Its connections are near the most it takes.",
+                "type": "string",
+                "const": "connections"
+              },
+              {
+                "description": "A scheduled backup failed.",
+                "type": "string",
+                "const": "backup"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "kind",
+          "text",
+          "ok"
         ]
       },
       {
