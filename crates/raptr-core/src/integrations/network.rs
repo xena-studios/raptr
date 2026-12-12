@@ -177,6 +177,13 @@ pub async fn bedrock_answers(addr: SocketAddr, wait: Duration) -> Option<String>
     Some(String::from_utf8_lossy(text).into_owned())
 }
 
+/// The player count in a Bedrock server's answer to the server-list ping
+/// (`MCPE;motd;protocol;version;online;max;…`): `(online, max)`.
+pub fn bedrock_players(answer: &str) -> Option<(u32, u32)> {
+    let parts: Vec<&str> = answer.split(';').collect();
+    Some((parts.get(4)?.parse().ok()?, parts.get(5)?.parse().ok()?))
+}
+
 /// Whether TCP and UDP can be bound on every address at `port` (nothing else has it).
 pub fn bindable(port: u16) -> (bool, bool) {
     let tcp = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok();
@@ -281,6 +288,13 @@ pub async fn unforward(port: u16, protocol: Protocol) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bedrock_answers_carry_the_player_count() {
+        let answer = "MCPE;Dedicated Server;766;1.21.50;3;10;123456789;Bedrock level;Survival;1;19132;19133;";
+        assert_eq!(bedrock_players(answer), Some((3, 10)));
+        assert_eq!(bedrock_players("MCPE;cut"), None);
+    }
 
     #[test]
     fn shared_addresses_are_detected() {

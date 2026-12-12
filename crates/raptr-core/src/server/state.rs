@@ -176,6 +176,25 @@ impl Inner {
             .collect()
     }
 
+    /// Running Minecraft Bedrock servers and their ports, for the server-list ping.
+    pub fn bedrock_ports(&self) -> Vec<(String, u16)> {
+        let running: Vec<(String, ServerConfig)> = lock(&self.servers)
+            .iter()
+            .filter(|(_, e)| e.state == ServerState::Running)
+            .map(|(id, e)| (id.clone(), e.config.clone()))
+            .collect();
+        running
+            .into_iter()
+            .filter_map(|(id, config)| {
+                let recipe = self.recipe(&config.recipe)?;
+                (crate::minecraft::players::Edition::of(&recipe)
+                    == Some(crate::minecraft::players::Edition::Bedrock))
+                .then_some(())?;
+                Some((id, recipe.main_port(&config.values)?))
+            })
+            .collect()
+    }
+
     /// Running egg servers that answer Steam's player query, and the port to ask.
     pub fn source_query_ports(&self) -> Vec<(String, u16)> {
         let running: Vec<(String, ServerConfig)> = lock(&self.servers)
@@ -485,6 +504,11 @@ impl Inner {
                 players,
             });
         }
+    }
+
+    /// Who's on now, as last counted.
+    pub(crate) fn server_players(&self, id: &str) -> Option<Players> {
+        lock(&self.servers).get(id).and_then(|e| e.players.clone())
     }
 
     /// Someone joined or left a game counted from its console.
