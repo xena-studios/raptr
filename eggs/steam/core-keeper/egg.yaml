@@ -81,6 +81,8 @@ variables:
 raptr:
   arch:
   - amd64
+  console:
+    commands: false
   source:
     repo: xena-studios/raptr
     path: eggs/steam/core-keeper

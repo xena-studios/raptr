@@ -51,6 +51,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 64738
+    protocol: both
   source:
     repo: xena-studios/raptr
     path: eggs/voice/mumble

@@ -8,6 +8,7 @@
 //! and a tmpfs `/tmp`.
 
 mod container;
+pub(crate) mod db;
 pub mod engine;
 mod image;
 

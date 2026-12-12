@@ -63,16 +63,26 @@ fn intel_only_eggs_run_emulated_on_arm() {
 
 #[test]
 fn ports_map_both_protocols_once() {
-    let (exposed, bindings) = port_config(&[
-        (25565, Protocol::Both),
-        (25565, Protocol::Tcp),
-        (19132, Protocol::Udp),
-    ]);
-    assert_eq!(exposed, ["19132/udp", "25565/tcp", "25565/udp"]);
-    assert_eq!(bindings.len(), 3);
+    let (exposed, bindings) = port_config(
+        &[
+            (25565, Protocol::Both),
+            (25565, Protocol::Tcp),
+            (19132, Protocol::Udp),
+            (27020, Protocol::Tcp),
+        ],
+        &[27020],
+    );
+    assert_eq!(
+        exposed,
+        ["19132/udp", "25565/tcp", "25565/udp", "27020/tcp"]
+    );
+    assert_eq!(bindings.len(), 4);
     let binding = &bindings["19132/udp"].as_ref().unwrap()[0];
     assert_eq!(binding.host_ip.as_deref(), Some("0.0.0.0"));
     assert_eq!(binding.host_port.as_deref(), Some("19132"));
+    // RCON: this computer only.
+    let rcon = &bindings["27020/tcp"].as_ref().unwrap()[0];
+    assert_eq!(rcon.host_ip.as_deref(), Some("127.0.0.1"));
 }
 
 fn launch(memory_mb: Option<u64>) -> Launch {
@@ -81,7 +91,9 @@ fn launch(memory_mb: Option<u64>) -> Launch {
         cwd: PathBuf::from("/srv/one"),
         env: vec![("SERVER_PORT".into(), "25565".into())],
         ports: vec![(25565, Protocol::Tcp)],
+        local_ports: Vec::new(),
         memory_mb,
+        networks: Vec::new(),
     }
 }
 
@@ -303,5 +315,23 @@ fn docker_problems_say_how_to_fix_them() {
     assert!(
         not_running.contains("not running") || not_running.contains("not answering"),
         "{not_running}"
+    );
+}
+
+#[test]
+fn containers_get_the_settings_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launch(Some(1024));
+    l.cwd = dir.path().to_path_buf();
+    // No settings file: no mount (Docker would make a folder for it).
+    let body = server_container("busybox:1.36", "raptr-one", &l);
+    assert_eq!(body.host_config.unwrap().binds.unwrap().len(), 1);
+    std::fs::write(dir.path().join("raptr.toml"), "name = \"S\"\n").unwrap();
+    let body = server_container("busybox:1.36", "raptr-one", &l);
+    let binds = body.host_config.unwrap().binds.unwrap();
+    assert!(
+        binds[1].ends_with("raptr.toml:/home/container/raptr.toml:ro")
+            || binds[1].ends_with("raptr.toml:/home/container/raptr.toml:ro,z"),
+        "{binds:?}"
     );
 }

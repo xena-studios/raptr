@@ -46,6 +46,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 13353
+    protocol: tcp
   install:
     timeout: 1h
   source:

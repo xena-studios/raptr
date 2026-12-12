@@ -49,7 +49,10 @@ pub struct Egg {
     pub author: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Pterodactyl's features: `eula`, `java_version`, `pid_limit`, `steam_disk_space`, …
+    /// Pterodactyl's features (`eula`, `java_version`, `pid_limit`, `steam_disk_space`,
+    /// …) and Raptr's, which give a server its pages: `players` and `worlds` (Minecraft
+    /// Java and Bedrock), `properties` (server.properties, setting by setting) and
+    /// `tuning` (the optimizer, Minecraft Java). Pterodactyl ignores Raptr's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
     /// The images a server can run in, by label; the first is the default.
@@ -201,6 +204,16 @@ pub struct Settings {
     /// CPU types the server runs on: `amd64`, `arm64`. Empty means any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arch: Vec<String>,
+    /// The port players join on, when it isn't the library's guess for its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<GamePort>,
+    /// How long a stop may take before the server is killed: `90s`, `3m` (30 seconds
+    /// when left out). Games that save a big world on the way out need longer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_timeout: Option<Value>,
+    /// What the game's console takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub console: Option<ConsoleSettings>,
     /// How to count players.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub players: Option<PlayerQuery>,
@@ -212,9 +225,15 @@ pub struct Settings {
     pub backup: Option<BackupHooks>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install: Option<InstallSettings>,
-    /// Steam Workshop items to fetch at install.
+    /// Steam Workshop items: the setting holding them, and when a change is used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workshop: Option<Value>,
+    /// Where the game keeps its worlds and the setting that picks one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worlds: Option<crate::catalog::recipe::GameWorlds>,
+    /// Where the game's mods come from (Thunderstore, uMod) and where they go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mods: Option<crate::catalog::recipe::GameMods>,
     /// Where the egg is maintained.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
@@ -242,11 +261,43 @@ impl Settings {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ConsoleSettings {
+    /// `false` when the game takes no console commands (Valheim, Satisfactory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<bool>,
+    /// The command that tells every player something, with `{text}`: `say {text}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announce: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GamePort {
+    /// The port a new server suggests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<u16>,
+    /// `tcp`, `udp` or `both` (when left out: `both`, or the library's guess).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<crate::catalog::recipe::Protocol>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PlayerQuery {
-    /// `minecraft` (the server-list ping) or `source` (Steam's A2S query).
+    /// `minecraft` (the server-list ping), `source` (Steam's A2S query) or `console`
+    /// (counted from `join` and `leave` lines).
     pub query: String,
-    /// The variable holding the port that answers; the game's port otherwise.
+    /// `console`: the pattern of a line that means someone joined; its `name` group (or
+    /// first group) is the player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<String>,
+    /// `console`: the same, for leaving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave: Option<String>,
+    /// `console`: the variable holding the most players it takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<String>,
+    /// The variable holding the port that answers, or `+1` / `-1` for the one next to
+    /// the game's port; the game's port otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<String>,
 }
@@ -278,6 +329,10 @@ pub struct BackupHooks {
     /// How long to wait for it: `90s`, `5m`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<Value>,
+    /// What backups leave out: the game's own files (`ShooterGame/Binaries`), which a
+    /// reinstall puts back. `*` matches within a name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

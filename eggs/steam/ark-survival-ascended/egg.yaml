@@ -101,11 +101,21 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 7777
+    protocol: udp
+  stop_timeout: 3m
+  console:
+    announce: ServerChat {text}
   backup:
     pre:
     - SaveWorld
     wait_for: World Save Complete
     timeout: 10m
+    skip:
+    - Engine
+    - ShooterGame/Binaries
+    - ShooterGame/Content
   install:
     timeout: 4h
   source:
