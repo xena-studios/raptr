@@ -1,5 +1,6 @@
 // A database host's page: its databases (with how to connect from this computer, the
-// password and the servers using each), its settings, backups and logs.
+// password and the servers using each), its settings, access from other computers,
+// backups and logs.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { Archive, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
@@ -16,6 +17,7 @@ import { q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import { useAction } from "@/lib/use-action";
 import { useDeleteHost } from "./index";
+import { Access } from "./reach";
 import {
   Connection,
   type Database,
@@ -86,6 +88,7 @@ function Host({ host: h }: { host: DbHost }) {
           <HostNotice host={h} />
           <Databases host={h} />
           <Settings host={h} />
+          <Access host={h} />
           <Backups host={h} />
           <Logs host={h} />
         </div>

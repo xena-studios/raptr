@@ -1359,6 +1359,10 @@ async fn set(inner: &Arc<Inner>, id: &str, change: ReachChange) -> Result<(Reach
             "db_reach",
         );
     }
+    if reach.mode == ReachMode::Internet {
+        // For its certificate: clients may connect by this network's internet address.
+        public_ip(inner).await;
+    }
     let running = inner.dbs.live(id).state == HostState::Running;
     if running && reach.is_open() && reach.require_tls {
         let refreshed = host::host(inner, id)?;
