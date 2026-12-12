@@ -415,7 +415,18 @@ describe("the fake engine", () => {
     };
     expect(
       String((await raptr.call("db_host_reach_set", everyone).catch((e) => e)).message),
-    ).toMatch(/anyone/);
+    ).toMatch(/a large part of the internet/);
+    // Two halves are everyone too.
+    const halves = {
+      ...everyone,
+      allow: [
+        { address: "0.0.0.0/1", note: "" },
+        { address: "128.0.0.0/1", note: "" },
+      ],
+    };
+    expect(String((await raptr.call("db_host_reach_set", halves).catch((e) => e)).message)).toMatch(
+      /a large part of the internet/,
+    );
     const open = await raptr.call("db_host_reach_set", { ...everyone, everyone: true });
     expect(open.reach).toMatchObject({ mode: "internet", require_tls: true });
     const closed = await raptr.call("db_host_reach_set", { id: "mariadb", mode: "off" });

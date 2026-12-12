@@ -779,7 +779,7 @@ export function SqlEditor({ db, asReader }: { db: Database; asReader: boolean })
             ? "As the read-only user: it can only read."
             : write
               ? `Runs as ${db.user} and can change data.`
-              : `Read-only: runs as ${db.user} in a read-only transaction.`}{" "}
+              : `Read-only: runs with read-only rights on ${db.name}, in a read-only transaction.`}{" "}
           ⌘↩ runs it. Stops after 30 seconds.
         </span>
       </div>

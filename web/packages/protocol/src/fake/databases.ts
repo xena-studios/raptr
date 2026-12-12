@@ -117,7 +117,9 @@ const LAN_IP = "192.168.1.20";
 
 /** An allowlist entry read like the engine reads it: its normal form, whether it's on a
  *  local network, and whether it's everyone; or why it won't do. */
-function readNet(text: string): { net: string; local: boolean; everyone: boolean } | string {
+function readNet(
+  text: string,
+): { net: string; local: boolean; everyone: boolean; size: { v4: number; v6: number } } | string {
   const t = text.trim();
   const bad = `"${t}" isn't an address or a network. Write one like 192.168.1.20, 192.168.1.0/24 or 2001:db8::/32.`;
   const [addr, prefixText, more] = t.split("/");
@@ -143,7 +145,13 @@ function readNet(text: string): { net: string; local: boolean; everyone: boolean
       (a === 169 && b === 254) ||
       a === 127;
     const wideEnough = prefix >= (a === 10 || a === 127 ? 8 : a === 172 ? 12 : a === 100 ? 10 : 16);
-    return { net, local: inLocal && wideEnough, everyone: prefix === 0 };
+    const local4 = inLocal && wideEnough;
+    return {
+      net,
+      local: local4,
+      everyone: prefix === 0,
+      size: { v4: local4 ? 0 : 2 ** (32 - prefix), v6: 0 },
+    };
   }
   if (/^[0-9a-f:]+$/i.test(addr) && addr.includes(":")) {
     const prefix = prefixText === undefined ? 128 : Number(prefixText);
@@ -151,7 +159,13 @@ function readNet(text: string): { net: string; local: boolean; everyone: boolean
     const lower = addr.toLowerCase();
     const net = prefix === 128 ? lower : `${lower}/${prefix}`;
     const local = /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || lower === "::1";
-    return { net, local: local && prefix >= 7, everyone: prefix === 0 };
+    const local6 = local && prefix >= 7;
+    return {
+      net,
+      local: local6,
+      everyone: prefix === 0,
+      size: { v4: 0, v6: local6 ? 0 : 2 ** (128 - prefix) },
+    };
   }
   return bad;
 }
@@ -1072,9 +1086,12 @@ export class FakeDatabases {
         throw failed(
           `${outside.net} isn't on a local network, so it can't connect over the local network. Choose the internet for it, or allow local addresses only.`,
         );
-      if (p.mode === "internet" && nets.some((n) => n.everyone) && !p.everyone)
+      const v4 = nets.reduce((a, n) => a + n.size.v4, 0);
+      const v6 = nets.reduce((a, n) => a + n.size.v6, 0);
+      const wide = v4 >= 2 ** 24 || v6 >= 2 ** 96;
+      if (p.mode === "internet" && wide && !p.everyone)
         throw failed(
-          "Allowing every address (0.0.0.0/0 or ::/0) lets anyone on the internet try to sign in to these databases, with only the password in the way. Allow just the addresses that need it, or confirm opening to everyone.",
+          "That list lets a large part of the internet (or all of it: 0.0.0.0/0, ::/0) try to sign in to these databases, with only the password in the way. Allow just the addresses that need it, or confirm opening to everyone.",
         );
       const rank = { off: 0, lan: 1, internet: 2 } as const;
       const wider =

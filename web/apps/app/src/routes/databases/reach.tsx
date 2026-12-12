@@ -40,8 +40,52 @@ const MODES: Record<Mode, string> = {
   internet: "Computers on the internet",
 };
 
-const everyone = (list: Entry[]) =>
-  list.some((e) => e.address.trim() === "0.0.0.0/0" || e.address.trim() === "::/0");
+/** Addresses an entry lets in from the internet (none for a local network), counted
+ *  as Raptr does: 2^(32 - prefix) for IPv4, 2^(128 - prefix) for IPv6. */
+function publicSize(address: string): { v4: number; v6: number } {
+  const [addr = "", prefixText] = address.trim().split("/");
+  const none = { v4: 0, v6: 0 };
+  const v4 = addr.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (v4) {
+    const prefix = prefixText === undefined ? 32 : Number(prefixText);
+    if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return none;
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    const local =
+      (a === 10 && prefix >= 8) ||
+      (a === 172 && b >= 16 && b < 32 && prefix >= 12) ||
+      (a === 192 && b === 168 && prefix >= 16) ||
+      (a === 100 && b >= 64 && b < 128 && prefix >= 10) ||
+      (a === 169 && b === 254 && prefix >= 16) ||
+      (a === 127 && prefix >= 8);
+    return local ? none : { v4: 2 ** (32 - prefix), v6: 0 };
+  }
+  if (addr.includes(":")) {
+    const prefix = prefixText === undefined ? 128 : Number(prefixText);
+    if (!Number.isInteger(prefix) || prefix < 0 || prefix > 128) return none;
+    const lower = addr.toLowerCase().replace(/^\[|\]$/g, "");
+    const local =
+      (/^f[cd]/.test(lower) && prefix >= 7) ||
+      (/^fe[89ab]/.test(lower) && prefix >= 10) ||
+      (lower === "::1" && prefix === 128);
+    return local ? none : { v4: 0, v6: 2 ** (128 - prefix) };
+  }
+  return none;
+}
+
+/** Whether the list lets in a large part of the internet: public networks adding up to
+ *  a /8 of IPv4 or a /32 of IPv6 (everyone, 0.0.0.0/0 or ::/0, included). Raptr asks
+ *  to confirm these. */
+const everyone = (list: Entry[]) => {
+  let v4 = 0;
+  let v6 = 0;
+  for (const e of list) {
+    const size = publicSize(e.address);
+    v4 += size.v4;
+    v6 += size.v6;
+  }
+  return v4 >= 2 ** 24 || v6 >= 2 ** 96;
+};
 
 interface Draft {
   mode: Mode;
@@ -346,7 +390,7 @@ function Edit({
         ? {
             title: `Let anyone on the internet try to sign in to ${h.name}?`,
             description:
-              "Every address can connect, and only each database's password stands in the way. Databases open to everyone are what attackers scan for. Allow just the addresses that need it instead, if you can.",
+              "Every address (or a large part of the internet) can connect, and only each database's password stands in the way. Databases open to everyone are what attackers scan for. Allow just the addresses that need it instead, if you can.",
             confirm: "Open to everyone",
             destructive: true,
             typeToConfirm: "everyone",
@@ -510,7 +554,7 @@ function Edit({
             connect, always with TLS, but a VPN (Tailscale, WireGuard) is safer: open it to the
             local network for the VPN's addresses instead.
             {everyone(d.allow) &&
-              " Every address is on the list: anyone can try passwords until one works."}
+              " Every address, or a large part of the internet, is on the list: anyone can try passwords until one works."}
           </p>
         </div>
       )}
