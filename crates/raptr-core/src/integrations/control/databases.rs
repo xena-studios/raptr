@@ -397,6 +397,13 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         }
         "database_export" => {
             let q: p::DatabaseExport = parse(params)?;
+            confirm_if_ai(
+                q.confirm,
+                &format!(
+                    "This saves the database {} with all its data to {} on this computer.",
+                    q.id, q.to
+                ),
+            )?;
             let job = core.export_database(&q.id, &q.to)?;
             reply(p::DatabaseJobStarted { job })
         }

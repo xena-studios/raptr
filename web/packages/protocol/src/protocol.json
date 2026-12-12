@@ -5282,7 +5282,7 @@
       }
     },
     "database_export": {
-      "description": "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs.",
+      "description": "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -5300,6 +5300,11 @@
           "to": {
             "description": "A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a\nnew file's path ending in .sql.gz. Nothing there is replaced.",
             "type": "string"
+          },
+          "confirm": {
+            "description": "AI tools: must be true (the database's data is written to a file on this\ncomputer, which could be a server's folder). Ask the user first.",
+            "type": "boolean",
+            "default": false
           }
         }
       },

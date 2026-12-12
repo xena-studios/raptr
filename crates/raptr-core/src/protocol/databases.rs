@@ -383,6 +383,10 @@ pub struct DatabaseExport {
     /// A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a
     /// new file's path ending in .sql.gz. Nothing there is replaced.
     pub to: String,
+    /// AI tools: must be true (the database's data is written to a file on this
+    /// computer, which could be a server's folder). Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]

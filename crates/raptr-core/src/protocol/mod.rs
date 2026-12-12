@@ -403,8 +403,9 @@ pub static METHODS: &[Method] = &[
     .destructive(),
     method::<DatabaseExport, DatabaseJobStarted>(
         "database_export",
-        "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs.",
-    ),
+        "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
+    )
+    .ask_first(),
     method::<DatabaseJobsQuery, Vec<DatabaseJob>>(
         "database_jobs",
         "Database imports and exports, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes).",
