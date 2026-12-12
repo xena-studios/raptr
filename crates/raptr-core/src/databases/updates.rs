@@ -802,20 +802,9 @@ mod tests {
         let (dir, core) = super::super::plugins::tests::core_with_link(&[]);
         let (_, r) = versions::pick(DbEngine::Mariadb, Some(release)).unwrap();
         let mut h = DbHost {
-            id: "mariadb".into(),
-            name: "MariaDB".into(),
-            engine: DbEngine::Mariadb,
-            version: "11.4".into(),
             image: r.image.clone(),
-            volume: None,
-            previous: None,
-            port: 13306,
-            memory_mb: 512,
-            keep_running: false,
             volume_mark: Some("mark".into()),
-            setup_mark: None,
-            data_gone: false,
-            created: String::new(),
+            ..DbHost::test()
         };
         change(&mut h);
         core.inner

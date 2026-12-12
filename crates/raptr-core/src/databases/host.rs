@@ -113,6 +113,8 @@ fn set_live(inner: &Inner, host: &str, state: HostState, error: Option<String>) 
     let before = inner.dbs.live(host).state;
     inner.dbs.set_live(host, state, error.clone());
     super::alerts::on_state(inner, host, before, state, error.as_deref());
+    // Raptr listens for other computers only while the host runs.
+    super::reach::sync(inner, host);
     inner.emit(Event::DbHostState {
         id: host.to_string(),
         state,
@@ -593,25 +595,37 @@ async fn start_container(
         db::create_volume(docker, &volume, &labels).await?;
         made_now = true;
     }
-    let make = |init: bool, port: u16| DbContainer {
+    // TLS once the host has its CA (it was opened to other computers): a new
+    // certificate at every start, offered to every client, required by none.
+    let tls = super::reach::StartTls::for_start(inner, host)?;
+    let mut cmd = engines::server_args(host.engine, host.memory_mb);
+    let mut container_labels = labels.clone();
+    if tls.is_some() {
+        cmd.extend(engines::tls_args(host.engine));
+        container_labels.insert(super::reach::TLS_LABEL.into(), "1".into());
+    }
+    let make = |init: bool, port: u16, tls_port: Option<u16>| DbContainer {
         name: name.clone(),
         image: image.clone(),
-        labels: labels.clone(),
+        labels: container_labels.clone(),
         env: engines::env(host.engine, init),
-        cmd: engines::server_args(host.engine, host.memory_mb),
+        cmd: cmd.clone(),
         volume: volume.clone(),
         data_dir: spec.data_dir.to_string(),
         network: name.clone(),
         alias: alias(&host.id),
         port: spec.port,
         host_port: port,
+        extra_ports: tls_port
+            .map(|p| vec![(engines::VALKEY_TLS_PORT, p)])
+            .unwrap_or_default(),
         memory_mb: u64::from(host.memory_mb),
         stop_timeout_secs: i64::from(spec.stop_timeout_secs),
     };
     let mut init = made_now;
     if !made_now {
         // Look at what's in it through a container that doesn't start.
-        db::create(docker, &make(false, port)).await?;
+        db::create(docker, &make(false, port, None)).await?;
         let (mark, data) = volume_holds(docker, &name, &spec).await?;
         let unfinished = mark.is_some() && mark == host.setup_mark;
         match (&host.volume_mark, setup) {
@@ -671,7 +685,7 @@ async fn start_container(
         }
         if let Some(mark) = &mark {
             // Into the volume, through a container that doesn't start.
-            db::create(docker, &make(false, port)).await?;
+            db::create(docker, &make(false, port, None)).await?;
             db::put_files(
                 docker,
                 &name,
@@ -691,8 +705,28 @@ async fn start_container(
         let secrets_dir = engines::SECRETS_DIR.trim_start_matches('/');
         let (parent, sub) = secrets_dir.rsplit_once('/').unwrap_or(("", secrets_dir));
         let mut tried = Vec::new();
+        let mut tried_tls = Vec::new();
         loop {
-            db::create(docker, &make(init, port)).await?;
+            // Valkey's TLS has a port of its own, on 127.0.0.1 too.
+            let tls_port = match &tls {
+                Some(_) if host.engine == super::DbEngine::Valkey => {
+                    let mut avoid = tried_tls.clone();
+                    avoid.push(port);
+                    Some(super::reach::tls_port(inner, host, &avoid)?)
+                }
+                _ => None,
+            };
+            db::create(docker, &make(init, port, tls_port)).await?;
+            if let Some(tls) = &tls {
+                db::put_owned_files(
+                    docker,
+                    &name,
+                    engines::TLS_DIR,
+                    engines::ENGINE_UID,
+                    &tls.files(),
+                )
+                .await?;
+            }
             if !secret_files.is_empty() {
                 db::put_files(
                     docker,
@@ -712,6 +746,7 @@ async fn start_container(
                 Err(e) if tried.len() < 3 && port_clash(&e) => {
                     docker::remove(docker, &name).await;
                     tried.push(port);
+                    tried_tls.extend(tls_port);
                     port = checked_port(inner, host, say, &tried)?;
                 }
                 Err(e) => return Err(e),
@@ -1083,6 +1118,7 @@ pub(crate) async fn reconcile(inner: &Arc<Inner>) {
             inner.dbs.set_live(&h.id, HostState::Running, None);
             release(inner, &h.id);
         }
+        super::reach::sync(inner, &h.id);
     }
     inner.emit(Event::DatabasesChanged);
 }

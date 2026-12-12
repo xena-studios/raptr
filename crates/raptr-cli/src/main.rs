@@ -46,9 +46,12 @@ Usage:
                                   Multi-step schedules
   raptr db [ls | create <label> [--server <id>] [--host <host>] [--engine mariadb|postgres|valkey]
                 | dump <host> | shell <database> | import <database> <file> | export <database> [file|folder]
-                | update <host> [--to <version>] [--yes] | go-back <host> --yes]
+                | update <host> [--to <version>] [--yes] | go-back <host> --yes
+                | reach <host> [off | lan | internet] [--allow <address|network>[=<note>]]...
+                  [--port <n>] [--no-tls] [--upnp] [--name <dns name>]... [--everyone]
+                | ca <host> [--out <file>]]
                                   Databases for your servers (MariaDB, PostgreSQL or Valkey,
-                                  in a container)
+                                  in a container); reach opens one to other computers
   raptr containers [use <engine|auto>]
                                   The container engines here (Docker, OrbStack, Podman, …),
                                   and which one Raptr uses

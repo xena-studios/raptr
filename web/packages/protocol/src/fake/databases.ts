@@ -82,7 +82,7 @@ type HeldIn = Result<"database_backups">[number];
 /** How long a finished import or export stays listed, like the engine. */
 const KEEP_JOBS_MS = 10 * 60_000;
 
-interface FakeHost extends Omit<Host, "databases" | "size_bytes"> {
+interface FakeHost extends Omit<Host, "databases" | "size_bytes" | "reach"> {
   backups: Backup[];
   logs: string[];
   /** Newest first, like the engine's. */
@@ -93,6 +93,67 @@ interface FakeHost extends Omit<Host, "databases" | "size_bytes"> {
   update?: Progress;
   /** What it ran before a major move, kept 7 days for Go back. */
   previous?: { version: string; release: string; until: string };
+  access: FakeReach;
+}
+
+type Reach = Result<"db_host_reach">;
+type ReachMode = Reach["mode"];
+
+/** A host's setting for other computers, like the engine's (`databases::reach`). */
+interface FakeReach {
+  mode: ReachMode;
+  port: number;
+  allow: Reach["allow"];
+  require_tls: boolean;
+  upnp: boolean;
+  names: string[];
+  refused: number;
+  has_ca: boolean;
+  recent: Reach["recent"];
+}
+
+/** This computer's made-up address on its network. */
+const LAN_IP = "192.168.1.20";
+
+/** An allowlist entry read like the engine reads it: its normal form, whether it's on a
+ *  local network, and whether it's everyone; or why it won't do. */
+function readNet(text: string): { net: string; local: boolean; everyone: boolean } | string {
+  const t = text.trim();
+  const bad = `"${t}" isn't an address or a network. Write one like 192.168.1.20, 192.168.1.0/24 or 2001:db8::/32.`;
+  const [addr, prefixText, more] = t.split("/");
+  if (more !== undefined || !addr) return bad;
+  const v4 = addr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const octets = v4.slice(1).map(Number);
+    if (octets.some((o) => o > 255)) return bad;
+    const prefix = prefixText === undefined ? 32 : Number(prefixText);
+    if (!/^\d{1,2}$/.test(prefixText ?? "32") || prefix > 32) return bad;
+    const n = octets.reduce((a, o) => a * 256 + o, 0);
+    const base = Math.floor(n / 2 ** (32 - prefix)) * 2 ** (32 - prefix);
+    const text4 = [24, 16, 8, 0].map((s) => Math.floor(base / 2 ** s) % 256).join(".");
+    const net = prefix === 32 ? text4 : `${text4}/${prefix}`;
+    if (base !== n)
+      return `"${t}" has an address inside the network, not the network itself. Did you mean ${net}?`;
+    const [a = 0, b = 0] = octets;
+    const inLocal =
+      a === 10 ||
+      (a === 172 && b >= 16 && b < 32) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b < 128) ||
+      (a === 169 && b === 254) ||
+      a === 127;
+    const wideEnough = prefix >= (a === 10 || a === 127 ? 8 : a === 172 ? 12 : a === 100 ? 10 : 16);
+    return { net, local: inLocal && wideEnough, everyone: prefix === 0 };
+  }
+  if (/^[0-9a-f:]+$/i.test(addr) && addr.includes(":")) {
+    const prefix = prefixText === undefined ? 128 : Number(prefixText);
+    if (!/^\d{1,3}$/.test(prefixText ?? "128") || prefix > 128) return bad;
+    const lower = addr.toLowerCase();
+    const net = prefix === 128 ? lower : `${lower}/${prefix}`;
+    const local = /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || lower === "::1";
+    return { net, local: local && prefix >= 7, everyone: prefix === 0 };
+  }
+  return bad;
 }
 
 /** Compares dotted versions by their numbers: 11.4.9 < 11.4.10. */
@@ -396,6 +457,17 @@ export class FakeDatabases {
       logs: [],
       activity: [],
       startedAt: 0,
+      access: {
+        mode: "off",
+        port: 0,
+        allow: [],
+        require_tls: true,
+        upnp: false,
+        names: [],
+        refused: 0,
+        has_ca: false,
+        recent: [],
+      },
     };
     this.hosts.set(id, host);
     return host;
@@ -439,10 +511,20 @@ export class FakeDatabases {
   }
 
   private view(h: FakeHost): Host {
-    const { backups: _, logs: __, activity: ___, startedAt: ____, update: _____, previous: ______, ...rest } = h;
+    const {
+      backups: _,
+      logs: __,
+      activity: ___,
+      startedAt: ____,
+      update: _____,
+      previous: ______,
+      access,
+      ...rest
+    } = h;
     const mine = [...this.dbs.values()].filter((d) => d.host === h.id);
     return {
       ...rest,
+      reach: access.mode,
       databases: mine.length,
       size_bytes: mine.reduce((n, d) => n + d.size_bytes, 0) + 98_000_000,
     };
@@ -868,6 +950,158 @@ export class FakeDatabases {
     return { message: "Kept its data, and it's running." };
   }
 
+  reach({ id }: Params<"db_host_reach">): Result<"db_host_reach"> {
+    const h = this.host(id);
+    const a = h.access;
+    const open = a.mode !== "off" && a.port !== 0;
+    const port = a.port || ENGINES[h.engine].firstPort + 20_000;
+    const address = a.names[0] ?? (a.mode === "internet" ? "203.0.113.9" : LAN_IP);
+    const caFile = `raptr-${h.id}-ca.pem`;
+    const addresses = [...a.names, ...(a.mode === "internet" ? ["203.0.113.9"] : []), LAN_IP].map(
+      (x) => `${x}:${port}`,
+    );
+    return {
+      id,
+      mode: a.mode,
+      port: a.port,
+      allow: a.allow.map((e) => ({ ...e })),
+      require_tls: a.require_tls,
+      upnp: a.upnp,
+      names: [...a.names],
+      listening: open && h.state === "running",
+      problem:
+        open && h.state !== "running"
+          ? `${h.name} isn't running, so other computers can't connect until it starts.`
+          : null,
+      router:
+        open && a.mode === "internet" && a.upnp
+          ? `Port ${port} is forwarded on your router.`
+          : null,
+      refused: a.refused,
+      passed: open ? 3 : 0,
+      addresses,
+      suggested: "192.168.1.0/24",
+      has_ca: a.has_ca,
+      ca_file: caFile,
+      connections: [...this.dbs.values()]
+        .filter((d) => d.host === id)
+        .map((d) =>
+          remoteConnection(h.engine, address, port, d.name, d.user, a.require_tls, caFile),
+        ),
+      recent: a.recent.map((r) => ({ ...r })),
+    };
+  }
+
+  reachSet(p: Params<"db_host_reach_set">): Result<"db_host_reach_set"> {
+    const h = this.host(p.id);
+    const old = h.access;
+    let allow = old.allow;
+    if (p.allow) {
+      allow = [];
+      for (const e of p.allow) {
+        const n = readNet(e.address);
+        if (typeof n === "string") throw failed(n);
+        const note = (e.note ?? "").trim().slice(0, 100);
+        if (!allow.some((x) => x.address === n.net)) allow.push({ address: n.net, note });
+      }
+    }
+    if (p.mode === "internet" && p.require_tls === false)
+      throw failed(
+        "Over the internet, connections must use TLS. Turn TLS off only for the local network.",
+      );
+    const requireTls = p.mode === "internet" ? true : (p.require_tls ?? old.require_tls);
+    const names = p.names
+      ? [...new Set(p.names.map((n) => n.trim().toLowerCase().replace(/\.$/, "")).filter(Boolean))]
+      : old.names;
+    for (const n of names)
+      if (!/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$|^[0-9a-f:.]+$/.test(n))
+        throw failed(`"${n}" isn't a name or address a certificate can have.`);
+    if (p.port != null && p.port < 1024) throw failed("Pick a port from 1024 to 65535.");
+    const port =
+      p.port ?? (p.mode === "off" || old.port ? old.port : ENGINES[h.engine].firstPort + 20_000);
+    const next: FakeReach = {
+      ...old,
+      mode: p.mode,
+      port,
+      allow,
+      require_tls: requireTls,
+      upnp: p.upnp ?? old.upnp,
+      names,
+    };
+    if (p.mode !== "off") {
+      const nets = allow.map((e) => readNet(e.address)).filter((n) => typeof n !== "string");
+      if (nets.length === 0)
+        throw failed(
+          "Add who may connect first: an address like 192.168.1.20 or a network like 192.168.1.0/24.",
+        );
+      const outside = nets.find((n) => !n.local);
+      if (p.mode === "lan" && outside)
+        throw failed(
+          `${outside.net} isn't on a local network, so it can't connect over the local network. Choose the internet for it, or allow local addresses only.`,
+        );
+      if (p.mode === "internet" && nets.some((n) => n.everyone) && !p.everyone)
+        throw failed(
+          "Allowing every address (0.0.0.0/0 or ::/0) lets anyone on the internet try to sign in to these databases, with only the password in the way. Allow just the addresses that need it, or confirm opening to everyone.",
+        );
+      const rank = { off: 0, lan: 1, internet: 2 } as const;
+      const wider =
+        rank[p.mode] > rank[old.mode] ||
+        allow.some((e) => !old.allow.some((o) => o.address === e.address)) ||
+        (old.require_tls && !requireTls) ||
+        (p.mode === "internet" && next.upnp && !old.upnp);
+      if (wider)
+        this.needsConfirm(
+          p.confirm,
+          `This lets more computers connect to the database host ${h.name}. Ask the user first.`,
+        );
+      if (requireTls) next.has_ca = true;
+    }
+    const who = allow.map((e) => e.address).join(", ");
+    const text =
+      p.mode === "off"
+        ? `${h.name} closed to other computers`
+        : p.mode === "lan"
+          ? `${h.name} open to the local network on port ${port} for ${who}${requireTls ? "" : ", without TLS"}`
+          : `${h.name} open to the internet on port ${port} for ${who}`;
+    next.recent = [{ time: new Date().toISOString(), text, detail: null }, ...old.recent].slice(
+      0,
+      20,
+    );
+    h.access = next;
+    // Someone not on the list tries a moment later, as happens.
+    if (p.mode !== "off" && h.state === "running")
+      this.world.later(1500, () => {
+        if (h.access.mode === "off") return;
+        h.access.refused += 1;
+        h.access.recent.unshift({
+          time: new Date().toISOString(),
+          text: "Refused a connection from 192.168.1.77: not on the list",
+          detail: null,
+        });
+        this.changed();
+      });
+    this.changed();
+    let message = p.mode === "off" ? "Closed to other computers." : "Saved.";
+    if (p.mode !== "off" && h.state !== "running")
+      message += ` Other computers can connect once ${h.name} is running.`;
+    return { message, reach: this.reach({ id: p.id }) };
+  }
+
+  ca({ id, save_to }: Params<"db_host_ca">): Result<"db_host_ca"> {
+    const h = this.host(id);
+    h.access.has_ca = true;
+    if (save_to != null && !/\.(pem|crt)$/i.test(save_to))
+      throw new RpcError(
+        ErrorCode.InvalidParams,
+        "save_to must be a full path ending in .pem or .crt",
+      );
+    return {
+      pem: `-----BEGIN CERTIFICATE-----\nMIIBfake${h.id}CA\n-----END CERTIFICATE-----\n`,
+      file_name: `raptr-${h.id}-ca.pem`,
+      saved_to: save_to ?? null,
+    };
+  }
+
   list({ server }: Params<"databases_list">): Result<"databases_list"> {
     return [...this.dbs]
       .filter(([, d]) => !server || d.links.some((l) => l.server === server))
@@ -1210,4 +1444,47 @@ export class FakeDatabases {
     );
     return { cancelled: true };
   }
+}
+
+/** How another computer connects to one database, like the engine's. */
+function remoteConnection(
+  engine: Engine,
+  address: string,
+  port: number,
+  database: string,
+  user: string,
+  tls: boolean,
+  caFile: string,
+): Reach["connections"][number] {
+  const at = address.includes(":") ? `[${address}]` : address;
+  if (engine === "mariadb")
+    return {
+      database,
+      user,
+      url: tls
+        ? `jdbc:mariadb://${at}:${port}/${database}?sslMode=verify-full&serverSslCert=${caFile}`
+        : `mysql://${user}@${at}:${port}/${database}`,
+      command: tls
+        ? `mariadb --host=${address} --port=${port} --user=${user} --password --ssl-ca=${caFile} --ssl-verify-server-cert ${database}`
+        : `mariadb --host=${address} --port=${port} --user=${user} --password ${database}`,
+    };
+  if (engine === "postgres")
+    return {
+      database,
+      user,
+      url: tls
+        ? `postgres://${user}@${at}:${port}/${database}?sslmode=verify-full&sslrootcert=${caFile}`
+        : `postgres://${user}@${at}:${port}/${database}`,
+      command: tls
+        ? `psql "host=${address} port=${port} user=${user} dbname=${database} sslmode=verify-full sslrootcert=${caFile}"`
+        : `psql "host=${address} port=${port} user=${user} dbname=${database}"`,
+    };
+  return {
+    database,
+    user,
+    url: `${tls ? "rediss" : "redis"}://${user}@${at}:${port}`,
+    command: tls
+      ? `valkey-cli --tls --cacert ${caFile} -h ${address} -p ${port} --user ${user} --askpass`
+      : `valkey-cli -h ${address} -p ${port} --user ${user} --askpass`,
+  };
 }

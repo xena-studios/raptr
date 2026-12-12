@@ -294,22 +294,7 @@ databases = ["luckperms"]
 "#;
 
     fn host() -> DbHost {
-        DbHost {
-            id: "mariadb".into(),
-            name: "MariaDB".into(),
-            engine: DbEngine::Mariadb,
-            version: "11.4".into(),
-            image: String::new(),
-            volume: None,
-            previous: None,
-            port: 13306,
-            memory_mb: 512,
-            keep_running: false,
-            volume_mark: None,
-            setup_mark: None,
-            data_gone: false,
-            created: String::new(),
-        }
+        DbHost::test()
     }
 
     fn db(name: &str) -> Database {

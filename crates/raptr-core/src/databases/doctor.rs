@@ -359,22 +359,7 @@ mod tests {
 
     #[test]
     fn only_loopback_is_allowed_for_now() {
-        let h = DbHost {
-            id: "mariadb".into(),
-            name: "MariaDB".into(),
-            engine: super::super::DbEngine::Mariadb,
-            version: "11.4".into(),
-            image: String::new(),
-            volume: None,
-            previous: None,
-            port: 13306,
-            memory_mb: 512,
-            keep_running: false,
-            volume_mark: None,
-            setup_mark: None,
-            data_gone: false,
-            created: String::new(),
-        };
+        let h = DbHost { ..DbHost::test() };
         assert!(binding_allowed(&h, "127.0.0.1"));
         assert!(binding_allowed(&h, "::1"));
         assert!(!binding_allowed(&h, "0.0.0.0"));

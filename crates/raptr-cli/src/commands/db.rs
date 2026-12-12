@@ -166,8 +166,48 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
             println!("{}", s(&said["message"]));
             Ok(())
         }
+        Some("reach") => {
+            let host = args.get(1).context("which host? see `raptr db ls`")?;
+            match args.get(2).map(String::as_str) {
+                None => {
+                    let reach = call(paths, "db_host_reach", json!({ "id": host }))?;
+                    if json_out {
+                        return print_json(&reach);
+                    }
+                    print_reach(host, &reach);
+                    Ok(())
+                }
+                Some(mode @ ("off" | "lan" | "internet")) => {
+                    let saved = call(paths, "db_host_reach_set", reach_params(host, mode, args)?)?;
+                    if json_out {
+                        return print_json(&saved);
+                    }
+                    println!("{}", s(&saved["message"]));
+                    print_reach(host, &saved["reach"]);
+                    Ok(())
+                }
+                Some(other) => bail!("no `db reach {host} {other}`: try off, lan or internet"),
+            }
+        }
+        Some("ca") => {
+            let host = args.get(1).context("which host? see `raptr db ls`")?;
+            let ca = call(paths, "db_host_ca", json!({ "id": host }))?;
+            match flag(args, "--out") {
+                Some(out) => {
+                    std::fs::write(out, s(&ca["pem"]))
+                        .with_context(|| format!("couldn't write {out}"))?;
+                    println!("Saved the CA certificate of {host} to {out}.");
+                }
+                None if json_out => print_json(&ca)?,
+                None => print!("{}", s(&ca["pem"])),
+            }
+            Ok(())
+        }
         Some(other) => {
-            bail!("no `db {other}`: try ls, create, dump, shell, import, export, update or go-back")
+            bail!(
+                "no `db {other}`: try ls, create, dump, shell, import, export, update, go-back, \
+                 reach or ca"
+            )
         }
     }
 }
@@ -235,6 +275,108 @@ fn update(paths: &Paths, host: &str, to: Option<&str>, yes: bool, json_out: bool
     match ended["state"].as_str() {
         Some("done") => Ok(()),
         _ => bail!("{} wasn't updated", host),
+    }
+}
+
+/// `raptr db reach <host> lan --allow 192.168.1.0/24=Home --port 33306 --no-tls
+/// --upnp --name db.example.com --everyone`.
+fn reach_params(host: &str, mode: &str, args: &[String]) -> Result<Value> {
+    let all = |name: &str| -> Vec<&str> {
+        args.windows(2)
+            .filter(|w| w[0] == name)
+            .map(|w| w[1].as_str())
+            .collect()
+    };
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let allow = all("--allow");
+    let allow = (!allow.is_empty()).then(|| {
+        allow
+            .iter()
+            .map(|a| {
+                let (address, note) = a.split_once('=').unwrap_or((a, ""));
+                json!({ "address": address, "note": note })
+            })
+            .collect::<Vec<_>>()
+    });
+    let names = all("--name");
+    let port = match flag(args, "--port") {
+        Some(p) => Some(
+            p.parse::<u16>()
+                .with_context(|| format!("{p} isn't a port"))?,
+        ),
+        None => None,
+    };
+    let either = |on: &str, off: &str| {
+        if has(on) {
+            Some(true)
+        } else if has(off) {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    Ok(json!({
+        "id": host,
+        "mode": mode,
+        "allow": allow,
+        "port": port,
+        "require_tls": either("--tls", "--no-tls"),
+        "upnp": either("--upnp", "--no-upnp"),
+        "names": (!names.is_empty()).then_some(names),
+        "everyone": has("--everyone"),
+        "confirm": true,
+    }))
+}
+
+fn print_reach(host: &str, r: &Value) {
+    let tls = if r["require_tls"] == true {
+        "TLS required"
+    } else {
+        "TLS not required"
+    };
+    let state = if r["listening"] == true {
+        "listening"
+    } else {
+        "not listening"
+    };
+    match r["mode"].as_str() {
+        Some("lan") => println!(
+            "{host}: open to the local network on port {} ({tls}), {state}",
+            s(&r["port"])
+        ),
+        Some("internet") => println!(
+            "{host}: open to the internet on port {} ({tls}), {state}",
+            s(&r["port"])
+        ),
+        _ => {
+            println!("{host}: only this computer and its linked servers can connect");
+            return;
+        }
+    }
+    for e in r["allow"].as_array().into_iter().flatten() {
+        match e["note"].as_str().filter(|n| !n.is_empty()) {
+            Some(note) => println!("  allow   {} ({note})", s(&e["address"])),
+            None => println!("  allow   {}", s(&e["address"])),
+        }
+    }
+    for a in r["addresses"].as_array().into_iter().flatten() {
+        println!("  connect {}", s(a));
+    }
+    if let Some(problem) = r["problem"].as_str() {
+        println!("  problem {problem}");
+    }
+    if let Some(router) = r["router"].as_str() {
+        println!("  router  {router}");
+    }
+    println!("  refused {} connections", s(&r["refused"]));
+    for c in r["connections"].as_array().into_iter().flatten() {
+        println!("  {}: {}", s(&c["database"]), s(&c["command"]));
+    }
+    if r["require_tls"] == true {
+        println!(
+            "  Save the CA certificate for clients: raptr db ca {host} --out {}",
+            s(&r["ca_file"])
+        );
     }
 }
 

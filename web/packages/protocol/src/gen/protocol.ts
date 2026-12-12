@@ -1594,6 +1594,11 @@ export type DbHostsListResult = {
    */
   size_bytes: number | null;
   /**
+   * Who else can connect: off (only this computer and its linked servers), lan or
+   * internet (see db_host_reach).
+   */
+  reach: "off" | "lan" | "internet";
+  /**
    * RFC 3339.
    */
   created: string;
@@ -1659,6 +1664,11 @@ export type DbHostCreateResult = {
    * Bytes on disk, when known.
    */
   size_bytes: number | null;
+  /**
+   * Who else can connect: off (only this computer and its linked servers), lan or
+   * internet (see db_host_reach).
+   */
+  reach: "off" | "lan" | "internet";
   /**
    * RFC 3339.
    */
@@ -1753,6 +1763,295 @@ export interface DbHostKeepDataResult {
    * What happened, in a sentence.
    */
   message: string;
+}
+
+/** Who can connect to a database host from other computers (off by default: only this computer and its linked servers), the allowed addresses, the port, whether Raptr is listening, refused connections, and how a client elsewhere connects with TLS. */
+export interface DbHostReachParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+}
+
+/**
+ * A database host's setting for other computers, and how it's going.
+ */
+export interface DbHostReachResult {
+  id: string;
+  /**
+   * Who can connect to a database host besides this computer and its linked servers.
+   */
+  mode: "off" | "lan" | "internet";
+  /**
+   * The port other computers connect to (0 until it's first opened).
+   */
+  port: number;
+  /**
+   * Items: An address or network allowed to connect.
+   */
+  allow: {
+    /**
+     * An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).
+     */
+    address: string;
+    /**
+     * What it is: "Alex's laptop".
+     */
+    note: string;
+  }[];
+  require_tls: boolean;
+  upnp: boolean;
+  names: string[];
+  /**
+   * Raptr is listening for other computers now (only while the host runs).
+   */
+  listening: boolean;
+  /**
+   * Why other computers can't connect though it's open (its port is taken, it isn't
+   * running, a firewall).
+   */
+  problem: string | null;
+  /**
+   * The router's answer, with UPnP.
+   */
+  router: string | null;
+  /**
+   * Connections refused and let through since Raptr started listening.
+   */
+  refused: number;
+  passed: number;
+  /**
+   * Where other computers connect: `192.168.1.20:33306`.
+   */
+  addresses: string[];
+  /**
+   * This computer's local network, to allow: `192.168.1.0/24`.
+   */
+  suggested: string | null;
+  /**
+   * The host has its CA certificate (db_host_ca).
+   */
+  has_ca: boolean;
+  /**
+   * The CA certificate's file name: `raptr-mariadb-ca.pem`.
+   */
+  ca_file: string;
+  /**
+   * Items: How another computer connects to one database (without its password).
+   */
+  connections: {
+    database: string;
+    user: string;
+    /**
+     * For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,
+     * `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.
+     */
+    url: string;
+    /**
+     * The engine's own client, asking for the password.
+     */
+    command: string;
+  }[];
+  /**
+   * Refused connections and changes, newest first.
+   *
+   * Items: A recent line in the host's activity: a refused connection, a change.
+   */
+  recent: {
+    /**
+     * RFC 3339.
+     */
+    time: string;
+    text: string;
+    detail: string | null;
+  }[];
+}
+
+/** Open a database host to other computers on the local network or the internet, change who may connect (addresses and networks), or close it (off). Only listed addresses get in, and TLS is required (always over the internet). Letting more in needs confirm: ask the user first, and never allow every address (0.0.0.0/0) without warning them that anyone could then try passwords. Closing never needs asking. */
+export interface DbHostReachSetParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * off, lan (computers on the local network) or internet.
+   */
+  mode: "off" | "lan" | "internet";
+  /**
+   * Who may connect: the whole list, replacing it. Empty: keep the current list.
+   */
+  allow?:
+    | {
+        /**
+         * An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).
+         */
+        address: string;
+        /**
+         * What it is: "Alex's laptop".
+         */
+        note?: string;
+      }[]
+    | null;
+  /**
+   * The port other computers connect to. Empty: the current one, or the next free one
+   * from Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey).
+   */
+  port?: number | null;
+  /**
+   * Refuse connections that don't use TLS (the default). Always on for internet.
+   */
+  require_tls?: boolean | null;
+  /**
+   * For internet: forward the port on the router (UPnP) while the host runs.
+   */
+  upnp?: boolean | null;
+  /**
+   * Other names clients use for this computer (a DNS name pointing at it), added to
+   * the host's certificate. The whole list, replacing it.
+   */
+  names?: string[] | null;
+  /**
+   * Must be true to allow every address (0.0.0.0/0 or ::/0) over the internet: then
+   * anyone can try passwords. Ask the user first, with that warning.
+   */
+  everyone?: boolean;
+  /**
+   * Must be true when an AI tool lets in anything that can't connect now (a wider
+   * mode, more addresses, TLS off, UPnP). Ask the user first. Closing never needs it.
+   */
+  confirm?: boolean;
+}
+
+export interface DbHostReachSetResult {
+  /**
+   * What happened: "Saved.", "Saved. MariaDB restarted to turn TLS on."
+   */
+  message: string;
+  /**
+   * A database host's setting for other computers, and how it's going.
+   */
+  reach: {
+    id: string;
+    /**
+     * Who can connect to a database host besides this computer and its linked servers.
+     */
+    mode: "off" | "lan" | "internet";
+    /**
+     * The port other computers connect to (0 until it's first opened).
+     */
+    port: number;
+    /**
+     * Items: An address or network allowed to connect.
+     */
+    allow: {
+      /**
+       * An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).
+       */
+      address: string;
+      /**
+       * What it is: "Alex's laptop".
+       */
+      note: string;
+    }[];
+    require_tls: boolean;
+    upnp: boolean;
+    names: string[];
+    /**
+     * Raptr is listening for other computers now (only while the host runs).
+     */
+    listening: boolean;
+    /**
+     * Why other computers can't connect though it's open (its port is taken, it isn't
+     * running, a firewall).
+     */
+    problem: string | null;
+    /**
+     * The router's answer, with UPnP.
+     */
+    router: string | null;
+    /**
+     * Connections refused and let through since Raptr started listening.
+     */
+    refused: number;
+    passed: number;
+    /**
+     * Where other computers connect: `192.168.1.20:33306`.
+     */
+    addresses: string[];
+    /**
+     * This computer's local network, to allow: `192.168.1.0/24`.
+     */
+    suggested: string | null;
+    /**
+     * The host has its CA certificate (db_host_ca).
+     */
+    has_ca: boolean;
+    /**
+     * The CA certificate's file name: `raptr-mariadb-ca.pem`.
+     */
+    ca_file: string;
+    /**
+     * Items: How another computer connects to one database (without its password).
+     */
+    connections: {
+      database: string;
+      user: string;
+      /**
+       * For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,
+       * `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.
+       */
+      url: string;
+      /**
+       * The engine's own client, asking for the password.
+       */
+      command: string;
+    }[];
+    /**
+     * Refused connections and changes, newest first.
+     *
+     * Items: A recent line in the host's activity: a refused connection, a change.
+     */
+    recent: {
+      /**
+       * RFC 3339.
+       */
+      time: string;
+      text: string;
+      detail: string | null;
+    }[];
+  };
+}
+
+/** A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. Made the first time it's asked for. It's public: no key is in it. */
+export interface DbHostCaParams {
+  /**
+   * The host's id, from db_hosts_list.
+   */
+  id: string;
+  /**
+   * Also save it to this new file on this computer (an absolute path ending in .pem
+   * or .crt). Nothing there is replaced.
+   */
+  save_to?: string | null;
+}
+
+/**
+ * A host's CA certificate: what clients on other computers check its certificate
+ * against.
+ */
+export interface DbHostCaResult {
+  /**
+   * PEM.
+   */
+  pem: string;
+  /**
+   * A name to save it as: `raptr-mariadb-ca.pem`.
+   */
+  file_name: string;
+  /**
+   * Where it was saved, when asked to.
+   */
+  saved_to: string | null;
 }
 
 /** A database host's backups (dumps of its databases), newest first. */
@@ -7435,6 +7734,9 @@ export interface Methods {
   db_host_delete: { params: DbHostDeleteParams; result: DbHostDeleteResult; readOnly: false; destructive: true };
   db_host_logs: { params: DbHostLogsParams; result: DbHostLogsResult; readOnly: true; destructive: false };
   db_host_keep_data: { params: DbHostKeepDataParams; result: DbHostKeepDataResult; readOnly: false; destructive: false };
+  db_host_reach: { params: DbHostReachParams; result: DbHostReachResult; readOnly: true; destructive: false };
+  db_host_reach_set: { params: DbHostReachSetParams; result: DbHostReachSetResult; readOnly: false; destructive: false };
+  db_host_ca: { params: DbHostCaParams; result: DbHostCaResult; readOnly: false; destructive: false };
   db_host_backups: { params: DbHostBackupsParams; result: DbHostBackupsResult; readOnly: true; destructive: false };
   db_host_backup: { params: DbHostBackupParams; result: DbHostBackupResult; readOnly: false; destructive: false };
   db_host_restore: { params: DbHostRestoreParams; result: DbHostRestoreResult; readOnly: false; destructive: true };
@@ -7564,4 +7866,4 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];

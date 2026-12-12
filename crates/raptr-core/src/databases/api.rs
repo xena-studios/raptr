@@ -270,6 +270,8 @@ pub(crate) async fn create_host(
             volume_mark: None,
             setup_mark: None,
             data_gone: false,
+            reach: super::reach::Reach::default(),
+            tls_port: None,
             created: now(),
         };
         secrets::set(&paths, &admin_key(&made.id), &secrets::new_password())?;
@@ -566,6 +568,7 @@ async fn delete_host(inner: &Arc<Inner>, id: &str) -> Result<()> {
     let _ = secrets::remove(&inner.paths, &admin_key(id));
     activity::remove(&inner.paths, &super::alerts::activity_id(id));
     inner.dbs.set_live(id, HostState::Stopped, None);
+    super::reach::forget(inner, id);
     inner.emit(Event::DatabasesChanged);
     Ok(())
 }

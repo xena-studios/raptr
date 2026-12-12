@@ -239,6 +239,63 @@ pub fn config_files(engine: DbEngine, users: &[(String, String)]) -> Vec<(&'stat
     }
 }
 
+/// Where a host opened to other computers keeps its TLS certificate and key (the
+/// engine's user's only), put there at every start.
+pub const TLS_DIR: &str = "/etc/raptr-tls";
+pub const TLS_CERT_FILE: &str = "server.crt";
+pub const TLS_KEY_FILE: &str = "server.key";
+pub const TLS_CA_FILE: &str = "ca.crt";
+/// The user every engine's image runs as (`mysql`, `postgres`, `valkey`), who must be
+/// able to read the key.
+pub const ENGINE_UID: u64 = 999;
+/// Valkey's TLS-only port inside the container. Its plain port stays for this computer
+/// and linked servers; other computers reach only this one.
+pub const VALKEY_TLS_PORT: u16 = 6380;
+
+/// The engine's TLS settings (certificate files in [`TLS_DIR`]). TLS is offered, never
+/// required by the engine itself: linked servers on this computer keep connecting as
+/// they did, and Raptr's forwarder requires it from other computers.
+pub fn tls_args(engine: DbEngine) -> Vec<String> {
+    let file = |f: &str| format!("{TLS_DIR}/{f}");
+    match engine {
+        DbEngine::Mariadb => vec![
+            format!("--ssl-cert={}", file(TLS_CERT_FILE)),
+            format!("--ssl-key={}", file(TLS_KEY_FILE)),
+            format!("--ssl-ca={}", file(TLS_CA_FILE)),
+        ],
+        DbEngine::Postgres => [
+            "ssl=on".to_string(),
+            format!("ssl_cert_file={}", file(TLS_CERT_FILE)),
+            format!("ssl_key_file={}", file(TLS_KEY_FILE)),
+            "ssl_min_protocol_version=TLSv1.2".to_string(),
+        ]
+        .into_iter()
+        .flat_map(|s| ["-c".to_string(), s])
+        .collect(),
+        DbEngine::Valkey => [
+            ("--tls-port", VALKEY_TLS_PORT.to_string()),
+            ("--tls-cert-file", file(TLS_CERT_FILE)),
+            ("--tls-key-file", file(TLS_KEY_FILE)),
+            ("--tls-ca-cert-file", file(TLS_CA_FILE)),
+            // Clients prove who they are with a password, not a certificate.
+            ("--tls-auth-clients", "no".to_string()),
+        ]
+        .into_iter()
+        .flat_map(|(k, v)| [k.to_string(), v])
+        .collect(),
+    }
+}
+
+/// Makes a running engine read a new certificate without a restart; `None` for Valkey,
+/// whose user may not (it reads it at its next start).
+pub fn tls_reload_sql(engine: DbEngine) -> Option<&'static str> {
+    match engine {
+        DbEngine::Mariadb => Some("FLUSH SSL;\n"),
+        DbEngine::Postgres => Some("SELECT pg_reload_conf();\n"),
+        DbEngine::Valkey => None,
+    }
+}
+
 /// The admin over the container's socket only; everyone else with a password, from
 /// anywhere (each user can connect only to its own database).
 const PG_HBA: &str = "# Raptr's: the admin signs in only from inside the container.\n\
@@ -1048,6 +1105,28 @@ mod tests {
                 assert!(cmd.iter().all(|a| !a.contains("secret-pw")));
             }
         }
+    }
+
+    #[test]
+    fn tls_is_offered_from_raptrs_files() {
+        let maria = tls_args(DbEngine::Mariadb);
+        assert!(maria.contains(&"--ssl-key=/etc/raptr-tls/server.key".to_string()));
+        // Never required by the engine: linked servers keep connecting without it.
+        for engine in ALL {
+            let args = tls_args(engine).join(" ");
+            assert!(!args.contains("require_secure_transport"), "{args}");
+            assert!(!args.contains("hostssl"), "{args}");
+        }
+        let pg = tls_args(DbEngine::Postgres);
+        assert!(pg.windows(2).any(|w| w[0] == "-c" && w[1] == "ssl=on"));
+        let vk = tls_args(DbEngine::Valkey);
+        assert!(
+            vk.windows(2)
+                .any(|w| w[0] == "--tls-port" && w[1] == "6380")
+        );
+        assert!(!vk.contains(&"--port".to_string()));
+        assert_eq!(tls_reload_sql(DbEngine::Mariadb), Some("FLUSH SSL;\n"));
+        assert!(tls_reload_sql(DbEngine::Valkey).is_none());
     }
 
     #[test]

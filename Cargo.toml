@@ -88,6 +88,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 getrandom = "0.4"
+# Each database host's own CA and server certificate, for access from other computers
+# (ECDSA P-256 with ring, already here for rustls).
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+socket2 = "0.6"
 # Checks the signature on Raptr's own update manifest (latest.json).
 # Tests only: makes a throwaway key pair to sign a test manifest.
 

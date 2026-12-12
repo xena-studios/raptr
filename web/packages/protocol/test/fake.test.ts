@@ -370,4 +370,59 @@ describe("the fake engine", () => {
     const after = await raptr.call("db_host_updates", { id: "mariadb" });
     expect(after).toMatchObject({ version: "11.4", release: "11.4.14", go_back: null });
   });
+
+  it("opens a database host to other computers only with a list, TLS and a yes", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const off = await raptr.call("db_host_reach", { id: "mariadb" });
+    expect(off).toMatchObject({ mode: "off", listening: false, require_tls: true });
+    const empty = await raptr
+      .call("db_host_reach_set", { id: "mariadb", mode: "lan" })
+      .catch((e) => e);
+    expect(String(empty.message)).toMatch(/Add who may connect/);
+    const lan = {
+      id: "mariadb",
+      mode: "lan" as const,
+      allow: [{ address: "192.168.1.0/24", note: "Home" }],
+    };
+    const asked = await raptr.call("db_host_reach_set", lan).catch((e) => e);
+    expect(asked).toBeInstanceOf(RpcError);
+    const saved = await raptr.call("db_host_reach_set", { ...lan, confirm: true });
+    expect(saved.reach).toMatchObject({ mode: "lan", port: 33306, listening: true, has_ca: true });
+    expect(saved.reach.connections[0]?.url).toMatch(/sslMode=verify-full/);
+    expect((await raptr.call("db_hosts_list"))[0]?.reach).toBe("lan");
+    const outside = await raptr
+      .call("db_host_reach_set", {
+        ...lan,
+        allow: [{ address: "203.0.113.7", note: "" }],
+        confirm: true,
+      })
+      .catch((e) => e);
+    expect(String(outside.message)).toMatch(/isn't on a local network/);
+    const inside = await raptr
+      .call("db_host_reach_set", {
+        ...lan,
+        allow: [{ address: "192.168.1.5/24", note: "" }],
+        confirm: true,
+      })
+      .catch((e) => e);
+    expect(String(inside.message)).toMatch(/Did you mean 192.168.1.0\/24/);
+    const everyone = {
+      id: "mariadb",
+      mode: "internet" as const,
+      allow: [{ address: "0.0.0.0/0", note: "" }],
+      confirm: true,
+    };
+    expect(
+      String((await raptr.call("db_host_reach_set", everyone).catch((e) => e)).message),
+    ).toMatch(/anyone/);
+    const open = await raptr.call("db_host_reach_set", { ...everyone, everyone: true });
+    expect(open.reach).toMatchObject({ mode: "internet", require_tls: true });
+    const closed = await raptr.call("db_host_reach_set", { id: "mariadb", mode: "off" });
+    expect(closed.reach.listening).toBe(false);
+    expect(closed.reach.allow).toHaveLength(1);
+    const ca = await raptr.call("db_host_ca", { id: "mariadb" });
+    expect(ca.pem).toMatch(/BEGIN CERTIFICATE/);
+    expect(ca.file_name).toBe("raptr-mariadb-ca.pem");
+  });
 });

@@ -125,20 +125,9 @@ fn fake_make(
         let done = inner.dbs.modify(&inner.paths, |s| {
             if s.hosts.is_empty() {
                 s.hosts.push(DbHost {
-                    id: "mariadb".into(),
-                    name: "MariaDB".into(),
                     engine,
-                    version: "11.4".into(),
-                    image: String::new(),
-                    volume: None,
-                    previous: None,
-                    port: 13306,
-                    memory_mb: 512,
-                    keep_running: false,
                     volume_mark: Some("test-never-made".into()),
-                    setup_mark: None,
-                    data_gone: false,
-                    created: String::new(),
+                    ..DbHost::test()
                 });
             }
             s.databases.push(Database {

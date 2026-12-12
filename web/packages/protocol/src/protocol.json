@@ -3868,6 +3868,26 @@
               "format": "uint64",
               "minimum": 0
             },
+            "reach": {
+              "description": "Who else can connect: off (only this computer and its linked servers), lan or\ninternet (see db_host_reach).",
+              "oneOf": [
+                {
+                  "description": "Nobody else (the default).",
+                  "type": "string",
+                  "const": "off"
+                },
+                {
+                  "description": "Computers on the local network that are on the list.",
+                  "type": "string",
+                  "const": "lan"
+                },
+                {
+                  "description": "Computers anywhere that are on the list; TLS always.",
+                  "type": "string",
+                  "const": "internet"
+                }
+              ]
+            },
             "created": {
               "description": "RFC 3339.",
               "type": "string"
@@ -3886,6 +3906,7 @@
             "last_error",
             "databases",
             "size_bytes",
+            "reach",
             "created"
           ]
         },
@@ -3952,6 +3973,7 @@
           "last_error",
           "databases",
           "size_bytes",
+          "reach",
           "created"
         ],
         "properties": {
@@ -4043,6 +4065,26 @@
             ],
             "format": "uint64",
             "minimum": 0
+          },
+          "reach": {
+            "description": "Who else can connect: off (only this computer and its linked servers), lan or\ninternet (see db_host_reach).",
+            "oneOf": [
+              {
+                "description": "Nobody else (the default).",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Computers on the local network that are on the list.",
+                "type": "string",
+                "const": "lan"
+              },
+              {
+                "description": "Computers anywhere that are on the list; TLS always.",
+                "type": "string",
+                "const": "internet"
+              }
+            ]
           },
           "created": {
             "description": "RFC 3339.",
@@ -4240,6 +4282,601 @@
             "type": "string"
           }
         },
+        "type": "object"
+      }
+    },
+    "db_host_reach": {
+      "description": "Who can connect to a database host from other computers (off by default: only this computer and its linked servers), the allowed addresses, the port, whether Raptr is listening, refused connections, and how a client elsewhere connects with TLS.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "mode",
+          "port",
+          "allow",
+          "require_tls",
+          "upnp",
+          "names",
+          "listening",
+          "problem",
+          "router",
+          "refused",
+          "passed",
+          "addresses",
+          "suggested",
+          "has_ca",
+          "ca_file",
+          "connections",
+          "recent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "Who can connect to a database host besides this computer and its linked servers.",
+            "oneOf": [
+              {
+                "description": "Nobody else (the default).",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Computers on the local network that are on the list.",
+                "type": "string",
+                "const": "lan"
+              },
+              {
+                "description": "Computers anywhere that are on the list; TLS always.",
+                "type": "string",
+                "const": "internet"
+              }
+            ]
+          },
+          "port": {
+            "description": "The port other computers connect to (0 until it's first opened).",
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "allow": {
+            "type": "array",
+            "items": {
+              "description": "An address or network allowed to connect.",
+              "type": "object",
+              "properties": {
+                "address": {
+                  "description": "An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "What it is: \"Alex's laptop\".",
+                  "type": "string",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "address",
+                "note"
+              ]
+            }
+          },
+          "require_tls": {
+            "type": "boolean"
+          },
+          "upnp": {
+            "type": "boolean"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "listening": {
+            "description": "Raptr is listening for other computers now (only while the host runs).",
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why other computers can't connect though it's open (its port is taken, it isn't\nrunning, a firewall).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "router": {
+            "description": "The router's answer, with UPnP.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refused": {
+            "description": "Connections refused and let through since Raptr started listening.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "passed": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "addresses": {
+            "description": "Where other computers connect: `192.168.1.20:33306`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "suggested": {
+            "description": "This computer's local network, to allow: `192.168.1.0/24`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_ca": {
+            "description": "The host has its CA certificate (db_host_ca).",
+            "type": "boolean"
+          },
+          "ca_file": {
+            "description": "The CA certificate's file name: `raptr-mariadb-ca.pem`.",
+            "type": "string"
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "description": "How another computer connects to one database (without its password).",
+              "type": "object",
+              "properties": {
+                "database": {
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "url": {
+                  "description": "For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,\n`jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.",
+                  "type": "string"
+                },
+                "command": {
+                  "description": "The engine's own client, asking for the password.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "database",
+                "user",
+                "url",
+                "command"
+              ]
+            }
+          },
+          "recent": {
+            "description": "Refused connections and changes, newest first.",
+            "type": "array",
+            "items": {
+              "description": "A recent line in the host's activity: a refused connection, a change.",
+              "type": "object",
+              "properties": {
+                "time": {
+                  "description": "RFC 3339.",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "time",
+                "text",
+                "detail"
+              ]
+            }
+          }
+        },
+        "description": "A database host's setting for other computers, and how it's going.",
+        "type": "object"
+      }
+    },
+    "db_host_reach_set": {
+      "description": "Open a database host to other computers on the local network or the internet, change who may connect (addresses and networks), or close it (off). Only listed addresses get in, and TLS is required (always over the internet). Letting more in needs confirm: ask the user first, and never allow every address (0.0.0.0/0) without warning them that anyone could then try passwords. Closing never needs asking.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "mode"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "mode": {
+            "description": "off, lan (computers on the local network) or internet.",
+            "oneOf": [
+              {
+                "description": "Nobody else (the default).",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Computers on the local network that are on the list.",
+                "type": "string",
+                "const": "lan"
+              },
+              {
+                "description": "Computers anywhere that are on the list; TLS always.",
+                "type": "string",
+                "const": "internet"
+              }
+            ]
+          },
+          "allow": {
+            "description": "Who may connect: the whole list, replacing it. Empty: keep the current list.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "An address or network allowed to connect.",
+              "type": "object",
+              "properties": {
+                "address": {
+                  "description": "An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "What it is: \"Alex's laptop\".",
+                  "type": "string",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "address"
+              ]
+            },
+            "default": null
+          },
+          "port": {
+            "description": "The port other computers connect to. Empty: the current one, or the next free one\nfrom Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "default": null
+          },
+          "require_tls": {
+            "description": "Refuse connections that don't use TLS (the default). Always on for internet.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "upnp": {
+            "description": "For internet: forward the port on the router (UPnP) while the host runs.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "names": {
+            "description": "Other names clients use for this computer (a DNS name pointing at it), added to\nthe host's certificate. The whole list, replacing it.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          },
+          "everyone": {
+            "description": "Must be true to allow every address (0.0.0.0/0 or ::/0) over the internet: then\nanyone can try passwords. Ask the user first, with that warning.",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool lets in anything that can't connect now (a wider\nmode, more addresses, TLS off, UPnP). Ask the user first. Closing never needs it.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message",
+          "reach"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened: \"Saved.\", \"Saved. MariaDB restarted to turn TLS on.\"",
+            "type": "string"
+          },
+          "reach": {
+            "description": "A database host's setting for other computers, and how it's going.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "mode": {
+                "description": "Who can connect to a database host besides this computer and its linked servers.",
+                "oneOf": [
+                  {
+                    "description": "Nobody else (the default).",
+                    "type": "string",
+                    "const": "off"
+                  },
+                  {
+                    "description": "Computers on the local network that are on the list.",
+                    "type": "string",
+                    "const": "lan"
+                  },
+                  {
+                    "description": "Computers anywhere that are on the list; TLS always.",
+                    "type": "string",
+                    "const": "internet"
+                  }
+                ]
+              },
+              "port": {
+                "description": "The port other computers connect to (0 until it's first opened).",
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "allow": {
+                "type": "array",
+                "items": {
+                  "description": "An address or network allowed to connect.",
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "description": "An address (192.168.1.20, fd00::7) or a network (192.168.1.0/24, 2001:db8::/32).",
+                      "type": "string"
+                    },
+                    "note": {
+                      "description": "What it is: \"Alex's laptop\".",
+                      "type": "string",
+                      "default": ""
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "address",
+                    "note"
+                  ]
+                }
+              },
+              "require_tls": {
+                "type": "boolean"
+              },
+              "upnp": {
+                "type": "boolean"
+              },
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "listening": {
+                "description": "Raptr is listening for other computers now (only while the host runs).",
+                "type": "boolean"
+              },
+              "problem": {
+                "description": "Why other computers can't connect though it's open (its port is taken, it isn't\nrunning, a firewall).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "router": {
+                "description": "The router's answer, with UPnP.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "refused": {
+                "description": "Connections refused and let through since Raptr started listening.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "passed": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "addresses": {
+                "description": "Where other computers connect: `192.168.1.20:33306`.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "suggested": {
+                "description": "This computer's local network, to allow: `192.168.1.0/24`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "has_ca": {
+                "description": "The host has its CA certificate (db_host_ca).",
+                "type": "boolean"
+              },
+              "ca_file": {
+                "description": "The CA certificate's file name: `raptr-mariadb-ca.pem`.",
+                "type": "string"
+              },
+              "connections": {
+                "type": "array",
+                "items": {
+                  "description": "How another computer connects to one database (without its password).",
+                  "type": "object",
+                  "properties": {
+                    "database": {
+                      "type": "string"
+                    },
+                    "user": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "description": "For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,\n`jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.",
+                      "type": "string"
+                    },
+                    "command": {
+                      "description": "The engine's own client, asking for the password.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "database",
+                    "user",
+                    "url",
+                    "command"
+                  ]
+                }
+              },
+              "recent": {
+                "description": "Refused connections and changes, newest first.",
+                "type": "array",
+                "items": {
+                  "description": "A recent line in the host's activity: a refused connection, a change.",
+                  "type": "object",
+                  "properties": {
+                    "time": {
+                      "description": "RFC 3339.",
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "time",
+                    "text",
+                    "detail"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "mode",
+              "port",
+              "allow",
+              "require_tls",
+              "upnp",
+              "names",
+              "listening",
+              "problem",
+              "router",
+              "refused",
+              "passed",
+              "addresses",
+              "suggested",
+              "has_ca",
+              "ca_file",
+              "connections",
+              "recent"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "db_host_ca": {
+      "description": "A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. Made the first time it's asked for. It's public: no key is in it.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The host's id, from db_hosts_list.",
+            "type": "string"
+          },
+          "save_to": {
+            "description": "Also save it to this new file on this computer (an absolute path ending in .pem\nor .crt). Nothing there is replaced.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "pem",
+          "file_name",
+          "saved_to"
+        ],
+        "properties": {
+          "pem": {
+            "description": "PEM.",
+            "type": "string"
+          },
+          "file_name": {
+            "description": "A name to save it as: `raptr-mariadb-ca.pem`.",
+            "type": "string"
+          },
+          "saved_to": {
+            "description": "Where it was saved, when asked to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "A host's CA certificate: what clients on other computers check its certificate\nagainst.",
         "type": "object"
       }
     },

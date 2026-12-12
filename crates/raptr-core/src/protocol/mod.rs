@@ -328,6 +328,20 @@ pub static METHODS: &[Method] = &[
         "db_host_keep_data",
         "For a database host whose data is gone: use the data the container engine has for it now (it's back after switching engines back), and start it.",
     ),
+    method::<DbHostId, DbHostReach>(
+        "db_host_reach",
+        "Who can connect to a database host from other computers (off by default: only this computer and its linked servers), the allowed addresses, the port, whether Raptr is listening, refused connections, and how a client elsewhere connects with TLS.",
+    )
+    .read_only(),
+    method::<DbHostReachSet, DbHostReachSaved>(
+        "db_host_reach_set",
+        "Open a database host to other computers on the local network or the internet, change who may connect (addresses and networks), or close it (off). Only listed addresses get in, and TLS is required (always over the internet). Letting more in needs confirm: ask the user first, and never allow every address (0.0.0.0/0) without warning them that anyone could then try passwords. Closing never needs asking.",
+    )
+    .ask_first(),
+    method::<DbHostCaQuery, DbHostCa>(
+        "db_host_ca",
+        "A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. Made the first time it's asked for. It's public: no key is in it.",
+    ),
     method::<DbHostId, Vec<Backup>>(
         "db_host_backups",
         "A database host's backups (dumps of its databases), newest first.",

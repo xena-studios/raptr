@@ -361,6 +361,11 @@ impl Inner {
         });
     }
 
+    /// This `Inner`, for background work that mustn't keep it alive.
+    pub(crate) fn weak(&self) -> std::sync::Weak<Inner> {
+        self.me.clone()
+    }
+
     /// Runs the schedules set off by finishing a start or by a crash.
     fn run_triggers(&self, id: &str, before: ServerState, now: ServerState) {
         use crate::schedules::Trigger;

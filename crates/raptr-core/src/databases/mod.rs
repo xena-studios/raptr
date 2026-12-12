@@ -19,9 +19,12 @@
 //! - `plugins`: "Use for LuckPerms": writing a plugin's settings, moving its data.
 //! - `versions`: the versions table, each tested release pinned by digest.
 //! - `updates`: patch updates in place, major moves into a new volume, Go back.
+//! - `reach`: opening a host to other computers (off by default), with an allowlist
+//!   (`allow`) checked by Raptr's own forwarder, and TLS with a CA per host (`tls`).
 //! - `api`: the [`crate::Core`] methods the app, CLI and AI tools call.
 
 pub mod alerts;
+pub mod allow;
 pub mod api;
 pub mod doctor;
 pub mod dumps;
@@ -31,9 +34,11 @@ pub mod imports;
 pub mod jobs;
 pub mod metrics;
 pub mod plugins;
+pub mod reach;
 pub mod secrets;
 pub mod servers;
 pub mod store;
+pub mod tls;
 pub mod updates;
 pub mod versions;
 
@@ -118,8 +123,41 @@ pub struct DbHost {
     /// or the volume it had is kept. Saved, so a relaunch still knows.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub data_gone: bool,
+    /// Who else may connect, from other computers (off unless asked).
+    #[serde(default, skip_serializing_if = "reach::Reach::is_default")]
+    pub reach: reach::Reach,
+    /// Valkey's TLS port on 127.0.0.1, once it has TLS (where Raptr's forwarder sends
+    /// other computers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_port: Option<u16>,
     /// RFC 3339.
     pub created: String,
+}
+
+#[cfg(test)]
+impl DbHost {
+    /// A MariaDB 11.4 host for tests, on port 13306, with nothing else set: tests change
+    /// what they need with `DbHost { .., ..DbHost::test() }`.
+    pub(crate) fn test() -> Self {
+        DbHost {
+            id: "mariadb".into(),
+            name: "MariaDB".into(),
+            engine: DbEngine::Mariadb,
+            version: "11.4".into(),
+            image: String::new(),
+            volume: None,
+            previous: None,
+            port: 13306,
+            memory_mb: 512,
+            keep_running: false,
+            volume_mark: None,
+            setup_mark: None,
+            data_gone: false,
+            reach: Default::default(),
+            tls_port: None,
+            created: String::new(),
+        }
+    }
 }
 
 /// A host's version and volume from before a major move, kept for "Go back" until
