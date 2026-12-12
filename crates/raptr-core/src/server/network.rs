@@ -659,8 +659,29 @@ fn split_host_port(address: &str) -> (String, Option<u16>) {
 }
 
 /// The records `domain` needs to lead to `target`; Bedrock has no SRV records.
-pub(crate) fn wanted_records(domain: &str, target: &DomainTarget, bedrock: bool) -> Vec<Wanted> {
-    let default = if bedrock { BEDROCK_PORT } else { JAVA_PORT };
+/// What a domain leads to: Minecraft Java (which also takes an SRV record), Bedrock, or
+/// any other game (just the address; players type the port when it's not the game's
+/// usual one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DomainGame {
+    Java,
+    Bedrock,
+    Other,
+}
+
+impl DomainGame {
+    /// The port players don't have to type.
+    fn default_port(self) -> Option<u16> {
+        match self {
+            DomainGame::Java => Some(JAVA_PORT),
+            DomainGame::Bedrock => Some(BEDROCK_PORT),
+            DomainGame::Other => None,
+        }
+    }
+}
+
+pub(crate) fn wanted_records(domain: &str, target: &DomainTarget, game: DomainGame) -> Vec<Wanted> {
+    let default = game.default_port().unwrap_or(0);
     let srv_name = format!("_minecraft._tcp.{domain}");
     let mut out = Vec::new();
     let (port, srv_target) = match target {
@@ -685,7 +706,7 @@ pub(crate) fn wanted_records(domain: &str, target: &DomainTarget, bedrock: bool)
             (port.unwrap_or(default), host.clone())
         }
     };
-    if !bedrock {
+    if game == DomainGame::Java {
         out.push(Wanted {
             kind: "SRV",
             name: srv_name,
@@ -702,10 +723,10 @@ pub(crate) fn wanted_records(domain: &str, target: &DomainTarget, bedrock: bool)
 pub(crate) fn check_domain(
     domain: &str,
     target: &DomainTarget,
-    bedrock: bool,
+    game: DomainGame,
     found: &Found,
 ) -> p::DomainCheck {
-    let wanted = wanted_records(domain, target, bedrock);
+    let wanted = wanted_records(domain, target, game);
     let addresses = || {
         found
             .a
@@ -772,15 +793,15 @@ pub(crate) fn check_domain(
     let works = records
         .iter()
         .all(|r| r.status == "ok" || (r.optional && r.status == "missing"));
-    let default = if bedrock { BEDROCK_PORT } else { JAVA_PORT };
+    let default = game.default_port();
     let port = match target {
-        DomainTarget::Public { port, .. } => *port,
-        DomainTarget::Playit { port, .. } => port.unwrap_or(default),
+        DomainTarget::Public { port, .. } => Some(*port),
+        DomainTarget::Playit { port, .. } => port.or(default),
     };
-    let join_with = if port == default || (!bedrock && srv_ok) {
+    let join_with = if port.is_none() || port == default || (game == DomainGame::Java && srv_ok) {
         domain.to_string()
     } else {
-        format!("{domain}:{port}")
+        format!("{domain}:{}", port.unwrap_or_default())
     };
     p::DomainCheck {
         domain: domain.to_string(),
@@ -1115,12 +1136,13 @@ impl Core {
             let s = subject?;
             let domain =
                 domain?.ok_or_else(|| Error::InvalidState("Type a domain first.".into()))?;
-            if !is_minecraft(&s.recipe) {
-                return Err(Error::InvalidState(
-                    "Domain checks are for Minecraft servers.".into(),
-                ));
-            }
-            let bedrock = s.recipe.game == MINECRAFT_BEDROCK;
+            let game = if s.recipe.game == MINECRAFT_BEDROCK {
+                DomainGame::Bedrock
+            } else if is_minecraft(&s.recipe) {
+                DomainGame::Java
+            } else {
+                DomainGame::Other
+            };
             let target = match share.address.filter(|_| share.phase != SharePhase::Off) {
                 Some(address) => {
                     let (host, port) = split_host_port(&address);
@@ -1146,7 +1168,7 @@ impl Core {
             let found = within(20, dns::lookup(&domain))
                 .await
                 .unwrap_or_else(|| Err(Error::Other("DNS didn't answer in time.".into())))?;
-            Ok(check_domain(&domain, &target, bedrock, &found))
+            Ok(check_domain(&domain, &target, game, &found))
         })
     }
 
@@ -1384,12 +1406,37 @@ mod tests {
     }
 
     #[test]
+    fn any_game_gets_a_domain_with_its_port() {
+        let target = DomainTarget::Public {
+            ip: "203.0.113.9".parse().unwrap(),
+            port: 2456,
+        };
+        // Just the address: no SRV record, which only Minecraft Java reads.
+        let wanted = wanted_records("vikings.example.com", &target, DomainGame::Other);
+        assert_eq!(wanted.len(), 1);
+        assert_eq!(wanted[0].kind, "A");
+        let mut there = found();
+        there.a = vec!["203.0.113.9".parse().unwrap()];
+        let c = check_domain("vikings.example.com", &target, DomainGame::Other, &there);
+        assert!(c.works);
+        assert_eq!(c.join_with, "vikings.example.com:2456");
+        // Through playit: a CNAME, and playit's port.
+        let playit = DomainTarget::Playit {
+            host: "abc.gl.at.ply.gg".into(),
+            port: Some(31234),
+        };
+        let c = check_domain("vikings.example.com", &playit, DomainGame::Other, &found());
+        assert_eq!(c.records[0].kind, "CNAME");
+        assert_eq!(c.join_with, "vikings.example.com:31234");
+    }
+
+    #[test]
     fn a_public_domain_needs_an_a_record_and_srv_for_other_ports() {
         let target = DomainTarget::Public {
             ip: "203.0.113.9".parse().unwrap(),
             port: 25566,
         };
-        let wanted = wanted_records("play.example.com", &target, false);
+        let wanted = wanted_records("play.example.com", &target, DomainGame::Java);
         assert_eq!(wanted.len(), 2);
         assert_eq!(
             (wanted[0].kind, wanted[0].value.as_str()),
@@ -1399,7 +1446,7 @@ mod tests {
         assert_eq!(wanted[1].value, "0 5 25566 play.example.com");
         assert!(!wanted[1].optional);
 
-        let nothing = check_domain("play.example.com", &target, false, &found());
+        let nothing = check_domain("play.example.com", &target, DomainGame::Java, &found());
         assert!(!nothing.works);
         assert_eq!(nothing.records[0].status, "missing");
         assert_eq!(nothing.join_with, "play.example.com:25566");
@@ -1412,13 +1459,13 @@ mod tests {
             port: 25566,
             target: "play.example.com".into(),
         }];
-        let done = check_domain("play.example.com", &target, false, &there);
+        let done = check_domain("play.example.com", &target, DomainGame::Java, &there);
         assert!(done.works);
         assert_eq!(done.join_with, "play.example.com");
 
         let mut wrong = there.clone();
         wrong.a = vec!["198.51.100.1".parse().unwrap()];
-        let c = check_domain("play.example.com", &target, false, &wrong);
+        let c = check_domain("play.example.com", &target, DomainGame::Java, &wrong);
         assert_eq!(c.records[0].status, "wrong");
         assert_eq!(c.records[0].found.as_deref(), Some("198.51.100.1"));
         assert!(!c.works);
@@ -1432,7 +1479,7 @@ mod tests {
         };
         let mut there = found();
         there.a = vec!["203.0.113.9".parse().unwrap()];
-        let c = check_domain("mc.example.org", &target, false, &there);
+        let c = check_domain("mc.example.org", &target, DomainGame::Java, &there);
         assert!(c.records[1].optional);
         assert!(c.works);
         assert_eq!(c.join_with, "mc.example.org");
@@ -1442,7 +1489,7 @@ mod tests {
             port: 25570,
             target: "mc.example.org".into(),
         }];
-        assert!(!check_domain("mc.example.org", &target, false, &there).works);
+        assert!(!check_domain("mc.example.org", &target, DomainGame::Java, &there).works);
     }
 
     #[test]
@@ -1453,14 +1500,14 @@ mod tests {
             ("cool-name.gl.at.ply.gg", Some(12345))
         );
         let target = DomainTarget::Playit { host, port };
-        let java = wanted_records("play.example.com", &target, false);
+        let java = wanted_records("play.example.com", &target, DomainGame::Java);
         assert_eq!(
             (java[0].kind, java[0].value.as_str()),
             ("CNAME", "cool-name.gl.at.ply.gg")
         );
         assert_eq!(java[1].value, "0 5 12345 cool-name.gl.at.ply.gg");
 
-        let bedrock = check_domain("play.example.com", &target, true, &found());
+        let bedrock = check_domain("play.example.com", &target, DomainGame::Bedrock, &found());
         assert_eq!(bedrock.records.len(), 1);
         assert_eq!(bedrock.join_with, "play.example.com:12345");
 
@@ -1470,7 +1517,7 @@ mod tests {
         };
         let mut there = found();
         there.cname = Some("x.joinmc.link".into());
-        let c = check_domain("play.example.com", &short, false, &there);
+        let c = check_domain("play.example.com", &short, DomainGame::Java, &there);
         assert!(c.works);
         assert_eq!(c.join_with, "play.example.com");
     }

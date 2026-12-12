@@ -90,7 +90,7 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
       <PlayitSection server={server} net={n} account={account} />
       <RouterSection server={server} net={n} router={router} mappings={mappings} />
       <PortsSection server={server} net={n} mappings={mappings.data} />
-      {n.minecraft && <DomainSection server={server} net={n} />}
+      <DomainSection server={server} net={n} />
       {has(server, "properties") && <MinecraftParts server={server} />}
     </div>
   );
