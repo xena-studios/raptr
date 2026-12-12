@@ -8,6 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::catalog::recipe::AddonKind;
+pub use crate::catalog::recipe::Feature;
 use crate::server::diagnose::Fix;
 
 // Shared ---------------------------------------------------------------------------
@@ -211,9 +212,45 @@ pub struct ServerDetails {
     pub autostart: bool,
     /// The add-on kinds it takes.
     pub addon_kinds: Vec<AddonKind>,
+    /// Its game's console takes commands (some, like Valheim's, take none).
+    pub takes_commands: bool,
+    /// The config files its egg names, and the keys Raptr writes into them before
+    /// each start.
+    pub config_files: Vec<ConfigFileView>,
+    /// What its backups leave out: the game's own files, which a reinstall puts back
+    /// (`ShooterGame/Binaries`, `steamcmd`). A restore leaves them as they are.
+    pub backup_skip: Vec<String>,
+    /// Where its mods come from (Thunderstore, uMod), for games other than Minecraft.
+    pub mods: Option<super::ModsInfo>,
+    /// Its Steam Workshop setting, for games that have one.
+    pub workshop: Option<super::WorkshopInfo>,
+    /// Raptr knows where its game keeps its worlds (game_worlds_list), for games other
+    /// than Minecraft.
+    pub game_worlds: bool,
+    /// What else Raptr can do for it: what its egg lists that Raptr can do for its
+    /// game. Each has its own page.
+    pub features: Vec<Feature>,
     /// The Java version it needs, when it's missing.
     pub java_needed: Option<u32>,
     pub diagnosis: Option<DiagnosisView>,
+}
+
+/// A config file a server's egg names.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ConfigFileView {
+    /// Relative to the server's folder.
+    pub path: String,
+    /// properties, ini, json, yaml, xml, or file (lines that start with each key).
+    pub format: String,
+    /// Keys Raptr sets before each start: a hand edit to one of these is replaced.
+    pub managed: Vec<ManagedKey>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ManagedKey {
+    pub key: String,
+    /// The server setting it comes from (its label), when it's one.
+    pub setting: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -720,6 +757,9 @@ pub struct UpdateCheckResult {
     pub new_build: Option<String>,
     /// A newer game version: the user's call, never installed by update_server.
     pub new_version: Option<String>,
+    /// A Steam game: an update backs up its saves and settings, but if the new build
+    /// doesn't run, Steam can't put the older one back.
+    pub steam: bool,
     pub next: String,
 }
 
@@ -891,11 +931,20 @@ pub struct Setting {
     pub label: String,
     pub default: String,
     pub help: Option<String>,
-    /// The values it takes, when it's a choice.
+    /// The values it takes, when it's a choice (`true`/`false` or `1`/`0`: a switch).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
+    /// "text", "number" or "port".
+    pub kind: String,
+    /// Shown under Advanced: most people never change it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub advanced: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -1094,6 +1143,9 @@ pub enum Event {
     BackupsChanged {
         id: String,
     },
+    /// A database host, database or link changed (or a host's state): re-read
+    /// db_hosts_list and databases_list.
+    DatabasesChanged,
     /// The console showed it needs a newer Java.
     JavaHint {
         id: String,
@@ -1118,7 +1170,7 @@ impl Event {
     /// The server it's about, if it's about one.
     pub fn server(&self) -> Option<&str> {
         match self {
-            Event::ServersChanged | Event::Lagged { .. } => None,
+            Event::ServersChanged | Event::DatabasesChanged | Event::Lagged { .. } => None,
             Event::ServerDeleted { id }
             | Event::State { id, .. }
             | Event::Console { id, .. }

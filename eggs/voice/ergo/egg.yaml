@@ -46,6 +46,9 @@ raptr:
   arch:
   - amd64
   - arm64
+  port:
+    default: 6667
+    protocol: tcp
   source:
     repo: xena-studios/raptr
     path: eggs/voice/ergo

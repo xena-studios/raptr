@@ -57,7 +57,7 @@ function ServerImport() {
   return (
     <Section
       title="A server"
-      description="Raptr works out what it is (Paper, Fabric, Forge, Vanilla, Bedrock…) and copies it in. The original stays where it is."
+      description="Raptr works out what it is (Paper, Fabric, Forge, Bedrock, Steam games, Terraria, Factorio…) and copies it in. The original stays where it is."
     >
       <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border bg-card p-4">
         <Field label="Folder or archive" htmlFor="import-path">

@@ -131,6 +131,9 @@ variables:
 raptr:
   arch:
   - amd64
+  port:
+    default: 3000
+    protocol: udp
   source:
     repo: xena-studios/raptr
     path: eggs/steam/eco

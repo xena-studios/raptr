@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::Egg;
 use crate::catalog::recipe::{
-    Addons, BackupCommands, ConfigFile, Eula, ProviderKind, Recipe, RuntimeKind, Startup, SteamApp,
-    Variable,
+    Addons, BackupCommands, ConfigFile, ConsolePlayers, Eula, Feature, GameWorlds, ProviderKind,
+    Recipe, RuntimeKind, Startup, SteamApp, Variable,
 };
 
 /// The shape of `native:`, for the JSON Schema. The engine reads it as a [`Recipe`].
@@ -64,6 +64,26 @@ pub struct Native {
     /// CPU types it runs on; empty means any.
     #[serde(default)]
     pub arch: Vec<String>,
+    /// `false` when the game's console takes no commands (it has none, or it reads
+    /// none from its input): Raptr says so instead of typing into nothing.
+    #[serde(default)]
+    pub commands: Option<bool>,
+    /// What backups leave out, relative to the server's folder (`*` within a name):
+    /// the game's own files, which a reinstall puts back. A restore leaves them as they
+    /// are. Steam games also leave out `steamcmd` and `steamapps`.
+    #[serde(default)]
+    pub backup_skip: Vec<String>,
+    /// Players counted from console lines, for games with no query to ask.
+    #[serde(default)]
+    pub console_players: Option<ConsolePlayers>,
+    /// Where its worlds are and the setting that picks one, for games other than
+    /// Minecraft.
+    #[serde(default)]
+    pub worlds: Option<GameWorlds>,
+    /// The command that tells every player something, with `{text}` for the message:
+    /// `say {text}`, `ServerChat {text}`. Minecraft has `say` without it.
+    #[serde(default)]
+    pub announce: Option<String>,
 }
 
 /// The id of the server type an egg's `native:` makes: its library id with a dash
@@ -108,8 +128,37 @@ pub fn compile(egg: &Egg, id: &str) -> Option<Result<Recipe, String>> {
     Some(
         serde_json::from_value::<Recipe>(Value::Object(fields))
             .map_err(|e| format!("native: {e}"))
-            .and_then(|recipe| {
+            .and_then(|mut recipe| {
+                // `raptr.console` holds for both ways of running, unless `native:` says.
+                if let Some(hooks) = &egg.raptr.backup {
+                    recipe.backup_skip.extend(hooks.skip.iter().cloned());
+                }
+                if recipe.provider == crate::catalog::recipe::ProviderKind::Steamcmd {
+                    recipe.skip_steam_files();
+                }
+                if recipe.worlds.is_none() {
+                    recipe.worlds = egg.raptr.worlds.clone();
+                }
+                if recipe.console_players.is_none() {
+                    recipe.console_players = egg
+                        .raptr
+                        .players
+                        .as_ref()
+                        .and_then(super::compile::console_players);
+                }
+                if let Some(console) = &egg.raptr.console {
+                    recipe.commands = recipe.commands.or(console.commands);
+                    recipe.announce = recipe.announce.take().or(console.announce.clone());
+                }
+                if recipe.startup.stop_timeout.is_none() {
+                    recipe.startup.stop_timeout = egg
+                        .raptr
+                        .stop_timeout
+                        .as_ref()
+                        .and_then(super::compile::duration_secs);
+                }
                 recipe.validate()?;
+                recipe.features = Feature::listed(&egg.features);
                 Ok(recipe)
             }),
     )
@@ -135,6 +184,11 @@ pub fn canonical(value: &mut Value) {
         "executables",
         "keep_files",
         "folders",
+        "commands",
+        "backup_skip",
+        "console_players",
+        "worlds",
+        "announce",
     ];
     const STARTUP: &[&str] = &["command", "done", "done_any", "stop"];
     const VARIABLE: &[&str] = &[

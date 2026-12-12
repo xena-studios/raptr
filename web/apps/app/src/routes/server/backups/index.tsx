@@ -339,10 +339,23 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
       </Section>
 
       {/* Every backup, by day. */}
-      <Section title="Backups">
+      <Section
+        title="Backups"
+        description={
+          server.backup_skip.length > 0 && (
+            <>
+              They leave out {server.game ?? "the game"}'s own files, which a reinstall puts back:{" "}
+              <span className="font-mono text-xs">{server.backup_skip.join(", ")}</span>. A restore
+              leaves those as they are.
+            </>
+          )
+        }
+      >
         {list.length === 0 ? (
           <Empty icon={Archive} title="No backups yet">
-            A backup is a copy of the whole server (worlds, settings, add-ons) you can go back to.
+            {server.backup_skip.length > 0
+              ? "A backup is a copy of the server's saves and settings you can go back to."
+              : "A backup is a copy of the whole server (worlds, settings, add-ons) you can go back to."}{" "}
             Make one now, or turn on automatic backups with Schedule.
           </Empty>
         ) : (

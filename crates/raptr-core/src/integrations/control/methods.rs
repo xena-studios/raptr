@@ -185,11 +185,12 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             core.delete(&q.id).await?;
             reply(p::Deleted { deleted: q.id })
         }
-        "start" | "stop" | "restart" | "kill" => {
+        "start" | "start_without_databases" | "stop" | "restart" | "kill" => {
             let q: p::ServerId = parse(params)?;
             server(core, &q.id)?;
             match method {
                 "start" => core.start(&q.id)?,
+                "start_without_databases" => core.start_without_databases(&q.id)?,
                 "stop" => core.stop(&q.id)?,
                 "restart" => core.restart(&q.id)?,
                 _ => core.kill(&q.id)?,
@@ -320,6 +321,142 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                 note: "Add-ons load the next time the server starts.".into(),
             })
         }
+        "game_mods_search" => {
+            let q: p::GameModsSearch = parse(params)?;
+            server(core, &q.id)?;
+            let hits = core.search_game_mods(&q.id, &q.query).await?;
+            reply(
+                hits.into_iter()
+                    .map(|h| p::GameModHit {
+                        id: h.id,
+                        name: h.name,
+                        author: h.author,
+                        description: h.description,
+                        icon: h.icon,
+                        downloads: h.downloads,
+                        version: h.version,
+                        url: h.url,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "game_mods_list" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            reply(
+                core.installed_game_mods(&q.id)?
+                    .into_iter()
+                    .map(|m| p::InstalledGameMod {
+                        id: m.id,
+                        name: m.name,
+                        version: m.version,
+                        path: m.path,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "game_mods_install" => {
+            let q: p::GameModRef = parse(params)?;
+            server(core, &q.id)?;
+            let installed = core.install_game_mod(&q.id, &q.mod_id).await?;
+            reply(p::GameModsInstalled {
+                installed,
+                note: "Mods load the next time the server starts.".into(),
+            })
+        }
+        "game_mods_remove" => {
+            let q: p::GameModRemove = parse(params)?;
+            server(core, &q.id)?;
+            confirm(
+                q.confirm,
+                &format!(
+                    "This moves {} to the server's trash (restorable for 7 days).",
+                    q.mod_id
+                ),
+            )?;
+            core.remove_game_mod(&q.id, &q.mod_id)?;
+            reply(p::Done {
+                message: "Removed. It's gone from the next start.".into(),
+            })
+        }
+        "game_worlds_list" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            let list = core.game_worlds(&q.id)?;
+            reply(p::GameWorldsList {
+                worlds: list
+                    .worlds
+                    .into_iter()
+                    .map(|w| p::GameWorldView {
+                        name: w.name,
+                        files: w.files,
+                        size: w.size,
+                        modified: w.modified,
+                        active: w.active,
+                    })
+                    .collect(),
+                setting: list.setting,
+                active: list.active,
+            })
+        }
+        "game_world_switch" => {
+            let q: p::GameWorldSwitch = parse(params)?;
+            server(core, &q.id)?;
+            core.switch_game_world(&q.id, &q.name)?;
+            reply(p::Done {
+                message: format!("It plays {} from its next start.", q.name.trim()),
+            })
+        }
+        "game_world_delete" => {
+            let q: p::GameWorldDelete = parse(params)?;
+            server(core, &q.id)?;
+            confirm(
+                q.confirm,
+                &format!(
+                    "This moves the world {} to the server's trash (restorable for 7 days).",
+                    q.name
+                ),
+            )?;
+            core.delete_game_world(&q.id, &q.name)?;
+            reply(p::Done {
+                message: format!("Deleted {}. It's in the server's trash for 7 days.", q.name),
+            })
+        }
+        "workshop_list" => {
+            let q: p::ServerId = parse(params)?;
+            server(core, &q.id)?;
+            let (workshop, items) = core.workshop_items(&q.id).await?;
+            reply(p::WorkshopList {
+                items: items
+                    .into_iter()
+                    .map(|i| p::WorkshopItemView {
+                        id: i.id,
+                        title: i.title,
+                        preview: i.preview,
+                        other_game: i.other_game,
+                    })
+                    .collect(),
+                collection: workshop.collection,
+                apply: workshop.apply,
+            })
+        }
+        "workshop_set" => {
+            let q: p::WorkshopSet = parse(params)?;
+            server(core, &q.id)?;
+            let items = core.set_workshop_items(&q.id, &q.items)?;
+            let apply = core
+                .workshop_of(&q.id)
+                .map(|w| w.0.apply)
+                .unwrap_or_default();
+            reply(p::WorkshopSaved {
+                items,
+                note: if apply == "reinstall" {
+                    "Saved. Reinstall the server (it keeps its saves) to download them.".into()
+                } else {
+                    "Saved. They're downloaded at the next start.".into()
+                },
+            })
+        }
         "addons_list" => {
             let q: p::AddonsList = parse(params)?;
             server(core, &q.id)?;
@@ -336,6 +473,13 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             let q: p::UpdateCheck = parse(params)?;
             server(core, &q.id)?;
             let update = core.check_server_update(&q.id, q.force).await?;
+            let steam = core
+                .server(&q.id)
+                .and_then(|s| {
+                    core.recipe(&s.config.recipe)
+                        .map(|r| r.steam_app(&s.config.values).is_some())
+                })
+                .unwrap_or(false);
             let next = if update.new_build.is_some() {
                 "Call update_server to install the new build safely (it backs up first and \
                  rolls back if it doesn't run). A newer game version is never installed by \
@@ -349,6 +493,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                 build: update.build,
                 new_build: update.new_build,
                 new_version: update.new_version,
+                steam,
                 next: next.into(),
             })
         }
@@ -401,6 +546,9 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         m if super::game::METHODS.contains(&m) => super::game::dispatch(core, m, params).await,
         m if super::eggs::METHODS.contains(&m) => super::eggs::dispatch(core, m, params).await,
         m if super::manage::METHODS.contains(&m) => super::manage::dispatch(core, m, params).await,
+        m if super::databases::METHODS.contains(&m) => {
+            super::databases::dispatch(core, m, params).await
+        }
         m if super::backups::METHODS.contains(&m) => {
             super::backups::dispatch(core, m, params).await
         }
@@ -478,9 +626,88 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
         auto_restart: s.config.auto_restart,
         autostart: s.config.autostart,
         addon_kinds: core.addon_kinds(&s.config.id),
+        takes_commands: recipe.as_ref().is_none_or(|r| r.takes_commands()),
+        config_files: recipe.as_ref().map(config_files).unwrap_or_default(),
+        backup_skip: recipe
+            .as_ref()
+            .map(|r| r.backup_skip.clone())
+            .unwrap_or_default(),
+        mods: core
+            .inner
+            .mods_for(&s.config.id)
+            .map(|(recipe, m)| p::ModsInfo {
+                source: match m.mods.source {
+                    crate::catalog::recipe::ModSource::Thunderstore => "thunderstore",
+                    crate::catalog::recipe::ModSource::Umod => "umod",
+                }
+                .into(),
+                site: match m.mods.source {
+                    crate::catalog::recipe::ModSource::Thunderstore => "Thunderstore",
+                    crate::catalog::recipe::ModSource::Umod => "uMod",
+                }
+                .into(),
+                ready: m.dir.is_some(),
+                note: m.off_reason(&recipe),
+            }),
+        game_worlds: core.has_game_worlds(&s.config.id),
+        workshop: core
+            .workshop_of(&s.config.id)
+            .map(|(w, _)| p::WorkshopInfo {
+                collection: w.collection,
+                apply: w.apply,
+            }),
+        features: recipe.as_ref().map(features).unwrap_or_default(),
         java_needed: s.java_hint,
         diagnosis: s.diagnosis.as_deref().map(diagnosis_view),
     }
+}
+
+/// What a server of this recipe has besides the basics: what its egg lists, or for an
+/// egg that lists none (one from Pterodactyl) what its game has; either way only what
+/// Raptr can do for the game. Players and worlds need Minecraft Java or Bedrock (a proxy
+/// has neither), the optimizer Java.
+pub fn features(recipe: &crate::catalog::recipe::Recipe) -> Vec<p::Feature> {
+    use crate::minecraft::players::Edition;
+    use p::Feature::{Players, Properties, Tuning, Worlds};
+    let edition = Edition::of(recipe);
+    let can = |f: p::Feature| match f {
+        Players | Worlds => edition.is_some(),
+        Properties => true,
+        Tuning => edition == Some(Edition::Java),
+    };
+    let wanted = if recipe.features.is_empty() {
+        match edition {
+            Some(_) => p::Feature::ALL.to_vec(),
+            None => Vec::new(),
+        }
+    } else {
+        recipe.features.clone()
+    };
+    wanted.into_iter().filter(|f| can(*f)).collect()
+}
+
+/// The config files a server's egg names, and which setting fills each key.
+pub fn config_files(recipe: &crate::catalog::recipe::Recipe) -> Vec<p::ConfigFileView> {
+    recipe
+        .config_files
+        .iter()
+        .map(|f| p::ConfigFileView {
+            path: f.path.clone(),
+            format: f.format.name().into(),
+            managed: f
+                .set
+                .iter()
+                .map(|(key, value)| p::ManagedKey {
+                    key: key.trim().to_string(),
+                    setting: recipe
+                        .variables
+                        .iter()
+                        .find(|v| !v.hidden && value.contains(&format!("{{{{{}}}}}", v.key)))
+                        .map(|v| v.label.clone()),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// A diagnosis as the protocol shows it.
@@ -516,13 +743,22 @@ pub(super) fn settings_of(r: &crate::Recipe) -> Vec<p::Setting> {
             help: v.help.clone(),
             options: v.options.clone(),
             required: v.required,
+            kind: match v.kind {
+                crate::catalog::recipe::VariableKind::String => "text",
+                crate::catalog::recipe::VariableKind::Int => "number",
+                crate::catalog::recipe::VariableKind::Port => "port",
+            }
+            .into(),
+            advanced: v.advanced,
+            min: v.min,
+            max: v.max,
         })
         .collect()
 }
 
 async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
     let runtime = q.runtime.map(crate::BackendKind::from);
-    // An egg (from eggs_search), or a preset (its egg, run on this computer).
+    // An egg (from eggs_search), or a preset (its egg, with its settings).
     let preset = match &q.preset {
         Some(id) => Some(crate::catalog::presets::get(id).ok_or_else(|| {
             RpcError::params(format!("no preset {id:?}; see eggs_search's \"presets\""))
@@ -534,14 +770,9 @@ async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
         (None, Some(preset)) => preset.egg.clone(),
         (None, None) => return Err(RpcError::params("pass \"egg\" or \"preset\"")),
     };
-    let recipe = match &preset {
-        Some(preset) => core.recipe(&preset.recipe()).ok_or_else(|| {
-            RpcError::params(format!("{} doesn't run on this computer", preset.name))
-        })?,
-        None => core
-            .egg_recipe(&egg, runtime)
-            .map_err(|e| RpcError::params(format!("{e} (call eggs_search)")))?,
-    };
+    let recipe = core
+        .egg_recipe(&egg, runtime)
+        .map_err(|e| RpcError::params(format!("{e} (call eggs_search)")))?;
     let version = match q.version {
         Some(v) => v,
         None if recipe.provider.has_versions() => core
