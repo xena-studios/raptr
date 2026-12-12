@@ -10,6 +10,10 @@
 //!
 //! Its password is sealed like the others (`reader:<database id>`), and it's made again
 //! after a restore along with the database's own user.
+//!
+//! The SQL editor's read-only queries run as it too, so what they can do is settled by
+//! the engine's rights, not by reading their SQL: a MariaDB or PostgreSQL database
+//! without one gets one made for them, not shown (`internal`) until one is asked for.
 
 use std::sync::Arc;
 
@@ -208,7 +212,7 @@ fn database(inner: &Inner, id: &str) -> Result<Database> {
 pub(crate) fn view(inner: &Inner, id: &str) -> Result<Option<DatabaseReader>> {
     let state = inner.dbs.snapshot();
     let d = state.database(id).ok_or_else(|| no_database(id))?;
-    let Some(r) = state.reader(id).filter(|r| !r.removed) else {
+    let Some(r) = state.reader(id).filter(|r| r.shown()) else {
         return Ok(None);
     };
     let h = state.host(&d.host).ok_or_else(|| no_database(id))?;
@@ -267,53 +271,21 @@ pub(crate) async fn add(inner: &Arc<Inner>, id: &str) -> Result<DatabaseReader> 
                 d.name
             )));
         }
-        let h = host::host(inner, &d.host)?;
-        stopped_for_valkey(inner, &h, "add a read-only user")?;
-        host::start_locked(inner, &h.id, &quiet).await?;
-        let state = inner.dbs.snapshot();
-        // A removed one comes back under its old name.
-        let user = match state.reader(id) {
-            Some(r) => r.user.clone(),
-            None => {
-                let mut taken: Vec<&str> = Vec::new();
-                for other in state.databases.iter().filter(|o| o.host == h.id) {
-                    taken.push(&other.user);
-                    if let Some(r) = state.reader(&other.id) {
-                        taken.push(&r.user);
-                    }
+        // One the browser made for its read-only queries is shown as it is.
+        if inner
+            .dbs
+            .snapshot()
+            .reader(id)
+            .is_some_and(|r| r.internal && !r.removed)
+        {
+            inner.dbs.modify(&inner.paths, |s| {
+                for r in s.readers.iter_mut().filter(|r| r.database == id) {
+                    r.internal = false;
                 }
-                reader_name(&d.user, &taken, engines::spec(h.engine).max_user)
-            }
-        };
-        let password = secrets::new_password();
-        secrets::set(&inner.paths, &reader_key(id), &password)?;
-        let reader = Reader {
-            database: id.to_string(),
-            user: user.clone(),
-            created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            removed: false,
-        };
-        let saved = inner.dbs.modify(&inner.paths, |s| {
-            s.readers.retain(|r| r.database != id);
-            s.readers.push(reader.clone());
-            Ok(())
-        });
-        let made = match saved {
-            Err(e) => Err(e),
-            Ok(()) => match create_sql(h.engine, &d.name, &d.user, &user, &password) {
-                Some(sql) => host::admin_sql(inner, &h, &sql, &[&password])
-                    .await
-                    .map(|_| ()),
-                None => rewrite_users(inner, &h).await,
-            },
-        };
-        if let Err(e) = made {
-            let _ = inner.dbs.modify(&inner.paths, |s| {
-                s.readers.retain(|r| r.database != id);
                 Ok(())
-            });
-            let _ = secrets::remove(&inner.paths, &reader_key(id));
-            return Err(e);
+            })?;
+        } else {
+            make(inner, &d, false).await?;
         }
         view(inner, id)?.ok_or_else(|| no_database(id))
     }
@@ -322,6 +294,90 @@ pub(crate) async fn add(inner: &Arc<Inner>, id: &str) -> Result<DatabaseReader> 
     host::release(inner, &d.host);
     inner.emit(Event::DatabasesChanged);
     result
+}
+
+/// For the browser's read-only queries: the database's read-only user, made (not shown)
+/// when it has none, so they run with read-only rights whatever their SQL says.
+/// MariaDB and PostgreSQL only.
+pub(crate) async fn ensure_internal(inner: &Arc<Inner>, id: &str) -> Result<()> {
+    let has = |inner: &Inner| inner.dbs.snapshot().reader(id).is_some_and(|r| !r.removed);
+    if has(inner) {
+        return Ok(());
+    }
+    let d = database(inner, id)?;
+    let lock = inner.dbs.host_lock(&d.host);
+    let guard = lock.lock_owned().await;
+    let result = if has(inner) {
+        Ok(())
+    } else {
+        make(inner, &d, true).await
+    };
+    drop(guard);
+    if result.is_ok() {
+        inner.emit(Event::DatabasesChanged);
+    }
+    result
+}
+
+/// Makes the read-only user of `d` (or brings back a removed one under its old name).
+/// The caller holds the host's lock.
+async fn make(inner: &Arc<Inner>, d: &Database, internal: bool) -> Result<()> {
+    let id = d.id.as_str();
+    let h = host::host(inner, &d.host)?;
+    if internal && h.engine == DbEngine::Valkey {
+        return Err(Error::InvalidState(
+            "Valkey has no SQL to run read-only.".into(),
+        ));
+    }
+    stopped_for_valkey(inner, &h, "add a read-only user")?;
+    host::start_locked(inner, &h.id, &quiet).await?;
+    let state = inner.dbs.snapshot();
+    // A removed one comes back under its old name.
+    let user = match state.reader(id) {
+        Some(r) => r.user.clone(),
+        None => {
+            let mut taken: Vec<&str> = Vec::new();
+            for other in state.databases.iter().filter(|o| o.host == h.id) {
+                taken.push(&other.user);
+                if let Some(r) = state.reader(&other.id) {
+                    taken.push(&r.user);
+                }
+            }
+            reader_name(&d.user, &taken, engines::spec(h.engine).max_user)
+        }
+    };
+    let password = secrets::new_password();
+    secrets::set(&inner.paths, &reader_key(id), &password)?;
+    let reader = Reader {
+        database: id.to_string(),
+        user: user.clone(),
+        created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        removed: false,
+        internal,
+    };
+    let saved = inner.dbs.modify(&inner.paths, |s| {
+        s.readers.retain(|r| r.database != id);
+        s.readers.push(reader.clone());
+        Ok(())
+    });
+    let made = match saved {
+        Err(e) => Err(e),
+        Ok(()) => match create_sql(h.engine, &d.name, &d.user, &user, &password) {
+            Some(sql) => host::admin_sql(inner, &h, &sql, &[&password])
+                .await
+                .map(|_| ()),
+            None => rewrite_users(inner, &h).await,
+        },
+    };
+    if let Err(e) = made {
+        let _ = inner.dbs.modify(&inner.paths, |s| {
+            s.readers.retain(|r| r.database != id);
+            Ok(())
+        });
+        let _ = secrets::remove(&inner.paths, &reader_key(id));
+        return Err(e);
+    }
+    Ok(())
 }
 
 pub(crate) async fn rotate(inner: &Arc<Inner>, id: &str) -> Result<()> {

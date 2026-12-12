@@ -295,14 +295,60 @@ fn current(paths: &Paths, host: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Whether the host may stop: it runs, isn't "keep running", and no server linked to
-/// one of its databases is starting or running.
+/// Work in a host that doesn't hold its lock (the browser's queries), per host (by
+/// container name): while any runs, the host isn't stopped for being unused.
+static BUSY: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+
+/// Marks the host busy until dropped (see [`BUSY`]).
+pub(crate) struct Busy(String);
+
+impl Busy {
+    pub(crate) fn new(paths: &Paths, host: &str) -> Busy {
+        let key = docker_name(paths, host);
+        *BUSY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .entry(key.clone())
+            .or_insert(0) += 1;
+        Busy(key)
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut map = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(map) = map.as_mut()
+            && let Some(n) = map.get_mut(&self.0)
+        {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                map.remove(&self.0);
+            }
+        }
+    }
+}
+
+fn busy(paths: &Paths, host: &str) -> bool {
+    BUSY.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|m| m.get(&docker_name(paths, host)).is_some_and(|n| *n > 0))
+}
+
+/// Whether the host may stop: it runs, isn't "keep running", isn't open to other
+/// computers, has no browser query running, and no server linked to one of its
+/// databases is starting or running.
 fn unused(inner: &Inner, host: &str) -> bool {
     let state = inner.dbs.snapshot();
     let Some(h) = state.host(host) else {
         return false;
     };
-    if h.keep_running || inner.dbs.live(host).state != HostState::Running {
+    if h.keep_running
+        || h.reach.is_open()
+        || busy(&inner.paths, host)
+        || inner.dbs.live(host).state != HostState::Running
+    {
         return false;
     }
     !state.links.iter().any(|l| {
@@ -447,6 +493,8 @@ async fn start_inner(
             wait_until_ready(&docker, &host, &name, say, RUNNING_ANSWER_TIMEOUT, auth).await;
         return match ready {
             Ok(()) => {
+                let tls = db::label_of(&docker, &name, super::reach::TLS_LABEL).await;
+                inner.dbs.set_tls(id, tls.is_some());
                 if host.data_gone {
                     set_data_gone(inner, id, false)?;
                 }
@@ -754,6 +802,7 @@ async fn start_container(
             }
         }
         wait_until_ready(docker, host, &name, say, READY_TIMEOUT, auth_of(&users)).await?;
+        inner.dbs.set_tls(&host.id, tls.is_some());
         // Only now is the volume the host's.
         inner.dbs.modify(paths, |s| {
             if let Some(h) = s.hosts.iter_mut().find(|h| h.id == host.id) {
@@ -1122,6 +1171,8 @@ pub(crate) async fn reconcile(inner: &Arc<Inner>) {
             .await
             .is_some_and(|(running, _)| running)
         {
+            let tls = db::label_of(docker, &name, super::reach::TLS_LABEL).await;
+            inner.dbs.set_tls(&h.id, tls.is_some());
             inner.dbs.set_live(&h.id, HostState::Running, None);
             release(inner, &h.id);
         }
@@ -1169,6 +1220,42 @@ pub(crate) async fn check_alive(inner: &Arc<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosts_in_use_are_never_stopped_for_being_unused() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+        let inner = &core.inner;
+        inner
+            .dbs
+            .modify(&inner.paths, |s| {
+                s.hosts.push(DbHost::test());
+                Ok(())
+            })
+            .unwrap();
+        // Stopped: nothing to stop.
+        assert!(!unused(inner, "mariadb"));
+        inner.dbs.set_live("mariadb", HostState::Running, None);
+        assert!(unused(inner, "mariadb"));
+        // A browser query is running in it.
+        let busy = Busy::new(&inner.paths, "mariadb");
+        let again = Busy::new(&inner.paths, "mariadb");
+        assert!(!unused(inner, "mariadb"));
+        drop(busy);
+        assert!(!unused(inner, "mariadb"));
+        drop(again);
+        assert!(unused(inner, "mariadb"));
+        // Open to other computers.
+        inner
+            .dbs
+            .modify(&inner.paths, |s| {
+                s.hosts[0].reach.mode = crate::databases::reach::ReachMode::Lan;
+                s.hosts[0].reach.port = 33306;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!unused(inner, "mariadb"));
+    }
 
     #[test]
     fn ports_skip_what_is_taken() {

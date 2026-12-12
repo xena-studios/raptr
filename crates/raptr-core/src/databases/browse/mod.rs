@@ -3,7 +3,8 @@
 //! (Valkey), and its read-only user.
 //!
 //! Everything runs as the database's own user or its read-only user, never the admin
-//! (except listing and stopping the queries of those two users): see `run`.
+//! (except listing and stopping the queries of those two users), by a client that runs
+//! as `nobody` in the host's container: see `run`.
 //!
 //! - `sql`: statements split and checked, values and names quoted.
 //! - `output`: the clients' output read exactly (NULL, bytes, line breaks).
@@ -56,21 +57,22 @@ pub struct QueryOptions {
 }
 
 impl Core {
-    /// Runs `work` on the database `id` (its host started if it isn't running), as its
-    /// user or its read-only user, then lets the host go.
+    /// Runs `work` on the database `id` (its host started if it isn't running, and kept
+    /// running meanwhile), signed in as `who`, then lets the host go.
     fn browse<T: Send + 'static, F>(
         &self,
         id: &str,
-        as_reader: bool,
+        who: impl Into<run::As>,
         work: impl FnOnce(std::sync::Arc<crate::server::Inner>, run::Target) -> F + Send + 'static,
     ) -> impl Future<Output = Result<T>> + 'static
     where
         F: Future<Output = Result<T>> + Send,
     {
-        let (inner, id) = (self.inner.clone(), id.to_string());
+        let (inner, id, who) = (self.inner.clone(), id.to_string(), who.into());
         self.spawn(async move {
-            let t = run::target(&inner, &id, as_reader).await?;
+            let t = run::target(&inner, &id, who).await?;
             let host = t.host.id.clone();
+            // The target (and its hold on the host) is gone when the work is.
             let result = work(inner.clone(), t).await;
             crate::databases::host::release(&inner, &host);
             result
@@ -162,7 +164,8 @@ impl Core {
     }
 
     /// Runs SQL as the database's user (or its read-only user), read-only unless
-    /// `write`, with a time limit and a cap on the rows of each statement.
+    /// `write`, with a time limit and a cap on the rows of each statement. Read-only, it
+    /// runs as the read-only user (made, not shown, when there's none).
     pub fn query_database(
         &self,
         id: &str,
@@ -170,7 +173,14 @@ impl Core {
         options: QueryOptions,
     ) -> impl Future<Output = Result<DbQueryOutcome>> + 'static {
         let text = sql.to_string();
-        self.browse(id, options.as_reader, move |inner, t| async move {
+        // Read-only SQL runs with read-only rights: whatever it says, it can't change
+        // anything.
+        let who = match (options.as_reader, options.write) {
+            (true, _) => run::As::Reader,
+            (false, false) => run::As::ReadOnly,
+            (false, true) => run::As::Owner,
+        };
+        self.browse(id, who, move |inner, t| async move {
             let timeout = options
                 .timeout_secs
                 .unwrap_or(QUERY_TIMEOUT)

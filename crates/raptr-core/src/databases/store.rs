@@ -36,6 +36,17 @@ pub struct Reader {
     /// grant it something).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// Made by the browser for its read-only queries, not asked for: not shown, and
+    /// shown (kept as it is) when one is asked for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
+}
+
+impl Reader {
+    /// Whether it's there for the person (asked for, and not taken away).
+    pub fn shown(&self) -> bool {
+        !self.removed && !self.internal
+    }
 }
 
 impl DbState {
@@ -93,6 +104,9 @@ pub struct Dbs {
     pub(crate) host_locks: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     /// Raptr's forwarders for hosts open to other computers.
     pub(crate) reach: super::reach::Forwarders,
+    /// The hosts whose running container has TLS (it started with the host's
+    /// certificate).
+    pub(crate) tls: Mutex<std::collections::HashSet<String>>,
 }
 
 pub fn dir(paths: &Paths) -> PathBuf {
@@ -158,6 +172,23 @@ impl Dbs {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(host.to_string(), Live { state, last_error });
+    }
+
+    /// Whether the host's running container has TLS.
+    pub fn has_tls(&self, host: &str) -> bool {
+        self.tls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(host)
+    }
+
+    pub fn set_tls(&self, host: &str, on: bool) {
+        let mut tls = self.tls.lock().unwrap_or_else(|e| e.into_inner());
+        if on {
+            tls.insert(host.to_string());
+        } else {
+            tls.remove(host);
+        }
     }
 
     /// The lock to hold while changing one host.

@@ -1,17 +1,38 @@
 //! Running SQL (or Valkey commands) in a host as a database's own user or its read-only
 //! user, never the admin: the engine's client in the container, signed in over TCP as
-//! servers are. The password is the first line on the client's stdin (a small shell
-//! reads it into the client's environment), never an argument, a file or the container's
-//! settings.
+//! servers are.
+//!
+//! The client never runs as root. It runs as `nobody` ([`engines::UNPRIVILEGED_USER`]),
+//! which can't read the admin's sign-in files (`/etc/raptr`, root's only) nor TLS keys
+//! (`/etc/raptr-tls`, the engine's user's only), in a folder of its own in `/tmp` that
+//! only it can read, made for the run and removed after: its sign-in file (MariaDB's
+//! option file, PostgreSQL's password file) and its pid, to end it if it's left. The
+//! password reaches it as the first lines of stdin, never an argument or the container's
+//! settings (Valkey's client takes it in its environment: it has no file for it). So the
+//! client's own commands (`\!`, `system`), if one ever got past the checks in `sql`,
+//! reach nothing.
+//!
+//! - **MariaDB** reads the SQL from stdin, with `--sandbox` (no commands that reach
+//!   files or a shell) and `--local-infile=0`.
+//! - **PostgreSQL** gets each statement as its own `-c` argument: `psql` sends a `-c`
+//!   that isn't a backslash command to the server as it is, so its own lexer (and its
+//!   backslash commands, variables and `\gexec`) never sees the SQL. A statement that
+//!   starts with `\` is refused. The SQL is in the client's arguments: inside the
+//!   container only, holding nothing but what the person typed.
+//!
+//! Read-only queries run as the database's read-only user ([`As::ReadOnly`]; one is made
+//! for them when the database has none), so the engine's rights, not the checks in
+//! `sql`, keep them from changing anything. They run in a read-only transaction too.
 //!
 //! The host's lock isn't held while a query runs: the host is started (under its lock)
-//! only when it isn't running, and let go after as a linked server does.
+//! only when it isn't running, marked busy so it isn't stopped meanwhile, and let go
+//! after as a linked server does.
 //!
 //! A query has a time limit, set in the engine (MariaDB's `max_statement_time`,
 //! PostgreSQL's `statement_timeout`) and kept by Raptr too: past it, or past
-//! [`OUTPUT_MAX`] of output, the client is left and its connection ended by the admin.
-//! Read-only queries run in a read-only transaction (see `sql` for what's checked
-//! before).
+//! [`OUTPUT_MAX`] of output, the client is left, its connection ended by the admin (by
+//! the connection's id, which the run prints first) and its process in the container
+//! ended.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,44 +51,82 @@ pub const OUTPUT_MAX: usize = 32 * 1024 * 1024;
 const GRACE: Duration = Duration::from_secs(5);
 /// How long the short commands Raptr runs itself (Valkey's, a list of tables) may take.
 pub const SHORT: Duration = Duration::from_secs(30);
+/// PostgreSQL's statements go as arguments: at most this long each, and in all (Linux
+/// takes 128 KB per argument, about 2 MB in all).
+const PG_STATEMENT_MAX: usize = 100 * 1024;
+const PG_SQL_MAX: usize = 1024 * 1024;
 
 /// The key a database's read-only user's password is saved under.
 pub(crate) fn reader_key(database: &str) -> String {
     format!("reader:{database}")
 }
 
-/// A database, ready to run things in as one of its users.
+/// Who a run signs in as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum As {
+    /// The database's own user.
+    Owner,
+    /// Its read-only user, which must have been added.
+    Reader,
+    /// Read-only rights: its read-only user, made (not shown) when it has none. Valkey
+    /// (no SQL, only Raptr's own commands): its own user.
+    ReadOnly,
+}
+
+/// A database, ready to run things in as one of its users. Its host counts as busy
+/// while this is held.
 pub(crate) struct Target {
     pub host: DbHost,
     pub database: Database,
     pub user: String,
     pub password: String,
     pub container: String,
+    pub _busy: Option<host::Busy>,
+}
+
+impl From<bool> for As {
+    /// `as_reader`: the read-only user, else the database's own.
+    fn from(as_reader: bool) -> As {
+        if as_reader { As::Reader } else { As::Owner }
+    }
 }
 
 fn quiet(line: String) {
     tracing::debug!("{line}");
 }
 
-/// The database `id`, its host started if it isn't running, signed in as its user (or
-/// its read-only user, `as_reader`).
-pub(crate) async fn target(inner: &Arc<Inner>, id: &str, as_reader: bool) -> Result<Target> {
-    let state = inner.dbs.snapshot();
-    let database = state
+/// The database `id`, its host started if it isn't running, signed in as `who`.
+pub(crate) async fn target(inner: &Arc<Inner>, id: &str, who: As) -> Result<Target> {
+    let no_database = || Error::InvalidState(format!("There's no database {id}."));
+    let database = inner
+        .dbs
+        .snapshot()
         .database(id)
         .cloned()
-        .ok_or_else(|| Error::InvalidState(format!("There's no database {id}.")))?;
+        .ok_or_else(no_database)?;
+    // Busy before it's started, so a stop that was due doesn't come in between.
+    let busy = host::Busy::new(&inner.paths, &database.host);
     let h = host::host(inner, &database.host)?;
-    let (user, key) = if as_reader {
-        let reader = state.reader(id).filter(|r| !r.removed).ok_or_else(|| {
-            Error::InvalidState(format!(
-                "{} has no read-only user. Add one first.",
-                database.name
-            ))
-        })?;
-        (reader.user.clone(), reader_key(id))
-    } else {
-        (database.user.clone(), password_key(id))
+    let who = match (who, h.engine) {
+        (As::ReadOnly, DbEngine::Valkey) => As::Owner,
+        (As::ReadOnly, _) => {
+            super::readers::ensure_internal(inner, id).await?;
+            As::Reader
+        }
+        (who, _) => who,
+    };
+    let state = inner.dbs.snapshot();
+    let (user, key) = match who {
+        As::Reader => {
+            let reader = state.reader(id).filter(|r| !r.removed).ok_or_else(|| {
+                Error::InvalidState(format!(
+                    "{} has no read-only user. Add one first.",
+                    database.name
+                ))
+            })?;
+            (reader.user.clone(), reader_key(id))
+        }
+        _ => (database.user.clone(), password_key(id)),
     };
     let password = secrets::require(&inner.paths, &key)?;
     if inner.dbs.live(&h.id).state != HostState::Running {
@@ -79,6 +138,7 @@ pub(crate) async fn target(inner: &Arc<Inner>, id: &str, as_reader: bool) -> Res
         database,
         user,
         password,
+        _busy: Some(busy),
     })
 }
 
@@ -89,71 +149,122 @@ fn token() -> String {
     format!("raptr{}", hex::encode(bytes))
 }
 
-/// The client in the container, signed in as `user` over TCP, reading the password as
-/// the first line of its stdin.
-fn client(t: &Target, read_only: bool, app_name: &str) -> Vec<String> {
-    let port = engines::spec(t.host.engine).port.to_string();
-    let wrap = |variable: &str, program: &str| {
-        vec![
-            "sh".to_string(),
-            "-c".to_string(),
-            format!("IFS= read -r {variable} || exit 2; export {variable}; exec {program} \"$@\""),
-            "raptr".to_string(),
-        ]
-    };
-    match t.host.engine {
-        DbEngine::Mariadb => {
-            let mut cmd = wrap("MYSQL_PWD", "mariadb");
-            cmd.extend([
-                "--no-defaults".to_string(),
-                "--protocol=tcp".into(),
-                "--host=127.0.0.1".into(),
-                format!("--port={port}"),
-                format!("--user={}", t.user),
-                format!("--database={}", t.database.name),
-                "--default-character-set=utf8mb4".into(),
-                "--xml".into(),
-                "--binary-as-hex".into(),
-                // Nothing that reaches the container's files or a shell.
-                "--sandbox".into(),
-                "--local-infile=0".into(),
-                // Each result as soon as it's there (the connection's id first).
-                "--unbuffered".into(),
-            ]);
-            cmd
+/// The run's folder in the container: made by the run (as `nobody`, so only it can read
+/// it), removed after.
+fn run_folder() -> String {
+    format!("/tmp/raptr-run.{}", token())
+}
+
+/// The sign-in file in the run's folder.
+const SIGN_IN: &str = "sign-in";
+
+/// `program` (with its arguments) as `nobody` in a new folder `folder`, writing its pid
+/// there: MariaDB and PostgreSQL read the sign-in file from stdin's first lines (up to
+/// an empty one), Valkey its password from the first line.
+fn wrapped(engine: DbEngine, folder: &str, program: Vec<String>) -> Vec<String> {
+    let sign_in = match engine {
+        DbEngine::Valkey => {
+            "IFS= read -r REDISCLI_AUTH || exit 2; export REDISCLI_AUTH".to_string()
         }
+        _ => format!(
+            "while IFS= read -r l && [ -n \"$l\" ]; do printf '%s\\n' \"$l\"; done > \"$d/{SIGN_IN}\""
+        ),
+    };
+    let mut cmd = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        format!(
+            "d=$1; shift; umask 077 && mkdir \"$d\" && echo $$ > \"$d/pid\" || exit 2; \
+             {sign_in}; exec \"$@\""
+        ),
+        "raptr".to_string(),
+        folder.to_string(),
+    ];
+    cmd.extend(program);
+    cmd
+}
+
+/// What the client reads first: its sign-in file (MariaDB, PostgreSQL) and an empty
+/// line, or its password (Valkey).
+fn sign_in(t: &Target) -> String {
+    match t.host.engine {
+        DbEngine::Valkey => format!("{}\n", t.password),
+        engine => format!(
+            "{}\n",
+            engines::user_options(engine, &t.user, &t.password).trim_end()
+        ),
+    }
+}
+
+/// The client in the container, signed in as the target's user over TCP with the
+/// sign-in file in `folder`. PostgreSQL's `commands` are its `-c` arguments.
+fn client(
+    t: &Target,
+    read_only: bool,
+    app_name: &str,
+    folder: &str,
+    commands: &[String],
+) -> Vec<String> {
+    let port = engines::spec(t.host.engine).port.to_string();
+    let file = format!("{folder}/{SIGN_IN}");
+    let program = match t.host.engine {
+        DbEngine::Mariadb => vec![
+            // Only this file (it must come first): nothing else the container has.
+            format!("--defaults-file={file}"),
+            "--protocol=tcp".into(),
+            "--host=127.0.0.1".into(),
+            format!("--port={port}"),
+            format!("--user={}", t.user),
+            format!("--database={}", t.database.name),
+            "--default-character-set=utf8mb4".into(),
+            "--xml".into(),
+            "--binary-as-hex".into(),
+            // Nothing that reaches the container's files or a shell.
+            "--sandbox".into(),
+            "--local-infile=0".into(),
+            // Each result as soon as it's there (the connection's id first).
+            "--unbuffered".into(),
+        ],
         DbEngine::Postgres => {
             let mut info = format!(
                 "host=127.0.0.1 port={port} user={} dbname={} application_name={} \
-                 client_encoding=UTF8",
+                 client_encoding=UTF8 passfile={}",
                 conninfo(&t.user),
                 conninfo(&t.database.name),
-                conninfo(app_name)
+                conninfo(app_name),
+                conninfo(&file),
             );
             if read_only {
                 info.push_str(" options='-c default_transaction_read_only=on'");
             }
-            let mut cmd = wrap("PGPASSWORD", "psql");
-            cmd.extend([
+            let mut args = vec![
                 info,
                 "--no-psqlrc".into(),
                 "--csv".into(),
                 "--quiet".into(),
                 "--set=ON_ERROR_STOP=1".into(),
-            ]);
-            cmd
+            ];
+            for c in commands {
+                args.push("-c".into());
+                args.push(c.clone());
+            }
+            args
         }
-        DbEngine::Valkey => {
-            let mut cmd = wrap("REDISCLI_AUTH", "valkey-cli");
-            cmd.extend([
-                "--no-auth-warning".to_string(),
-                "--user".into(),
-                t.user.clone(),
-                "--json".into(),
-            ]);
-            cmd
-        }
-    }
+        DbEngine::Valkey => vec![
+            "--no-auth-warning".to_string(),
+            "--user".into(),
+            t.user.clone(),
+            "--json".into(),
+        ],
+    };
+    let name = match t.host.engine {
+        DbEngine::Mariadb => "mariadb",
+        DbEngine::Postgres => "psql",
+        DbEngine::Valkey => "valkey-cli",
+    };
+    let mut cmd = vec![name.to_string()];
+    cmd.extend(program);
+    wrapped(t.host.engine, folder, cmd)
 }
 
 fn conninfo(text: &str) -> String {
@@ -192,12 +303,33 @@ pub(crate) struct Ran {
     pub over: bool,
 }
 
-/// Runs the client with `script` after the password, within `limit`.
-async fn run_client(t: &Target, cmd: &[String], script: &str, limit: Duration) -> Result<Ran> {
+impl Ran {
+    /// The client was left running.
+    fn left(&self) -> bool {
+        self.timed_out || self.over
+    }
+}
+
+/// Runs the client (`cmd`, from [`client`] with `folder`) with its sign-in and then
+/// `script` on stdin, within `limit`. Its folder goes after; a client that was left
+/// is ended by [`clean_up`] once `end` (ending its connection) is done.
+async fn run_client<F, Fut>(
+    t: &Target,
+    cmd: &[String],
+    folder: &str,
+    script: &str,
+    limit: Duration,
+    end: F,
+) -> Result<Ran>
+where
+    F: FnOnce(Vec<u8>) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
     let docker = docker::connect().await?;
-    let mut input = Vec::with_capacity(script.len() + t.password.len() + 1);
-    input.extend_from_slice(t.password.as_bytes());
-    input.push(b'\n');
+    let mut input = sign_in(t).into_bytes();
+    if t.host.engine != DbEngine::Valkey {
+        input.push(b'\n');
+    }
     input.extend_from_slice(script.as_bytes());
     let mut capped = Capped {
         out: Vec::new(),
@@ -205,9 +337,10 @@ async fn run_client(t: &Target, cmd: &[String], script: &str, limit: Duration) -
     };
     let ran = tokio::time::timeout(
         limit,
-        db::exec(
+        db::exec_as(
             &docker,
             &t.container,
+            Some(engines::UNPRIVILEGED_USER),
             cmd,
             Input::Bytes(&input),
             Output::Writer(&mut capped),
@@ -217,16 +350,51 @@ async fn run_client(t: &Target, cmd: &[String], script: &str, limit: Duration) -
     let (ok, stderr, timed_out) = match ran {
         Ok(Ok(out)) => (out.ok(), out.stderr, false),
         Ok(Err(_)) if capped.over => (false, String::new(), false),
-        Ok(Err(e)) => return Err(e),
+        Ok(Err(e)) => {
+            clean_up(&docker, &t.container, folder, true).await;
+            return Err(e);
+        }
         Err(_) => (false, String::new(), true),
     };
-    Ok(Ran {
+    let ran = Ran {
         stdout: capped.out,
         stderr: crate::databases::host::hidden(&stderr, &[&t.password]),
         ok,
         timed_out,
         over: capped.over,
-    })
+    };
+    if ran.left() {
+        end(ran.stdout.clone()).await;
+    }
+    clean_up(&docker, &t.container, folder, ran.left()).await;
+    Ok(ran)
+}
+
+/// Removes a run's folder (as `nobody`, whose it is), first ending its client when it
+/// was left (`kill`).
+async fn clean_up(docker: &bollard::Docker, container: &str, folder: &str, kill: bool) {
+    let cmd = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        "if [ \"$2\" = kill ] && [ -f \"$1/pid\" ]; then kill -9 \"$(cat \"$1/pid\")\" \
+         2>/dev/null; fi; rm -rf \"$1\""
+            .to_string(),
+        "raptr".to_string(),
+        folder.to_string(),
+        if kill { "kill" } else { "keep" }.to_string(),
+    ];
+    let done = db::exec_as(
+        docker,
+        container,
+        Some(engines::UNPRIVILEGED_USER),
+        &cmd,
+        Input::None,
+        Output::Keep,
+    )
+    .await;
+    if let Err(e) = done {
+        tracing::debug!("couldn't clean up after a query: {e}");
+    }
 }
 
 /// What a statement printed: its result sets and the rows it changed (or returned).
@@ -242,11 +410,29 @@ pub(crate) struct SqlRun {
     pub error: Option<String>,
     /// Output was cut at [`OUTPUT_MAX`].
     pub cut: bool,
+    /// The engine refused the user's password.
+    pub refused_sign_in: bool,
 }
 
 /// Runs `statements` as the target's user, read-only unless `write`, each within
-/// `timeout`.
+/// `timeout`. A read-only user that can't sign in (its own SQL changed its password)
+/// gets its saved password and rights back, and it runs again.
 pub(crate) async fn sql(
+    inner: &Inner,
+    t: &Target,
+    statements: &[String],
+    write: bool,
+    timeout: Duration,
+) -> Result<SqlRun> {
+    let ran = sql_once(inner, t, statements, write, timeout).await?;
+    if ran.refused_sign_in && t.user != t.database.user {
+        super::readers::restore(inner, &t.host, Some(&t.database.id)).await?;
+        return sql_once(inner, t, statements, write, timeout).await;
+    }
+    Ok(ran)
+}
+
+async fn sql_once(
     inner: &Inner,
     t: &Target,
     statements: &[String],
@@ -256,9 +442,11 @@ pub(crate) async fn sql(
     let mark = token();
     let null = token();
     let app_name = token();
+    let folder = run_folder();
     let read_only = !write;
     let secs = timeout.as_secs().max(1);
     let mut script = String::new();
+    let mut commands = Vec::new();
     match t.host.engine {
         DbEngine::Mariadb => {
             script.push_str("SELECT CONNECTION_ID() AS raptr_connection;\n");
@@ -278,19 +466,26 @@ pub(crate) async fn sql(
             }
         }
         DbEngine::Postgres => {
-            script.push_str(&format!("\\pset null '{null}'\n"));
-            script.push_str(&format!("SET statement_timeout = {};\n", secs * 1000));
+            pg_fits(statements)?;
+            let marked = format!("\\echo '{mark}' :ROW_COUNT");
+            commands.push(format!("\\pset null '{null}'"));
+            // The backend's pid first, to end it by if it's left.
+            commands.push("SELECT pg_backend_pid() AS raptr_backend".into());
+            commands.push(marked.clone());
+            commands.push(format!("SET statement_timeout = {}", secs * 1000));
             if read_only {
                 // A first query takes the transaction's snapshot: after it, it can't be
                 // made writable.
-                script.push_str("BEGIN READ ONLY;\nSELECT 1 \\g /dev/null\n");
+                commands.extend(
+                    ["BEGIN READ ONLY", "\\o /dev/null", "SELECT 1", "\\o"].map(String::from),
+                );
             }
             for s in statements {
-                script.push_str(s);
-                script.push_str(&format!("\n;\n\\echo '{mark}' :ROW_COUNT\n"));
+                commands.push(s.clone());
+                commands.push(marked.clone());
             }
             if read_only {
-                script.push_str("ROLLBACK;\n");
+                commands.push("ROLLBACK".into());
             }
         }
         DbEngine::Valkey => {
@@ -299,16 +494,22 @@ pub(crate) async fn sql(
             ));
         }
     }
-    let cmd = client(t, read_only, &app_name);
-    let ran = run_client(t, &cmd, &script, timeout + GRACE).await?;
-    let (statements, connection) = match t.host.engine {
-        DbEngine::Mariadb => mariadb_statements(&ran.stdout, &mark),
-        _ => (pg_statements(&ran.stdout, &mark, &null), None),
+    let cmd = client(t, read_only, &app_name, &folder, &commands);
+    let engine = t.host.engine;
+    // Left running: its connection ends now, by the id it printed first.
+    let (mark_ref, null_ref, app_ref) = (&mark, &null, &app_name);
+    let end = move |stdout: Vec<u8>| async move {
+        let connection = match engine {
+            DbEngine::Mariadb => mariadb_statements(&stdout, mark_ref).1,
+            _ => pg_statements(&stdout, mark_ref, null_ref).1,
+        };
+        end_connection(inner, t, connection, app_ref).await;
     };
-    if ran.timed_out || ran.over {
-        // The client was left: its connection ends now.
-        end_connection(inner, t, connection, &app_name).await;
-    }
+    let ran = run_client(t, &cmd, &folder, &script, timeout + GRACE, end).await?;
+    let statements = match t.host.engine {
+        DbEngine::Mariadb => mariadb_statements(&ran.stdout, &mark).0,
+        _ => pg_statements(&ran.stdout, &mark, &null).0,
+    };
     let error = if ran.timed_out {
         Some(timed_out(statements.len(), secs))
     } else if ran.over || ran.ok {
@@ -319,13 +520,54 @@ pub(crate) async fn sql(
             &ran.stderr,
             statements.len(),
             secs,
+            read_only,
         ))
     };
+    let refused_sign_in = !ran.ok
+        && (ran.stderr.contains("ERROR 1045")
+            || ran.stderr.contains("password authentication failed"));
     Ok(SqlRun {
         statements,
         error,
         cut: ran.over,
+        refused_sign_in,
     })
+}
+
+/// PostgreSQL's statements go to `psql` as `-c` arguments: none may start with `\`
+/// (it would be taken as `psql`'s own command), hold a NUL, or be too long for one.
+fn pg_fits(statements: &[String]) -> Result<()> {
+    let mut all = 0;
+    for (n, s) in statements.iter().enumerate() {
+        let n = n + 1;
+        if s.trim_start().starts_with('\\') {
+            return Err(Error::InvalidState(format!(
+                "Statement {n} is a command of the psql client, which isn't run here."
+            )));
+        }
+        if s.contains('\0') {
+            return Err(Error::InvalidState(format!(
+                "Statement {n} holds a NUL character, which PostgreSQL text can't."
+            )));
+        }
+        if s.len() > PG_STATEMENT_MAX {
+            return Err(Error::InvalidState(format!(
+                "Statement {n} is too long to run here ({} KB; at most {} KB). Import it as a \
+                 file instead.",
+                s.len() / 1024,
+                PG_STATEMENT_MAX / 1024
+            )));
+        }
+        all += s.len();
+    }
+    if all > PG_SQL_MAX {
+        return Err(Error::InvalidState(format!(
+            "That's too much SQL to run here at once (at most {} KB). Import it as a file \
+             instead.",
+            PG_SQL_MAX / 1024
+        )));
+    }
+    Ok(())
 }
 
 fn timed_out(done: usize, secs: u64) -> String {
@@ -336,7 +578,7 @@ fn timed_out(done: usize, secs: u64) -> String {
 }
 
 /// The engine's error, without the client's line numbers, saying which statement.
-fn engine_error(engine: DbEngine, stderr: &str, done: usize, secs: u64) -> String {
+fn engine_error(engine: DbEngine, stderr: &str, done: usize, secs: u64, read_only: bool) -> String {
     let line = stderr
         .lines()
         .find(|l| l.contains("ERROR"))
@@ -367,12 +609,14 @@ fn engine_error(engine: DbEngine, stderr: &str, done: usize, secs: u64) -> Strin
     } else {
         text
     };
-    let read_only =
-        text.contains("READ ONLY transaction") || text.contains("read-only transaction");
+    // Refused by the read-only transaction, or by the read-only user's rights.
+    let refused = text.contains("READ ONLY transaction")
+        || text.contains("read-only transaction")
+        || (read_only && (text.contains("denied") || text.contains("must be owner")));
     format!(
         "Statement {}: {text}{}",
         done + 1,
-        if read_only {
+        if refused {
             ". The query is read-only: allow changes to run it."
         } else {
             ""
@@ -410,15 +654,21 @@ fn mariadb_statements(out: &[u8], mark: &str) -> (Vec<StatementOut>, Option<u64>
     (statements, connection)
 }
 
-fn pg_statements(out: &[u8], mark: &str, null: &str) -> Vec<StatementOut> {
+/// PostgreSQL's statements from its output, and the backend's pid (the first result).
+fn pg_statements(out: &[u8], mark: &str, null: &str) -> (Vec<StatementOut>, Option<u64>) {
     let text = String::from_utf8_lossy(out);
-    output::psql_sections(&text, mark, null)
-        .into_iter()
+    let mut sections = output::psql_sections(&text, mark, null).into_iter();
+    let pid = sections
+        .next()
+        .and_then(|(set, _)| set?.rows.first()?.first()?.clone())
+        .and_then(|b| String::from_utf8(b).ok()?.trim().parse().ok());
+    let statements = sections
         .map(|(set, count)| StatementOut {
             sets: set.into_iter().collect(),
             rows: i64::try_from(count).ok(),
         })
-        .collect()
+        .collect();
+    (statements, pid)
 }
 
 /// Ends a connection the client left (it took too long, or printed too much).
@@ -431,7 +681,13 @@ async fn end_connection(inner: &Inner, t: &Target, connection: Option<u64>, app_
              WHERE USER = {} AND COMMAND = 'Query';\n",
             engines::quote_str(&t.user)
         ),
-        (DbEngine::Postgres, _) => format!(
+        // By its pid (and user, so never another's), else by the name it signed in with.
+        (DbEngine::Postgres, Some(pid)) => format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = {pid} AND \
+             usename = {};\n",
+            engines::pg_str(&t.user)
+        ),
+        (DbEngine::Postgres, None) => format!(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = {} \
              AND usename = {};\n",
             engines::pg_str(app_name),
@@ -453,9 +709,10 @@ async fn end_connection(inner: &Inner, t: &Target, connection: Option<u64>, app_
 /// Runs Valkey commands (one per line, arguments quoted with
 /// [`output::valkey_quote`]) as the target's user; a reply per command.
 pub(crate) async fn valkey(t: &Target, commands: &[String]) -> Result<Vec<output::Reply>> {
-    let cmd = client(t, true, "");
+    let folder = run_folder();
+    let cmd = client(t, true, "", &folder, &[]);
     let script: String = commands.iter().map(|c| format!("{c}\n")).collect();
-    let ran = run_client(t, &cmd, &script, SHORT).await?;
+    let ran = run_client(t, &cmd, &folder, &script, SHORT, |_| async {}).await?;
     if ran.timed_out {
         return Err(Error::Other(format!(
             "{} didn't answer within {} seconds.",
@@ -501,6 +758,7 @@ mod tests {
             "ERROR 1792 (25006) at line 7: Cannot execute statement in a READ ONLY transaction",
             1,
             30,
+            false,
         );
         assert_eq!(
             e,
@@ -512,6 +770,7 @@ mod tests {
             "psql:<stdin>:9: ERROR:  relation \"nope\" does not exist\nLINE 1: SELECT * FROM nope",
             0,
             30,
+            false,
         );
         assert_eq!(e, "Statement 1: relation \"nope\" does not exist");
         let e = engine_error(
@@ -519,6 +778,7 @@ mod tests {
             "psql:<stdin>:9: ERROR:  canceling statement due to statement timeout",
             2,
             5,
+            false,
         );
         assert_eq!(
             e,
@@ -529,6 +789,7 @@ mod tests {
             "ERROR 1969 (70100) at line 4: Query execution was interrupted (max_statement_time exceeded)",
             0,
             5,
+            false,
         );
         assert!(e.contains("longer than 5 seconds"));
     }
@@ -553,12 +814,58 @@ mod tests {
     }
 
     #[test]
-    fn clients_never_take_the_password_as_an_argument() {
-        let t = Target {
+    fn read_only_users_refusals_say_the_query_is_read_only() {
+        let e = engine_error(
+            DbEngine::Mariadb,
+            "ERROR 1142 (42000) at line 6: DELETE command denied to user 'a_ro'@'%' for table `a`.`t`",
+            0,
+            30,
+            true,
+        );
+        assert!(e.contains("The query is read-only"), "{e}");
+        let e = engine_error(
+            DbEngine::Postgres,
+            "ERROR:  permission denied for table t",
+            0,
+            30,
+            true,
+        );
+        assert!(e.contains("The query is read-only"), "{e}");
+        // Allowed to write, a refusal is just that.
+        let e = engine_error(
+            DbEngine::Postgres,
+            "ERROR:  permission denied for table t",
+            0,
+            30,
+            false,
+        );
+        assert!(!e.contains("read-only"), "{e}");
+    }
+
+    #[test]
+    fn postgres_statements_are_arguments_psql_never_reads_as_a_script() {
+        assert!(pg_fits(&["SELECT 1".into(), "SELECT $€$ ' $€$ \\! id #'".into()]).is_ok());
+        for bad in ["\\! id", "  \\copy t to '/tmp/x'", "SELECT 1\0"] {
+            assert!(pg_fits(&[bad.into()]).is_err(), "{bad}");
+        }
+        assert!(pg_fits(&["x".repeat(PG_STATEMENT_MAX + 1)]).is_err());
+        let many: Vec<String> = (0..11).map(|_| "x".repeat(PG_STATEMENT_MAX)).collect();
+        assert!(pg_fits(&many).is_err());
+        let out = format!("raptr_backend\n4242\nm 1\na\n1\nm 1\nm 0\n");
+        let (statements, pid) = pg_statements(out.as_bytes(), "m", "N");
+        assert_eq!(pid, Some(4242));
+        assert_eq!(statements.len(), 2);
+        assert_eq!(statements[0].sets[0].columns, ["a"]);
+        assert!(statements[1].sets.is_empty());
+        assert_eq!(pg_statements(b"", "m", "N").1, None);
+    }
+
+    fn target(engine: DbEngine) -> Target {
+        Target {
             host: DbHost {
                 id: "pg".into(),
                 name: "PostgreSQL".into(),
-                engine: DbEngine::Postgres,
+                engine,
                 version: "17".into(),
                 port: 15432,
                 ..DbHost::test()
@@ -573,40 +880,46 @@ mod tests {
             user: "a_ro".into(),
             password: "Secret123".into(),
             container: "c".into(),
-        };
-        for engine in [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey] {
-            let t = Target {
-                host: DbHost {
-                    engine,
-                    ..t.host.clone()
-                },
-                database: t.database.clone(),
-                user: t.user.clone(),
-                password: t.password.clone(),
-                container: t.container.clone(),
-            };
-            let cmd = client(&t, true, "app");
-            assert!(cmd.iter().all(|a| !a.contains("Secret123")), "{cmd:?}");
-            assert_eq!(cmd[0], "sh");
-            assert!(cmd[2].starts_with("IFS= read -r "));
-            assert!(cmd.iter().any(|a| a.contains("a_ro")));
+            _busy: None,
         }
-        let pg = client(&t, true, "app");
-        assert!(pg[4].contains("default_transaction_read_only=on"), "{pg:?}");
-        assert!(pg[4].contains("user='a_ro' dbname='a'"));
-        let maria = client(
-            &Target {
-                host: DbHost {
-                    engine: DbEngine::Mariadb,
-                    ..t.host.clone()
-                },
-                ..t
-            },
-            false,
-            "",
+    }
+
+    #[test]
+    fn clients_run_as_nobody_and_never_take_the_password_as_an_argument() {
+        let commands = ["SELECT 1".to_string()];
+        for engine in [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey] {
+            let t = target(engine);
+            let cmd = client(&t, true, "app", "/tmp/raptr-run.x", &commands);
+            assert!(cmd.iter().all(|a| !a.contains("Secret123")), "{cmd:?}");
+            assert_eq!(cmd[..2], ["sh", "-c"]);
+            assert!(cmd[2].contains("umask 077 && mkdir"), "{cmd:?}");
+            assert!(cmd[2].ends_with("exec \"$@\""), "{cmd:?}");
+            assert_eq!(cmd[4], "/tmp/raptr-run.x");
+            assert!(cmd.iter().any(|a| a.contains("a_ro")));
+            // The sign-in it reads first: the user's file and an empty line, or the
+            // password.
+            let first = sign_in(&t);
+            assert!(first.contains("Secret123") && first.ends_with('\n'));
+            assert!(!first.trim_end().contains("\n\n"));
+        }
+        let pg = client(
+            &target(DbEngine::Postgres),
+            true,
+            "app",
+            "/tmp/r",
+            &commands,
         );
+        assert_eq!(pg[5], "psql");
+        assert!(pg[6].contains("default_transaction_read_only=on"), "{pg:?}");
+        assert!(pg[6].contains("user='a_ro' dbname='a'"));
+        assert!(pg[6].contains("passfile='/tmp/r/sign-in'"));
+        // Each command its own -c, never stdin.
+        assert_eq!(pg[pg.len() - 2..], ["-c", "SELECT 1"]);
+        let maria = client(&target(DbEngine::Mariadb), false, "", "/tmp/r", &[]);
+        assert_eq!(maria[5], "mariadb");
+        assert_eq!(maria[6], "--defaults-file=/tmp/r/sign-in");
         assert!(maria.contains(&"--sandbox".to_string()));
         assert!(maria.contains(&"--local-infile=0".to_string()));
-        assert!(maria.contains(&"--no-defaults".to_string()));
+        assert!(sign_in(&target(DbEngine::Mariadb)).starts_with("[client]\nuser=a_ro\n"));
     }
 }

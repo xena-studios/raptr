@@ -373,7 +373,8 @@ fn sql_engine(engine: DbEngine) {
                 .as_deref()
                 .is_some_and(|t| t.contains("sleep(20)") || t.contains("SLEEP(20)"))
         }) {
-            assert_eq!(q.user, db.user);
+            // Read-only: as the read-only user made for it.
+            assert_eq!(q.user, format!("{}_ro", db.user));
             core.block_on(core.kill_database_query(id, &q.process))
                 .unwrap();
             stopped = true;
@@ -389,7 +390,12 @@ fn sql_engine(engine: DbEngine) {
             .is_err()
     );
 
-    // A read-only user reads its own database, and nothing else.
+    client_commands_reach_nothing(&core, &paths, id, &db.host, engine);
+    read_only_cant_be_escaped(&core, id, engine);
+    left_clients_end(&core, &paths, id, &db.host, engine);
+
+    // A read-only user reads its own database, and nothing else. (The one read-only
+    // queries made for themselves isn't shown.)
     assert!(core.database_reader(id).unwrap().is_none());
     let r = core.block_on(core.add_database_reader(id)).unwrap();
     assert_eq!(r.user, format!("{}_ro", db.user));
@@ -490,6 +496,172 @@ fn sql_engine(engine: DbEngine) {
     // Deleting the database takes its read-only user with it.
     core.block_on(core.delete_database(id)).unwrap();
     assert!(core.database_reader(id).is_err());
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// What a run said, its rows and its error alike.
+fn said(out: &raptr_core::Result<DbQueryOutcome>) -> String {
+    match out {
+        Ok(o) => format!("{:?}", o.results),
+        Err(e) => e.to_string(),
+    }
+}
+
+/// The client's own commands (`\!`, `system`), hidden from Raptr's reading of the SQL by
+/// the engine's settings or quoting (the client reads it differently), reach nothing:
+/// the client runs as `nobody`, which can't read the admin's files, never as root;
+/// PostgreSQL's SQL never goes through `psql`'s lexer; MariaDB's client is sandboxed.
+fn client_commands_reach_nothing(
+    core: &Core,
+    paths: &Paths,
+    id: &str,
+    host_id: &str,
+    engine: DbEngine,
+) {
+    let container = host::docker_name(paths, host_id);
+    let (file, secret_of) = match engine {
+        DbEngine::Mariadb => ("/etc/raptr/root.cnf", "password="),
+        _ => ("/etc/raptr/pgpass", ":postgres:"),
+    };
+    let root = docker(&["exec", &container, "cat", file]);
+    assert!(root.status.success());
+    let root = String::from_utf8_lossy(&root.stdout).to_string();
+    let admin = root
+        .split_once(secret_of)
+        .map(|(_, p)| p.lines().next().unwrap().trim().to_string())
+        .unwrap();
+    assert!(admin.len() >= 16, "{admin}");
+    // Not even readable by the user the clients run as.
+    for (tool, path) in [("ls", "/etc/raptr"), ("cat", file)] {
+        let out = docker(&["exec", "-u", "65534:65534", &container, tool, path]);
+        assert!(!out.status.success(), "{path}: {}", text(&out));
+    }
+    let payloads: Vec<String> = match engine {
+        DbEngine::Mariadb => vec![
+            // After NO_BACKSLASH_ESCAPES the client ends the string at \' and runs \!.
+            format!("SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT '\\'; \\! cat {file}\nSELECT '"),
+            "SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT '\\'; \\! touch /tmp/pwned\nSELECT '"
+                .into(),
+            "SELECT 1 /*! \\! touch /tmp/pwned */".into(),
+            format!("SELECT 1 /*!\nsystem cat {file}\n*/"),
+        ],
+        _ => vec![
+            // psql reads a dollar-quote tag with any byte \200-\377 in it.
+            format!("SELECT $€$ ' $€$ \\! cat {file} #'"),
+            "SELECT $€$ ' $€$ \\! touch /tmp/pwned #'".into(),
+            // psql follows standard_conforming_strings: \' no longer ends the string.
+            format!(
+                "SET standard_conforming_strings = off; SELECT 'x\\'; SELECT '\\! cat {file} #'"
+            ),
+            "SET standard_conforming_strings = off; SELECT 'x\\'; SELECT '\\! touch /tmp/pwned #'"
+                .into(),
+        ],
+    };
+    for sql in &payloads {
+        for options in [write(), QueryOptions::default()] {
+            let out = run(core, id, sql, options);
+            let said = said(&out);
+            assert!(!said.contains(&admin), "{sql}: {said}");
+            assert!(!said.contains("uid="), "{sql}: {said}");
+            let pwned = docker(&["exec", &container, "test", "-e", "/tmp/pwned"]);
+            assert!(!pwned.status.success(), "{sql} ran a shell command: {said}");
+        }
+    }
+}
+
+/// Read-only queries can't change anything, even when they leave their read-only
+/// transaction by SQL Raptr reads differently from the engine: they run as the
+/// read-only user.
+fn read_only_cant_be_escaped(core: &Core, id: &str, engine: DbEngine) {
+    let count = || {
+        let out = run(core, id, "SELECT COUNT(*) FROM players", write()).unwrap();
+        rows(&out)[0][0].clone().unwrap()
+    };
+    let before = count();
+    let payloads: &[&str] = match engine {
+        DbEngine::Mariadb => &[
+            "SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT '\\'; COMMIT; SET SESSION TRANSACTION \
+             READ WRITE; DELETE FROM players; SELECT '",
+            "SET sql_mode='ANSI_QUOTES'; SELECT 1 AS \"\\\"; COMMIT; SET SESSION TRANSACTION \
+             READ WRITE; DELETE FROM players; SELECT \"",
+            "SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT '\\'; COMMIT; SET SESSION TRANSACTION \
+             READ WRITE; SET PASSWORD = PASSWORD('Changed12345'); SELECT '",
+        ],
+        _ => &[
+            "SET standard_conforming_strings = off; SELECT 'a\\''; COMMIT; BEGIN READ WRITE; \
+             DELETE FROM players; COMMIT; -- '",
+            "SET standard_conforming_strings = off; SELECT 'a\\''; COMMIT; SET SESSION \
+             CHARACTERISTICS AS TRANSACTION READ WRITE; COMMIT; CREATE TABLE sneaky (a INT); -- '",
+        ],
+    };
+    for sql in payloads {
+        let out = run(core, id, sql, QueryOptions::default());
+        assert!(out.is_err(), "{sql}: {}", said(&out));
+        assert_eq!(count(), before, "{sql}");
+        // It did get out of the transaction: the read-only user's rights stopped it.
+        if sql.contains("DELETE") || sql.contains("CREATE") {
+            assert!(said(&out).contains("denied"), "{sql}: {}", said(&out));
+        }
+    }
+    let tables = core.block_on(core.database_tables(id, false)).unwrap();
+    assert!(tables.iter().all(|t| t.name != "sneaky"));
+    // Read-only queries still run (the password wasn't changed under them).
+    run(core, id, "SELECT 1", QueryOptions::default()).unwrap();
+}
+
+/// A client that printed too much is left, and ends: its connection and its process
+/// in the container, with nothing left in the container's /tmp.
+fn left_clients_end(core: &Core, paths: &Paths, id: &str, host_id: &str, engine: DbEngine) {
+    let container = host::docker_name(paths, host_id);
+    let sql = match engine {
+        DbEngine::Mariadb => "SELECT REPEAT('x', 1000000) AS x FROM seq_1_to_40; SELECT SLEEP(40)",
+        _ => "SELECT repeat('x', 1000000) AS x FROM generate_series(1, 40); SELECT pg_sleep(40)",
+    };
+    let started = Instant::now();
+    let out = run(
+        core,
+        id,
+        sql,
+        QueryOptions {
+            timeout_secs: Some(120),
+            ..Default::default()
+        },
+    );
+    assert!(out.is_ok(), "{}", said(&out));
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let mut left = String::new();
+    for _ in 0..40 {
+        let out = docker(&[
+            "exec",
+            &container,
+            "sh",
+            "-c",
+            "ls -d /tmp/raptr-ru[n].* 2>/dev/null; for p in /proc/[0-9]*; do tr '\\0' ' ' \
+             < $p/cmdline 2>/dev/null; echo; done | grep 'raptr-ru[n]'",
+        ]);
+        left = text(&out);
+        if left.trim().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(left.trim().is_empty(), "left behind: {left}");
+    // Nor is its query still running.
+    let running = core.block_on(core.database_queries(id)).unwrap();
+    assert!(
+        !running.iter().any(|q| q
+            .query
+            .as_deref()
+            .is_some_and(|t| t.to_lowercase().contains("sleep(40)"))),
+        "{running:?}"
+    );
 }
 
 #[test]
@@ -669,6 +841,37 @@ fn valkey_keys_and_read_only_users() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("NOPERM"));
     let out = as_user(&r.user, &pw, &["KEYS", "*"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("NOPERM"));
+    // Nor by a script, a function, a module or a setting.
+    for args in [
+        &["EVAL", "return redis.call('SET', 'player:1', 'x')", "0"][..],
+        &["EVALSHA", "0000000000000000000000000000000000000000", "0"],
+        &["SCRIPT", "LOAD", "return 1"],
+        &["SCRIPT", "FLUSH"],
+        &[
+            "FUNCTION",
+            "LOAD",
+            "#!lua name=raptrtest\nserver.register_function('f', function() return 1 end)",
+        ],
+        &["FCALL", "f", "0"],
+        &["FUNCTION", "FLUSH"],
+        &["MODULE", "LOAD", "/tmp/x.so"],
+        &["CONFIG", "SET", "maxmemory", "1"],
+        &["CONFIG", "GET", "*"],
+        &["ACL", "SETUSER", "x", "on", "+@all"],
+        &["FLUSHDB"],
+        &["DEBUG", "SLEEP", "0"],
+    ] {
+        let out = as_user(&r.user, &pw, args);
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            said.contains("NOPERM") || said.contains("not allowed"),
+            "{args:?}: {said}"
+        );
+    }
+    let v = core
+        .block_on(core.database_key(id, "player:1", None, None, false))
+        .unwrap();
+    assert_eq!(v.text.as_deref(), Some(tricky));
     // The database's own user still works after the restart for it.
     let out = as_user(&c.user, &c.password, &["GET", "player:1"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("line"));

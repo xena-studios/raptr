@@ -2,6 +2,12 @@
 //! comments understood the way each engine reads them), checked before it's run, and the
 //! values and names Raptr writes into its own SQL, quoted.
 //!
+//! The checks are for clear messages, not what keeps a query in bounds: they read SQL
+//! as Raptr does, which an engine or its client can read differently (settings like
+//! `NO_BACKSLASH_ESCAPES` or `standard_conforming_strings` change where strings end).
+//! What keeps it in bounds is how it runs (see `run`): the client as `nobody`, never
+//! reading PostgreSQL's SQL as a script, and read-only queries as the read-only user.
+//!
 //! The checks:
 //! - Never the client's own commands (`\…`, MariaDB's `use`, `connect`, `source`…): the
 //!   SQL goes through the engine's client in its container, and those reach outside the
@@ -329,6 +335,9 @@ pub fn check(engine: DbEngine, statements: &[Statement], write: bool) -> Result<
         if (first == "SET" || first == "RESET") && s.words.iter().any(|w| changes_transaction(w)) {
             return read_only("changes how transactions run");
         }
+        if s.words.iter().any(|w| w == "PASSWORD") {
+            return read_only("changes a password");
+        }
     }
     Ok(())
 }
@@ -509,6 +518,8 @@ mod tests {
             "EXECUTE IMMEDIATE 'DELETE FROM t'",
             "LOCK TABLES t WRITE",
             "/*!50000 SET SESSION TRANSACTION READ WRITE */",
+            "SET PASSWORD = PASSWORD('x')",
+            "ALTER USER CURRENT_USER() IDENTIFIED BY PASSWORD 'x'",
         ] {
             assert!(checked(M, sql, false).is_err(), "{sql}");
             assert!(
