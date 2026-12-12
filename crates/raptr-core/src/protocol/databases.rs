@@ -470,7 +470,8 @@ pub struct DatabaseBackup {
 pub struct DatabaseImport {
     /// The database's id, from databases_list.
     pub id: String,
-    /// A .sql or .sql.gz file on this computer (absolute path).
+    /// A .sql or .sql.gz file on this computer (absolute path); for Valkey, a .rdb
+    /// snapshot, which replaces all its data.
     pub file: String,
     /// Must be true: the file's SQL runs in the database. Ask the user first.
     #[serde(default)]
@@ -483,8 +484,8 @@ pub struct DatabaseImport {
 pub struct DatabaseExport {
     /// The database's id, from databases_list.
     pub id: String,
-    /// A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a
-    /// new file's path ending in .sql.gz. Nothing there is replaced.
+    /// A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in (Valkey:
+    /// `.rdb`), or a new file's path ending in .sql.gz (.rdb). Nothing there is replaced.
     pub to: String,
     /// AI tools: must be true (the database's data is written to a file on this
     /// computer, which could be a server's folder). Ask the user first.

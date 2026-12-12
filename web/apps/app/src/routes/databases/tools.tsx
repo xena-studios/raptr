@@ -1,6 +1,7 @@
 // One database's own tools, on its host's page and a server's Databases tab: browse it
 // (its own page), put it back
-// from any backup that holds it, run a .sql file into it, save it to one, and follow the
+// from any backup that holds it, run a .sql file into it (Valkey: load a .rdb), save it
+// to one, and follow the
 // imports and exports under way (with a way to stop them).
 import type { DatabaseJobsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
@@ -77,27 +78,22 @@ export function DatabaseTools({ db }: { db: Database }) {
         >
           <RotateCcw data-icon="inline-start" /> Restore…
         </Button>
-        {/* Valkey's data isn't SQL: its host's backups keep it. */}
-        {db.engine !== "valkey" && (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={`Import into ${db.name}`}
-              onClick={() => setOpen("import")}
-            >
-              <Upload data-icon="inline-start" /> Import…
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={`Export ${db.name}`}
-              onClick={() => setOpen("export")}
-            >
-              <Download data-icon="inline-start" /> Export…
-            </Button>
-          </>
-        )}
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Import into ${db.name}`}
+          onClick={() => setOpen("import")}
+        >
+          <Upload data-icon="inline-start" /> Import…
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Export ${db.name}`}
+          onClick={() => setOpen("export")}
+        >
+          <Download data-icon="inline-start" /> Export…
+        </Button>
       </div>
       <Jobs db={db} />
       <RestoreDialog db={db} open={open === "restore"} onClose={() => setOpen(null)} />
@@ -202,8 +198,29 @@ function RestoreDialog({
   );
 }
 
-/** Import from a .sql file, or export to a folder or a .sql.gz file: a path, picked on
- *  the desktop or typed in a browser. */
+/** What an engine's import and export files are: SQL, or Valkey's snapshots. */
+function fileKind(db: Database) {
+  if (db.engine === "valkey")
+    return {
+      ext: ".rdb",
+      filter: { name: "Valkey snapshot", extensions: ["rdb"] },
+      importHelp: "A .rdb snapshot on this computer, as Valkey and Redis save them.",
+      importSays: `It replaces all of ${db.name}'s keys. Valkey checks the file first, its host is backed up first, and if it doesn't load it's put back as it was.`,
+      exportSays: "Its keys, saved as a .rdb snapshot. Nothing there is replaced.",
+      placeholder: "/path/to/dump.rdb",
+    };
+  return {
+    ext: ".sql.gz",
+    filter: { name: "SQL", extensions: ["sql", "gz"] },
+    importHelp: "A .sql or .sql.gz file on this computer.",
+    importSays: `The file's SQL runs in ${db.name}, as its own user. Its host is backed up first, and if the file fails it's put back as it was.`,
+    exportSays: "Its tables and data, saved as a .sql.gz file. Nothing there is replaced.",
+    placeholder: "/path/to/dump.sql.gz",
+  };
+}
+
+/** Import from a .sql file (Valkey: .rdb), or export to a folder or a .sql.gz (.rdb)
+ *  file: a path, picked on the desktop or typed in a browser. */
 function PathDialog({
   db,
   kind,
@@ -220,6 +237,7 @@ function PathDialog({
     if (open) setPath("");
   }, [open]);
   const importing = kind === "import";
+  const files = fileKind(db);
   const start = useAction({
     run: () =>
       importing
@@ -236,7 +254,7 @@ function PathDialog({
       importing
         ? {
             title: `Pick a file to import into ${db.name}`,
-            filters: [{ name: "SQL", extensions: ["sql", "gz"] }],
+            filters: [files.filter],
           }
         : { folder: true, title: `Pick a folder to save ${db.name} in` },
     );
@@ -256,8 +274,8 @@ function PathDialog({
             <DialogTitle>{importing ? `Import into ${db.name}` : `Export ${db.name}`}</DialogTitle>
             <DialogDescription>
               {importing
-                ? `The file's SQL runs in ${db.name}, as its own user. Its host is backed up first, and if the file fails it's put back as it was.${servers ? ` ${servers} must be stopped.` : ""}`
-                : "Its tables and data, saved as a .sql.gz file. Nothing there is replaced."}
+                ? `${files.importSays}${servers ? ` ${servers} must be stopped.` : ""}`
+                : files.exportSays}
             </DialogDescription>
           </DialogHeader>
           <Field
@@ -265,15 +283,15 @@ function PathDialog({
             htmlFor={inputId}
             help={
               importing
-                ? "A .sql or .sql.gz file on this computer."
-                : `In a folder it's saved as ${db.name}-<date>.sql.gz; or give a file name ending in .sql.gz.`
+                ? files.importHelp
+                : `In a folder it's saved as ${db.name}-<date>${files.ext}; or give a file name ending in ${files.ext}.`
             }
           >
             <div className="flex gap-2">
               <Input
                 id={inputId}
                 autoFocus={!canPick}
-                placeholder={importing ? "/path/to/dump.sql.gz" : "/path/to/folder"}
+                placeholder={importing ? files.placeholder : "/path/to/folder"}
                 value={path}
                 onChange={(e) => setPath(e.target.value)}
                 className="font-mono text-xs"

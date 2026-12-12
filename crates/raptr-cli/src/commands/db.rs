@@ -116,9 +116,9 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
         }
         Some("import") => {
             let id = args.get(1).context("which database? see `raptr db ls`")?;
-            let file = args
-                .get(2)
-                .context("which file? raptr db import <database> <file.sql | file.sql.gz>")?;
+            let file = args.get(2).context(
+                "which file? raptr db import <database> <file.sql | file.sql.gz | file.rdb>",
+            )?;
             let file = absolute(file)?;
             run_job(
                 paths,

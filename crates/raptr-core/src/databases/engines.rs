@@ -809,10 +809,93 @@ pub fn host_dump_file(engine: DbEngine, database: &str) -> (String, bool) {
     }
 }
 
-/// Whether a database of the engine can be imported from and exported to an SQL file.
-/// Valkey's data isn't SQL: its host's backups are how it's kept and put back.
+/// Whether a database of the engine is imported from and exported to an SQL file.
+/// Valkey's data isn't SQL: it's imported and exported as its own snapshot (`.rdb`).
 pub fn has_sql_files(engine: DbEngine) -> bool {
     engine != DbEngine::Valkey
+}
+
+/// The file names an import of the engine takes (lower case).
+pub fn import_extensions(engine: DbEngine) -> &'static [&'static str] {
+    match engine {
+        DbEngine::Mariadb | DbEngine::Postgres => &[".sql", ".sql.gz", ".gz"],
+        DbEngine::Valkey => &[".rdb"],
+    }
+}
+
+/// What an export of the engine's file name ends with: SQL gzipped by Raptr, Valkey's
+/// snapshot as it is (compressed already).
+pub fn export_extension(engine: DbEngine) -> &'static str {
+    match engine {
+        DbEngine::Mariadb | DbEngine::Postgres => ".sql.gz",
+        DbEngine::Valkey => ".rdb",
+    }
+}
+
+/// Whether Raptr gzips an export of the engine ([`export_extension`]).
+pub fn export_gzipped(engine: DbEngine) -> bool {
+    export_extension(engine).ends_with(".gz")
+}
+
+/// Whether a file starts as a Valkey snapshot does: `REDIS` and a 4-digit version, or
+/// (newer releases) `VALKEY` and a 3-digit one.
+pub fn is_valkey_snapshot(head: &[u8]) -> bool {
+    let digits = |b: &[u8]| !b.is_empty() && b.iter().all(u8::is_ascii_digit);
+    match (head.get(..5), head.get(..6)) {
+        (Some(b"REDIS"), _) => head.get(5..9).is_some_and(digits),
+        (_, Some(b"VALKEY")) => head.get(6..9).is_some_and(digits),
+        _ => false,
+    }
+}
+
+/// How many bytes [`is_valkey_snapshot`] looks at.
+pub const SNAPSHOT_HEAD: usize = 9;
+
+/// Reads a Valkey snapshot (on stdin) through and checks it the way Valkey would load
+/// it (`valkey-check-rdb`), in a folder of its own that's removed after. Run as
+/// [`UNPRIVILEGED_USER`]; fails for a file this Valkey can't load.
+pub fn check_snapshot_command() -> Vec<String> {
+    vec![
+        "sh".into(),
+        "-c".into(),
+        "umask 077 && d=$(mktemp -d /tmp/raptr-job.XXXXXXXX) || exit 2; \
+         cat > \"$d/import.rdb\" && valkey-check-rdb \"$d/import.rdb\" >&2; r=$?; \
+         rm -rf \"$d\"; exit $r"
+            .into(),
+    ]
+}
+
+/// How an export runs: as the admin (MariaDB's and PostgreSQL's dumps), or as the
+/// database's user from [`UNPRIVILEGED_USER`] reading its password on stdin (Valkey's).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportRun {
+    pub cmd: Vec<String>,
+    pub input: Option<String>,
+    pub unprivileged: bool,
+}
+
+/// [`export_command`], with how it runs. `auth` is Valkey's user.
+pub fn export_run(engine: DbEngine, database: &str, auth: Option<(&str, &str)>) -> ExportRun {
+    match (engine, auth) {
+        (DbEngine::Valkey, Some((user, password))) => ExportRun {
+            cmd: vec![
+                "valkey-cli".into(),
+                "--no-auth-warning".into(),
+                "--user".into(),
+                user.to_string(),
+                "--askpass".into(),
+                "--rdb".into(),
+                "-".into(),
+            ],
+            input: Some(format!("{password}\n")),
+            unprivileged: true,
+        },
+        _ => ExportRun {
+            cmd: export_command(engine, database),
+            input: None,
+            unprivileged: false,
+        },
+    }
 }
 
 /// An export of one database to a file people keep (gzipped by Raptr): its tables,
@@ -1470,6 +1553,29 @@ mod tests {
         assert_eq!(part.input.as_deref(), Some("pw\n"));
         assert_eq!(host_dump_file(vk, "c"), ("dump.rdb".to_string(), false));
         assert!(!has_sql_files(vk) && has_sql_files(pg));
+        // Valkey's files are its snapshots, read and written as its user, as nobody.
+        assert_eq!(import_extensions(vk), [".rdb"]);
+        assert_eq!(export_extension(vk), ".rdb");
+        assert!(!export_gzipped(vk) && export_gzipped(pg));
+        let run = export_run(vk, "c", Some(("c", "pw")));
+        assert!(run.unprivileged);
+        assert_eq!(run.input.as_deref(), Some("pw\n"));
+        assert!(run.cmd.iter().all(|a| a != "pw"));
+        assert!(run.cmd.ends_with(&["--rdb".into(), "-".into()]));
+        assert!(!export_run(pg, "a", None).unprivileged);
+        assert!(is_valkey_snapshot(b"REDIS0011\xfa"));
+        assert!(is_valkey_snapshot(b"VALKEY080"));
+        for bad in [
+            &b"REDIS"[..],
+            b"REDIS00x1",
+            b"VALKEY08",
+            b"SQLite format 3",
+            b"",
+        ] {
+            assert!(!is_valkey_snapshot(bad), "{bad:?}");
+        }
+        let check = check_snapshot_command();
+        assert!(check[2].contains("valkey-check-rdb") && check[2].contains("rm -rf"));
         // Whole files: copied as they are.
         let mut out = Vec::new();
         assert!(extract_one(vk, "c", &mut &b"REDIS0011"[..], &mut out).unwrap());

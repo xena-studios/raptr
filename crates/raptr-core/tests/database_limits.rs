@@ -215,3 +215,161 @@ fn postgres_dollar_quotes_in_the_editor_and_imports() {
     .unwrap();
     assert_eq!(values(&out), ["x;y"]);
 }
+
+/// Valkey: every change on disk within a second (a crash right after a write keeps it),
+/// a host from before that turned on keeps its data, backups still go back, `.rdb`
+/// exports and imports (a broken file changes nothing), and read-only users added and
+/// removed while it keeps running.
+#[test]
+fn valkey_append_only_files_and_import_export() {
+    use raptr_core::databases::api::HostAction;
+    if !enabled() {
+        return;
+    }
+    let (dir, core) = common::setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let db = core
+        .block_on(core.create_database_with(Some(DbEngine::Valkey), None, "cache", None))
+        .unwrap();
+    let id = db.id.as_str();
+    let name = host::docker_name(&paths, &db.host);
+    let get = |key: &str| {
+        core.block_on(core.database_key(id, key, None, None, false))
+            .ok()
+            .and_then(|v| v.text)
+    };
+    let set = |key: &str, value: &str| {
+        core.block_on(core.set_database_key(id, key, value, None))
+            .unwrap();
+    };
+    set("a", "1");
+    let ls = |path: &str| text(&docker(&["exec", &name, "ls", path]));
+    assert!(ls("/data/appendonlydir").contains("appendonly.aof.manifest"));
+
+    // Killed a moment after a write: the write is there after the next start.
+    set("b", "2");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(docker(&["kill", &name]).status.success());
+    core.block_on(core.db_host_power(&db.host, HostAction::Start))
+        .unwrap();
+    assert_eq!(get("b").as_deref(), Some("2"));
+
+    // A host from before: no append-only file, only its snapshot. It keeps its data.
+    core.block_on(core.db_host_power(&db.host, HostAction::Stop))
+        .unwrap();
+    let volume = text(&docker(&[
+        "inspect",
+        "-f",
+        "{{range .Mounts}}{{.Name}}{{end}}",
+        &name,
+    ]));
+    let image = text(&docker(&["inspect", "-f", "{{.Config.Image}}", &name]));
+    let wiped = docker(&[
+        "run",
+        "--rm",
+        "-v",
+        &format!("{volume}:/data"),
+        "--entrypoint",
+        "rm",
+        &image,
+        "-rf",
+        "/data/appendonlydir",
+    ]);
+    assert!(wiped.status.success(), "{}", text(&wiped));
+    core.block_on(core.db_host_power(&db.host, HostAction::Start))
+        .unwrap();
+    assert_eq!(get("a").as_deref(), Some("1"));
+    assert_eq!(get("b").as_deref(), Some("2"));
+    assert!(ls("/data/appendonlydir").contains("appendonly.aof.manifest"));
+
+    // A backup still goes back over what's there.
+    let backup = core.block_on(core.backup_db_host(&db.host)).unwrap();
+    set("a", "changed");
+    core.block_on(core.restore_db_host(&db.host, &backup.name))
+        .unwrap();
+    assert_eq!(get("a").as_deref(), Some("1"));
+    // And stays after another start (it's in the append-only file now).
+    core.block_on(core.db_host_power(&db.host, HostAction::Restart))
+        .unwrap();
+    assert_eq!(get("a").as_deref(), Some("1"));
+
+    // Exported as a snapshot, then imported over later changes.
+    let files = tempfile::tempdir().unwrap();
+    let exported = wait_job(
+        core.export_database(id, &files.path().to_string_lossy())
+            .unwrap(),
+    );
+    assert_eq!(exported.state, DatabaseJobState::Done, "{exported:?}");
+    assert!(exported.file.ends_with(".rdb"), "{}", exported.file);
+    let bytes = std::fs::read(&exported.file).unwrap();
+    assert!(bytes.starts_with(b"REDIS") || bytes.starts_with(b"VALKEY"));
+    set("c", "3");
+    core.block_on(core.delete_database_key(id, "a")).unwrap();
+    let imported = wait_job(core.import_database(id, &exported.file).unwrap());
+    assert_eq!(imported.state, DatabaseJobState::Done, "{imported:?}");
+    assert_eq!(get("a").as_deref(), Some("1"));
+    assert_eq!(get("c"), None);
+    assert!(
+        core.db_host_backups(&db.host)
+            .unwrap()
+            .iter()
+            .any(|b| b.label.as_deref() == Some("Before importing into cache"))
+    );
+    // A file that only starts like one: Valkey's check refuses it, nothing changes.
+    let broken = files.path().join("broken.rdb");
+    std::fs::write(&broken, b"REDIS0011\xfa\x09garbage-not-a-snapshot").unwrap();
+    set("d", "4");
+    let failed = wait_job(core.import_database(id, &broken.to_string_lossy()).unwrap());
+    assert_eq!(failed.state, DatabaseJobState::Failed, "{failed:?}");
+    assert!(failed.error.unwrap_or_default().contains("can't load"));
+    assert_eq!(get("d").as_deref(), Some("4"));
+    // Not a snapshot at all: refused before it starts.
+    let sql = files.path().join("dump.rdb");
+    std::fs::write(&sql, "SELECT 1;").unwrap();
+    assert!(core.import_database(id, &sql.to_string_lossy()).is_err());
+
+    // A read-only user, added and removed without a restart.
+    let started = || text(&docker(&["inspect", "-f", "{{.State.StartedAt}}", &name]));
+    let before = started();
+    let r = core.block_on(core.add_database_reader(id)).unwrap();
+    let pw = core.database_reader_password(id).unwrap();
+    let as_reader = |args: &[&str]| {
+        let mut all = vec![
+            "exec",
+            "-e",
+            "REDISCLI_AUTH",
+            name.as_str(),
+            "valkey-cli",
+            "--no-auth-warning",
+            "--user",
+            r.user.as_str(),
+        ];
+        all.extend_from_slice(args);
+        let out = Command::new("docker")
+            .env("REDISCLI_AUTH", &pw)
+            .args(&all)
+            .output()
+            .unwrap();
+        text(&out)
+    };
+    assert_eq!(as_reader(&["GET", "d"]), "4");
+    assert!(as_reader(&["SET", "d", "5"]).contains("NOPERM"));
+    core.block_on(core.rotate_database_reader(id)).unwrap();
+    core.block_on(core.remove_database_reader(id)).unwrap();
+    assert!(as_reader(&["GET", "d"]).contains("WRONGPASS"));
+    assert_eq!(started(), before, "the host restarted");
+    // The users file is what the next start reads: still no read-only user.
+    core.block_on(core.db_host_power(&db.host, HostAction::Restart))
+        .unwrap();
+    assert!(as_reader(&["GET", "d"]).contains("WRONGPASS"));
+    assert_eq!(get("d").as_deref(), Some("4"));
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout).trim(),
+        String::from_utf8_lossy(&out.stderr).trim()
+    )
+}

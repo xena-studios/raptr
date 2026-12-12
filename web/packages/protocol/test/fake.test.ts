@@ -284,6 +284,17 @@ describe("the fake engine", () => {
       .call("database_create", { label: "more", host: "valkey-smp-cache" })
       .catch((e) => e);
     expect((full as RpcError).message).toMatch(/holds one/);
+    // Its files are .rdb snapshots, not SQL.
+    const sqlFile = await raptr
+      .call("database_import", { id: vk.id, file: "/tmp/dump.sql", confirm: true })
+      .catch((e) => e);
+    expect((sqlFile as RpcError).message).toMatch(/\.rdb/);
+    const exported = await raptr.call("database_export", { id: vk.id, to: "/tmp/exports" });
+    const jobs = await raptr.call("database_jobs", { id: vk.id });
+    expect(jobs.find((j) => j.job === exported.job)?.file).toMatch(
+      /^\/tmp\/exports\/smp_cache-\d{4}-\d{2}-\d{2}\.rdb$/,
+    );
+    await raptr.call("database_job_cancel", { job: exported.job });
     await raptr.call("database_delete", { id: "valkey-smp-cache/smp_cache", confirm: true });
     const after = await raptr.call("db_hosts_list");
     expect(after.some((h) => h.id === "valkey-smp-cache")).toBe(false);
