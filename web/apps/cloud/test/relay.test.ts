@@ -435,4 +435,24 @@ describe("revocation and unlinking", () => {
     expect(await back.next("unlink")).toEqual({ t: "unlink" });
     expect((await back.waitClose()).code).toBe(4004);
   });
+
+  it("an engine that unlinks itself leaves the list, and its sessions close", async () => {
+    const { ada, machine, engine } = await setup();
+    const { client } = await openE2ESession(ada, machine, engine, await cloudKey());
+    engine.send({ t: "unlink" });
+    expect((await engine.waitClose()).code).toBe(4004);
+    expect((await client.waitClose()).code).toBe(4004);
+    expect((await ada.api.get("/v1/machines")).body).toEqual([]);
+    expect((await ada.api.post(`/v1/machines/${machine.id}/token`)).status).toBe(404);
+  });
+
+  it("an unlink frame before auth is refused like any other", async () => {
+    const ada = await signUp();
+    const machine = await pair(ada);
+    const e = await mustOpen(`/v1/machines/${machine.id}/engine`);
+    await e.next("nonce");
+    e.send({ t: "unlink" });
+    expect((await e.waitClose()).code).toBe(4001);
+    expect((await ada.api.get("/v1/machines")).body).toHaveLength(1);
+  });
 });

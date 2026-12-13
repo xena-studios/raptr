@@ -6,6 +6,7 @@ pub mod create;
 pub mod db;
 pub mod egg;
 pub mod game;
+pub mod link;
 pub mod machines;
 pub mod proxy;
 pub mod remote;

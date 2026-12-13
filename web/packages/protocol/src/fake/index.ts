@@ -999,6 +999,17 @@ export class FakeEngine implements Transport {
     );
   }
   private playit: Result<"playit_account"> = { state: "not_linked", url: null, error: null };
+  private link: Result<"link_status"> = {
+    state: "not_linked",
+    code: null,
+    url: null,
+    expires_at: null,
+    cloud_url: null,
+    machine_id: null,
+    connection: null,
+    sessions: 0,
+    error: null,
+  };
 
   private nextJob = 0;
 
@@ -3014,8 +3025,63 @@ export class FakeEngine implements Transport {
     machine_install: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
     machine_start: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
     machine_update: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
+
+    // Raptr Cloud: linking moves on from a code to linked after a few seconds.
+    link_status: () => this.link,
+    link_start: ({ cloud_url }) => {
+      if (this.link.state === "linked") {
+        throw new RpcError(
+          ErrorCode.Failed,
+          "this machine is already linked to Raptr Cloud; unlink it first (raptr unlink)",
+        );
+      }
+      const cloud = cloud_url ?? "https://api.raptr.dev";
+      this.link = {
+        ...this.link,
+        state: "pairing",
+        code: "ABCD-EFGH",
+        url: "https://app.raptr.dev/pair?code=ABCD-EFGH",
+        expires_at: Math.floor(Date.now() / 1000) + 600,
+        cloud_url: cloud,
+        error: null,
+      };
+      this.later(4000, () => {
+        if (this.link.state !== "pairing") return;
+        this.link = {
+          ...this.link,
+          state: "linked",
+          code: null,
+          url: null,
+          expires_at: null,
+          machine_id: "mch_fakefakefakefakefakefake",
+          connection: "connected",
+        };
+        this.emit({ type: "link_changed" });
+      });
+      return this.link;
+    },
+    link_cancel: () => {
+      if (this.link.state === "pairing") this.link = { ...this.link, ...NOT_LINKED };
+      return this.link;
+    },
+    unlink: () => {
+      this.link = { ...this.link, ...NOT_LINKED };
+      return this.link;
+    },
   };
 }
+
+const NOT_LINKED = {
+  state: "not_linked",
+  code: null,
+  url: null,
+  expires_at: null,
+  cloud_url: null,
+  machine_id: null,
+  connection: null,
+  sessions: 0,
+  error: null,
+} as const;
 
 /** What a server of this egg has besides the basics, as the engine says: players and
  *  worlds for Minecraft servers (not proxies), the optimizer for Java ones. */

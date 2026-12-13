@@ -92,8 +92,15 @@ getrandom = "0.4"
 # (ECDSA P-256 with ring, already here for rustls).
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 socket2 = "0.6"
-# Checks the signature on Raptr's own update manifest (latest.json).
-# Tests only: makes a throwaway key pair to sign a test manifest.
+# Raptr Cloud (Link): the engine's outbound WebSocket (rustls with ring, our own config),
+# its signatures (Ed25519) and end-to-end encryption (P-256 ECDH, HKDF-SHA256,
+# AES-256-GCM). The crypto crates are the versions russh already brings.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
+webpki-roots = "1"
+ed25519-dalek = "3"
+p256 = { version = "0.14", default-features = false, features = ["std", "ecdh"] }
+hkdf = "0.13"
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 
 [profile.release]
 lto = "thin"

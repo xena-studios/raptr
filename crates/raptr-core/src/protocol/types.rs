@@ -1084,7 +1084,7 @@ pub struct EggExported {
 
 // Events -----------------------------------------------------------------------------
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Subscribe {
     /// Only these servers' events (all servers when left out). Events about the list of
@@ -1219,6 +1219,9 @@ pub enum Event {
         machine: String,
         line: String,
     },
+    /// Linking to Raptr Cloud moved on (a code, linked, unlinked) or its connection
+    /// changed: re-read link_status.
+    LinkChanged,
     /// This subscriber fell behind and missed events: re-read what it shows.
     Lagged {
         missed: u64,
@@ -1237,6 +1240,7 @@ impl Event {
             | Event::DbAlert { .. }
             | Event::MachinesChanged
             | Event::MachineOutput { .. }
+            | Event::LinkChanged
             | Event::Lagged { .. } => None,
             Event::ServerDeleted { id }
             | Event::State { id, .. }

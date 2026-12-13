@@ -32,6 +32,10 @@ Usage:
                                   its service (headless machines; the app updates itself)
   raptr machines [add <host> | rename <id> <name> | remove <id>]
                                   Machines this computer reaches over SSH
+  raptr link [status] [--cloud <url>] [--name <name>]
+                                  Link this machine to Raptr Cloud (shows a code to enter
+                                  in the app), or show whether it's linked and connected
+  raptr unlink                    Unlink this machine from Raptr Cloud
 
   raptr versions [egg]            List versions of an egg that runs on this computer
                                   (default: minecraft/paper)
@@ -169,6 +173,8 @@ fn main() -> Result<()> {
         "proxy" => std::process::exit(commands::proxy::proxy(&paths, &args[1..])),
         "update" => return commands::update::update(&paths, &args[1..]),
         "machines" => return commands::machines::machines(&paths, &args[1..], json_out),
+        "link" => return commands::link::link(&paths, &args[1..], json_out),
+        "unlink" => return commands::link::unlink(&paths),
         _ => {}
     }
 

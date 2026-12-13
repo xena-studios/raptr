@@ -199,7 +199,10 @@ E2E hello (and should pin per machine). `role` is the caller's role in the machi
 **Unlinking** marks the machine unlinked (it disappears from lists; tokens can't be
 minted), sends a connected engine `{"t":"unlink"}` and closes everything with 4004. An
 engine that was offline hears the same the next time it connects and authenticates. On
-`unlink` the engine deletes `link.toml`.
+`unlink` the engine deletes `link.toml`. The other way round, an engine that unlinks
+itself sends `{"t":"unlink"}` on its socket first, with the same effect; one that isn't
+connected just deletes `link.toml`, and the machine stays listed (offline) until someone
+removes it in the app.
 
 ### Keys and health
 
@@ -294,6 +297,7 @@ may be waiting to authenticate; more are closed with 4008.
 | `{"t":"refused","session","reason"}` | Refused; `reason` ≤ 100 characters (`bad_token`, `expired`, `forbidden`, `e2e_required`, `revoked`, `too_many_sessions`, …). |
 | `{"t":"data","session","body"}` | One message to the client. |
 | `{"t":"close","session","reason"?}` | The engine ends the session (`idle`, `token_expired`, …). |
+| `{"t":"unlink"}` | The machine unlinked itself (`raptr unlink`): Cloud marks it unlinked, as `DELETE /machines/:id` does, and closes everything with 4004. |
 
 A frame for a session the relay doesn't have is answered with
 `{"t":"close","session","reason":"gone"}`. A `close` for an unknown session is ignored by
