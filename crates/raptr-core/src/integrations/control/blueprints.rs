@@ -1,6 +1,6 @@
 //! The blueprint methods: `blueprint_servers`, `blueprint_link`, `blueprint_unlink`,
 //! `blueprint_status`, `blueprint_preview`, `blueprint_sync`, `blueprint_secret_set` and
-//! `blueprint_settings`.
+//! `blueprint_settings` and `blueprint_trust`.
 
 use serde_json::Value;
 
@@ -30,14 +30,22 @@ pub const METHODS: &[&str] = &[
     "blueprint_network",
     "blueprint_network_power",
     "blueprint_dev",
+    "blueprint_trust",
 ];
 
 pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
     match method {
         "blueprint_servers" => {
             let q: p::BlueprintRepo = parse(params)?;
-            let servers = core.blueprint_servers(&q.repo, q.r#ref, q.path).await?;
-            reply(p::BlueprintServers { servers })
+            let s = core.blueprint_servers(&q.repo, q.r#ref, q.path).await?;
+            reply(p::BlueprintServers {
+                servers: s.servers,
+                plugins: s.plugins,
+                repo_eggs: s.repo_eggs,
+                once: s.once,
+                local: s.local,
+                containers: s.containers,
+            })
         }
         "blueprint_link" => {
             let q: p::BlueprintLinkParams = parse(params)?;
@@ -64,6 +72,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                         auto: Default::default(),
                         latest: None,
                         dev: false,
+                        trusted: q.trusted,
                     },
                 )
                 .await?;
@@ -135,6 +144,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 plugins: s.plugins,
                 jars: s.jars,
                 secrets: s.secrets,
+                left_out: s.left_out,
                 linked: s.linked,
             })
         }
@@ -184,6 +194,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                     q.path.filter(|r| !r.trim().is_empty()),
                     q.servers,
                     q.accept_eula,
+                    q.trusted,
                 )
                 .await?;
             reply(p::BlueprintCreated { ids })
@@ -233,7 +244,19 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         "blueprint_settings" => {
             let q: p::BlueprintSettings = parse(params)?;
             server(core, &q.id)?;
-            core.blueprint_settings(&q.id, q.sync_before_start, q.auto.map(Into::into))?;
+            core.blueprint_settings(&q.id, q.sync_before_start, q.auto.map(Into::into), None)?;
+            reply(status(core, &q.id)?)
+        }
+        "blueprint_trust" => {
+            let q: p::BlueprintTrust = parse(params)?;
+            server(core, &q.id)?;
+            if q.trusted {
+                confirm_if_ai(
+                    q.confirm,
+                    "This trusts the server's blueprint: it can then sync into a server on this computer, where its plugins run as you, and sync new commits by itself.",
+                )?;
+            }
+            core.blueprint_settings(&q.id, None, None, Some(q.trusted))?;
             reply(status(core, &q.id)?)
         }
         _ => Err(RpcError::new(
@@ -259,6 +282,7 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
             auto: p::BlueprintAuto::Notify,
             latest: None,
             dev: false,
+            trusted: false,
             behind: false,
             databases: Vec::new(),
         },
@@ -276,6 +300,7 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
                 _ => false,
             },
             dev: l.dev,
+            trusted: l.trusted,
             pinned: l.pinned,
             auto: l.auto.into(),
             latest: l.latest,
@@ -345,6 +370,9 @@ fn preview_view(p: Preview) -> p::BlueprintPreview {
             })
             .collect(),
         settings: p.settings,
+        once: p.once,
+        trusted: p.trusted,
+        runs_here: p.runs_here,
         databases: p
             .databases
             .into_iter()

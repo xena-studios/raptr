@@ -16617,7 +16617,7 @@
       }
     },
     "blueprint_servers": {
-      "description": "The servers in a blueprint: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Fetches the repo.",
+      "description": "What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, and whether its servers could run in containers here. Fetches the repo.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -16651,7 +16651,12 @@
       },
       "result": {
         "required": [
-          "servers"
+          "servers",
+          "plugins",
+          "repo_eggs",
+          "once",
+          "local",
+          "containers"
         ],
         "properties": {
           "servers": {
@@ -16660,13 +16665,39 @@
             "items": {
               "type": "string"
             }
+          },
+          "plugins": {
+            "description": "Its plugins, by name: jars, which are code that runs wherever its servers run.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "repo_eggs": {
+            "description": "Its servers whose egg comes from the repo.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "once": {
+            "description": "Some of its servers type console commands once (`once`).",
+            "type": "boolean"
+          },
+          "local": {
+            "description": "It's a folder on this computer (likely the user's own).",
+            "type": "boolean"
+          },
+          "containers": {
+            "description": "A container engine answers here: a blueprint the user doesn't trust runs its\nservers in containers. Without one, making its servers needs trusted.",
+            "type": "boolean"
           }
         },
         "type": "object"
       }
     },
     "blueprint_link": {
-      "description": "Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm.",
+      "description": "Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm. A server on this computer only syncs from a blueprint the user trusts (trusted, their own choice).",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -16711,6 +16742,11 @@
             "type": "boolean",
             "default": false
           },
+          "trusted": {
+            "description": "The user trusts this blueprint (theirs, or from someone they trust): it may sync\ninto a server that runs on this computer, where its plugins run as the user.\nOnly ever the user's own choice; never set it for them.",
+            "type": "boolean",
+            "default": false
+          },
           "confirm": {
             "description": "Must be true when an AI tool calls this. Ask the user first.",
             "type": "boolean",
@@ -16727,11 +16763,14 @@
           "notes",
           "secrets",
           "settings",
-          "databases"
+          "databases",
+          "once",
+          "trusted",
+          "runs_here"
         ],
         "properties": {
           "commit": {
-            "description": "The commit a sync would use (a folder on this computer: its commit, \"+ changes\"\nwhen it has uncommitted ones).",
+            "description": "The commit a sync would use (a folder on this computer: its checked-out commit,\nthough its files are read as they are, uncommitted changes included).",
             "type": "string"
           },
           "subject": {
@@ -16860,6 +16899,21 @@
                 "text"
               ]
             }
+          },
+          "once": {
+            "description": "Console commands the server runs once after this sync (new or changed since\nthey last ran).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "trusted": {
+            "description": "The user trusts the blueprint.",
+            "type": "boolean"
+          },
+          "runs_here": {
+            "description": "The server runs on this computer, not in a container: the blueprint's jars and\nplugins run as the user. Untrusted, it can't sync until it's trusted.",
+            "type": "boolean"
           }
         },
         "description": "What a sync would do now.",
@@ -16928,6 +16982,7 @@
           "latest",
           "behind",
           "dev",
+          "trusted",
           "databases"
         ],
         "properties": {
@@ -17032,6 +17087,10 @@
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
           },
+          "trusted": {
+            "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
+            "type": "boolean"
+          },
           "databases": {
             "description": "The blueprint's databases this server uses, as of its last sync.",
             "type": "array",
@@ -17111,11 +17170,14 @@
           "notes",
           "secrets",
           "settings",
-          "databases"
+          "databases",
+          "once",
+          "trusted",
+          "runs_here"
         ],
         "properties": {
           "commit": {
-            "description": "The commit a sync would use (a folder on this computer: its commit, \"+ changes\"\nwhen it has uncommitted ones).",
+            "description": "The commit a sync would use (a folder on this computer: its checked-out commit,\nthough its files are read as they are, uncommitted changes included).",
             "type": "string"
           },
           "subject": {
@@ -17244,6 +17306,21 @@
                 "text"
               ]
             }
+          },
+          "once": {
+            "description": "Console commands the server runs once after this sync (new or changed since\nthey last ran).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "trusted": {
+            "description": "The user trusts the blueprint.",
+            "type": "boolean"
+          },
+          "runs_here": {
+            "description": "The server runs on this computer, not in a container: the blueprint's jars and\nplugins run as the user. Untrusted, it can't sync until it's trusted.",
+            "type": "boolean"
           }
         },
         "description": "What a sync would do now.",
@@ -17354,7 +17431,7 @@
       }
     },
     "blueprint_save": {
-      "description": "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
+      "description": "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. Jars nobody publishes are left out and listed for the user to add. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -17398,6 +17475,7 @@
           "plugins",
           "jars",
           "secrets",
+          "left_out",
           "linked"
         ],
         "properties": {
@@ -17424,7 +17502,7 @@
             }
           },
           "jars": {
-            "description": "Jars nobody publishes, copied into the blueprint's jars/ folder.",
+            "description": "Jars nobody publishes: left out, for the user to add (commit one and name it\nwith path, or give a url with its sha512).",
             "type": "array",
             "items": {
               "type": "string"
@@ -17432,6 +17510,13 @@
           },
           "secrets": {
             "description": "Secrets taken out, by name and where they were.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "left_out": {
+            "description": "Config files left out because Raptr couldn't read them to take secrets out (JSON\nor XML it couldn't parse): add them yourself, without their secrets.",
             "type": "array",
             "items": {
               "type": "string"
@@ -17543,6 +17628,7 @@
           "latest",
           "behind",
           "dev",
+          "trusted",
           "databases"
         ],
         "properties": {
@@ -17645,6 +17731,10 @@
           },
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
+            "type": "boolean"
+          },
+          "trusted": {
+            "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
             "type": "boolean"
           },
           "databases": {
@@ -17737,6 +17827,7 @@
           "latest",
           "behind",
           "dev",
+          "trusted",
           "databases"
         ],
         "properties": {
@@ -17841,6 +17932,10 @@
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
             "type": "boolean"
           },
+          "trusted": {
+            "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
+            "type": "boolean"
+          },
           "databases": {
             "description": "The blueprint's databases this server uses, as of its last sync.",
             "type": "array",
@@ -17895,7 +17990,7 @@
       }
     },
     "blueprint_create": {
-      "description": "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Eggs from the repo run in containers. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
+      "description": "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Show the user what blueprint_servers says it brings first. Unless the user trusts the blueprint (trusted, their own choice), its servers run in containers; with no container engine, nothing is made. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -17935,6 +18030,11 @@
           },
           "accept_eula": {
             "description": "The user read and accepted the servers' EULAs (Minecraft's).",
+            "type": "boolean",
+            "default": false
+          },
+          "trusted": {
+            "description": "The user trusts this blueprint: its servers run as their server types prefer\n(on this computer, usually). Otherwise they run in containers, and with no\ncontainer engine here, nothing is made. Only ever the user's own choice.",
             "type": "boolean",
             "default": false
           },
@@ -18109,6 +18209,7 @@
           "latest",
           "behind",
           "dev",
+          "trusted",
           "databases"
         ],
         "properties": {
@@ -18211,6 +18312,10 @@
           },
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
+            "type": "boolean"
+          },
+          "trusted": {
+            "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
             "type": "boolean"
           },
           "databases": {
@@ -18267,7 +18372,7 @@
       }
     },
     "blueprint_settings": {
-      "description": "Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start).",
+      "description": "Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only).",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -18290,7 +18395,7 @@
             "default": null
           },
           "auto": {
-            "description": "What happens when its branch gets new commits.",
+            "description": "What happens when its branch gets new commits (next_start only when trusted).",
             "anyOf": [
               {
                 "description": "What a linked server does when its branch gets new commits.",
@@ -18335,6 +18440,7 @@
           "latest",
           "behind",
           "dev",
+          "trusted",
           "databases"
         ],
         "properties": {
@@ -18437,6 +18543,214 @@
           },
           "dev": {
             "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
+            "type": "boolean"
+          },
+          "trusted": {
+            "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
+            "type": "boolean"
+          },
+          "databases": {
+            "description": "The blueprint's databases this server uses, as of its last sync.",
+            "type": "array",
+            "items": {
+              "description": "One of the blueprint's databases a linked server uses.",
+              "type": "object",
+              "properties": {
+                "label": {
+                  "description": "Its label in the blueprint and on the server (`luckperms`).",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name in its host.",
+                  "type": "string"
+                },
+                "engine": {
+                  "description": "\"MariaDB\".",
+                  "type": "string"
+                },
+                "plugins": {
+                  "description": "Plugins set up to use it on this server.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "shared_with": {
+                  "description": "The other servers here using it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "database",
+                "name",
+                "engine",
+                "plugins",
+                "shared_with"
+              ]
+            }
+          }
+        },
+        "description": "A server's link to its blueprint.",
+        "type": "object"
+      }
+    },
+    "blueprint_trust": {
+      "description": "Trust a linked server's blueprint, or stop trusting it: a trusted blueprint can sync into a server on this computer (where its plugins run as the user) and sync new commits by itself. Only the user's own choice: ask first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "trusted"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "trusted": {
+            "description": "Trust its blueprint, or stop trusting it. Only ever the user's own choice.",
+            "type": "boolean"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "linked",
+          "repo",
+          "ref",
+          "path",
+          "server",
+          "sync_before_start",
+          "sync_at_next_start",
+          "synced",
+          "pinned",
+          "auto",
+          "latest",
+          "behind",
+          "dev",
+          "trusted",
+          "databases"
+        ],
+        "properties": {
+          "linked": {
+            "description": "Not linked: everything else is empty.",
+            "type": "boolean"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync_before_start": {
+            "type": "boolean"
+          },
+          "sync_at_next_start": {
+            "description": "A sync asked for while it ran, done at its next start.",
+            "type": "boolean"
+          },
+          "synced": {
+            "description": "The last sync's commit, its first line and when.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "at": {
+                "description": "RFC 3339.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit",
+              "subject",
+              "at"
+            ]
+          },
+          "pinned": {
+            "description": "Pinned to this commit; otherwise it follows its branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auto": {
+            "description": "What happens when its branch gets new commits.",
+            "oneOf": [
+              {
+                "description": "Nothing: it syncs only when asked.",
+                "type": "string",
+                "const": "off"
+              },
+              {
+                "description": "Say there are changes.",
+                "type": "string",
+                "const": "notify"
+              },
+              {
+                "description": "Sync at its next start.",
+                "type": "string",
+                "const": "next_start"
+              }
+            ]
+          },
+          "latest": {
+            "description": "The newest commit on its branch when Raptr last looked (every 10 minutes).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "behind": {
+            "description": "Its branch has a commit it hasn't synced.",
+            "type": "boolean"
+          },
+          "dev": {
+            "description": "Dev mode: plugins come from your own builds, and changes sync by themselves.",
+            "type": "boolean"
+          },
+          "trusted": {
+            "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
             "type": "boolean"
           },
           "databases": {

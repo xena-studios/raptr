@@ -97,6 +97,7 @@ fn network() -> (tempfile::TempDir, Core) {
                 auto: Default::default(),
                 latest: None,
                 dev: false,
+                trusted: true,
             }),
             java: None,
         };
