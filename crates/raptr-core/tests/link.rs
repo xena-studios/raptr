@@ -12,7 +12,9 @@ use ed25519_dalek::{Signer as _, SigningKey, Verifier as _, VerifyingKey};
 use futures_util::{SinkExt as _, StreamExt as _};
 use raptr_core::integrations::control::{Client, Server};
 use raptr_core::integrations::link::e2e::{Channel, ClientHandshake, p256_generate, p256_raw};
-use raptr_core::integrations::link::{b64d, b64e, engine_auth_message, pair_poll_message};
+use raptr_core::integrations::link::{
+    b64d, b64e, engine_auth_message, pair_confirm_message, pair_poll_message,
+};
 use raptr_core::storage::paths::Paths;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -35,6 +37,8 @@ type Engine = WebSocketStream<TcpStream>;
 /// What the fake Cloud hands the test.
 enum Seen {
     MachineKey(VerifyingKey),
+    /// The owner's signed answer to the claim.
+    Confirm(bool),
     Engine(Engine),
 }
 
@@ -116,9 +120,24 @@ async fn fake_cloud(listener: TcpListener, base: String, seen: mpsc::UnboundedSe
                             "org_id": "org_test",
                             "cloud_public_key": b64e(SigningKey::from_bytes(&CLOUD_SEED).verifying_key().as_bytes()),
                             "cloud_url": base,
+                            "account": { "id": "usr_test", "name": "Ada", "email": "ada@example.com" },
                         }),
                     )
                 }
+            }
+            "/v1/pair/confirm" => {
+                let key = machine_key.unwrap();
+                let accept = body["accept"].as_bool().unwrap();
+                let message =
+                    pair_confirm_message("pair_test", body["ts"].as_i64().unwrap(), accept);
+                let sig = ed25519_dalek::Signature::from_slice(
+                    &b64d(body["sig"].as_str().unwrap()).unwrap(),
+                )
+                .unwrap();
+                key.verify(message.as_bytes(), &sig)
+                    .expect("the answer is signed with the machine key");
+                let _ = seen.send(Seen::Confirm(accept));
+                (200, json!({ "ok": true, "accepted": accept }))
             }
             _ => (404, json!({ "error": "not_found", "message": "No." })),
         };
@@ -201,6 +220,15 @@ fn token(base: &str, device_pub: &str, dev: &str, perms: Value, lifetime: i64) -
     format!("{signing}.{}", b64e(&sig.to_bytes()))
 }
 
+/// Waits for someone to claim the code, then says yes on this machine.
+fn confirm(client: &mut Client) -> Value {
+    let claimed = wait_status(client, |s| s["state"] == "confirm");
+    assert_eq!(claimed["account"]["name"], "Ada", "{claimed}");
+    client
+        .call("link_confirm", json!({ "accept": true }))
+        .unwrap()
+}
+
 fn wait_status(client: &mut Client, done: impl Fn(&Value) -> bool) -> Value {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -256,10 +284,26 @@ fn pairs_connects_and_relays_an_encrypted_session() {
     let Some(Seen::MachineKey(machine_key)) = rt.block_on(seen.recv()) else {
         panic!("pair/start first")
     };
+    // Claimed: nothing is linked until this machine's owner says the account is theirs.
+    let claimed = wait_status(&mut client, |s| s["state"] == "confirm");
+    assert_eq!(
+        claimed["account"],
+        json!({ "id": "usr_test", "name": "Ada", "email": "ada@example.com" })
+    );
+    let link_toml = dir.path().join("link.toml");
+    assert!(!link_toml.exists());
+    client
+        .call("link_confirm", json!({ "accept": true }))
+        .unwrap();
+    assert!(matches!(
+        rt.block_on(seen.recv()),
+        Some(Seen::Confirm(true))
+    ));
     let linked = wait_status(&mut client, |s| s["connection"] == "connected");
     assert_eq!(linked["state"], "linked");
     assert_eq!(linked["machine_id"], MACHINE);
-    let link_toml = dir.path().join("link.toml");
+    // Who it's linked to stays on show.
+    assert_eq!(linked["account"]["name"], "Ada");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -466,6 +510,8 @@ fn cloud_unlinking_the_machine_makes_it_forget() {
         .call("link_start", json!({ "cloud_url": base }))
         .unwrap();
     let _ = rt.block_on(seen.recv());
+    confirm(&mut client);
+    let _ = rt.block_on(seen.recv());
     wait_status(&mut client, |s| s["connection"] == "connected");
     let Some(Seen::Engine(mut ws)) = rt.block_on(seen.recv()) else {
         panic!("the engine connects")
@@ -491,6 +537,8 @@ fn stopping_the_owner_closes_the_connection() {
         .call("link_start", json!({ "cloud_url": base }))
         .unwrap();
     let _ = rt.block_on(seen.recv());
+    confirm(&mut client);
+    let _ = rt.block_on(seen.recv());
     wait_status(&mut client, |s| s["connection"] == "connected");
     let Some(Seen::Engine(mut ws)) = rt.block_on(seen.recv()) else {
         panic!("the engine connects")
@@ -511,4 +559,37 @@ fn stopping_the_owner_closes_the_connection() {
     });
     // The link itself stays for the next owner.
     assert!(dir.path().join("link.toml").exists());
+}
+
+#[test]
+fn a_claim_the_owner_declines_links_nothing() {
+    let (dir, core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (seen_tx, mut seen) = mpsc::unbounded_channel();
+    rt.spawn(fake_cloud(listener, base.clone(), seen_tx));
+    let _server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    client
+        .call("link_start", json!({ "cloud_url": base }))
+        .unwrap();
+    let _ = rt.block_on(seen.recv());
+    wait_status(&mut client, |s| s["state"] == "confirm");
+    let status = client
+        .call("link_confirm", json!({ "accept": false }))
+        .unwrap();
+    assert!(matches!(
+        rt.block_on(seen.recv()),
+        Some(Seen::Confirm(false))
+    ));
+    assert_eq!(status["state"], "not_linked", "{status}");
+    assert!(!dir.path().join("link.toml").exists());
+    // Nothing to answer any more.
+    assert!(
+        client
+            .call("link_confirm", json!({ "accept": true }))
+            .is_err()
+    );
 }

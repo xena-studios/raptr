@@ -17,10 +17,31 @@ pub struct LinkStart {
     pub name: Option<String>,
 }
 
+/// Answer the Raptr Cloud account that claimed this machine's code (link_status's state
+/// `confirm`): link to it, or not.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LinkConfirm {
+    /// true links to that account; false leaves the machine out of it.
+    pub accept: bool,
+}
+
+/// A Raptr Cloud account, as shown to the machine's owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LinkAccount {
+    /// Its user id.
+    pub id: String,
+    /// Its display name.
+    pub name: String,
+    /// Its email, when it gave one (not verified).
+    pub email: Option<String>,
+}
+
 /// This machine's link to Raptr Cloud.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct LinkStatus {
-    /// not_linked, pairing or linked.
+    /// not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or
+    /// linked.
     pub state: String,
     /// While pairing: the code to enter in the app (ABCD-EFGH).
     pub code: Option<String>,
@@ -38,4 +59,6 @@ pub struct LinkStatus {
     pub sessions: u32,
     /// What went wrong last (a code that expired, a connection that failed).
     pub error: Option<String>,
+    /// The account that claimed the code (confirm), or that it's linked to (linked).
+    pub account: Option<LinkAccount>,
 }

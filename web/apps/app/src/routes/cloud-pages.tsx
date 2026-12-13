@@ -81,11 +81,10 @@ export function PairPage() {
 }
 
 export function DevicePage() {
-  const { code } = useSearch({ from: "/device" });
   return (
     <Page title="Sign in the Raptr app">
       <SignedIn why="Sign in here first, then approve the app.">
-        <DeviceApproval initialCode={code} />
+        <DeviceApproval />
       </SignedIn>
     </Page>
   );

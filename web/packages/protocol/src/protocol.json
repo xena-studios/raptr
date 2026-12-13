@@ -16709,7 +16709,7 @@
             "default": null
           },
           "cloud_allow_unencrypted": {
-            "description": "Allow Raptr Cloud sessions without end-to-end encryption (default off; for\ndebugging a self-hosted Cloud). Only from this computer.",
+            "description": "Allow Raptr Cloud sessions without end-to-end encryption (default off; for\ndebugging a self-hosted Cloud, and only honoured for a Cloud on this computer:\nlocalhost, 127.0.0.1 or ::1). Only from this computer.",
             "type": [
               "boolean",
               "null"
@@ -20210,11 +20210,12 @@
           "machine_id",
           "connection",
           "sessions",
-          "error"
+          "error",
+          "account"
         ],
         "properties": {
           "state": {
-            "description": "not_linked, pairing or linked.",
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
             "type": "string"
           },
           "code": {
@@ -20271,6 +20272,35 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
             ]
           }
         },
@@ -20317,11 +20347,12 @@
           "machine_id",
           "connection",
           "sessions",
-          "error"
+          "error",
+          "account"
         ],
         "properties": {
           "state": {
-            "description": "not_linked, pairing or linked.",
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
             "type": "string"
           },
           "code": {
@@ -20378,6 +20409,163 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
+            ]
+          }
+        },
+        "description": "This machine's link to Raptr Cloud.",
+        "type": "object"
+      }
+    },
+    "link_confirm": {
+      "description": "Answer the Raptr Cloud account that claimed this machine's code (link_status says who): accept links to it; decline leaves the machine out of that account.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "required": [
+          "accept"
+        ],
+        "additionalProperties": false,
+        "description": "Answer the Raptr Cloud account that claimed this machine's code (link_status's state\n`confirm`): link to it, or not.",
+        "type": "object",
+        "properties": {
+          "accept": {
+            "description": "true links to that account; false leaves the machine out of it.",
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "state",
+          "code",
+          "url",
+          "expires_at",
+          "cloud_url",
+          "machine_id",
+          "connection",
+          "sessions",
+          "error",
+          "account"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
+            "type": "string"
+          },
+          "code": {
+            "description": "While pairing: the code to enter in the app (ABCD-EFGH).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "While pairing: the page that claims the code (also good as a QR code).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "While pairing: when the code stops working (unix seconds).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "cloud_url": {
+            "description": "The Cloud it's linked (or linking) to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "machine_id": {
+            "description": "Its id in Raptr Cloud, once linked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection": {
+            "description": "Once linked: off (the cloud_link setting), connecting, connected or offline.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "description": "Sessions open through Raptr Cloud now.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "error": {
+            "description": "What went wrong last (a code that expired, a connection that failed).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
             ]
           }
         },
@@ -20406,11 +20594,12 @@
           "machine_id",
           "connection",
           "sessions",
-          "error"
+          "error",
+          "account"
         ],
         "properties": {
           "state": {
-            "description": "not_linked, pairing or linked.",
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
             "type": "string"
           },
           "code": {
@@ -20467,6 +20656,35 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
             ]
           }
         },
@@ -20495,11 +20713,12 @@
           "machine_id",
           "connection",
           "sessions",
-          "error"
+          "error",
+          "account"
         ],
         "properties": {
           "state": {
-            "description": "not_linked, pairing or linked.",
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
             "type": "string"
           },
           "code": {
@@ -20556,6 +20775,35 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
             ]
           }
         },

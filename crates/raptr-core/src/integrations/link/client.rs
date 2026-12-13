@@ -258,6 +258,7 @@ async fn connect_and_serve(
         shared: shared.clone(),
         machine_id: link.machine_id.clone(),
         issuer: link.issuer.clone(),
+        loopback: super::is_loopback(&link.cloud_url),
         machine_key,
         cloud_key,
         sessions: HashMap::new(),
@@ -280,6 +281,8 @@ struct Serve {
     shared: Arc<Shared>,
     machine_id: String,
     issuer: String,
+    /// The Cloud is this computer itself: only then may sessions skip E2E.
+    loopback: bool,
     machine_key: SigningKey,
     cloud_key: VerifyingKey,
     sessions: HashMap<String, Session>,
@@ -542,7 +545,11 @@ impl Serve {
                 }
             }
             (Some(0), _) => {
-                if crate::storage::settings::load(&self.shared.paths).cloud_allow_unencrypted {
+                // Only for a Cloud on this computer (debugging a self-hosted Cloud): through
+                // any other, a plain session would hand the relay replayable owner access.
+                if self.loopback
+                    && crate::storage::settings::load(&self.shared.paths).cloud_allow_unencrypted
+                {
                     self.send(json!({ "t": "data", "session": id, "body": "{\"e2e\":0}" }));
                     self.start(id, None, Phase::Plain);
                 } else {

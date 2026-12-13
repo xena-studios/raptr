@@ -1009,6 +1009,7 @@ export class FakeEngine implements Transport {
     connection: null,
     sessions: 0,
     error: null,
+    account: null,
   };
 
   private nextJob = 0;
@@ -3026,7 +3027,7 @@ export class FakeEngine implements Transport {
     machine_start: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
     machine_update: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
 
-    // Raptr Cloud: linking moves on from a code to linked after a few seconds.
+    // Raptr Cloud: a few seconds after the code, "Ada" claims it; link_confirm answers.
     link_status: () => this.link,
     link_start: ({ cloud_url }) => {
       if (this.link.state === "linked") {
@@ -3049,15 +3050,23 @@ export class FakeEngine implements Transport {
         if (this.link.state !== "pairing") return;
         this.link = {
           ...this.link,
-          state: "linked",
+          state: "confirm",
           code: null,
           url: null,
-          expires_at: null,
           machine_id: "mch_fakefakefakefakefakefake",
-          connection: "connected",
+          account: { id: "usr_fakeada", name: "Ada", email: null },
         };
         this.emit({ type: "link_changed" });
       });
+      return this.link;
+    },
+    link_confirm: ({ accept }) => {
+      if (this.link.state !== "confirm")
+        throw new RpcError(ErrorCode.Failed, "nobody has claimed this machine's code");
+      this.link = accept
+        ? { ...this.link, state: "linked", expires_at: null, connection: "connected" }
+        : { ...this.link, ...NOT_LINKED };
+      this.emit({ type: "link_changed" });
       return this.link;
     },
     link_cancel: () => {
@@ -3072,6 +3081,7 @@ export class FakeEngine implements Transport {
 }
 
 const NOT_LINKED = {
+  account: null,
   state: "not_linked",
   code: null,
   url: null,

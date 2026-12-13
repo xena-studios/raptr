@@ -8,7 +8,13 @@ use crate::protocol as p;
 use super::methods::{parse, reply};
 use super::{Ctx, RpcError, RpcResult};
 
-pub const METHODS: &[&str] = &["link_status", "link_start", "link_cancel", "unlink"];
+pub const METHODS: &[&str] = &[
+    "link_status",
+    "link_start",
+    "link_confirm",
+    "link_cancel",
+    "unlink",
+];
 
 pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResult {
     let link = &ctx.link;
@@ -20,6 +26,10 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         "link_start" => {
             let q: p::LinkStart = parse(params)?;
             reply(link.start(q).await?)
+        }
+        "link_confirm" => {
+            let q: p::LinkConfirm = parse(params)?;
+            reply(link.confirm(q.accept).await?)
         }
         "link_cancel" => {
             parse::<p::NoParams>(params)?;

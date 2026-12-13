@@ -1,9 +1,16 @@
 // "Link this computer": puts this computer's engine on the signed-in Raptr Cloud account,
-// so its servers can be reached from the web app and phones. One click: the engine asks
-// Cloud for a pairing code (link_start), the app claims it for the account straight away,
-// and the engine, polling, finishes on its own (a link_changed event, which lib/live.ts
-// turns into a fresh link_status). The engine's own
-// `raptr link` does the same with the code typed in by hand.
+// so its servers can be reached from the web app and phones. The engine asks Cloud for a
+// pairing code (link_start), the app claims it for the account straight away, and the
+// engine, polling, learns who claimed it and waits for a yes on this computer (state
+// "confirm"). The app says yes by itself only when its own claim went through and the
+// claimant is the account signed in here; anything else (someone else typed the code
+// first, or `raptr link` was started elsewhere) asks. link_changed events (lib/live.ts)
+// keep link_status fresh.
+
+import type { LinkStatusResult } from "@raptr/protocol";
+
+type LinkAccount = NonNullable<LinkStatusResult["account"]>;
+
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Link2, Unlink } from "lucide-react";
 import { useState } from "react";
@@ -26,6 +33,22 @@ export function useCanLink(): boolean {
   return Boolean(methods?.includes("link_start"));
 }
 
+/** link_status once someone has claimed the code (or linking stopped), within 20 s. */
+async function waitForClaim(): Promise<LinkStatusResult | null> {
+  const until = Date.now() + 20_000;
+  while (Date.now() < until) {
+    const s = await raptr.call("link_status");
+    if (s.state !== "pairing") return s;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return null;
+}
+
+/** "Ada (ada@example.com)". */
+export function accountText(a: LinkAccount): string {
+  return a.email ? `${a.name} (${a.email})` : a.name;
+}
+
 export function LinkThisComputer() {
   const can = useCanLink();
   const status = useQuery({ ...linkStatusQuery(), enabled: can }, queryClient);
@@ -35,14 +58,39 @@ export function LinkThisComputer() {
   if (!can) return null;
   const s = status.data;
 
+  const answer = async (accept: boolean) => {
+    setBusy(true);
+    try {
+      const r = await raptr.call("link_confirm", { accept });
+      queryClient.setQueryData(linkStatusQuery().queryKey, r);
+      void refreshCloud();
+      if (accept) toast.success("Linked this computer");
+    } catch (e) {
+      toast.error("Couldn't answer", message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const link = async () => {
     setBusy(true);
     try {
       const started = await raptr.call("link_start", { cloud_url: url ?? null, name: null });
       if (!started.code) throw new Error(started.error ?? "Raptr Cloud didn't give a code.");
       await claimCode(started.code);
-      toast.success("Linked this computer", "Its servers are on your Raptr Cloud account now.");
-      void queryClient.invalidateQueries({ queryKey: ["link-status"] });
+      // The engine hears who claimed it at its next poll.
+      const claimed = await waitForClaim();
+      const me = await queryClient.fetchQuery(cloudQ.me());
+      if (claimed?.account && me && claimed.account.id === me.user.id) {
+        // Our own claim, for the account signed in here: yes, without asking.
+        const r = await raptr.call("link_confirm", { accept: true });
+        queryClient.setQueryData(linkStatusQuery().queryKey, r);
+        toast.success("Linked this computer", "Its servers are on your Raptr Cloud account now.");
+      } else {
+        // Someone else's claim got there first: the card below asks.
+        void queryClient.invalidateQueries({ queryKey: ["link-status"] });
+      }
+      void refreshCloud();
     } catch (e) {
       void raptr.call("link_cancel").catch(() => {});
       toast.error("Couldn't link this computer", message(e));
@@ -80,9 +128,32 @@ export function LinkThisComputer() {
         <div className="min-w-0 flex-1 text-sm">
           {!s ? (
             <span className="text-muted-foreground">Checking…</span>
+          ) : s.state === "confirm" && s.account ? (
+            <div className="flex flex-col gap-2">
+              <p className="font-medium">Link to {accountText(s.account)}'s Raptr Cloud account?</p>
+              <p className="text-xs text-muted-foreground">
+                Someone entered this computer's code. Only say yes if that's you: the account gets
+                full control of its servers.
+              </p>
+              <div className="flex gap-2">
+                <Button size="sm" onClick={() => void answer(true)} disabled={busy}>
+                  Link
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void answer(false)}
+                  disabled={busy}
+                >
+                  It's not me
+                </Button>
+              </div>
+            </div>
           ) : s.state === "linked" ? (
             <>
-              <p className="font-medium">Linked</p>
+              <p className="font-medium">
+                {s.account ? `Linked to ${accountText(s.account)}` : "Linked"}
+              </p>
               <p className="text-xs text-muted-foreground">
                 {s.connection === "connected"
                   ? "Connected to Raptr Cloud"
@@ -101,7 +172,7 @@ export function LinkThisComputer() {
             <p className="text-muted-foreground">Not linked.</p>
           )}
         </div>
-        {s?.state === "linked" ? (
+        {s?.state === "confirm" ? null : s?.state === "linked" ? (
           <Button variant="outline" size="sm" onClick={() => void unlink()} disabled={busy}>
             <Unlink data-icon="inline-start" /> Unlink
           </Button>

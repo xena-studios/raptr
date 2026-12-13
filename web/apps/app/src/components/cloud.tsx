@@ -22,6 +22,8 @@ import {
   cloudBackend,
   cloudQ,
   type DesktopSignIn,
+  lookUpDevice,
+  type PendingSignIn,
   revokeDevice,
   setCloudUrl,
   signIn,
@@ -522,24 +524,44 @@ export function ClaimCodeForm({
   );
 }
 
-/** The web app's /device page: approve a desktop's sign-in by the code it shows. */
-export function DeviceApproval({ initialCode = "" }: { initialCode?: string }) {
-  const [code, setCode] = useState(initialCode ? normalizeCode(initialCode) : "");
+/**
+ * The web app's /device page: approve a desktop's sign-in. The code is typed, never taken
+ * from the link (a link someone sent you could carry their own desktop's code), and what's
+ * asking (its name, when and where it started) is shown before Approve.
+ */
+export function DeviceApproval() {
+  const [code, setCode] = useState("");
+  const [pending, setPending] = useState<PendingSignIn | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ name: string; approved: boolean } | null>(null);
   const [error, setError] = useState("");
+  const failed = (err: unknown) => {
+    const c = toCloudError(err);
+    setError(
+      c.code === "invalid_code"
+        ? "That code is wrong or has expired. Start signing in again in the app."
+        : message(err),
+    );
+  };
+  const look = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      setPending(await lookUpDevice(normalizeCode(code)));
+    } catch (err) {
+      failed(err);
+    } finally {
+      setBusy(false);
+    }
+  };
   const answer = async (deny: boolean) => {
     setBusy(true);
     setError("");
     try {
       setDone(await approveDevice(normalizeCode(code), deny));
     } catch (err) {
-      const c = toCloudError(err);
-      setError(
-        c.code === "invalid_code"
-          ? "That code is wrong or has expired. Start signing in again in the app."
-          : message(err),
-      );
+      failed(err);
     } finally {
       setBusy(false);
     }
@@ -557,22 +579,53 @@ export function DeviceApproval({ initialCode = "" }: { initialCode?: string }) {
         )}
       </div>
     );
+  if (pending)
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="rounded-lg border bg-card p-4 text-sm">
+          <p className="font-medium">{pending.name} wants to sign in to your account</p>
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-muted-foreground">
+            <dt>Code</dt>
+            <dd className="font-mono text-foreground">{normalizeCode(code)}</dd>
+            <dt>Started</dt>
+            <dd>{new Date(pending.created_at * 1000).toLocaleString()}</dd>
+            {(pending.location || pending.ip) && (
+              <>
+                <dt>From</dt>
+                <dd>{[pending.location, pending.ip].filter(Boolean).join(" · ")}</dd>
+              </>
+            )}
+          </dl>
+          <p className="mt-3 text-xs text-muted-foreground">
+            Approve only if this is your own computer and it shows this code right now. It gets full
+            access to your machines.
+          </p>
+        </div>
+        {error && (
+          <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
+            {error}
+          </p>
+        )}
+        <div className="flex gap-2">
+          <Button onClick={() => void answer(false)} disabled={busy}>
+            Approve
+          </Button>
+          <Button variant="outline" onClick={() => void answer(true)} disabled={busy}>
+            Decline
+          </Button>
+        </div>
+      </div>
+    );
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void answer(false);
-      }}
-      className="flex flex-col gap-4"
-    >
+    <form onSubmit={(e) => void look(e)} className="flex flex-col gap-4">
       <Field
         label="Code from the Raptr app"
         htmlFor="device-code"
-        help="Only approve a code you see in your own Raptr app right now."
+        help="Type the code your Raptr app shows right now. Never one someone sent you."
       >
         <Input
           id="device-code"
-          autoFocus={!initialCode}
+          autoFocus
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase())}
           onBlur={() => setCode(normalizeCode(code))}
@@ -589,17 +642,9 @@ export function DeviceApproval({ initialCode = "" }: { initialCode?: string }) {
           {error}
         </p>
       )}
-      <div className="flex gap-2">
+      <div>
         <Button type="submit" disabled={busy || !looksLikeCode(code)}>
-          Approve
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={busy || !looksLikeCode(code)}
-          onClick={() => void answer(true)}
-        >
-          Decline
+          Continue
         </Button>
       </div>
     </form>

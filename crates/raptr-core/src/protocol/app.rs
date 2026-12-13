@@ -80,7 +80,8 @@ pub struct SettingsSet {
     #[serde(default)]
     pub cloud_link: Option<bool>,
     /// Allow Raptr Cloud sessions without end-to-end encryption (default off; for
-    /// debugging a self-hosted Cloud). Only from this computer.
+    /// debugging a self-hosted Cloud, and only honoured for a Cloud on this computer:
+    /// localhost, 127.0.0.1 or ::1). Only from this computer.
     #[serde(default)]
     pub cloud_allow_unencrypted: Option<bool>,
 }

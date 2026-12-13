@@ -106,8 +106,9 @@ pub struct AppSettings {
     /// Keep this machine connected to Raptr Cloud while it's linked (`<data>/link.toml`).
     #[serde(default = "yes")]
     pub cloud_link: bool,
-    /// Accept Raptr Cloud sessions without end-to-end encryption. Off: only for debugging
-    /// a self-hosted Cloud, since the relay could then read everything.
+    /// Accept Raptr Cloud sessions without end-to-end encryption. Off; and honoured only
+    /// when the Cloud is on this computer (debugging a self-hosted Cloud under `wrangler
+    /// dev`), since through any other relay a plain session is replayable owner access.
     #[serde(default)]
     pub cloud_allow_unencrypted: bool,
 }

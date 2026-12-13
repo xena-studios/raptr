@@ -27,6 +27,9 @@ pub struct LinkFile {
     pub machine_key: String,
     /// When it was linked (unix seconds).
     pub linked_at: i64,
+    /// The account its owner confirmed linking to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<crate::protocol::LinkAccount>,
 }
 
 impl LinkFile {

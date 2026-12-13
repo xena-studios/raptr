@@ -1443,6 +1443,13 @@ pub static METHODS: &[Method] = &[
     .not_a_tool()
     .needs(Permission::Admin)
     .local_only(),
+    method::<LinkConfirm, LinkStatus>(
+        "link_confirm",
+        "Answer the Raptr Cloud account that claimed this machine's code (link_status says who): accept links to it; decline leaves the machine out of that account.",
+    )
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
     method::<NoParams, LinkStatus>("link_cancel", "Stop linking (the code stops working here).")
         .not_a_tool()
         .needs(Permission::Admin)

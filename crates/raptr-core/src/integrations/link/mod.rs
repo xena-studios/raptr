@@ -69,9 +69,29 @@ pub fn pair_poll_message(pair_id: &str, ts: i64) -> String {
     format!("raptr-pair-poll\n{pair_id}\n{ts}")
 }
 
+/// What the engine signs to answer the account that claimed its code.
+pub fn pair_confirm_message(pair_id: &str, ts: i64, accept: bool) -> String {
+    let answer = if accept { "accept" } else { "decline" };
+    format!("raptr-pair-confirm\n{pair_id}\n{ts}\n{answer}")
+}
+
 /// An Ed25519 signature as base64url.
 pub fn sign(key: &SigningKey, message: &str) -> String {
     b64e(&key.sign(message.as_bytes()).to_bytes())
+}
+
+fn host_of(rest: &str) -> &str {
+    let authority = rest.split('/').next().unwrap_or("");
+    match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => authority.split(':').next().unwrap_or(""),
+    }
+}
+
+/// Whether a Cloud URL is this computer itself (a Cloud under `wrangler dev`).
+pub fn is_loopback(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    matches!(host_of(rest), "localhost" | "127.0.0.1" | "::1")
 }
 
 /// A Cloud URL as given (`https://api.raptr.dev/`), checked and without its trailing
@@ -81,11 +101,7 @@ pub fn cloud_url(given: &str) -> Result<String> {
     let (scheme, rest) = url
         .split_once("://")
         .ok_or_else(|| Error::Other(format!("{url:?} isn't a web address")))?;
-    let authority = rest.split('/').next().unwrap_or("");
-    let host = match authority.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => authority.split(':').next().unwrap_or(""),
-    };
+    let host = host_of(rest);
     let loopback = matches!(host, "localhost" | "127.0.0.1" | "::1");
     match scheme {
         "https" if !host.is_empty() => Ok(url.to_string()),
@@ -114,6 +130,8 @@ pub(crate) struct Shared {
 #[derive(Default)]
 struct State {
     pairing: Option<Pairing>,
+    /// Someone claimed the code: waiting for this machine's owner to say yes or no.
+    confirm: Option<Confirm>,
     runner: Option<Runner>,
     connection: Connection,
     sessions: u32,
@@ -129,6 +147,13 @@ struct Pairing {
     expires_at: i64,
     cloud_url: String,
     task: JoinHandle<()>,
+}
+
+/// A claimed code, waiting for the owner's answer (link_confirm).
+struct Confirm {
+    job: Poll,
+    claimed: Value,
+    account: p::LinkAccount,
 }
 
 struct Runner {
@@ -273,8 +298,15 @@ impl Link {
             connection: None,
             sessions: 0,
             error,
+            account: None,
         };
-        if let Some(pairing) = state.pairing.as_ref().filter(|p| !p.task.is_finished()) {
+        if let Some(confirm) = &state.confirm {
+            status.state = "confirm".into();
+            status.cloud_url = Some(confirm.job.base.clone());
+            status.expires_at = Some(confirm.job.expires_at);
+            status.machine_id = confirm.claimed["machine_id"].as_str().map(str::to_string);
+            status.account = Some(confirm.account.clone());
+        } else if let Some(pairing) = state.pairing.as_ref().filter(|p| !p.task.is_finished()) {
             status.state = "pairing".into();
             status.code = Some(pairing.code.clone());
             status.url = Some(pairing.url.clone());
@@ -283,6 +315,7 @@ impl Link {
         } else if let Ok(Some(link)) = loaded {
             let running = state.runner.as_ref().is_some_and(Runner::running);
             status.state = "linked".into();
+            status.account = link.account.clone();
             status.cloud_url = Some(link.cloud_url);
             status.machine_id = Some(link.machine_id);
             status.connection = Some(
@@ -360,6 +393,7 @@ impl Link {
         if let Some(old) = state.pairing.take() {
             old.task.abort();
         }
+        state.confirm = None;
         state.pairings += 1;
         let number = state.pairings;
         let task = self.shared.runtime.spawn(poll(
@@ -387,14 +421,51 @@ impl Link {
         Ok(self.status())
     }
 
-    /// Stops pairing.
+    /// Stops pairing. A claim waiting for an answer is declined.
     pub(crate) fn cancel(&self) -> p::LinkStatus {
-        let had = self.shared.state().pairing.take();
-        if let Some(pairing) = had {
+        let (had, confirm) = {
+            let mut state = self.shared.state();
+            (state.pairing.take(), state.confirm.take())
+        };
+        if let Some(pairing) = &had {
             pairing.task.abort();
-            self.shared.changed();
         }
+        if let Some(confirm) = confirm {
+            // Best effort: Cloud drops the claim after 10 minutes anyway.
+            self.shared
+                .runtime
+                .spawn(async move { answer(&confirm.job, false).await });
+        }
+        self.shared.changed();
         self.status()
+    }
+
+    /// The owner's answer to the account that claimed the code: accept saves link.toml
+    /// and connects; decline tells Cloud, which drops the machine from that account.
+    pub(crate) async fn confirm(&self, accept: bool) -> Result<p::LinkStatus> {
+        let Some(confirm) = self.shared.state().confirm.take() else {
+            return Err(Error::Other(
+                "nobody has claimed this machine's code; link it first (raptr link)".into(),
+            ));
+        };
+        let answered = answer(&confirm.job, accept).await;
+        let outcome = match (answered, accept) {
+            (Err(e), _) => Err(e.to_string()),
+            (Ok(()), true) => save_link(
+                &self.shared.paths,
+                &confirm.job,
+                &confirm.claimed,
+                &confirm.account,
+            ),
+            (Ok(()), false) => Ok(()),
+        };
+        self.shared.state().error = outcome.as_ref().err().cloned();
+        self.shared.changed();
+        if accept && outcome.is_ok() {
+            refresh(&self.shared);
+        }
+        outcome.map_err(Error::Other)?;
+        Ok(self.status())
     }
 
     /// Forgets the link: tells Cloud when connected, deletes link.toml and closes every
@@ -519,7 +590,7 @@ struct Poll {
 /// Polls until the code is claimed (then saves link.toml and connects), expires or is
 /// refused.
 async fn poll(shared: Arc<Shared>, mut job: Poll) {
-    let outcome: std::result::Result<(), String> = loop {
+    let outcome: std::result::Result<Value, String> = loop {
         tokio::time::sleep(Duration::from_secs(job.interval)).await;
         if now() >= job.expires_at {
             break Err("The code expired. Link again for a new one.".into());
@@ -531,7 +602,7 @@ async fn poll(shared: Arc<Shared>, mut job: Poll) {
             "sig": sign(&job.key, &pair_poll_message(&job.pair_id, ts)),
         });
         match post(&job.base, "/v1/pair/poll", &body).await {
-            Ok(claimed) => break save_link(&shared.paths, &job, &claimed),
+            Ok(claimed) => break Ok(claimed),
             Err(CloudError::Api { code, .. }) if code == "authorization_pending" => {}
             Err(CloudError::Api { code, .. }) if code == "slow_down" => job.interval += 1,
             Err(CloudError::Api {
@@ -557,16 +628,54 @@ async fn poll(shared: Arc<Shared>, mut job: Poll) {
             return;
         }
         state.pairing = None;
-        state.error = outcome.err();
+        match outcome.and_then(|claimed| {
+            let account = claimed
+                .get("account")
+                .cloned()
+                .and_then(|a| serde_json::from_value::<p::LinkAccount>(a).ok())
+                .filter(|a| !a.id.is_empty())
+                .ok_or_else(|| {
+                    "Raptr Cloud didn't say which account claimed the code".to_string()
+                })?;
+            Ok((claimed, account))
+        }) {
+            // Claimed: nothing is linked until this machine's owner says it's theirs.
+            Ok((claimed, account)) => {
+                tracing::info!(
+                    "Raptr Cloud: {} claimed this machine's code; waiting for a yes here",
+                    account.name
+                );
+                state.confirm = Some(Confirm {
+                    job,
+                    claimed,
+                    account,
+                });
+                state.error = None;
+            }
+            Err(e) => state.error = Some(e),
+        }
     }
     shared.changed();
-    // Linked: connect (the owner's Link is the only one that polls).
-    if matches!(file::load(&shared.paths), Ok(Some(_))) {
-        refresh(&shared);
-    }
 }
 
-fn save_link(paths: &Paths, job: &Poll, claimed: &Value) -> std::result::Result<(), String> {
+/// Tells Cloud the owner's answer (`POST /v1/pair/confirm`, signed with the machine key).
+async fn answer(job: &Poll, accept: bool) -> std::result::Result<(), CloudError> {
+    let ts = now();
+    let body = json!({
+        "pair_id": job.pair_id,
+        "ts": ts,
+        "accept": accept,
+        "sig": sign(&job.key, &pair_confirm_message(&job.pair_id, ts, accept)),
+    });
+    post(&job.base, "/v1/pair/confirm", &body).await.map(|_| ())
+}
+
+fn save_link(
+    paths: &Paths,
+    job: &Poll,
+    claimed: &Value,
+    account: &p::LinkAccount,
+) -> std::result::Result<(), String> {
     let text = |name: &str| {
         claimed[name]
             .as_str()
@@ -586,6 +695,7 @@ fn save_link(paths: &Paths, job: &Poll, claimed: &Value) -> std::result::Result<
         cloud_public_key: text("cloud_public_key")?,
         machine_key: file::key_text(&job.key),
         linked_at: now(),
+        account: Some(account.clone()),
     };
     if link.cloud_key().is_none() {
         return Err("Raptr Cloud's key isn't an Ed25519 key".into());

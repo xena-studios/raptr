@@ -233,6 +233,18 @@ export async function claimCode(code: string, name?: string): Promise<CloudMachi
   return machine;
 }
 
+export interface PendingSignIn {
+  name: string;
+  created_at: number;
+  ip: string | null;
+  location: string | null;
+}
+
+/** What's asking to sign in with this code, before it's approved. */
+export async function lookUpDevice(code: string): Promise<PendingSignIn> {
+  return (await api()).request<PendingSignIn>("POST", "/v1/device/lookup", { user_code: code });
+}
+
 /** Approves (or declines) a desktop's sign-in by its code. */
 export async function approveDevice(
   code: string,

@@ -53,10 +53,16 @@ export class FakeCloud implements CloudApi {
   /** The browser's E2E key, as registered at sign-in. */
   private deviceKey: string | null = null;
   private pairClaimed = false;
+  private deviceAnswered = false;
+  /** Tests: the account the engine hears claimed its link code (someone else's, say). */
+  claimAs: { id: string; name: string; email: string | null } | null = null;
   private sockets = new Set<FakeRelaySocket>();
   /** This computer, waiting to be claimed (link_start). */
-  private offered: { engine: FakeEngine; name: string; claimed: (id: string) => void } | null =
-    null;
+  private offered: {
+    engine: FakeEngine;
+    name: string;
+    claimed: (id: string, account: { id: string; name: string; email: string | null }) => void;
+  } | null = null;
   private ready: Promise<void>;
 
   constructor(options: FakeCloudOptions = {}) {
@@ -139,7 +145,11 @@ export class FakeCloud implements CloudApi {
 
   /** This computer's engine offers itself for linking (the fake link_start): claiming
    *  FAKE_CLOUD_CODES.link adds it, and `claimed` hears its machine id. */
-  offerLink(engine: FakeEngine, name: string, claimed: (id: string) => void): string {
+  offerLink(
+    engine: FakeEngine,
+    name: string,
+    claimed: (id: string, account: { id: string; name: string; email: string | null }) => void,
+  ): string {
     this.offered = { engine, name, claimed };
     return FAKE_CLOUD_CODES.link;
   }
@@ -250,7 +260,7 @@ export class FakeCloud implements CloudApi {
             3,
             engine,
           );
-          claimed(info.id);
+          claimed(info.id, this.claimAs ?? { id: "usr_fakeada", name: "Ada", email: null });
           return info;
         }
         if (code !== FAKE_CLOUD_CODES.pair || this.pairClaimed)
@@ -258,11 +268,20 @@ export class FakeCloud implements CloudApi {
         this.pairClaimed = true;
         return this.addMachine("mch_fakeadaspc", String(body.name ?? "") || "adas-pc", 2, "empty");
       }
+      case "POST /v1/device/lookup":
       case "POST /v1/device/approve": {
         this.signedInOnly();
         const code = normalizeCode(String(body.user_code ?? ""));
-        if (code !== FAKE_CLOUD_CODES.device)
+        if (code !== FAKE_CLOUD_CODES.device || this.deviceAnswered)
           throw new CloudError(404, "invalid_code", "That code is wrong or has expired.");
+        if (route.endsWith("lookup"))
+          return {
+            name: "Ada's MacBook",
+            created_at: now() - 30,
+            ip: "203.0.113.7",
+            location: "Lyon, FR",
+          };
+        this.deviceAnswered = true;
         return { ok: true, name: "Ada's MacBook", approved: !body.deny };
       }
       case "POST /v1/device/code":

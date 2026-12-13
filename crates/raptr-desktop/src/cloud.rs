@@ -176,6 +176,18 @@ impl Cloud {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, CloudFailure> {
+        self.request_to(None, method, path, body).await
+    }
+
+    /// One call to the HTTP API at `base` (a sign-in in progress keeps the Cloud it
+    /// started with, and sends no token), or at the current Cloud with the token.
+    async fn request_to(
+        &self,
+        base: Option<&str>,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, CloudFailure> {
         if !path.starts_with("/v1/") || path.contains("..") {
             return Err(CloudFailure::new(
                 400,
@@ -190,12 +202,15 @@ impl Cloud {
             "DELETE" => reqwest::Method::DELETE,
             _ => return Err(CloudFailure::new(400, "bad_request", "Not an HTTP method.")),
         };
-        let (url, token) = {
-            let stored = self.stored.lock().unwrap();
-            (
-                stored.url.clone().unwrap_or_else(|| DEFAULT_URL.into()),
-                stored.token.clone(),
-            )
+        let (url, token) = match base {
+            Some(base) => (base.to_string(), None),
+            None => {
+                let stored = self.stored.lock().unwrap();
+                (
+                    stored.url.clone().unwrap_or_else(|| DEFAULT_URL.into()),
+                    stored.token.clone(),
+                )
+            }
         };
         let mut req = self.http.request(method.clone(), format!("{url}{path}"));
         if method != reqwest::Method::GET {
@@ -821,21 +836,13 @@ pub fn cloud_set_url(
     remotes: State<'_, Remotes>,
     url: String,
 ) -> Result<(), RpcFailure> {
-    let url = url.trim().trim_end_matches('/').to_string();
-    let url = if url.is_empty() {
-        DEFAULT_URL.to_string()
-    } else {
-        url
-    };
-    if !(url.starts_with("https://") || url.starts_with("http://"))
-        || url.contains(char::is_whitespace)
-    {
-        return Err(RpcFailure::failed(
-            "That doesn't look like a web address (https://…).".into(),
-        ));
-    }
+    let url = checked_url(&url)?;
     if url == cloud.url() {
         return Ok(());
+    }
+    // A sign-in in progress was with the old Cloud: it stops.
+    if let Some(task) = cloud.sign_in.lock().unwrap().take() {
+        task.abort();
     }
     remotes.forget_cloud();
     cloud
@@ -846,6 +853,26 @@ pub fn cloud_set_url(
             s.pins.clear();
         })
         .map_err(RpcFailure::failed)
+}
+
+/// A Cloud URL the desktop may use: https, or plain http only for this computer itself
+/// (a Cloud under `wrangler dev`), as the engine allows.
+fn checked_url(given: &str) -> Result<String, RpcFailure> {
+    let given = given.trim();
+    if given.is_empty() {
+        return Ok(DEFAULT_URL.to_string());
+    }
+    if given.contains(char::is_whitespace) {
+        return Err(RpcFailure::failed(
+            "That doesn't look like a web address (https://…).".into(),
+        ));
+    }
+    raptr_core::integrations::link::cloud_url(given).map_err(|_| {
+        RpcFailure::failed(
+            "Raptr Cloud's address must start with https:// (plain http only for this computer)."
+                .into(),
+        )
+    })
 }
 
 #[derive(Serialize)]
@@ -867,8 +894,11 @@ pub async fn cloud_sign_in_start(
         .device_key()
         .map_err(|e| CloudFailure::new(0, "internal", e))?;
     let host = raptr_core::integrations::machines::this_machine().name;
+    // The Cloud this sign-in is with, kept even if the address changes meanwhile.
+    let base = cloud.url();
     let code = cloud
-        .request(
+        .request_to(
+            Some(&base),
             "POST",
             "/v1/device/code",
             Some(json!({
@@ -893,7 +923,7 @@ pub async fn cloud_sign_in_start(
     let interval = code["interval"].as_u64().unwrap_or(5).max(1);
     let poller = cloud.inner().clone();
     let task = tauri::async_runtime::spawn(async move {
-        let result = poll_sign_in(&poller, &device_code, interval, out_expiry(&code)).await;
+        let result = poll_sign_in(&poller, &base, &device_code, interval, out_expiry(&code)).await;
         let payload = match &result {
             Ok(()) => json!({ "signed_in": true }),
             Err(e) => json!({ "signed_in": false, "error": e }),
@@ -916,6 +946,7 @@ fn out_expiry(code: &Value) -> Instant {
 
 async fn poll_sign_in(
     cloud: &Cloud,
+    base: &str,
     device_code: &str,
     mut interval: u64,
     until: Instant,
@@ -926,7 +957,8 @@ async fn poll_sign_in(
             return Err("The code expired. Start signing in again.".into());
         }
         match cloud
-            .request(
+            .request_to(
+                Some(base),
                 "POST",
                 "/v1/device/token",
                 Some(json!({ "device_code": device_code })),
@@ -938,6 +970,10 @@ async fn poll_sign_in(
                 let device = r["device_id"].as_str().unwrap_or("").to_string();
                 if token.is_empty() {
                     return Err("Raptr Cloud didn't give a token.".into());
+                }
+                // A token for another Cloud than the one now set is never kept.
+                if cloud.url() != base {
+                    return Err("Raptr Cloud's address changed while signing in.".into());
                 }
                 return cloud.update(|s| {
                     s.token = Some(token);
@@ -1022,6 +1058,25 @@ mod tests {
             "ws://localhost:8787/v1/machines/mch_xy/session"
         );
         assert!(session_url("ftp://x", "m").is_err());
+    }
+
+    #[test]
+    fn cloud_urls_are_https_or_this_computer() {
+        assert_eq!(checked_url("").unwrap(), DEFAULT_URL);
+        assert_eq!(
+            checked_url(" https://cloud.example.com/ ").unwrap(),
+            "https://cloud.example.com"
+        );
+        assert_eq!(
+            checked_url("http://127.0.0.1:8787").unwrap(),
+            "http://127.0.0.1:8787"
+        );
+        assert!(
+            checked_url("http://cloud.example.com").is_err(),
+            "plain http"
+        );
+        assert!(checked_url("ftp://x").is_err());
+        assert!(checked_url("https://a b").is_err());
     }
 
     #[test]
@@ -1133,6 +1188,8 @@ mod tests {
         let line = head.lines().next().unwrap_or("");
         let body = if line.starts_with(&format!("POST /v1/machines/{MACHINE}/token")) {
             json!({ "token": "link-token", "expires_in": 600 })
+        } else if line.starts_with("POST /v1/device/token") {
+            json!({ "token": "rdt_new", "device_id": "dev_new" })
         } else if line.starts_with("GET /v1/machines ") {
             json!([{ "id": MACHINE, "public_key": b64e(key.verifying_key().as_bytes()) }])
         } else {
@@ -1249,5 +1306,35 @@ mod tests {
             .unwrap_err();
         assert!(err.message.contains("key changed"), "{}", err.message);
         remotes.forget(MACHINE);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sign_in_keeps_its_cloud_and_drops_a_token_for_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine_key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let cloud = signed_in(dir.path(), &machine_key).await;
+        cloud.update(|s| s.token = None).unwrap();
+        let base = cloud.url();
+        let until = Instant::now() + Duration::from_secs(30);
+        // Signed in at the Cloud the sign-in started with.
+        poll_sign_in(&cloud, &base, "rdc_x", 1, until)
+            .await
+            .unwrap();
+        assert_eq!(
+            cloud.stored.lock().unwrap().token.as_deref(),
+            Some("rdt_new")
+        );
+        // The address changed meanwhile: that Cloud's token isn't kept.
+        cloud
+            .update(|s| {
+                s.token = None;
+                s.url = Some("https://elsewhere.example".into());
+            })
+            .unwrap();
+        let err = poll_sign_in(&cloud, &base, "rdc_x", 1, until)
+            .await
+            .unwrap_err();
+        assert!(err.contains("changed"), "{err}");
+        assert!(cloud.stored.lock().unwrap().token.is_none());
     }
 }

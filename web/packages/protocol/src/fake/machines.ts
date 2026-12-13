@@ -51,7 +51,10 @@ export class FakeMachines implements Machines {
   private link: {
     machine_id: string | null;
     pending: { code: string; expires_at: number } | null;
-  } = { machine_id: null, pending: null };
+    /** Claimed by this account, waiting for link_confirm. */
+    claimed: { id: string; name: string; email: string | null } | null;
+    linked: boolean;
+  } = { machine_id: null, pending: null, claimed: null, linked: false };
 
   constructor(
     readonly local: FakeEngine,
@@ -155,23 +158,23 @@ export class FakeMachines implements Machines {
   }
 
   private linkStatus() {
-    const linked = this.link.machine_id !== null;
-    const pending = this.link.pending;
+    const { linked, pending, claimed } = this.link;
     return {
-      state: linked ? "linked" : pending ? "pairing" : "not_linked",
-      code: pending?.code ?? null,
-      url: pending ? `https://app.raptr.dev/pair?code=${pending.code}` : null,
+      state: linked ? "linked" : claimed ? "confirm" : pending ? "pairing" : "not_linked",
+      code: !claimed ? (pending?.code ?? null) : null,
+      url: pending && !claimed ? `https://app.raptr.dev/pair?code=${pending.code}` : null,
       expires_at: pending?.expires_at ?? null,
       cloud_url: linked || pending ? "https://api.raptr.dev" : null,
       machine_id: this.link.machine_id,
       connection: linked ? "connected" : null,
       sessions: 0,
       error: null,
+      account: linked || claimed ? (claimed ?? null) : null,
     };
   }
 
   private linkChanged(): void {
-    this.local.linkMachineId = this.link.machine_id;
+    this.local.linkMachineId = this.link.linked ? this.link.machine_id : null;
     this.local.emitEvent({ type: "link_changed" });
   }
 
@@ -181,13 +184,24 @@ export class FakeMachines implements Machines {
         return this.linkStatus();
       case "link_start": {
         if (!this.cloud) throw new RpcError(ErrorCode.Failed, "Raptr Cloud isn't available here.");
-        if (this.link.machine_id)
+        if (this.link.linked)
           throw new RpcError(ErrorCode.Failed, "This computer is already linked.");
-        const code = this.cloud.offerLink(this.local, "studio", (id) => {
-          this.link = { machine_id: id, pending: null };
+        const code = this.cloud.offerLink(this.local, "studio", (id, account) => {
+          this.link = { ...this.link, machine_id: id, claimed: account };
           this.linkChanged();
         });
         this.link.pending = { code, expires_at: Math.floor(Date.now() / 1000) + 600 };
+        this.linkChanged();
+        return this.linkStatus();
+      }
+      case "link_confirm": {
+        if (!this.link.claimed)
+          throw new RpcError(ErrorCode.Failed, "nobody has claimed this machine's code");
+        if (params.accept === true) this.link = { ...this.link, pending: null, linked: true };
+        else {
+          if (this.link.machine_id) this.cloud?.dropLink(this.link.machine_id);
+          this.link = { machine_id: null, pending: null, claimed: null, linked: false };
+        }
         this.linkChanged();
         return this.linkStatus();
       }
@@ -197,7 +211,7 @@ export class FakeMachines implements Machines {
         return this.linkStatus();
       case "unlink":
         if (this.link.machine_id) this.cloud?.dropLink(this.link.machine_id);
-        this.link = { machine_id: null, pending: null };
+        this.link = { machine_id: null, pending: null, claimed: null, linked: false };
         this.linkChanged();
         return this.linkStatus();
       case "machines_list":

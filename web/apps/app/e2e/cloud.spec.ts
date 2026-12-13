@@ -131,6 +131,8 @@ test("link this computer in one click", async ({ page }) => {
   await expect(settings.getByText("Not linked.")).toBeVisible();
   await settings.getByRole("button", { name: "Link this computer" }).click();
   await expect(settings.getByText("Connected to Raptr Cloud")).toBeVisible();
+  // Who it's linked to stays on show.
+  await expect(settings.getByText("Linked to Ada")).toBeVisible();
   await page.keyboard.press("Escape");
   // It's this computer: its Cloud twin doesn't show as another machine.
   const nav = page.getByRole("navigation", { name: "Servers" });
@@ -143,6 +145,25 @@ test("link this computer in one click", async ({ page }) => {
     .getByRole("dialog", { name: "Unlink this computer?" })
     .getByRole("button", { name: "Unlink" })
     .click();
+  await expect(settings.getByText("Not linked.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("someone else's claim on this computer's code asks first", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/?cloud#/");
+  await page.waitForFunction(() => "__raptrCloud" in globalThis);
+  await page.evaluate(() => {
+    const cloud = (globalThis as { __raptrCloud?: { claimAs: unknown } }).__raptrCloud;
+    if (cloud) cloud.claimAs = { id: "usr_eve", name: "Eve", email: "eve@example.com" };
+  });
+  await openSettings(page, "Raptr Cloud");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Link this computer" }).click();
+  await expect(
+    settings.getByText("Link to Eve (eve@example.com)'s Raptr Cloud account?"),
+  ).toBeVisible();
+  await settings.getByRole("button", { name: "It's not me" }).click();
   await expect(settings.getByText("Not linked.")).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -175,10 +196,16 @@ test.describe("the web app", () => {
     expect(errors).toEqual([]);
   });
 
-  test("/device?code= approves the desktop app's sign-in", async ({ page }) => {
+  test("/device asks for the code by hand and shows what's asking", async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto("/device?web&cloud&code=QRST-UVWX");
-    await expect(page.getByLabel("Code from the Raptr app")).toHaveValue("QRST-UVWX");
+    // A code in the link isn't trusted: it's typed.
+    const code = page.getByLabel("Code from the Raptr app");
+    await expect(code).toHaveValue("");
+    await code.fill("qrst uvwx");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Ada's MacBook wants to sign in to your account")).toBeVisible();
+    await expect(page.getByText("Lyon, FR · 203.0.113.7")).toBeVisible();
     await page.getByRole("button", { name: "Approve" }).click();
     await expect(page.getByRole("status")).toContainText("is signed in");
     expect(errors).toEqual([]);

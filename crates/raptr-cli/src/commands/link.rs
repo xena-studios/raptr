@@ -2,6 +2,7 @@
 //! Linking goes through the running engine (the app or `raptr serve`), which keeps the
 //! connection; without one, `status` and `unlink` work on `<data>/link.toml` itself.
 
+use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -15,7 +16,8 @@ use crate::{flag, print_json};
 pub(crate) const HELP: &str = "\
 raptr link [--cloud <url>] [--name <name>]
                                   Link this machine to Raptr Cloud: shows a code to enter
-                                  in the Raptr app (Add a machine, With a code)
+                                  in the Raptr app (Add a machine, With a code), then asks
+                                  you to confirm the account that entered it
 raptr link status                 Whether it's linked, and connected
 raptr unlink                      Forget the link (Raptr Cloud is told when connected)";
 
@@ -78,6 +80,24 @@ fn pair(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
                 return Ok(());
             }
             Some("pairing") => {}
+            Some("confirm") => {
+                // Whoever typed the code first: the owner says whether it's theirs.
+                let who = account_text(&status["account"]);
+                let accept = ask(&format!("\nLink to {who}'s Raptr Cloud account? [y/N] "))?;
+                let answered = client.call("link_confirm", json!({ "accept": accept }))?;
+                if !accept {
+                    println!("Not linked. {who} can't reach this machine.");
+                    return Ok(());
+                }
+                if answered["state"] != "linked" {
+                    bail!(
+                        "{}",
+                        answered["error"]
+                            .as_str()
+                            .unwrap_or("Linking stopped. Run `raptr link` again.")
+                    );
+                }
+            }
             _ => bail!(
                 "{}",
                 status["error"]
@@ -89,12 +109,43 @@ fn pair(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
     bail!("The code expired. Run `raptr link` again.")
 }
 
+/// "Ada (ada@example.com)", or "Ada".
+fn account_text(account: &Value) -> String {
+    let name = account["name"]
+        .as_str()
+        .filter(|n| !n.is_empty())
+        .unwrap_or("someone");
+    match account["email"].as_str().filter(|e| !e.is_empty()) {
+        Some(email) => format!("{name} ({email})"),
+        None => name.to_string(),
+    }
+}
+
+/// A yes or no on the terminal; no terminal means no.
+fn ask(question: &str) -> Result<bool> {
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        println!("{question}");
+        println!("No terminal to answer on, so not linking. Run `raptr link` in a terminal.");
+        return Ok(false);
+    }
+    print!("{question}");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    stdin.lock().read_line(&mut answer)?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
 fn status(paths: &Paths, json_out: bool) -> Result<()> {
     let status = match owner(paths)? {
         Some(mut client) => client.call("link_status", json!({}))?,
         None => match file::load(paths)? {
             Some(link) => json!({
                 "state": "linked",
+                "account": link.account,
                 "cloud_url": link.cloud_url,
                 "machine_id": link.machine_id,
                 "connection": "offline",
@@ -115,7 +166,12 @@ fn describe(status: &Value) -> String {
     let text = |key: &str| status[key].as_str().unwrap_or("");
     let mut out = match text("state") {
         "linked" => format!(
-            "Linked to {} as {}: {}{}.\n",
+            "Linked to {}{} as {}: {}{}.\n",
+            if status["account"].is_object() {
+                format!("{}'s account on ", account_text(&status["account"]))
+            } else {
+                String::new()
+            },
             text("cloud_url"),
             text("machine_id"),
             match text("connection") {
@@ -128,6 +184,10 @@ fn describe(status: &Value) -> String {
                 Some(1) => ", 1 session open".into(),
                 Some(n) => format!(", {n} sessions open"),
             }
+        ),
+        "confirm" => format!(
+            "{} claimed this machine's code: run `raptr link` to say whether it's yours.\n",
+            account_text(&status["account"])
         ),
         "pairing" => format!(
             "Linking: enter {} in the Raptr app (until the code expires).\n",
@@ -191,6 +251,20 @@ mod tests {
                 "sessions": 2,
             })),
             "Linked to https://api.raptr.dev as mch_1: connected, 2 sessions open.\n"
+        );
+        assert_eq!(
+            describe(&json!({
+                "state": "linked",
+                "account": { "id": "usr_1", "name": "Ada", "email": "ada@example.com" },
+                "cloud_url": "https://api.raptr.dev",
+                "machine_id": "mch_1",
+                "connection": "connected",
+            })),
+            "Linked to Ada (ada@example.com)'s account on https://api.raptr.dev as mch_1: connected.\n"
+        );
+        assert!(
+            describe(&json!({ "state": "confirm", "account": { "name": "Eve" } }))
+                .contains("Eve claimed")
         );
         assert!(
             describe(&json!({ "state": "pairing", "code": "ABCD-EFGH" })).contains("ABCD-EFGH")

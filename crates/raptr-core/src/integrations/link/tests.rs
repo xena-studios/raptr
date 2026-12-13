@@ -302,6 +302,16 @@ fn cloud_urls() {
 }
 
 #[test]
+fn only_a_cloud_on_this_computer_is_loopback() {
+    assert!(is_loopback("http://127.0.0.1:8787"));
+    assert!(is_loopback("http://localhost:8787"));
+    assert!(is_loopback("http://[::1]:8787"));
+    assert!(!is_loopback("https://api.raptr.dev"));
+    assert!(!is_loopback("https://localhost.example.com"));
+    assert!(!is_loopback("https://127.0.0.1.nip.io"));
+}
+
+#[test]
 fn link_toml_is_private_and_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
@@ -315,6 +325,11 @@ fn link_toml_is_private_and_round_trips() {
         cloud_public_key: b64e(file::new_machine_key().verifying_key().as_bytes()),
         machine_key: file::key_text(&key),
         linked_at: 1,
+        account: Some(crate::protocol::LinkAccount {
+            id: "usr_1".into(),
+            name: "Ada".into(),
+            email: None,
+        }),
     };
     file::save(&paths, &link).unwrap();
     let loaded = file::load(&paths).unwrap().unwrap();
