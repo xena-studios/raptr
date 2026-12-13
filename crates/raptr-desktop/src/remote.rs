@@ -260,11 +260,10 @@ impl Remote {
             match state {
                 s if s.usable() => return Ok(()),
                 ConnState::Connecting | ConnState::Reconnecting { .. } => {}
-                _ => {
-                    // Waiting to try again: try now, but don't hang on it.
-                    self.wake.notify_one();
-                    return Err(RpcFailure::failed(self.unreachable()));
-                }
+                // Waiting to try again. Calls never cut the pause short: each try is an
+                // SSH sign-in, and a screen asking every few seconds would look like an
+                // attack to the machine (fail2ban). Only Reconnect does.
+                _ => return Err(RpcFailure::failed(self.unreachable())),
             }
             if tokio::time::timeout_at(until, changed.changed())
                 .await
@@ -304,9 +303,11 @@ impl Remote {
     /// Asks the engine for what the subscribers want together, if that changed. The
     /// engine keeps one subscription per connection.
     fn sync_subscription(&self) {
+        // The union is worked out while holding `asked`, so two changes at once can't
+        // send their subscriptions in the other order.
+        let mut asked = self.asked.lock().unwrap();
         let filter = union(self.subscribers.lock().unwrap().values().map(|s| &s.filter));
         let key = filter.as_ref().map(|f| f.to_string());
-        let mut asked = self.asked.lock().unwrap();
         if *asked == key {
             return;
         }
@@ -372,11 +373,47 @@ impl Remote {
     }
 }
 
+/// How long a connection must stay up before a drop counts as a fresh start.
+const STABLE: Duration = Duration::from_secs(30);
+
+/// The pause before the next try: doubling up to [`MAX_BACKOFF`] while tries fail or
+/// connections drop soon after they open, back to the start only after a connection
+/// stayed up for [`STABLE`].
+#[derive(Debug)]
+struct Backoff {
+    next: Duration,
+}
+
+impl Backoff {
+    const FIRST: Duration = Duration::from_secs(1);
+
+    fn new() -> Self {
+        Backoff { next: Self::FIRST }
+    }
+
+    /// A try failed: wait this long.
+    fn failed(&mut self) -> Duration {
+        let wait = self.next;
+        self.next = (self.next * 2).min(MAX_BACKOFF);
+        wait
+    }
+
+    /// A connection that was up for `uptime` dropped: wait this long.
+    fn dropped(&mut self, uptime: Duration) -> Duration {
+        if uptime >= STABLE {
+            self.next = Self::FIRST;
+            Duration::from_millis(500)
+        } else {
+            self.failed()
+        }
+    }
+}
+
 /// Keeps one machine connected while it's wanted: connects, serves the connection until
-/// it drops, waits (longer each time, or until woken), and connects again.
+/// it drops, waits (longer each time, or until Reconnect), and connects again.
 async fn supervise(r: Arc<Remote>, paths: Paths, app: Option<AppHandle>) {
     let app = app.as_ref();
-    let mut backoff = Duration::from_secs(1);
+    let mut backoff = Backoff::new();
     let mut first = true;
     loop {
         let Ok(Some(machine)) = remote::get(&paths, &r.id) else {
@@ -400,8 +437,8 @@ async fn supervise(r: Arc<Remote>, paths: Paths, app: Option<AppHandle>) {
         let attempt = remote::connect(&machine.ssh, false, Some("app")).await;
         let waited = match attempt {
             Ok((connection, hello)) => {
-                backoff = Duration::from_secs(1);
                 first = false;
+                let opened = std::time::Instant::now();
                 let engine = hello.get("version").and_then(Value::as_str).unwrap_or("");
                 let state = match compatible(env!("CARGO_PKG_VERSION"), engine) {
                     Compat::Ok => ConnState::Connected,
@@ -415,13 +452,13 @@ async fn supervise(r: Arc<Remote>, paths: Paths, app: Option<AppHandle>) {
                     break;
                 }
                 r.set_state(ConnState::Reconnecting { reason: Some(why) }, app);
-                Duration::from_millis(500)
+                backoff.dropped(opened.elapsed())
             }
             Err(e) => {
                 let state = match &e {
                     MachineError::NotInstalled { .. } => ConnState::NotInstalled,
                     MachineError::NotRunning { .. } => ConnState::NotRunning,
-                    other if !first && backoff < Duration::from_secs(8) => {
+                    other if !first && backoff.next <= Duration::from_secs(8) => {
                         ConnState::Reconnecting {
                             reason: Some(other.to_string()),
                         }
@@ -433,8 +470,7 @@ async fn supervise(r: Arc<Remote>, paths: Paths, app: Option<AppHandle>) {
                 r.set_state(state, app);
                 r.fail_pending(&e.to_string());
                 first = false;
-                let wait = backoff;
-                backoff = (backoff * 2).min(MAX_BACKOFF);
+                let wait = backoff.failed();
                 if r.idle() {
                     break;
                 }
@@ -443,7 +479,8 @@ async fn supervise(r: Arc<Remote>, paths: Paths, app: Option<AppHandle>) {
         };
         tokio::select! {
             _ = tokio::time::sleep(waited) => {}
-            _ = r.wake.notified() => { backoff = Duration::from_secs(1); }
+            // Reconnect tries now, but keeps the pause for the next failure.
+            _ = r.wake.notified() => {}
             _ = r.stop.notified() => return,
         }
     }
@@ -612,6 +649,21 @@ mod tests {
             &smp_console,
             &json!({ "type": "something_new", "id": "x" })
         ));
+    }
+
+    #[test]
+    fn the_pause_grows_until_a_connection_stays_up() {
+        let mut b = Backoff::new();
+        let waits: Vec<u64> = (0..8).map(|_| b.failed().as_secs()).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+        // A connection that drops straight after hello doesn't start over...
+        assert_eq!(b.dropped(Duration::from_secs(2)), Duration::from_secs(60));
+        // ...one that stayed up does.
+        assert_eq!(b.dropped(STABLE), Duration::from_millis(500));
+        assert_eq!(b.failed(), Duration::from_secs(1));
+        let mut b = Backoff::new();
+        assert_eq!(b.dropped(Duration::ZERO), Duration::from_secs(1));
+        assert_eq!(b.dropped(Duration::ZERO), Duration::from_secs(2));
     }
 
     #[test]
