@@ -106,7 +106,7 @@ fn start_service() -> Option<&'static str> {
 }
 
 /// `raptr serve` in the background, detached, logging to `<data>/logs/serve.log`.
-fn spawn_serve(paths: &Paths) -> std::io::Result<()> {
+pub(crate) fn spawn_serve(paths: &Paths) -> std::io::Result<()> {
     let logs = paths.logs();
     std::fs::create_dir_all(&logs)?;
     let log = std::fs::OpenOptions::new()

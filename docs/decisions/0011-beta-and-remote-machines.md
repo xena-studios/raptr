@@ -172,6 +172,14 @@ are behind it and the formats freeze. Our own relay and `name.raptr.games` come 
    `raptr update`, and the version handshake with the "update this machine" banner.
 8. **MCP remote** (`--machine`), plus docs: "Your servers on another machine".
 
+**Follow-ups from step 1's review**
+- **Signed CLI archives.** `raptr update` and `install.sh` check the archive against the
+  release's `SHA256SUMS`, which proves it arrived whole, not that we made it: both come
+  from the same release. Sign `raptr-cli-*.tar.gz` (and `SHA256SUMS`) with the updater
+  key (minisign, as the app's updates are) in release.yml, and check the signature in
+  `raptr update` and `install.sh`. Not done in step 1: the workflow signs only the app
+  today, and checking needs the public key built into `raptr`.
+
 **Step 2 (Raptr Cloud)**
 9. Cloud: accounts and passkeys, D1 schema, deploy setup (the owner's account).
 10. Pairing, the per-machine Durable Object, the engine's Link client, token signing

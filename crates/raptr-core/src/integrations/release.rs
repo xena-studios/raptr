@@ -2,6 +2,12 @@
 //! the newest GitHub release, its `raptr-cli-<os>-<arch>.tar.gz` checked against the
 //! release's `SHA256SUMS`, and the binary swapped in place. The desktop app updates
 //! itself (Tauri's signed updater) and carries its own `raptr`.
+//!
+//! `SHA256SUMS` proves the download arrived whole and matches what the release lists:
+//! integrity, not authorship. It comes from the same GitHub release as the archive,
+//! so someone able to change the release could change both. Signing the CLI archives
+//! with the updater key (minisign) would prove they're ours; that's a follow-up
+//! (decision 0011).
 
 use std::path::Path;
 use std::time::Duration;
@@ -134,24 +140,48 @@ pub fn bundled_with_app(exe: &Path) -> bool {
             .is_some_and(|dir| dir.join("raptr-desktop").exists() || dir.join("Raptr").exists())
 }
 
-/// Puts `bytes` in place of the program at `exe`: written beside it, made executable,
-/// then renamed over it, so a running `raptr` is never left half-written.
+/// Puts `bytes` in place of the program at `exe`: written beside it under a name of
+/// its own, flushed to disk, made executable, then renamed over it, so neither a
+/// running `raptr`, a power cut nor a second `raptr update` leaves it half-written.
 pub fn replace_exe(exe: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write as _;
     let dir = exe
         .parent()
         .ok_or_else(|| Error::Other("can't tell where raptr is".into()))?;
-    let new = dir.join(".raptr.new");
-    std::fs::write(&new, bytes).map_err(Error::io("write", &new))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))
-            .map_err(Error::io("set permissions on", &new))?;
+    let mut tag = [0u8; 8];
+    getrandom::fill(&mut tag).expect("the system has a random number source");
+    let new = dir.join(format!(
+        ".raptr.new-{}-{}",
+        std::process::id(),
+        hex::encode(tag)
+    ));
+    let written = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&new)?;
+        file.write_all(bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        }
+        file.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&new);
+        return Err(Error::io("write", &new)(e));
     }
     std::fs::rename(&new, exe).map_err(|e| {
         let _ = std::fs::remove_file(&new);
         Error::io("replace", exe)(e)
-    })
+    })?;
+    // The rename itself, on disk.
+    #[cfg(unix)]
+    if let Ok(folder) = std::fs::File::open(dir) {
+        let _ = folder.sync_all();
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -205,7 +235,12 @@ mod tests {
         std::fs::write(&exe, b"#!old").unwrap();
         replace_exe(&exe, b"#!new").unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"#!new");
-        assert!(!dir.path().join(".raptr.new").exists());
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["raptr"], "no temp file left behind");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;

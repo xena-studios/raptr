@@ -167,7 +167,7 @@ fn main() -> Result<()> {
         "serve" => return serve(paths),
         "mcp" => std::process::exit(mcp::run(paths)),
         "proxy" => std::process::exit(commands::proxy::proxy(&paths, &args[1..])),
-        "update" => return commands::update::update(&args[1..]),
+        "update" => return commands::update::update(&paths, &args[1..]),
         "machines" => return commands::machines::machines(&paths, &args[1..], json_out),
         _ => {}
     }
