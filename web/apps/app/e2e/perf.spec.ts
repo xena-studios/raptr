@@ -36,9 +36,11 @@ test("a console flood keeps the window responsive", async ({ page }, info) => {
     `[${info.project.name}] ${gaps.length} frames in 3.5 s, p95 ${p95.toFixed(1)} ms, worst ${worst.toFixed(1)} ms`,
   );
   // Still drawing at least ~20 frames a second, and never stuck for half a second.
+  // Frames come at 60 Hz, so gaps are 16.7 ms steps: 20 a second is a 50 ms gap (give
+  // or take a little timer jitter), which headless Chromium lands on now and then.
   // WebKit on Linux CI draws without a GPU (p95 around 68 ms there, 33 ms on a Mac);
   // the app's WebKit on a Mac has one, so CI gets more room.
-  const budget = info.project.name === "webkit" && process.env.CI ? 80 : 50;
+  const budget = info.project.name === "webkit" && process.env.CI ? 80 : 51;
   expect(p95).toBeLessThan(budget);
   expect(worst).toBeLessThan(500);
   // And it still answers: switching tabs works right after.
