@@ -213,6 +213,16 @@ while building it; the wire is [the Link protocol](../link-protocol.md):
   screen.
 - **File pieces are 512 KiB** for every machine (was 1 MiB), so a piece fits a Cloud
   message (768 KiB of plaintext) as base64.
+- **After the security review:** the machine's owner confirms the account that claimed
+  its code before anything links (`pair/confirm`, `link_confirm`, `raptr link`'s y/N; the
+  app says yes by itself only for its own claim by the signed-in account); `/device`
+  makes you type the code and shows what's asking (`device/lookup`) before Approve, and a
+  code is answered once; passkeys need user verification; the cookie is
+  `__Host-raptr_session`; rate limits count IPv6 by /64, per account, and failed claims
+  globally; the relay evicts the oldest unauthenticated engine socket instead of the
+  newcomer and never routes to a replaced one; unencrypted sessions only through a Cloud
+  on the same computer; the desktop's Cloud URL is https (http only for loopback) and a
+  sign-in keeps the Cloud it started with. The shared vectors gained the failure cases.
 
 **Step 3: teams.** [0005](0005-organisations.md) as written:
 - organisations that own machines;

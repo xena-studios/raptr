@@ -49,7 +49,7 @@ All under `/v1`. Rules for every endpoint:
 - **CSRF:** every `POST`, `PATCH` and `DELETE` must carry `X-Raptr: 1`, from every client
   (browser, desktop, engine). Without it: `403 csrf`.
 - **Auth,** where needed, is either
-  - the browser session cookie `raptr_session` (HttpOnly, Secure, SameSite=Lax, Path=/,
+  - the browser session cookie `__Host-raptr_session` (HttpOnly, Secure, SameSite=Lax, Path=/, no Domain,
     30 days), set by sign-up and sign-in, or
   - `Authorization: Bearer rdt_…`, a desktop device token.
   A request with neither (or a revoked one) gets `401 unauthorized`.
@@ -89,17 +89,21 @@ All under `/v1`. Rules for every endpoint:
 
 ### Rate limits
 
-Fixed windows per client IP (`CF-Connecting-IP`), counted in D1:
+Fixed windows counted in D1, per client address (`CF-Connecting-IP`; IPv6 by its /64),
+and for signed-in calls per account too:
 
 | Bucket | Endpoints | Limit |
 |---|---|---|
-| auth | `auth/register/*`, `auth/login/*` | 30 per 10 min |
-| pair-start | `pair/start` | 10 per hour |
-| pair-claim | `pair/claim` (every attempt, right or wrong) | 10 per 10 min |
-| pair-poll | `pair/poll` | 600 per 10 min (plus `slow_down`) |
-| device-code | `device/code` | 10 per hour |
-| device-approve | `device/approve` | 10 per 10 min |
-| device-token | `device/token` | 600 per 10 min (plus `slow_down`) |
+| auth | `auth/register/*`, `auth/login/*` | 30 per 10 min per address |
+| pair-start | `pair/start` | 10 per hour per address |
+| pair-claim | `pair/claim` (every attempt, right or wrong) | 10 per 10 min per address |
+| pair-claim-user | `pair/claim` | 20 per 10 min per account |
+| pair-claim-failed | wrong or expired codes on `pair/claim`, from everyone | 1000 per 10 min in all; past it, every claim gets 429 |
+| pair-poll | `pair/poll`, `pair/confirm` | 600 per 10 min per address (plus `slow_down`) |
+| device-code | `device/code` | 10 per hour per address |
+| device-approve | `device/lookup`, `device/approve` | 20 per 10 min per address |
+| device-approve-user | `device/lookup`, `device/approve` | 20 per 10 min per account |
+| device-token | `device/token` | 600 per 10 min per address (plus `slow_down`) |
 
 ### Accounts and passkeys
 
@@ -108,7 +112,9 @@ Passkey ceremonies take two calls. The first returns `{ flow_id, options }`, whe
 `startAuthentication` (or `navigator.credentials` with the JSON helpers). The second sends
 back `flow_id` and the browser's `response` JSON. A `flow_id` is single use and lasts
 5 minutes. The relying party id is `RP_ID` (`raptr.dev`); the allowed origins are
-`APP_ORIGIN`. Passkeys are discoverable (resident) credentials; attestation is `none`.
+`APP_ORIGIN`. Passkeys are discoverable (resident) credentials; attestation is `none`;
+user verification is required (`userVerification: "required"`, and the response must
+carry the UV flag), so a passkey alone without a fingerprint, face or PIN doesn't sign in.
 
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
@@ -135,8 +141,15 @@ in 0.1.
    expires_in: 600, interval: 5 }`. `verification_uri` is `<app>/device`;
    `verification_uri_complete` adds `?code=ABCD-EFGH`. The desktop shows the code and opens
    the system browser.
-2. The signed-in user approves in the app: `POST /device/approve { user_code, deny? }`
-   (session) → `{ ok: true, name, approved }`, or `404 invalid_code`. `deny: true` declines.
+2. The signed-in user types the code in the app (`/device`; a code in the link is never
+   filled in, since a link someone sent could carry their own desktop's code) and sees
+   what's asking: `POST /device/lookup { user_code }` (session) →
+   `{ name, created_at, ip, location }`, where `ip` and `location` (Cloudflare's rough
+   "City, CC") are where `device/code` was called from. Then
+   `POST /device/approve { user_code, deny? }` (session) → `{ ok: true, name, approved }`,
+   or `404 invalid_code`. `deny: true` declines. Both answer only a code that's still
+   waiting: the update is conditional (`approved_by IS NULL AND denied = 0`), so a code is
+   answered once.
 3. The desktop polls `POST /device/token { device_code }` every `interval` seconds:
    `400 authorization_pending` while waiting, `400 slow_down` when polling faster than
    every 4 s (add 5 s to the interval), `400 access_denied` if declined, and
@@ -174,10 +187,25 @@ No ports are opened: the engine only dials out.
    `sig = Ed25519(machine key, "raptr-pair-poll\n" + pair_id + "\n" + ts)` and `ts` is now
    (±5 minutes). Answers: `400 authorization_pending`, `400 slow_down` (polled within 2 s),
    `400 expired_token` (expired, used or unknown), `401 bad_signature`. Once claimed:
-   `{ machine_id, org_id, cloud_public_key, cloud_url }`, once. The engine writes these to
-   `link.toml` with its key; `cloud_public_key` is the raw Ed25519 key (base64url) to pin.
+   `{ machine_id, org_id, cloud_public_key, cloud_url, account: { id, name, email } }`,
+   the same on every poll until step 4. `account` is who claimed the code;
+   `cloud_public_key` is the raw Ed25519 key (base64url) to pin.
+4. **The machine's owner confirms.** Whoever types a code first would get full control,
+   so nothing is linked until someone at the machine says the account is theirs: the
+   engine's `link_status` says `confirm` with the `account`, `raptr link` asks "Link to
+   <name>'s Raptr Cloud account? [y/N]", and the app shows the same question
+   (`link_confirm { accept }`). The desktop's "Link this computer" claims the code itself
+   and says yes without asking only when its own claim succeeded and the claimant is the
+   account signed in on that computer. The engine then sends
+   `POST /pair/confirm { pair_id, ts, accept, sig }`, where
+   `sig = Ed25519(machine key, "raptr-pair-confirm\n" + pair_id + "\n" + ts + "\n" + ("accept" | "decline"))`
+   → `{ ok: true, accepted }`. On accept the engine writes `link.toml` (with the account,
+   so `link_status` keeps saying who it's linked to) and connects; on decline Cloud takes
+   the machine out of the account. A claim nobody answers within 10 minutes of the claim
+   is dropped the same way.
 
-Codes are single use, last 10 minutes, and are rate-limited per IP.
+Codes are single use, last 10 minutes (and 10 more for the answer once claimed), and are
+rate-limited.
 
 ### Machines
 
@@ -232,8 +260,8 @@ A compact JWS, signed with the Cloud key:
 
 **Verification,** in this order; the first failure is the result (names as in the vectors):
 
-1. Three dot-separated base64url parts whose first two decode to JSON objects, no `crit`
-   header, at most 8 KiB → else `malformed`.
+1. Three dot-separated base64url parts whose first two decode to JSON objects with no
+   key given twice, no `crit` header, at most 8 KiB → else `malformed`.
 2. `alg` is `EdDSA` → else `bad_alg`. (Never trust `alg` to pick a key or algorithm.)
 3. `typ` is `raptr-link` → else `bad_typ`.
 4. The Ed25519 signature over `header.payload` verifies with the **pinned** Cloud key → else
@@ -275,9 +303,13 @@ the whole message). Unknown `t` values are ignored, so either side can add frame
 3. The relay answers `{"t":"ready"}`, or closes with 4001. If the machine was unlinked it
    sends `{"t":"unlink"}` and closes with 4004.
 
-One engine per machine: a newly authenticated connection replaces the old one (closed with
-4013), and the old connection's client sessions are closed (4010). At most 8 connections
-may be waiting to authenticate; more are closed with 4008.
+One engine per machine: a newly authenticated connection replaces the old one (marked
+dead at once so nothing is routed to it, then closed with 4013), and the old connection's
+client sessions are closed (4010). At most 8 connections may be waiting to authenticate,
+3 from one address (IPv6 by /64): past either, the **oldest** waiting one is closed with
+4008, never the newcomer, so sockets held without the key can't keep the real engine out
+(it authenticates within moments). Waiting connections time out after 10 s, on unlinked
+machines too.
 
 **Relay → engine**
 
@@ -394,8 +426,11 @@ session (forward secrecy).
 
 If the client sends `{"e2e":0}` instead, the engine refuses
 (`{"t":"close","session","reason":"e2e_required"}`) unless the machine's setting "Allow
-unencrypted Cloud sessions" is on (off by default; it's for debugging self-hosted setups),
-in which case it answers `{"e2e":0}` and the bodies that follow are plain JSON-RPC lines.
+unencrypted Cloud sessions" is on **and** the Cloud it's linked to is on the same computer
+(`localhost`, `127.0.0.1` or `::1`: debugging a self-hosted Cloud under `wrangler dev`).
+Then it answers `{"e2e":0}` and the bodies that follow are plain JSON-RPC lines. Through
+any other Cloud the setting does nothing: a plain session would give the relay readable,
+replayable owner access.
 
 ### Messages
 
@@ -436,11 +471,17 @@ LineTransport semantics) or a control message:
 
 - `e2e`: fixed machine, device and ephemeral keys; the hellos; `z1`, `z2`, the HKDF
   inputs and the derived `key`; `messages` (direction, counter, plaintext, sealed body),
-  which a receiver must open in order; and `rejects` (feed the real messages up to
-  `expect_counter` first, then the body must fail with `error`).
+  which a receiver must open in order; `rejects` (feed the real messages up to
+  `expect_counter` first, then the body must fail with `error`: replays, reordering,
+  tampering, the wrong direction, a key from another device, padded, standard-alphabet
+  or non-canonical base64url); `hello_rejects` (engine hellos the client refuses: a
+  broken signature, another machine's key); and `bad_keys` (compressed, off-curve,
+  padded or short P-256 keys, refused as a client, engine or device key).
 - `tokens`: the Cloud key (seed, public, `kid`, PKCS#8 PEM), another key, the valid
   claims, and `cases` of tokens with a `now` and the expected result
-  (`{"ok":true}` or `{"ok":false,"error"}` with the names above).
+  (`{"ok":true}` or `{"ok":false,"error"}` with the names above), including a float or
+  string `iat` (`bad_claims`), a claim given twice (duplicate JSON keys: `malformed`) and
+  padded base64url (`malformed`).
 - `engine_auth` and `pair_poll`: the signed messages and their signatures.
 
 The Cloud tests use the same Cloud key seed (bytes 1..32), so a token minted by a local

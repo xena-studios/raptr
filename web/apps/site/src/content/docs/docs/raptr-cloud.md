@@ -17,10 +17,14 @@ Raptr Cloud has no passwords. You sign in with a **passkey**: your fingerprint, 
 device PIN, kept by your browser or password manager.
 
 - **In a browser or on your phone:** open [app.raptr.dev](https://app.raptr.dev) and choose
-  **Make an account** (the first time) or **Sign in with a passkey**.
+  **Make an account** (the first time) or **Sign in with a passkey**. Raptr asks your
+  device to check it's you (fingerprint, face or PIN) every time.
 - **In the Raptr app:** open **Settings → Raptr Cloud** and click **Sign in with your
   browser**. Your browser opens and shows a code; check it matches the one in the app, and
-  approve. The app stays signed in until you sign out or remove it from your devices.
+  approve: type the code your app shows (Raptr never fills it in from a link), check the
+  computer's name, when and where it started, and click **Approve**. Never approve a code
+  someone sent you. The app stays signed in until you sign out or remove it from your
+  devices.
 
 ## Linking a machine
 
@@ -31,6 +35,12 @@ A machine needs to be linked once. You can do it from the machine or from anywhe
 - **A server without a screen:** run `raptr link` on it. It shows a code like `ABCD-EFGH`
   (and a link with it). Then, signed in anywhere, use **Add a machine → With a code from
   Raptr Cloud**, or open the link, and type the code. Codes last 10 minutes and work once.
+  Back on the machine, `raptr link` asks **Link to <your name>'s Raptr Cloud account?**:
+  answer `y`. Nothing is linked until you do, so someone who saw the code can't take the
+  machine; if the name isn't yours, answer `n`.
+
+`raptr link status` (and Settings → Raptr Cloud on a linked computer) shows which account
+it's linked to.
 
 Linked machines show in the sidebar under their name, like machines you added over SSH,
 with the same pages for their servers. Things that need the machine's own screen (opening
