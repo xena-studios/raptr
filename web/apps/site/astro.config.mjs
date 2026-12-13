@@ -78,7 +78,7 @@ export default defineConfig({
           ],
         },
         { label: "Sharing online", items: ["docs/sharing-online"] },
-        { label: "Other machines", items: ["docs/other-machines", "docs/raptr-cloud"] },
+        { label: "Other machines", items: ["docs/other-machines", "docs/raptr-cloud", "docs/teams"] },
         { label: "AI tools", items: ["docs/ai-tools"] },
         { label: "Command line", items: ["docs/cli", "docs/headless"] },
         { label: "Help", items: ["docs/troubleshooting", "docs/updates", "docs/faq"] },
