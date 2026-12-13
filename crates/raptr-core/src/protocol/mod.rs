@@ -170,6 +170,13 @@ impl Method {
 
 /// What a caller may do: decision 0005's per-server permissions, plus `admin` for
 /// what belongs to the whole app (its settings, eggs, databases, machines).
+///
+/// Granting these to someone else (steps 2 and 3): `files.write`, `addons` and
+/// `settings` amount to running code on the machine as its user (a plugin, a changed
+/// start command or JVM flag is code), so give them only to people trusted that far.
+/// Anything that reads or writes a path outside a server's folder (files_import,
+/// files_export), or decides what code a blueprint may bring in (blueprint_dev,
+/// blueprint_trust), is `admin`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, JsonSchema,
 )]
@@ -961,14 +968,14 @@ pub static METHODS: &[Method] = &[
         "Copy files or folders from this computer (absolute paths) into a server's folder.",
     )
     .not_a_tool()
-    .needs(Permission::FilesWrite)
+    .needs(Permission::Admin)
     .local_only(),
     method::<FilesExport, PathsResult>(
         "files_export",
         "Copy files or folders out of a server's folder into a folder on this computer (absolute path), never replacing anything there. Returns the absolute paths written.",
     )
     .not_a_tool()
-    .needs(Permission::FilesRead)
+    .needs(Permission::Admin)
     .local_only(),
     method::<FilesPull, JobStarted>(
         "files_pull",
@@ -1322,7 +1329,7 @@ pub static METHODS: &[Method] = &[
         "blueprint_dev",
         "Dev mode for a server linked to a blueprint in a folder on this computer: its plugins come from your own builds (their dev paths), and a change to them or the blueprint's files syncs by itself (restarting it when it runs).",
     )
-    .needs(Permission::Settings)
+    .needs(Permission::Admin)
     .local_only(),
     method::<BlueprintSettings, BlueprintStatus>("blueprint_settings", "Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only).")
     .needs(Permission::Settings),
@@ -1331,7 +1338,7 @@ pub static METHODS: &[Method] = &[
         "Trust a linked server's blueprint, or stop trusting it: a trusted blueprint can sync into a server on this computer (where its plugins run as the user) and sync new commits by itself. Only the user's own choice: ask first and pass confirm.",
     )
     .ask_first()
-    .needs(Permission::Settings),
+    .needs(Permission::Admin),
     // Chunked files (for machines elsewhere)
     method::<FileUploadBegin, UploadStarted>(
         "file_upload_begin",

@@ -167,8 +167,18 @@ pub(super) fn addon_kind(
     }
 }
 
-pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResult {
+pub(super) async fn dispatch(
+    ctx: &Ctx,
+    caller: &super::Caller,
+    method: &str,
+    params: &Value,
+) -> RpcResult {
     let core = &ctx.core;
+    if matches!(method, "import_server" | "egg_import")
+        && let Some(path) = params.get("path").and_then(Value::as_str)
+    {
+        staged_only(core, caller, path)?;
+    }
     match method {
         "hello" => {
             parse::<p::NoParams>(params)?;
@@ -220,14 +230,12 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                     q.path
                 ),
             )?;
+            let path = std::path::Path::new(&q.path);
             let (id, plan) = core
-                .import_path(
-                    std::path::Path::new(&q.path),
-                    q.name,
-                    q.version,
-                    q.accept_eula,
-                )
+                .import_path(path, q.name, q.version, q.accept_eula)
                 .await?;
+            // An archive uploaded for this has served its purpose (it's been unpacked).
+            crate::storage::files::upload::remove_staged(core.paths(), path);
             reply(p::ImportStarted {
                 id,
                 detected: if plan.raptr_export {
@@ -654,7 +662,19 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
              Server::events",
         )),
         m if super::game::METHODS.contains(&m) => super::game::dispatch(core, m, params).await,
-        m if super::eggs::METHODS.contains(&m) => super::eggs::dispatch(core, m, params).await,
+        m if super::eggs::METHODS.contains(&m) => {
+            let result = super::eggs::dispatch(core, m, params).await;
+            if m == "egg_import"
+                && result.is_ok()
+                && let Some(path) = params.get("path").and_then(Value::as_str)
+            {
+                crate::storage::files::upload::remove_staged(
+                    core.paths(),
+                    std::path::Path::new(path),
+                );
+            }
+            result
+        }
         m if super::manage::METHODS.contains(&m) => super::manage::dispatch(core, m, params).await,
         m if super::databases::METHODS.contains(&m) => {
             super::databases::dispatch(core, m, params).await
@@ -673,7 +693,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             super::blueprints::dispatch(core, m, params).await
         }
         m if super::transfer::METHODS.contains(&m) => {
-            super::transfer::dispatch(ctx, m, params).await
+            super::transfer::dispatch(ctx, caller, m, params).await
         }
         m if super::machines::METHODS.contains(&m) => {
             super::machines::dispatch(ctx, m, params).await
@@ -685,6 +705,22 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                 method_names().join(", ")
             ),
         )),
+    }
+}
+
+/// A path to import from, for a caller who isn't the machine's own user: only a file
+/// they uploaded to the staging folder (staging_upload_begin). The owner may pass any
+/// path on the machine.
+fn staged_only(core: &crate::Core, caller: &super::Caller, path: &str) -> Result<(), RpcError> {
+    if caller.is_owner()
+        || crate::storage::files::upload::is_staged(core.paths(), std::path::Path::new(path))
+    {
+        Ok(())
+    } else {
+        Err(RpcError::new(
+            RpcError::FORBIDDEN,
+            "only a file uploaded with staging_upload_begin can be imported",
+        ))
     }
 }
 

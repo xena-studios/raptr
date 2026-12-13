@@ -398,6 +398,120 @@ fn the_owner_may_call_everything_and_others_only_what_they_hold() {
     assert!(refused.message.contains("delete"), "{}", refused.message);
     assert!(authorize(&viewer, "file_upload_begin").is_err());
     assert!(authorize(&viewer, "machine_add").is_err());
-    // Unknown methods are dispatch's to refuse.
-    assert!(authorize(&viewer, "no_such_method").is_ok());
+    // A method not in the table is refused, for everyone: nothing runs unchecked.
+    assert_eq!(
+        authorize(&viewer, "no_such_method").unwrap_err().code,
+        RpcError::NO_METHOD
+    );
+    assert!(authorize(&Caller::Owner, "no_such_method").is_err());
+    // What reaches outside a server's folder, or decides what code comes in, is admin.
+    let operator = Caller::Granted(vec![
+        proto::Permission::FilesRead,
+        proto::Permission::FilesWrite,
+        proto::Permission::Settings,
+    ]);
+    for method in [
+        "files_import",
+        "files_export",
+        "blueprint_dev",
+        "blueprint_trust",
+    ] {
+        assert!(authorize(&operator, method).is_err(), "{method}");
+    }
+}
+
+#[test]
+fn callers_see_only_the_events_they_may() {
+    let console = proto::Event::Console {
+        id: "smp".into(),
+        line: proto::ConsoleLine {
+            seq: 1,
+            source: "server".into(),
+            text: "hi".into(),
+        },
+    };
+    let state = proto::Event::ServersChanged;
+    assert!(Caller::Owner.may_see(&console) && Caller::Owner.may_see(&state));
+    let status_only = Caller::Granted(vec![proto::Permission::Status]);
+    assert!(
+        !status_only.may_see(&console),
+        "console lines need console.read"
+    );
+    assert!(status_only.may_see(&state));
+    let reader = Caller::Granted(vec![
+        proto::Permission::Status,
+        proto::Permission::ConsoleRead,
+    ]);
+    assert!(reader.may_see(&console));
+}
+
+#[test]
+fn only_the_owner_imports_from_any_path() {
+    use crate::storage::activity::Actor;
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+    let ctx = Ctx {
+        core: core.clone(),
+        consoles: Arc::new(Consoles::default()),
+        events: broadcast::channel(4).0,
+        token: None,
+        on_show: None,
+        uploads: Default::default(),
+    };
+    let elsewhere = dir.path().join("elsewhere.json");
+    std::fs::write(&elsewhere, "{}").unwrap();
+    let admin = Caller::Granted(vec![proto::Permission::Admin]);
+    for method in ["import_server", "egg_import"] {
+        let refused = core
+            .block_on(call_as(
+                &ctx,
+                &admin,
+                Actor::You,
+                method,
+                &json!({ "path": elsewhere.display().to_string(), "confirm": true }),
+            ))
+            .unwrap_err();
+        assert_eq!(
+            refused.code,
+            RpcError::FORBIDDEN,
+            "{method}: {}",
+            refused.message
+        );
+    }
+    // A staged upload is fine (it fails later, for being no egg, not for its path).
+    let uploads = crate::storage::files::upload::Uploads::default();
+    let (up, staged) = uploads
+        .begin_staged(core.paths(), &admin.key(), "egg.json", 2)
+        .unwrap();
+    uploads.chunk(&admin.key(), &up, 0, b"{}").unwrap();
+    let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"{}"));
+    uploads.end(core.paths(), &admin.key(), &up, &sha).unwrap();
+    let r = core.block_on(call_as(
+        &ctx,
+        &admin,
+        Actor::You,
+        "egg_import",
+        &json!({ "path": staged.display().to_string(), "confirm": true }),
+    ));
+    assert_ne!(r.err().map(|e| e.code), Some(RpcError::FORBIDDEN));
+    // And an upload begun by one caller isn't another's.
+    let owner_ctx_upload = core
+        .block_on(call_as(
+            &ctx,
+            &admin,
+            Actor::You,
+            "staging_upload_begin",
+            &json!({ "name": "a.zip", "size": 1 }),
+        ))
+        .unwrap();
+    let id = owner_ctx_upload["upload"].as_str().unwrap().to_string();
+    let other = Caller::Granted(vec![proto::Permission::FilesWrite]);
+    let r = core.block_on(call_as(
+        &ctx,
+        &other,
+        Actor::You,
+        "file_upload_chunk",
+        &json!({ "upload": id, "offset": 0, "data": "QQ==" }),
+    ));
+    assert!(r.is_err());
 }

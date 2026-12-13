@@ -12111,7 +12111,7 @@
       "description": "Copy files or folders from this computer (absolute paths) into a server's folder.",
       "readOnly": false,
       "destructive": false,
-      "permission": "files.write",
+      "permission": "admin",
       "localOnly": true,
       "params": {
         "required": [
@@ -12158,7 +12158,7 @@
       "description": "Copy files or folders out of a server's folder into a folder on this computer (absolute path), never replacing anything there. Returns the absolute paths written.",
       "readOnly": false,
       "destructive": false,
-      "permission": "files.read",
+      "permission": "admin",
       "localOnly": true,
       "params": {
         "required": [
@@ -18638,7 +18638,7 @@
       "description": "Dev mode for a server linked to a blueprint in a folder on this computer: its plugins come from your own builds (their dev paths), and a change to them or the blueprint's files syncs by itself (restarting it when it runs).",
       "readOnly": false,
       "destructive": false,
-      "permission": "settings",
+      "permission": "admin",
       "localOnly": true,
       "params": {
         "required": [
@@ -19072,7 +19072,7 @@
       "description": "Trust a linked server's blueprint, or stop trusting it: a trusted blueprint can sync into a server on this computer (where its plugins run as the user) and sync new commits by itself. Only the user's own choice: ask first and pass confirm.",
       "readOnly": false,
       "destructive": false,
-      "permission": "settings",
+      "permission": "admin",
       "localOnly": false,
       "params": {
         "required": [

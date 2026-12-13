@@ -200,13 +200,48 @@ impl Caller {
             Caller::Granted(granted) => granted.contains(&permission),
         }
     }
+
+    /// The machine's own user, who may also pass any path on it.
+    pub fn is_owner(&self) -> bool {
+        matches!(self, Caller::Owner)
+    }
+
+    /// Who this is, to tie what they start (an upload) to them.
+    pub fn key(&self) -> String {
+        match self {
+            Caller::Owner => "owner".into(),
+            #[cfg(test)]
+            Caller::Granted(granted) => format!("granted:{granted:?}"),
+        }
+    }
+
+    /// Whether this caller may be sent `event`: the hook later callers use to see only
+    /// the servers they may. Console lines need `console.read`, everything else
+    /// `status`. The Owner sees all.
+    #[cfg_attr(not(test), allow(unused_variables))]
+    pub fn may_see(&self, event: &proto::Event) -> bool {
+        match self {
+            Caller::Owner => true,
+            #[cfg(test)]
+            Caller::Granted(_) => match event {
+                proto::Event::Console { .. } => self.allows(proto::Permission::ConsoleRead),
+                _ => self.allows(proto::Permission::Status),
+            },
+        }
+    }
 }
 
-/// Refuses `method` unless `caller` holds the permission it needs. An unknown method
-/// passes (dispatch says there's no such method).
+/// Refuses `method` unless `caller` holds the permission it needs. A method not in
+/// the table is refused too: nothing runs without a permission check.
 fn authorize(caller: &Caller, method: &str) -> Result<(), RpcError> {
     let Some(m) = proto::method_named(method) else {
-        return Ok(());
+        return Err(RpcError::new(
+            RpcError::NO_METHOD,
+            format!(
+                "no method {method:?}; methods: {}",
+                method_names().join(", ")
+            ),
+        ));
     };
     let needed = m.needs_permission();
     if caller.allows(needed) {
@@ -232,7 +267,8 @@ async fn call_as(
     params: &Value,
 ) -> RpcResult {
     authorize(caller, method)?;
-    let result = crate::storage::activity::acting_as(actor, dispatch(ctx, method, params)).await;
+    let result =
+        crate::storage::activity::acting_as(actor, dispatch(ctx, caller, method, params)).await;
     result.map_err(|mut e| {
         let mut root = ctx.core.paths().root().display().to_string();
         root.push(std::path::MAIN_SEPARATOR);
@@ -672,6 +708,7 @@ fn line_of(value: &Value) -> Vec<u8> {
 async fn forward(
     mut events: broadcast::Receiver<proto::Event>,
     filter: proto::Subscribe,
+    caller: Caller,
     out: mpsc::Sender<Vec<u8>>,
 ) {
     loop {
@@ -680,7 +717,7 @@ async fn forward(
             Err(broadcast::error::RecvError::Lagged(missed)) => proto::Event::Lagged { missed },
             Err(broadcast::error::RecvError::Closed) => return,
         };
-        if !filter.wants(&event) {
+        if !filter.wants(&event) || !caller.may_see(&event) {
             continue;
         }
         let chatty = event.is_chatty();
@@ -791,6 +828,7 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
             conn.subscription = Some(tokio::spawn(forward(
                 ctx.events.subscribe(),
                 filter,
+                conn.caller.clone(),
                 conn.out.clone(),
             )));
             json!(proto::Subscribed {
