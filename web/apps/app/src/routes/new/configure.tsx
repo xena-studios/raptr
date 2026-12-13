@@ -3,10 +3,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown, ExternalLink } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { useConfirm } from "@/components/confirm";
 import { CheckRow, Field, Select } from "@/components/form";
 import { PageHeader } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { askText, needsConfirm } from "@/lib/actions";
 import { q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 import { toggleOf } from "@/lib/toggle";
@@ -53,16 +55,31 @@ export function Configure({
     versions.data?.[0]?.id ||
     "";
 
+  const { confirm } = useConfirm();
   const create = useAction({
-    run: () =>
-      raptr.call("create_server", {
+    run: async () => {
+      const params = {
         name: name.trim(),
         ...(preset ? { preset: preset.preset } : { egg: entry.egg }),
         version: listsVersions ? chosenVersion || null : null,
         values: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== "")),
         accept_eula: eula,
         runtime: runtime === "auto" ? null : runtime,
-      }),
+      };
+      try {
+        return await raptr.call("create_server", params);
+      } catch (e) {
+        // An imported egg running on this computer: show what it runs, and ask.
+        if (!needsConfirm(e)) throw e;
+        const yes = await confirm({
+          title: "Run this egg on your computer?",
+          description: askText(e),
+          confirm: "I trust it",
+        });
+        if (!yes) throw new Error("Not made: the egg wasn't trusted to run on this computer.");
+        return raptr.call("create_server", { ...params, confirm: true });
+      }
+    },
     failed: "Couldn't make the server",
     done: () => `${name.trim()} is installing`,
     refresh: [["servers"]],
@@ -201,7 +218,11 @@ export function Configure({
                 <Field
                   label="Run in"
                   htmlFor="runtime"
-                  help="Automatic runs it on this computer directly, or in a container when you prefer containers (Settings). A container needs Docker, Podman, OrbStack or similar."
+                  help={
+                    entry.imported
+                      ? "Automatic runs an imported egg in its container. On this computer, its own commands run as you. A container needs Docker, Podman, OrbStack or similar."
+                      : "Automatic runs it on this computer directly, or in a container when you prefer containers (Settings). A container needs Docker, Podman, OrbStack or similar."
+                  }
                 >
                   <Select
                     id="runtime"

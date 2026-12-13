@@ -62,6 +62,11 @@ export function useConfirm(): Api {
   return c;
 }
 
+// useConfirm() where the provider may be missing (hooks used in tests on their own).
+export function useConfirmIfAny(): Api | null {
+  return useContext(ConfirmContext);
+}
+
 type Open =
   | { kind: "confirm"; o: ConfirmOptions; resolve: (v: boolean) => void }
   | { kind: "prompt"; o: PromptOptions; resolve: (v: string | null) => void };
