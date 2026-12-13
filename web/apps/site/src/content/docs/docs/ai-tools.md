@@ -77,7 +77,7 @@ tool to ask you, so you always get to say yes or no first:
 
 <!-- generated: asks-first (cargo test -p raptr-core protocol; RAPTR_WRITE_PROTOCOL=1 rewrites it) -->
 - **Deletes or replaces something:** `delete_server`, `delete_file`, `game_mods_remove`, `game_world_delete`, `db_host_delete`, `db_host_restore`, `db_host_go_back`, `database_delete`, `database_restore`, `database_import`, `database_row_delete`, `database_key_delete`, `database_document_delete`, `database_reader_remove`, `backup_restore`, `backup_restore_files`, `backup_destination_delete`, `world_reset`, `trash_purge`, `trash_empty`, `backup_delete`, `addon_remove`, `schedule_delete`.
-- **Can run code on this computer, open a server to the internet or send data away:** `import_server`, `egg_import`, `db_host_reach_set`, `db_host_update`, `database_password`, `database_use_plugin`, `database_export`, `database_row_save`, `database_query`, `database_query_kill`, `database_key_set`, `database_document_save`, `database_reader_password`, `database_reader_rotate`, `backup_destination_test`, `backup_destination_save`, `files_pull`, `playit_share`, `upnp_forward`, `blueprint_link`, `blueprint_sync`, `blueprint_save`, `blueprint_create`, `blueprint_network_power`.
+- **Can run code on this computer, open a server to the internet or send data away:** `import_server`, `egg_import`, `db_host_reach_set`, `db_host_update`, `database_password`, `database_use_plugin`, `database_export`, `database_row_save`, `database_query`, `database_query_kill`, `database_key_set`, `database_document_save`, `database_reader_password`, `database_reader_rotate`, `backup_destination_test`, `backup_destination_save`, `files_pull`, `playit_share`, `upnp_forward`, `blueprint_link`, `blueprint_sync`, `blueprint_save`, `blueprint_create`, `blueprint_network_power`, `blueprint_trust`.
 <!-- end: asks-first -->
 
 ## The tools
@@ -246,7 +246,7 @@ parameters.
 | `playit_account` | Whether a playit.gg account is linked to Raptr. |  |
 | `container_engines` | The container engines on this computer that answer (Docker, Podman, OrbStack, Colima, Rancher Desktop…) and which one Raptr uses. |  |
 | `doctor` | Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes. |  |
-| `blueprint_servers` | The servers in a blueprint: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. |  |
+| `blueprint_servers` | What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. |  |
 | `blueprint_link` | Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. | yes |
 | `blueprint_unlink` | Stop syncing a server from its blueprint. |  |
 | `blueprint_status` | Whether a server is linked to a blueprint, where, and its last sync. |  |
@@ -260,7 +260,8 @@ parameters.
 | `blueprint_network` | The servers here following the same blueprint as this one (its network), in start order, with their state. |  |
 | `blueprint_network_power` | Start, stop, restart or sync every server of a blueprint's network, one at a time in start order (stop in reverse), each waiting for the one before; a restarting server's players wait on the network's fallback server. | yes |
 | `blueprint_dev` | Dev mode for a server linked to a blueprint in a folder on this computer: its plugins come from your own builds (their dev paths), and a change to them or the blueprint's files syncs by itself (restarting it when it runs). |  |
-| `blueprint_settings` | Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start). |  |
+| `blueprint_settings` | Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only). |  |
+| `blueprint_trust` | Trust a linked server's blueprint, or stop trusting it: a trusted blueprint can sync into a server on this computer (where its plugins run as the user) and sync new commits by itself. | yes |
 <!-- end: tools -->
 
 ## Ask AI about a crash
