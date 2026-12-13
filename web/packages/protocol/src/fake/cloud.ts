@@ -110,8 +110,7 @@ export class FakeCloud implements CloudApi {
       all: () => [...this.machines.values()].map((m) => m.info),
       get: (id) => this.machines.get(id)?.info,
       reconnect: (id) => {
-        for (const s of [...this.sockets])
-          if (s.machine === id) s.kill(4014, "access_changed");
+        for (const s of [...this.sockets]) if (s.machine === id) s.kill(4014, "access_changed");
       },
     });
     this.ready = Promise.all([
