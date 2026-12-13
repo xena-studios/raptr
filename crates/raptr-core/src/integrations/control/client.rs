@@ -6,6 +6,8 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::integrations::machines::{BlockingProxy, RecvError};
+use crate::protocol::SshTarget;
 use crate::storage::paths::Paths;
 
 #[cfg(not(unix))]
@@ -19,9 +21,17 @@ type Stream = std::os::unix::net::UnixStream;
 #[cfg(not(unix))]
 type Stream = std::net::TcpStream;
 
+/// How a [`Client`] reaches the engine.
+enum Link {
+    /// This computer's control endpoint.
+    Socket(BufReader<Stream>),
+    /// Another machine, through `ssh … raptr proxy`.
+    Ssh(BlockingProxy),
+}
+
 /// A blocking client for the control API. Used by the CLI and the MCP server.
 pub struct Client {
-    stream: BufReader<Stream>,
+    link: Link,
     next_id: u64,
     /// What the owner said in `hello`.
     pub hello: Value,
@@ -42,12 +52,22 @@ pub struct Tail {
     pub cursor: u64,
 }
 
+/// The control endpoint's raw stream (a Unix socket, or localhost TCP on Windows).
+pub type RawStream = Stream;
+
+/// Opens the data folder's control endpoint without saying hello, for `raptr proxy`.
+/// Also returns the token the first `hello` must carry (Windows), or
+/// [`ControlError::NotRunning`].
+pub fn open_raw(paths: &Paths) -> Result<(RawStream, Option<String>), ControlError> {
+    open(paths)
+}
+
 impl Client {
     /// Connects to whoever serves this data folder, or [`ControlError::NotRunning`].
     pub fn connect(paths: &Paths) -> Result<Client, ControlError> {
         let (stream, token) = open(paths)?;
         let mut client = Client {
-            stream: BufReader::new(stream),
+            link: Link::Socket(BufReader::new(stream)),
             next_id: 0,
             hello: Value::Null,
         };
@@ -61,7 +81,7 @@ impl Client {
     pub fn connect_as(paths: &Paths, client_name: &str) -> Result<Client, ControlError> {
         let (stream, token) = open(paths)?;
         let mut client = Client {
-            stream: BufReader::new(stream),
+            link: Link::Socket(BufReader::new(stream)),
             next_id: 0,
             hello: Value::Null,
         };
@@ -73,14 +93,70 @@ impl Client {
         Ok(client)
     }
 
+    /// Connects to the engine on another machine over SSH (`raptr proxy` there; with
+    /// `start`, `raptr proxy --start`, which starts it first). `client_name` says who's
+    /// asking, like [`Self::connect_as`].
+    pub fn connect_ssh(
+        target: &SshTarget,
+        start: bool,
+        client_name: Option<&str>,
+    ) -> Result<Client, ControlError> {
+        let proxy = BlockingProxy::open(target, start).map_err(ControlError::Machine)?;
+        let mut client = Client {
+            link: Link::Ssh(proxy),
+            next_id: 0,
+            hello: Value::Null,
+        };
+        let mut params = json!({});
+        if let Some(name) = client_name {
+            params["client"] = json!(name);
+        }
+        client.hello = client.call("hello", params)?;
+        Ok(client)
+    }
+
+    /// Writes one request line.
+    fn send_line(&mut self, line: &[u8], timeout: Duration) -> Result<(), ControlError> {
+        let not_sent = |e: std::io::Error| ControlError::NotSent(e.to_string());
+        match &mut self.link {
+            Link::Socket(stream) => {
+                let stream = stream.get_mut();
+                stream.set_read_timeout(Some(timeout)).map_err(not_sent)?;
+                stream.write_all(line).map_err(not_sent)?;
+                stream.flush().map_err(not_sent)
+            }
+            Link::Ssh(proxy) => {
+                let text = std::str::from_utf8(line).unwrap_or_default();
+                proxy.send(text.trim_end_matches('\n')).map_err(not_sent)
+            }
+        }
+    }
+
+    /// Reads one line, or fails after `timeout`.
+    fn read_line(&mut self, method: &str, timeout: Duration) -> Result<String, ControlError> {
+        let late = || ControlError::Io(format!("no answer to {method} in time"));
+        match &mut self.link {
+            Link::Socket(stream) => {
+                let mut reply = String::new();
+                let read = stream.read_line(&mut reply).map_err(|e| match e.kind() {
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => late(),
+                    _ => ControlError::Io(e.to_string()),
+                })?;
+                if read == 0 {
+                    return Err(ControlError::Io("Raptr closed the connection".into()));
+                }
+                Ok(reply)
+            }
+            Link::Ssh(proxy) => match proxy.recv(timeout) {
+                Ok(line) => Ok(line),
+                Err(RecvError::Timeout) => Err(late()),
+                Err(RecvError::Closed(e)) => Err(ControlError::Machine(e)),
+            },
+        }
+    }
+
     /// Calls `method` and returns its result.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, ControlError> {
-        let io = |e: std::io::Error| match e.kind() {
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
-                ControlError::Io(format!("no answer to {method} in time"))
-            }
-            _ => ControlError::Io(e.to_string()),
-        };
         self.next_id += 1;
         let id = self.next_id;
         let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
@@ -113,21 +189,18 @@ impl Client {
                 | "upnp_forward"
                 | "upnp_unforward"
                 | "doctor"
+                | "machine_add"
+                | "machine_install"
+                | "machine_update"
+                | "file_upload_end"
         ) {
             Duration::from_secs(15 * 60)
         } else {
             Duration::from_secs(60)
         };
-        let not_sent = |e: std::io::Error| ControlError::NotSent(e.to_string());
-        let stream = self.stream.get_mut();
-        stream.set_read_timeout(Some(timeout)).map_err(not_sent)?;
-        stream.write_all(&line).map_err(not_sent)?;
-        stream.flush().map_err(not_sent)?;
+        self.send_line(&line, timeout)?;
         loop {
-            let mut reply = String::new();
-            if self.stream.read_line(&mut reply).map_err(io)? == 0 {
-                return Err(ControlError::Io("Raptr closed the connection".into()));
-            }
+            let reply = self.read_line(method, timeout)?;
             let reply: Value = serde_json::from_str(&reply)
                 .map_err(|e| ControlError::Io(format!("bad reply: {e}")))?;
             // A late answer to an earlier call that timed out.

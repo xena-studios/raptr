@@ -76,6 +76,22 @@ pub fn run(paths: Paths) -> i32 {
     0
 }
 
+/// Runs the MCP server for the engine on another machine, over SSH. A tool call may
+/// start Raptr there (`raptr proxy --start`). Tools that need this computer
+/// (local_only) aren't offered: they'd act on the other machine instead.
+pub fn run_remote(target: raptr_core::protocol::SshTarget) -> i32 {
+    REMOTE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    serve(stdin.lock(), stdout.lock(), |launch| {
+        Client::connect_ssh(&target, launch, Some(AS))
+    });
+    0
+}
+
+/// Whether this MCP server drives another machine (`--machine`).
+pub(crate) static REMOTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Connects to the owner, starting one in the background if nothing is listening.
 fn connect_or_launch(paths: &Paths) -> Result<Client, ControlError> {
     match Client::connect_as(paths, AS) {
@@ -120,24 +136,8 @@ fn launch_owner() -> std::io::Result<&'static str> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    detach(&mut command);
+    crate::commands::serve::detach(&mut command);
     command.spawn().map(|_| what)
-}
-
-/// Its own process group (Unix) or no console (Windows), so the AI tool closing us
-/// doesn't close the owner.
-fn detach(command: &mut Command) {
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    #[cfg(windows)]
-    {
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        std::os::windows::process::CommandExt::creation_flags(
-            command,
-            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
-        );
-    }
 }
 
 /// Answers MCP messages from `input` on `output`. `connect(launch)` opens the control
@@ -240,7 +240,11 @@ fn control(
             // The app went away (quit, restarted): try a fresh connection once, but
             // only if the request can't have been done already.
             Err(ControlError::NotSent(_)) if attempt == 0 => *client = None,
-            Err(ControlError::Io(_)) if attempt == 0 && read_only(method) => *client = None,
+            Err(ControlError::Io(_) | ControlError::Machine(_))
+                if attempt == 0 && read_only(method) =>
+            {
+                *client = None
+            }
             other => return other,
         }
     }

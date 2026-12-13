@@ -11,5 +11,6 @@ pub mod dns;
 pub mod machines;
 pub mod network;
 pub mod playit;
+pub mod release;
 pub mod tools;
 pub mod updates;
