@@ -1,6 +1,7 @@
 // The app's screens. Hash history: the desktop app loads index.html from disk, and the
 // tray opens a server by setting `#/servers/<id>`. The web app's links from outside
-// (`/pair?code=`, `/device?code=`) are moved into the hash at startup (main.tsx).
+// (`/pair?code=`, `/device?code=`, `/invite/<token>`) are moved into the hash at startup
+// (main.tsx).
 import {
   createHashHistory,
   createRootRoute,
@@ -11,7 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/app-shell";
 import { webBuild } from "@/lib/raptr";
-import { DevicePage, PairPage, SignInPage, WebHome } from "@/routes/cloud-pages";
+import { DevicePage, InvitePage, PairPage, SignInPage, WebHome } from "@/routes/cloud-pages";
 import { Home } from "@/routes/home";
 import { MachineLayout } from "@/routes/machine";
 import { Crashed, NotFound } from "@/routes/not-found";
@@ -49,6 +50,13 @@ const device = createRoute({
   path: "/device",
   component: DevicePage,
   validateSearch: codeSearch,
+});
+
+// An invite link into someone's organisation (`/invite/<token>`).
+const invite = createRoute({
+  getParentRoute: () => root,
+  path: "/invite/$token",
+  component: InvitePage,
 });
 
 const newServer = createRoute({
@@ -225,6 +233,7 @@ const tree = root.addChildren([
   signIn,
   pair,
   device,
+  invite,
   newServer,
   server.addChildren([serverIndex, addonPage, serverTab]),
   machine.addChildren([
