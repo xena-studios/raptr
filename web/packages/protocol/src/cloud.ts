@@ -6,7 +6,7 @@
 
 export const DEFAULT_CLOUD_URL = "https://api.raptr.dev";
 
-export type HttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /** Something that answers Cloud API calls. `path` is under the Cloud URL, like `/v1/me`. */
 export interface CloudApi {
@@ -130,8 +130,108 @@ export interface CloudMachine {
   last_seen: number | null;
   created_at: number;
   role: string;
-  /** The name of the organisation it belongs to. */
+  /** The machine's org's name (Cloud sends it from step 3 on). */
   org_name?: string;
+}
+
+// Teams (step 3) ------------------------------------------------------------------------
+
+/** A role in an org. `guest` has only what grants give. */
+export type CloudRole = "owner" | "admin" | "operator" | "viewer" | "guest";
+
+export interface CloudOrg {
+  id: string;
+  name: string;
+  personal: boolean;
+  role: CloudRole;
+  created_at: number;
+  /** Counts; `invites` is pending invites, 0 for anyone but owners and admins. */
+  members: number;
+  machines: number;
+  invites: number;
+}
+
+export interface CloudMember {
+  user_id: string;
+  name: string;
+  email: string | null;
+  role: CloudRole;
+  created_at: number;
+  you: boolean;
+}
+
+/** A grant: `target` is `machine`, `server:<id>` or `group:<name>`. */
+export interface CloudGrant {
+  /** A user, or a service account (`sva_…`). */
+  user_id: string;
+  machine_id: string;
+  target: string;
+  permissions: string[];
+}
+
+export interface CloudInvite {
+  id: string;
+  role: CloudRole;
+  grants: { machine_id: string; target: string; permissions: string[] }[];
+  created_by_name: string | null;
+  created_at: number;
+  expires_at: number;
+}
+
+/** `POST /orgs/:id/invites`: the link, shown once. */
+export interface CloudInviteCreated {
+  id: string;
+  url: string;
+  token: string;
+  expires_at: number;
+}
+
+/** `GET /invites/:token`, before signing in. */
+export interface CloudInvitePreview {
+  org: { id: string; name: string };
+  role: CloudRole;
+  inviter: { name: string };
+  expires_at: number;
+}
+
+export interface CloudApiToken {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at: number | null;
+  expires_at: number | null;
+}
+
+/** `POST /service-accounts/:id/tokens`: `token` (`rat_…`) is shown once. */
+export interface CloudApiTokenCreated {
+  id: string;
+  name: string;
+  token: string;
+  created_at: number;
+  expires_at: number | null;
+}
+
+export interface CloudServiceAccount {
+  id: string;
+  name: string;
+  role: Exclude<CloudRole, "owner">;
+  created_at: number;
+  tokens: CloudApiToken[];
+}
+
+/** One audit log row; `ip` is a prefix (IPv4 /24, IPv6 /64). */
+export interface CloudAuditEntry {
+  id: number;
+  at: number;
+  action: string;
+  user_id: string | null;
+  user_name: string | null;
+  device_id: string | null;
+  device_name: string | null;
+  machine_id: string | null;
+  target: string | null;
+  ip: string | null;
+  detail: string | null;
 }
 
 export interface CloudToken {
@@ -147,136 +247,6 @@ export interface DeviceCode {
   verification_uri_complete: string;
   expires_in: number;
   interval: number;
-}
-
-// Teams (step 3 of decision 0011; decision 0005) ------------------------------------------
-
-/** A role in an organisation. `guest` has only what grants give. */
-export type OrgRole = "owner" | "admin" | "operator" | "viewer" | "guest";
-
-export const ORG_ROLES: readonly OrgRole[] = ["owner", "admin", "operator", "viewer", "guest"];
-
-/** What each role may do on every machine of the org, before grants (`*`: everything). */
-export const ROLE_PERMS: Readonly<Record<OrgRole, readonly string[]>> = {
-  owner: ["*"],
-  admin: ["*"],
-  operator: [
-    "status",
-    "console.read",
-    "console.send",
-    "power",
-    "files.read",
-    "files.write",
-    "addons",
-    "backups",
-  ],
-  viewer: ["status", "console.read"],
-  guest: [],
-};
-
-/** A grant's target: the whole machine, one server, or a sidebar group. */
-export type GrantTarget = "machine" | `server:${string}` | `group:${string}`;
-
-export interface CloudOrg {
-  id: string;
-  name: string;
-  personal: boolean;
-  /** Your role in it. */
-  role: OrgRole;
-  created_at: number;
-  /** How many members, machines and pending invites (invites: 0 unless you're an owner or admin). */
-  members: number;
-  machines: number;
-  invites: number;
-}
-
-export interface CloudMember {
-  user_id: string;
-  name: string;
-  email: string | null;
-  role: OrgRole;
-  created_at: number;
-  /** It's you. */
-  you: boolean;
-}
-
-export interface CloudInviteGrant {
-  machine_id: string;
-  target: GrantTarget;
-  permissions: string[];
-}
-
-export interface CloudInvite {
-  id: string;
-  role: OrgRole;
-  grants: CloudInviteGrant[];
-  created_by_name: string;
-  created_at: number;
-  expires_at: number;
-}
-
-/** A new invite: its link, shown to the one who made it. */
-export interface CloudNewInvite {
-  id: string;
-  url: string;
-  token: string;
-  expires_at: number;
-}
-
-/** What an invite link is for, before it's accepted (no sign-in needed). */
-export interface CloudInvitePreview {
-  org: { id: string; name: string };
-  role: OrgRole;
-  inviter: { name: string };
-  expires_at: number;
-}
-
-/** One subject's (a member's or a service account's) grant on a machine. */
-export interface CloudGrant {
-  user_id: string;
-  machine_id: string;
-  target: GrantTarget;
-  permissions: string[];
-}
-
-export interface CloudApiTokenInfo {
-  id: string;
-  name: string;
-  created_at: number;
-  last_used_at: number | null;
-  expires_at: number | null;
-}
-
-export interface CloudServiceAccount {
-  id: string;
-  name: string;
-  role: Exclude<OrgRole, "owner">;
-  created_at: number;
-  tokens: CloudApiTokenInfo[];
-}
-
-/** A new API token: `token` is shown this once. */
-export interface CloudNewApiToken {
-  id: string;
-  name: string;
-  token: string;
-  created_at: number;
-  expires_at: number | null;
-}
-
-export interface CloudAuditEntry {
-  id: string;
-  at: number;
-  action: string;
-  user_id: string | null;
-  user_name: string | null;
-  device_id: string | null;
-  device_name: string | null;
-  machine_id: string | null;
-  target: string | null;
-  /** The address it came from, shortened (IPv4 /24, IPv6 /64). */
-  ip: string | null;
-  detail: string | null;
 }
 
 /** Codes people type: 8 characters, shown `ABCD-EFGH`; case, spaces and dashes don't matter. */

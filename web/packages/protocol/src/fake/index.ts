@@ -1502,14 +1502,27 @@ export class FakeEngine implements Transport {
         restart: "Restarted",
         kill: "Force stopped",
       };
-      this.recordFull(server.id, {
-        kind: "power",
-        text: done[method] ?? method,
+      const credit = {
         actor: "cloud",
         by: `${caller.name ?? "Someone"}${caller.role ? ` (${caller.role})` : ""} via Raptr Cloud`,
         detail: reason ? `Reason: ${reason}` : null,
-        event: method === "start_without_databases" ? "start" : method,
-      });
+      };
+      // The entry the action just wrote gets the credit; else one of its own.
+      const last = server.activity[0];
+      if (
+        last?.kind === "power" &&
+        last.actor === "you" &&
+        Date.now() - Date.parse(last.time) < 2000
+      ) {
+        Object.assign(last, credit);
+        this.emit({ type: "activity", id: server.id });
+      } else
+        this.recordFull(server.id, {
+          kind: "power",
+          text: done[method] ?? method,
+          event: method === "start_without_databases" ? "start" : method,
+          ...credit,
+        });
     }
     return result;
   }

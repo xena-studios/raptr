@@ -10,33 +10,29 @@
 export { RaptrClient } from "./client";
 export {
   type CloudApi,
-  type CloudApiTokenInfo,
+  type CloudApiToken,
+  type CloudApiTokenCreated,
   type CloudAuditEntry,
   type CloudDevice,
   CloudError,
   type CloudGrant,
   type CloudInvite,
-  type CloudInviteGrant,
+  type CloudInviteCreated,
   type CloudInvitePreview,
   type CloudMachine,
   type CloudMe,
   type CloudMember,
-  type CloudNewApiToken,
-  type CloudNewInvite,
   type CloudOrg,
+  type CloudRole,
   type CloudServiceAccount,
   type CloudToken,
   DEFAULT_CLOUD_URL,
   type DeviceCode,
-  type GrantTarget,
   type HttpMethod,
   httpCloud,
   isCloudMachine,
   looksLikeCode,
   normalizeCode,
-  ORG_ROLES,
-  type OrgRole,
-  ROLE_PERMS,
   toCloudError,
   wsUrl,
 } from "./cloud";
@@ -63,6 +59,13 @@ export {
   readPerms,
   type ServerRef,
 } from "./perms";
+export {
+  type CloudInviteGrant,
+  type GrantTarget,
+  ORG_ROLES,
+  type OrgRole,
+  ROLE_PERMS,
+} from "./teams";
 export { ErrorCode, RpcError, type Transport, toRpcError, type Unsubscribe } from "./transport";
 export {
   CloseCode,

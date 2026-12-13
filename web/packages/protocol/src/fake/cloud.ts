@@ -4,13 +4,14 @@
 // and sealing (the engine side of @raptr/protocol/link), so the app's `websocket`
 // transport is exercised as it is against the real Cloud. Pairing codes and desktop
 // sign-in codes that work are in FAKE_CLOUD_CODES.
-import type { CloudApi, CloudDevice, CloudMachine, HttpMethod, OrgRole } from "../cloud";
+import type { CloudApi, CloudDevice, CloudMachine, HttpMethod } from "../cloud";
 import { CloudError, normalizeCode } from "../cloud";
 import { type Event, LOCAL_ONLY, type MethodName } from "../gen/protocol";
 import { b64url, fromB64url, fromUtf8, utf8 } from "../link/b64";
 import { type E2EChannel, engineAccept } from "../link/e2e";
 import { importSeed, publicKeyOf } from "../link/ed25519";
 import { type Caller, readPerms } from "../perms";
+import type { OrgRole } from "../teams";
 import type { Unsubscribe } from "../transport";
 import type { CloudSessionSource, WebSocketLike } from "../websocket";
 import { FakeEngine } from "./index";

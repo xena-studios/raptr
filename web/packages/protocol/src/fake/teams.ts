@@ -8,16 +8,13 @@ import {
   CloudError,
   type CloudGrant,
   type CloudInvite,
-  type CloudInviteGrant,
   type CloudMachine,
   type CloudMember,
   type CloudOrg,
   type CloudServiceAccount,
-  type GrantTarget,
-  type OrgRole,
-  ROLE_PERMS,
 } from "../cloud";
 import { FINE_PERMISSIONS } from "../perms";
+import { type CloudInviteGrant, type GrantTarget, type OrgRole, ROLE_PERMS } from "../teams";
 
 /** Made-up team things tests use. */
 export const FAKE_TEAM = {
@@ -77,6 +74,7 @@ export class FakeTeams {
   private grants: (CloudGrant & { org: string })[] = [];
   private accounts: Account[] = [];
   private audit: CloudAuditEntry[] = [];
+  private auditSeq = 0;
 
   constructor(private readonly machines: TeamMachines) {
     const t = now();
@@ -180,7 +178,7 @@ export class FakeTeams {
   ): void {
     const user = e.user ?? ME;
     this.audit.unshift({
-      id: `aud_${rand()}`,
+      id: ++this.auditSeq,
       at: now(),
       action,
       user_id: user,
@@ -427,7 +425,9 @@ export class FakeTeams {
     if (part === "service-accounts") {
       this.need(org.id, "admin");
       if (verb === "GET")
-        return this.accounts.filter((a) => a.org === org.id).map(({ org: _o, ...a }) => a);
+        return this.accounts
+          .filter((a) => a.org === org.id)
+          .map(({ org: _o, ...a }) => ({ ...a, tokens: [...a.tokens] }));
       if (verb === "POST") {
         const role = roleOf(body.role);
         if (role === "owner")
