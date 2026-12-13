@@ -127,6 +127,50 @@ Remote access (Link).
 - **End-to-end encryption** (Link forwards only sealed messages) is on by default for
   personal use. Teams' per-device keys come in step 3.
 
+**Step 2 as built: the clients** (`@raptr/protocol`, the app, the desktop). Choices made
+while building it; the wire is [the Link protocol](../link-protocol.md):
+- **The `websocket` transport** is `CloudSession`: a single-use ticket in the URL (never
+  the long-lived token), the `open` frame with a link token, then the end-to-end
+  handshake, then JSON-RPC lines sealed one per message with LineTransport's semantics.
+  The client checks the engine's hello against the machine's Ed25519 key, **pinned on
+  first sight** per machine; a different key later stops the session until the machine is
+  removed and added again. It renews the token inside the session at 80% of its life,
+  pings every 30 s (a socket quiet for 75 s is dropped), and reconnects with a jittered
+  backoff (1 s up to 60 s). Signed out, revoked, unlinked, a changed key or a refused
+  hello stop it for good; "the engine isn't connected" shows as offline at once while it
+  keeps trying. The Link crypto lives in `@raptr/protocol/link`, shared with the Worker,
+  and is checked against the shared vectors.
+- **The desktop runs Cloud sessions in Rust** (`crates/raptr-desktop/src/cloud.rs`),
+  beside the SSH ones and through the same bookkeeping (`remote.rs`), reusing raptr-core's
+  Link code (`ClientHandshake`, `Channel`, its TLS config). The device token and the P-256
+  device key are in `<data>/cloud.toml` (0600) and never reach the web view, which calls
+  Cloud's HTTP API through one command that adds the token. It signs in with the device
+  authorization flow: Rust asks for a code, opens the system browser at
+  `app.raptr.dev/device?code=…`, and polls.
+- **The web app keeps its key non-extractable** in IndexedDB (WebCrypto), registered at
+  every sign-in; signing out revokes the device and forgets the key. Passkeys via
+  `@simplewebauthn/browser` 14.0.0 (the two-week rule).
+- **Cloud and SSH machines share routes.** Cloud ids have an underscore (`mch_…`) and SSH
+  ids never do, so `/m/<id>/…` and one `Machines` serve both. The engine's `hello` gained
+  `link_machine_id`, so a machine reachable both ways shows once: by SSH while it works
+  (configurable in Settings → Raptr Cloud), else through Cloud. This computer's own Cloud
+  entry never shows.
+- **"Link this computer" is one click**: the app calls the engine's `link_start` and
+  claims the code for the signed-in account straight away. Other machines link with
+  `raptr link` and "Add a machine → With a code from Raptr Cloud" (or `/pair?code=`).
+- **The web app is the same React app** built with `build:web` into `dist-web/`: no engine
+  of its own (a small stand-in answers the look and text size from the browser's
+  storage), no made-up servers, only Cloud machines. Its CSP allows connections to the
+  Cloud origin only (set at build time with `VITE_RAPTR_CLOUD_URL`, so a self-hoster
+  builds their own), as a `<meta>` and in `_headers` for the static host, with copies of
+  `index.html` at `/pair`, `/device` and `/signin` so links work on any static host.
+- **PWA, minimal**: a manifest, icons from the app icon, and a service worker that caches
+  the shell (the page and its hashed files) and never Cloud's answers. On phones the
+  sidebar is a drawer; e2e checks the main screens at 390 px for anything wider than the
+  screen.
+- **File pieces are 512 KiB** for every machine (was 1 MiB), so a piece fits a Cloud
+  message (768 KiB of plaintext) as base64.
+
 **Step 3: teams.** [0005](0005-organisations.md) as written:
 - organisations that own machines;
 - roles (Owner, Admin, Operator, Viewer) and per-server grants;
