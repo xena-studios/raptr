@@ -150,11 +150,10 @@ pub(crate) fn private_folder(folder: &Path, ours: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn a_new_data_folder_is_private() {
         use std::os::unix::fs::PermissionsExt;

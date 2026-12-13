@@ -1,12 +1,110 @@
-// Raptr Cloud: accounts, organisations, pairing and remote access for Raptr engines.
-// Release 2 (docs/ROADMAP.md). For now it only answers /health, so the deploy path and
-// the layout exist before the features do.
+// Raptr Cloud (api.raptr.dev): accounts with passkeys, pairing machines, and the Link relay
+// between clients and engines. Hono on Cloudflare Workers, D1, and one Durable Object per
+// machine. The wire contract is docs/link-protocol.md.
 import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { requireAuth } from "./auth.ts";
+import type { AppEnv, Env } from "./env.ts";
+import { authRoutes } from "./routes/auth.ts";
+import { deviceRoutes } from "./routes/devices.ts";
+import { machineRoutes } from "./routes/machines.ts";
+import { ApiError, appOrigins, now, signingKey } from "./util.ts";
 
-const app = new Hono();
+export { MachineRelay } from "./relay.ts";
+
+const app = new Hono<AppEnv>();
+
+app.use("/v1/*", async (c, next) => {
+  const handler = cors({
+    origin: (origin) => (appOrigins(c.env).includes(origin) ? origin : null),
+    credentials: true,
+    allowMethods: ["GET", "POST", "PATCH", "DELETE"],
+    allowHeaders: ["Content-Type", "Authorization", "X-Raptr"],
+    maxAge: 600,
+  });
+  return handler(c, next);
+});
+
+// CSRF: every mutating request carries `X-Raptr: 1`. A cross-site form can't set it, and
+// setting it from another origin needs a CORS preflight that only the app's origin passes.
+app.use("/v1/*", async (c, next) => {
+  const m = c.req.method;
+  if (
+    (m === "POST" || m === "PATCH" || m === "DELETE" || m === "PUT") &&
+    c.req.header("x-raptr") !== "1"
+  ) {
+    throw new ApiError(403, "csrf", "Missing the X-Raptr: 1 header.");
+  }
+  await next();
+  c.header("Cache-Control", "no-store");
+});
 
 app.get("/health", (c) => c.json({ ok: true, service: "raptr-cloud" }));
+app.get("/v1/health", (c) => c.json({ ok: true, service: "raptr-cloud" }));
 
-app.all("*", (c) => c.json({ error: "Raptr Cloud arrives in Raptr 2." }, 501));
+app.get("/v1/keys", async (c) => {
+  const key = await signingKey(c.env);
+  c.header("Cache-Control", "public, max-age=300");
+  return c.json({
+    issuer: c.env.CLOUD_URL,
+    keys: [{ kty: "OKP", crv: "Ed25519", x: key.x, kid: key.kid, alg: "EdDSA", use: "sig" }],
+  });
+});
 
-export default app;
+app.get("/v1/me", requireAuth, async (c) => {
+  const p = c.get("principal");
+  const db = c.env.DB;
+  const [user, org, passkeys] = await Promise.all([
+    db.prepare("SELECT id, name, email, created_at FROM users WHERE id = ?").bind(p.userId).first(),
+    db
+      .prepare(
+        "SELECT o.id, o.name, om.role FROM orgs o JOIN org_members om ON om.org_id = o.id WHERE om.user_id = ? AND o.personal = 1",
+      )
+      .bind(p.userId)
+      .first(),
+    db
+      .prepare(
+        "SELECT id, name, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at",
+      )
+      .bind(p.userId)
+      .all(),
+  ]);
+  return c.json({ user, org, device_id: p.deviceId, passkeys: passkeys.results });
+});
+
+app.route("/v1/auth", authRoutes);
+app.route("/v1", deviceRoutes);
+app.route("/v1", machineRoutes);
+
+app.notFound((c) => c.json({ error: "not_found", message: "No such endpoint." }, 404));
+
+app.onError((err, c) => {
+  if (err instanceof ApiError) {
+    for (const [k, v] of Object.entries(err.headers)) c.header(k, v);
+    c.header("Cache-Control", "no-store");
+    return c.json({ error: err.code, message: err.message }, err.status);
+  }
+  console.error(err);
+  return c.json({ error: "internal", message: "Something went wrong on our side." }, 500);
+});
+
+/** Hourly: drop expired codes, challenges, sessions and rate-limit windows. */
+export async function cleanup(env: Env): Promise<void> {
+  const t = now();
+  const db = env.DB;
+  await db.batch([
+    db.prepare("DELETE FROM pair_codes WHERE expires_at < ?").bind(t),
+    db.prepare("DELETE FROM device_codes WHERE expires_at < ?").bind(t),
+    db.prepare("DELETE FROM challenges WHERE expires_at < ?").bind(t),
+    db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(t),
+    // The longest rate-limit window is an hour.
+    db.prepare("DELETE FROM rate_limits WHERE window < ?").bind(t - 7200),
+  ]);
+}
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller, env, ctx) {
+    ctx.waitUntil(cleanup(env));
+  },
+} satisfies ExportedHandler<Env>;

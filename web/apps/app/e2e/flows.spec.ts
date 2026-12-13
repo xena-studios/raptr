@@ -1285,7 +1285,12 @@ for (const scheme of ["dark", "light"] as const) {
       await page.waitForLoadState("networkidle");
       // Let fonts, the theme and transitions settle before measuring contrast.
       await page.waitForTimeout(1200);
-      const results = await new AxeBuilder({ page })
+      // With a modal open (the settings popup), the page behind it is inert: check the
+      // modal itself, not text seen through its translucent backdrop.
+      const modal = (await page.locator('[role="dialog"]').count()) > 0;
+      let builder = new AxeBuilder({ page });
+      if (modal) builder = builder.include('[role="dialog"]');
+      const results = await builder
         .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
         // xterm's hidden helper textarea and its measure element aren't for people.
         .exclude(".xterm-helper-textarea")
