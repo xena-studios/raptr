@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clientFinish, generateP256, rawPublic } from "../src/link/e2e.ts";
+import { clientFinish, generateP256, rawPublic } from "@raptr/protocol/link";
 import { Passkey } from "../test/helpers/passkey.ts";
 import vectors from "../test/vectors/e2e.json" with { type: "json" };
 
