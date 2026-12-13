@@ -1,6 +1,6 @@
 # 0011: Raptr 0.1, a beta with your servers on any machine and teams
 
-Status: accepted (2026-12-12); step 1 built; step 2's Cloud service and engine built
+Status: accepted (2026-12-12); steps 1, 2 and 3 built
 
 ## Context
 The roadmap shipped the desktop app as 1.0, remote servers as release 2 and our own relay
@@ -231,6 +231,61 @@ while building it; the wire is [the Link protocol](../link-protocol.md):
 - protected servers;
 - the audit log (who, what, when, from which device and tool);
 - service accounts and API tokens for AI agents and CI, scoped like people.
+
+**Step 3 as built** (Cloud, engine, app). Choices made while building it; the wire is
+[the Link protocol](../link-protocol.md), and people's guide is the site's "Teams" page:
+- **Five roles, not four.** Owner, Admin, Operator and Viewer as in 0005, plus **Guest**:
+  no access of its own, only what grants give (Pterodactyl's subusers). Roles are
+  org-wide; grants add permissions on top, per machine, per server (`server:<id>`), per
+  sidebar group (`group:<name>`) or for the whole machine. Grants never give `admin`.
+  Owners and admins differ only in Cloud: only owners delete the org, move machines to
+  another org, and make, demote or remove owners. An org always keeps an owner.
+- **The engine knows nothing about orgs.** Cloud turns role plus grants into the token's
+  `perms` object (`machine`, `servers`, `groups`, `protected`) when it mints it. Group
+  grants go into the token as they are and the engine decides which servers are in a
+  group, since only it knows (no group sync to Cloud). The array form (`["*"]`) is still
+  read.
+- **How the engine checks.** `admin` methods need `admin` machine-wide. Every other
+  method with a server `id` is checked against that server (machine, the server, or its
+  group); the few without one (lists, the catalog, `subscribe`) need the permission
+  somewhere. A test checks that every method is one or the other, so a new method can't
+  slip past. Lists and events show only servers the caller has `status` on.
+  `create_server` stays `admin`: choosing an egg, ports and disk is running code on the
+  machine, so operators don't add servers.
+- **Protected servers.** A server setting, off by default, that only `admin` changes. On
+  one, kill, delete, restoring a backup, changing the version, updating and reinstalling
+  need `protected` in the token (owners and admins have it; the machine's own user
+  always does), and a Cloud caller's power actions need a short reason (error -32005
+  until one is given), which the activity log keeps. The app asks for it.
+- **Changes apply at once, not just within 10 minutes.** Removing a member, changing a
+  role or grants, and moving a machine close the person's live sessions through the relay
+  and send the engine `{"t":"revoke","user"}`, which also refuses that user's tokens
+  minted before it; the app reconnects with a fresh token and the new rights. Revoking an
+  API token is a device revoke.
+- **Service accounts and API tokens** (`rat_<id>.<secret>.<key>`, shown once): the
+  third part is the token's P-256 key, made by Cloud at creation and never stored there
+  (only its public half, as the token's device key), so API-token sessions are end-to-end
+  encrypted like a person's. Clients send only the first two parts. An API token can list
+  its org's machines and open sessions, nothing else.
+- **`raptr mcp --cloud <machine> --token-file <path>`** (or `RAPTR_CLOUD_TOKEN`) speaks
+  MCP over a Cloud session with the Rust Link client in raptr-core, and offers only the
+  tools the token's perms allow. It takes the machine's key from Cloud's machine list
+  each time (it keeps no pins between runs).
+- **Two logs.** Cloud's audit log (sign-ins, invites, members and roles, grants,
+  pairings, transfers, tokens, session opens; who, device, machine, when, an IP prefix)
+  keeps 90 days and exports as JSON or CSV. The engine's activity log says what was done
+  on the machine, credits "Bea (operator) via Raptr Cloud (Bea's phone)", and exports
+  with `activity_export`.
+- **No team UI for a personal user.** Settings shows a single "Working with others?"
+  line until they create an org or invite someone. Invites work into the personal org
+  too, so sharing an SMP with friends needs no second org.
+
+**Left out of 0.1** (later releases, when someone needs them):
+- maintenance windows (0005's "optional maintenance windows");
+- approvals (one person asks, another approves a protected action);
+- email invites: links work now; email waits for the owner's email sender;
+- billing, and so the owner-only billing rights;
+- pinning machine keys in `raptr mcp --cloud` between runs.
 
 Then 0.2 and on as the next big releases, and **1.0** once real Windows and Linux runs
 are behind it and the formats freeze. Our own relay and `name.raptr.games` come after
