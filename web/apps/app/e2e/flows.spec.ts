@@ -762,6 +762,20 @@ test("databases: a read-only query refuses a write until changes are allowed", a
   await page.getByRole("dialog").getByRole("button", { name: "Run" }).click();
   await expect(page.getByText(/Statement 1 · 1 row changed/)).toBeVisible();
 
+  // A big result comes a page at a time.
+  await page.getByRole("switch", { name: "Allow changes" }).click();
+  await sql.fill("SELECT * FROM luckperms_actions");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText(/Statement 1 · 500 of 1,234 rows/)).toBeVisible();
+  await page.getByRole("button", { name: "Load more rows" }).click();
+  await expect(page.getByText(/Statement 1 · 1,000 of 1,234 rows/)).toBeVisible();
+  await page.getByRole("button", { name: "Load more rows" }).click();
+  await expect(page.getByText(/Statement 1 · 1,234 rows/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load more rows" })).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Result of statement 1" })).toContainText(
+    "luckperms.test.1233",
+  );
+
   // The running queries, one stopped.
   await page.getByRole("tab", { name: "Running queries" }).click();
   await page.getByRole("button", { name: "Kill query 41" }).click();
@@ -792,6 +806,16 @@ test("databases: a Valkey database's keys", async ({ page }) => {
   await page.getByRole("combobox", { name: "Engine" }).selectOption("valkey");
   await page.getByRole("textbox", { name: "New database's name" }).fill("cache");
   await page.getByRole("button", { name: "New database", exact: true }).click();
+
+  // Its data is exported as a Valkey snapshot, not SQL.
+  await page.getByRole("button", { name: "Export smp_cache" }).click();
+  const exporting = page.getByRole("dialog", { name: "Export smp_cache" });
+  await expect(exporting).toContainText("saved as a .rdb snapshot");
+  await exporting.getByLabel("Folder or file", { exact: true }).fill("/tmp/exports");
+  await exporting.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByText(/\/tmp\/exports\/smp_cache-.*\.rdb/)).toBeVisible();
+  await expect(page.getByText("Exported smp_cache")).toBeVisible({ timeout: 10_000 });
+
   await page.getByRole("button", { name: "Browse smp_cache" }).click();
 
   const keys = page.getByRole("list", { name: "Keys" });
@@ -927,6 +951,82 @@ test("databases: use one for CoreProtect, whose old data stays", async ({ page }
   await dialog.getByRole("button", { name: "Use for CoreProtect" }).click();
   await expect(page.getByText(/Its old data stays in its own files/)).toBeVisible();
   await expect(cp.getByText("Uses smp_coreprotect")).toBeVisible();
+});
+
+test("databases: make a MySQL one and use it for a plugin that works with it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/smp/databases");
+  const plugins = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Use for a plugin" }) });
+  const row = (name: string) =>
+    plugins.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
+  const name = page.getByRole("textbox", { name: "New database's name" });
+  const engine = page.getByRole("combobox", { name: "Engine" });
+
+  // Only PostgreSQL linked: CoreProtect says what it works with.
+  await page.getByRole("button", { name: "Unlink smp_luckperms" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Unlink" }).click();
+  await expect(page.getByRole("button", { name: "Unlink smp_luckperms" })).toHaveCount(0);
+  await engine.selectOption("postgres");
+  await name.fill("stats");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unlink smp_stats" })).toBeVisible();
+  await expect(
+    row("CoreProtect").getByText("Works with MariaDB or MySQL databases. Make one above first."),
+  ).toBeVisible();
+  await expect(row("LiteBans").getByRole("button", { name: "Use smp_stats" })).toBeVisible();
+
+  // A MySQL one: offered to both.
+  await engine.selectOption("mysql");
+  await expect(page.getByText("Raptr sets up MySQL the first time.")).toBeVisible();
+  await name.fill("litebans");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Unlink smp_litebans" }) });
+  await expect(card.getByText("MySQL", { exact: true }).first()).toBeVisible();
+  await expect(card.getByRole("button", { name: "Copy LITEBANS_DATABASE_URL" })).toBeVisible();
+  await expect(card.getByText("14306")).toBeVisible();
+  await expect(row("CoreProtect").getByRole("button", { name: "Use smp_litebans" })).toBeVisible();
+
+  // The toasts sit over the plugins' buttons: wait for them to go.
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole("region", { name: "Notifications" }).getByRole("dialog")).toHaveCount(
+    0,
+    { timeout: 10_000 },
+  );
+  const lb = row("LiteBans");
+  await lb.getByRole("combobox", { name: "Database for LiteBans" }).selectOption({
+    label: "smp_litebans",
+  });
+  await lb.getByRole("button", { name: "Use it" }).click();
+  await page
+    .getByRole("dialog", { name: "Use smp_litebans for LiteBans?" })
+    .getByRole("button", { name: "Use for LiteBans" })
+    .click();
+  await expect(lb.getByText("Uses smp_litebans")).toBeVisible();
+
+  // Its host, and how other computers connect to it: MySQL's own TLS form.
+  await page.goto("/#/databases");
+  await expect(page.getByText(/MySQL 8\.4 · port 14306 on this computer/)).toBeVisible();
+  await page.goto("/#/databases/mysql");
+  const access = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Access from other computers" }) });
+  await access.getByRole("button", { name: "Open to the local network…" }).click();
+  await access.getByRole("button", { name: "Save" }).click();
+  await page
+    .getByRole("dialog", { name: /Let other computers connect to MySQL/ })
+    .getByRole("button", { name: "Open it" })
+    .click();
+  await expect(
+    access.getByText(/^mysql:\/\/smp_litebans@.+:34306\/smp_litebans\?ssl-mode=VERIFY_IDENTITY/),
+  ).toBeVisible();
+  const download = page.waitForEvent("download");
+  await access.getByRole("button", { name: "Download CA certificate" }).click();
+  expect((await download).suggestedFilename()).toBe("raptr-mysql-ca.pem");
+  expect(errors).toEqual([]);
 });
 
 test("backups: restore one with its database, or without it", async ({ page }) => {

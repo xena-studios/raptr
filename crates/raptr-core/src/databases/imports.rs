@@ -1,9 +1,13 @@
 //! Import and export: a `.sql` / `.sql.gz` file run into a database, or a database saved
 //! to a `.sql.gz` file, as background jobs with progress and cancel ([`super::jobs`]).
-//! MariaDB and PostgreSQL (plain SQL, as `pg_dump` writes it without owners); MongoDB (a
-//! mongodump archive, put into the database whatever database it was dumped from, or a
-//! collection's documents as JSON; exported as a `.archive.gz`); not Valkey, whose data
-//! isn't SQL.
+//! MariaDB, MySQL and PostgreSQL (plain SQL, as `pg_dump` writes it without owners).
+//! MongoDB's file is a mongodump archive (put into the database whatever database it was
+//! dumped from) or a collection's documents as JSON, exported as a `.archive.gz`.
+//! Valkey's data isn't SQL: its file is a snapshot (`.rdb`, what `BGSAVE` writes),
+//! exported as its user (`valkey-cli --rdb`, as `nobody`), and imported in place of all
+//! its data: its first bytes must say it's one (`REDIS`/`VALKEY` and a version), Valkey's
+//! own check (`valkey-check-rdb`, as `nobody`) must read it through, and the host
+//! restarts on it, after a dump that's put back if it doesn't come up.
 //!
 //! An import runs as the database's own user (never the admin), the file streamed over
 //! the client's stdin, by a client running as `nobody` (which can't read the admin's
@@ -24,7 +28,7 @@ use flate2::write::GzEncoder;
 
 use super::dumps::{self, DumpSource, password_key};
 use super::jobs::Job;
-use super::{Database, DbHost, engines, host, secrets};
+use super::{Database, DbEngine, DbHost, engines, host, secrets};
 use crate::protocol::{DatabaseJobKind, DatabaseJobState};
 use crate::runtime::docker;
 use crate::runtime::docker::db::{self, Input, Output};
@@ -48,20 +52,6 @@ fn database(inner: &Inner, id: &str) -> Result<Database> {
         .ok_or_else(|| Error::InvalidState(format!("There's no database {id}.")))
 }
 
-/// Valkey's data isn't SQL: it can't be imported or exported, only backed up with its
-/// host (and put back from those backups).
-fn sql_files(inner: &Inner, d: &Database, done: &str) -> Result<()> {
-    let engine = host::host(inner, &d.host)?.engine;
-    if engines::has_sql_files(engine) {
-        return Ok(());
-    }
-    Err(Error::InvalidState(format!(
-        "A {} database can't be {done} as an SQL file. Its host's backups keep its data: \
-         back it up there, and restore one of them to put it back.",
-        engine.name()
-    )))
-}
-
 fn users_of(inner: &Inner, id: &str) -> Vec<String> {
     inner
         .dbs
@@ -83,9 +73,10 @@ fn log_linked(inner: &Inner, id: &str, event: &str, subject: &str, text: &str) {
     }
 }
 
-/// A file to import: absolute, there, and `.sql`, `.sql.gz` or `.gz`. Whether it's
-/// gzipped is told by its first bytes.
-pub(crate) fn checked_import_file(file: &str) -> Result<(PathBuf, u64, bool)> {
+/// A file to import into a database of `engine`: absolute, there, and named as the
+/// engine's files are (`.sql`, `.sql.gz` or `.gz`; Valkey's `.rdb`, which must start as
+/// a snapshot does). Whether it's gzipped is told by its first bytes.
+pub(crate) fn checked_import_file(file: &str, engine: DbEngine) -> Result<(PathBuf, u64, bool)> {
     let path = PathBuf::from(file.trim());
     if !path.is_absolute() {
         return Err(Error::InvalidState(
@@ -96,10 +87,18 @@ pub(crate) fn checked_import_file(file: &str) -> Result<(PathBuf, u64, bool)> {
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if ![".sql", ".sql.gz", ".gz"].iter().any(|e| name.ends_with(e)) {
-        return Err(Error::InvalidState(
-            "Choose a .sql or .sql.gz file to import.".into(),
-        ));
+    if !engines::import_extensions(engine)
+        .iter()
+        .any(|e| name.ends_with(e))
+    {
+        return Err(Error::InvalidState(if engines::has_sql_files(engine) {
+            "Choose a .sql or .sql.gz file to import.".into()
+        } else {
+            format!(
+                "Choose a {} file to import (a snapshot, as Valkey and Redis save them).",
+                engines::import_extensions(engine).join(" or ")
+            )
+        }));
     }
     let meta = std::fs::metadata(&path)
         .map_err(|_| Error::InvalidState(format!("There's no file at {}.", path.display())))?;
@@ -109,11 +108,24 @@ pub(crate) fn checked_import_file(file: &str) -> Result<(PathBuf, u64, bool)> {
             path.display()
         )));
     }
-    let mut magic = [0u8; 2];
-    let gzipped = std::fs::File::open(&path)
-        .and_then(|mut f| f.read_exact(&mut magic))
-        .is_ok()
-        && magic == [0x1f, 0x8b];
+    let mut head = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|f| f.take(engines::SNAPSHOT_HEAD as u64).read_to_end(&mut head))
+        .map_err(Error::io("read", &path))?;
+    let gzipped = head.starts_with(&[0x1f, 0x8b]);
+    match engine {
+        // MongoDB's files are told apart by their names ([`checked_mongo_import_file`]).
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres | DbEngine::Mongodb => {}
+        DbEngine::Valkey => {
+            if !engines::is_valkey_snapshot(&head) {
+                return Err(Error::InvalidState(format!(
+                    "{} isn't a Valkey or Redis snapshot (it doesn't start with REDIS or \
+                     VALKEY and a version).",
+                    path.display()
+                )));
+            }
+        }
+    }
     Ok((path, meta.len(), gzipped))
 }
 
@@ -146,7 +158,7 @@ pub(crate) fn checked_mongo_import_file(file: &str) -> Result<(PathBuf, u64, boo
         MongoFile::Json { collection }
     } else {
         return Err(Error::InvalidState(
-            "Choose a mongodump archive (.archive or .archive.gz) or a collection's documents              (.json or .json.gz) to import."
+            "Choose a mongodump archive (.archive or .archive.gz) or a collection's documents (.json or .json.gz) to import."
                 .into(),
         ));
     };
@@ -193,20 +205,10 @@ fn json_array(path: &Path, gzipped: bool) -> Result<bool> {
     }
 }
 
-/// Where an export goes: `<name>-<date>.sql.gz` in a folder (with " (2)" when that's
-/// taken), or a new file ending in `.sql.gz`. Never over something that's there.
-#[cfg(test)]
-pub(crate) fn export_target(database: &str, to: &str, stamp: &str) -> Result<PathBuf> {
-    export_target_as(database, to, stamp, "sql.gz")
-}
-
-/// [`export_target`] for a file ending in `.<ext>` (`archive.gz` for MongoDB).
-pub(crate) fn export_target_as(
-    database: &str,
-    to: &str,
-    stamp: &str,
-    ext: &str,
-) -> Result<PathBuf> {
+/// Where an export goes: `<name>-<date><ext>` in a folder (with " (2)" when that's
+/// taken), or a new file ending in `ext` (`.sql.gz`, Valkey's `.rdb`). Never over
+/// something that's there.
+pub(crate) fn export_target(database: &str, to: &str, stamp: &str, ext: &str) -> Result<PathBuf> {
     let to = PathBuf::from(to.trim());
     if !to.is_absolute() {
         return Err(Error::InvalidState(
@@ -216,9 +218,9 @@ pub(crate) fn export_target_as(
     if to.is_dir() {
         let pick = |n: u32| {
             if n == 1 {
-                to.join(format!("{database}-{stamp}.{ext}"))
+                to.join(format!("{database}-{stamp}{ext}"))
             } else {
-                to.join(format!("{database}-{stamp} ({n}).{ext}"))
+                to.join(format!("{database}-{stamp} ({n}){ext}"))
             }
         };
         return Ok((1..)
@@ -232,13 +234,9 @@ pub(crate) fn export_target_as(
             to.display()
         )));
     }
-    if !to
-        .to_string_lossy()
-        .to_lowercase()
-        .ends_with(&format!(".{ext}"))
-    {
+    if !to.to_string_lossy().to_lowercase().ends_with(ext) {
         return Err(Error::InvalidState(format!(
-            "An export is a .{ext} file: end its name with .{ext}."
+            "An export is a {ext} file: end its name with {ext}."
         )));
     }
     if !to.parent().is_some_and(Path::is_dir) {
@@ -323,15 +321,14 @@ async fn run_until_cancelled(
 /// Starts importing `file` into the database `id`. Its job's number.
 pub(crate) fn start_import(inner: &Arc<Inner>, id: &str, file: &str) -> Result<u64> {
     let d = database(inner, id)?;
-    sql_files(inner, &d, "imported")?;
-    let (path, total, gzipped, mongo) =
-        if host::host(inner, &d.host)?.engine == super::DbEngine::Mongodb {
-            let (path, total, gzipped, kind) = checked_mongo_import_file(file)?;
-            (path, total, gzipped, Some(kind))
-        } else {
-            let (path, total, gzipped) = checked_import_file(file)?;
-            (path, total, gzipped, None)
-        };
+    let engine = host::host(inner, &d.host)?.engine;
+    let (path, total, gzipped, mongo) = if engine == super::DbEngine::Mongodb {
+        let (path, total, gzipped, kind) = checked_mongo_import_file(file)?;
+        (path, total, gzipped, Some(kind))
+    } else {
+        let (path, total, gzipped) = checked_import_file(file, engine)?;
+        (path, total, gzipped, None)
+    };
     host::require_stopped(
         &host::running_of(inner, &users_of(inner, id)),
         "import into it",
@@ -452,9 +449,103 @@ async fn import_locked(
     (state, Some(note))
 }
 
-/// Streams the file into the database as its user. An error when it failed or was
-/// cancelled (then every connection of the user is ended).
+/// Puts the file into the database: SQL run as its user, MongoDB's archive or JSON put in
+/// by its tools as its user, or Valkey's snapshot in place of its data. An error when it
+/// failed or was cancelled.
 async fn run_import(
+    inner: &Arc<Inner>,
+    h: &DbHost,
+    d: &Database,
+    path: &Path,
+    gzipped: bool,
+    mongo: Option<&MongoFile>,
+    job: &Job,
+) -> Result<()> {
+    match h.engine {
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => {
+            run_sql_import(inner, h, d, path, gzipped, None, job).await
+        }
+        DbEngine::Mongodb => {
+            let kind = mongo.cloned().unwrap_or(MongoFile::Archive);
+            run_sql_import(inner, h, d, path, gzipped, Some(&kind), job).await
+        }
+        DbEngine::Valkey => run_snapshot_import(inner, h, path, job).await,
+    }
+}
+
+/// Valkey: the snapshot read through by Valkey's own check (as `nobody`), then put in
+/// place of the host's data, which it restarts on. The caller holds the host's lock and
+/// has dumped it.
+async fn run_snapshot_import(inner: &Arc<Inner>, h: &DbHost, path: &Path, job: &Job) -> Result<()> {
+    // Read once: what's checked is exactly what's loaded, whatever happens to the file
+    // meanwhile. At most the host's memory (and a byte more, to tell it's bigger).
+    let room = u64::from(h.memory_mb) * 1024 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(room + 1).read_to_end(&mut bytes))
+        .map_err(Error::io("read", path))?;
+    if bytes.len() as u64 > room {
+        return Err(Error::InvalidState(format!(
+            "The snapshot is bigger than {} has memory for ({} MB). Give it more memory in its \
+             settings first.",
+            h.name, h.memory_mb
+        )));
+    }
+    if !engines::is_valkey_snapshot(&bytes) {
+        return Err(Error::InvalidState(format!(
+            "{} isn't a Valkey or Redis snapshot any more.",
+            path.display()
+        )));
+    }
+    let docker = docker::connect().await?;
+    let name = host::docker_name(&inner.paths, &h.id);
+    let counted = Counted {
+        inner: std::io::Cursor::new(bytes.as_slice()),
+        job: job.clone(),
+        done: 0,
+        shown: 0,
+    };
+    let (cmd, mut sink) = (engines::check_snapshot_command(), std::io::sink());
+    let check = db::exec_as(
+        &docker,
+        &name,
+        Some(engines::UNPRIVILEGED_USER),
+        &cmd,
+        Input::Reader(Box::new(counted)),
+        Output::Writer(&mut sink),
+    );
+    match run_until_cancelled(job, check).await {
+        Some(Ok(out)) if out.ok() => {}
+        Some(Ok(out)) => {
+            let why = out
+                .stderr
+                .lines()
+                .find(|l| l.contains("ERROR") || l.contains("error"))
+                .or(out.stderr.lines().last())
+                .unwrap_or("it can't be read")
+                .trim()
+                .to_string();
+            return Err(Error::InvalidState(format!(
+                "Valkey can't load that snapshot ({why}), so nothing was changed"
+            )));
+        }
+        Some(Err(e)) => return Err(e),
+        None => return Err(Error::Other("cancelled".into())),
+    }
+    job.step("Loading it…");
+    let users = host::file_users(inner, h)?;
+    // Loaded in place of its append-only file at the start.
+    let files = [
+        (engines::VALKEY_DUMP_FILE, bytes.as_slice()),
+        (engines::VALKEY_LOAD_MARK, &[][..]),
+    ];
+    host::restart_with(inner, h, &users, &files).await
+}
+
+/// Streams the file into the database as its user (MongoDB's with `mongorestore`, or
+/// `mongoimport` for a collection's JSON). An error when it failed or was cancelled (then
+/// every connection of the user is ended).
+async fn run_sql_import(
     inner: &Arc<Inner>,
     h: &DbHost,
     d: &Database,
@@ -527,7 +618,13 @@ async fn run_import(
             None => {
                 // Whatever it was running stops now.
                 let kill = engines::kill_user_sql(h.engine, &d.user);
-                let _ = host::admin_sql(inner, h, &kill, &[]).await;
+                let killed = host::admin_sql(inner, h, &kill, &[]).await;
+                // MySQL's printed the KILLs to run.
+                if let (DbEngine::Mysql, Ok(kills)) = (h.engine, &killed)
+                    && !kills.trim().is_empty()
+                {
+                    host::admin_kills(inner, h, kills).await;
+                }
                 Err(Error::Other("cancelled".into()))
             }
         }
@@ -544,10 +641,9 @@ async fn run_import(
 /// job's number.
 pub(crate) fn start_export(inner: &Arc<Inner>, id: &str, to: &str) -> Result<u64> {
     let d = database(inner, id)?;
-    sql_files(inner, &d, "exported")?;
+    let engine = host::host(inner, &d.host)?.engine;
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-    let ext = engines::export_extension(host::host(inner, &d.host)?.engine);
-    let dest = export_target_as(&d.name, to, &stamp, ext)?;
+    let dest = export_target(&d.name, to, &stamp, engines::export_extension(engine))?;
     let job = Job::start(id, DatabaseJobKind::Export, &dest.to_string_lossy())?.told_to(inner);
     let (task_inner, number) = (inner.clone(), job.job);
     inner.rt.spawn(async move {
@@ -607,21 +703,55 @@ async fn export_to(
         done: 0,
         shown: 0,
     };
-    let mut gz = GzEncoder::new(counted, Compression::default());
     let docker = docker::connect().await?;
     let name = host::docker_name(&inner.paths, &h.id);
-    let cmd = engines::export_command(h.engine, &d.name);
-    let ran = {
-        let run = db::exec(&docker, &name, &cmd, Input::None, Output::Writer(&mut gz));
-        run_until_cancelled(job, run).await
+    // Valkey's runs as its user (from `nobody`), signed in with its password on stdin.
+    let users = host::file_users(inner, h)?;
+    let auth = users.first().map(|(u, p)| (u.as_str(), p.as_str()));
+    let run = engines::export_run(h.engine, &d.name, auth);
+    let hide: Vec<&str> = run.input.iter().map(|t| t.trim()).collect();
+    let user = run.unprivileged.then_some(engines::UNPRIVILEGED_USER);
+    let input = || match &run.input {
+        Some(text) => Input::Bytes(text.as_bytes()),
+        None => Input::None,
     };
-    match ran {
-        Some(Ok(out)) if out.ok() => {}
-        Some(Ok(out)) => return Err(Error::Other(out.stderr)),
-        Some(Err(e)) => return Err(e),
-        None => return Err(Error::Other("cancelled".into())),
-    }
-    let counted = gz.finish().map_err(Error::io("write", part))?;
+    let check = |ran: Option<Result<db::ExecOutput>>| match ran {
+        Some(Ok(out)) if out.ok() => Ok(()),
+        Some(Ok(out)) => Err(Error::Other(host::hidden(&out.stderr, &hide))),
+        Some(Err(e)) => Err(e),
+        None => Err(Error::Other("cancelled".into())),
+    };
+    let counted = if engines::export_gzipped(h.engine) {
+        let mut gz = GzEncoder::new(counted, Compression::default());
+        let ran = {
+            let out = db::exec_as(
+                &docker,
+                &name,
+                user,
+                &run.cmd,
+                input(),
+                Output::Writer(&mut gz),
+            );
+            run_until_cancelled(job, out).await
+        };
+        check(ran)?;
+        gz.finish().map_err(Error::io("write", part))?
+    } else {
+        let mut counted = counted;
+        let ran = {
+            let out = db::exec_as(
+                &docker,
+                &name,
+                user,
+                &run.cmd,
+                input(),
+                Output::Writer(&mut counted),
+            );
+            run_until_cancelled(job, out).await
+        };
+        check(ran)?;
+        counted
+    };
     let done = counted.done;
     job.update(|j| j.done = done);
     counted
@@ -648,13 +778,29 @@ mod tests {
         let other = dir.path().join("c.zip");
         std::fs::write(&other, "x").unwrap();
 
-        let (_, size, gzipped) = checked_import_file(&plain.to_string_lossy()).unwrap();
+        let m = DbEngine::Mariadb;
+        let (_, size, gzipped) = checked_import_file(&plain.to_string_lossy(), m).unwrap();
         assert_eq!((size, gzipped), (9, false));
-        assert!(checked_import_file(&gz.to_string_lossy()).unwrap().2);
-        assert!(checked_import_file(&other.to_string_lossy()).is_err());
-        assert!(checked_import_file("a.sql").is_err());
+        assert!(checked_import_file(&gz.to_string_lossy(), m).unwrap().2);
+        assert!(checked_import_file(&other.to_string_lossy(), m).is_err());
+        assert!(checked_import_file("a.sql", m).is_err());
         let missing = dir.path().join("missing.sql");
-        assert!(checked_import_file(&missing.to_string_lossy()).is_err());
+        assert!(checked_import_file(&missing.to_string_lossy(), m).is_err());
+
+        // Valkey's: .rdb files that start as a snapshot does.
+        let v = DbEngine::Valkey;
+        let rdb = dir.path().join("cache.rdb");
+        std::fs::write(&rdb, b"REDIS0011\xfa\x09redis-ver").unwrap();
+        assert!(!checked_import_file(&rdb.to_string_lossy(), v).unwrap().2);
+        assert!(checked_import_file(&plain.to_string_lossy(), v).is_err());
+        assert!(checked_import_file(&rdb.to_string_lossy(), m).is_err());
+        let fake = dir.path().join("fake.rdb");
+        std::fs::write(&fake, "SELECT 1;").unwrap();
+        let e = checked_import_file(&fake.to_string_lossy(), v).unwrap_err();
+        assert!(
+            e.to_string().contains("isn't a Valkey or Redis snapshot"),
+            "{e}"
+        );
     }
 
     #[test]
@@ -693,32 +839,41 @@ mod tests {
         }
         assert!(checked_mongo_import_file("shop.archive").is_err());
         let folder = dir.path().to_string_lossy().into_owned();
-        let out = export_target_as("shop", &folder, "2026-12-12_10-00-00", "archive.gz").unwrap();
+        let out = export_target("shop", &folder, "2026-12-12_10-00-00", ".archive.gz").unwrap();
         assert_eq!(out, dir.path().join("shop-2026-12-12_10-00-00.archive.gz"));
         let wrong = dir.path().join("mine.sql.gz");
-        assert!(export_target_as("shop", &wrong.to_string_lossy(), "x", "archive.gz").is_err());
+        assert!(export_target("shop", &wrong.to_string_lossy(), "x", ".archive.gz").is_err());
     }
 
     #[test]
     fn exports_never_replace_anything() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().to_string_lossy().into_owned();
-        let first = export_target("lp", &folder, "2026-12-12_10-00-00").unwrap();
+        let ext = ".sql.gz";
+        let first = export_target("lp", &folder, "2026-12-12_10-00-00", ext).unwrap();
         assert_eq!(first, dir.path().join("lp-2026-12-12_10-00-00.sql.gz"));
         std::fs::write(&first, "x").unwrap();
-        let second = export_target("lp", &folder, "2026-12-12_10-00-00").unwrap();
+        let second = export_target("lp", &folder, "2026-12-12_10-00-00", ext).unwrap();
         assert_eq!(second, dir.path().join("lp-2026-12-12_10-00-00 (2).sql.gz"));
         // A file of its own name: new, and .sql.gz.
         let named = dir.path().join("mine.sql.gz");
         assert_eq!(
-            export_target("lp", &named.to_string_lossy(), "x").unwrap(),
+            export_target("lp", &named.to_string_lossy(), "x", ext).unwrap(),
             named
         );
-        assert!(export_target("lp", &first.to_string_lossy(), "x").is_err());
+        assert!(export_target("lp", &first.to_string_lossy(), "x", ext).is_err());
         let wrong = dir.path().join("mine.txt");
-        assert!(export_target("lp", &wrong.to_string_lossy(), "x").is_err());
-        assert!(export_target("lp", "relative", "x").is_err());
+        assert!(export_target("lp", &wrong.to_string_lossy(), "x", ext).is_err());
+        assert!(export_target("lp", "relative", "x", ext).is_err());
         let nowhere = dir.path().join("no/such/dir/x.sql.gz");
-        assert!(export_target("lp", &nowhere.to_string_lossy(), "x").is_err());
+        assert!(export_target("lp", &nowhere.to_string_lossy(), "x", ext).is_err());
+        // Valkey's are .rdb files.
+        assert_eq!(
+            export_target("cache", &folder, "s", ".rdb").unwrap(),
+            dir.path().join("cache-s.rdb")
+        );
+        let rdb = dir.path().join("mine.rdb");
+        assert!(export_target("cache", &rdb.to_string_lossy(), "s", ".rdb").is_ok());
+        assert!(export_target("cache", &named.to_string_lossy(), "s", ".rdb").is_err());
     }
 }

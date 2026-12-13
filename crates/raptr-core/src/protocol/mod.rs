@@ -301,12 +301,12 @@ pub static METHODS: &[Method] = &[
     ),
     method::<NoParams, Vec<DbHostView>>(
         "db_hosts_list",
-        "The database hosts Raptr runs (MariaDB, PostgreSQL, Valkey or MongoDB, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
+        "The database hosts Raptr runs (MariaDB, MySQL, PostgreSQL, Valkey or MongoDB, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
     )
     .read_only(),
     method::<DbHostCreate, Option<DbHostView>>(
         "db_host_create",
-        "Make a database host (MariaDB, PostgreSQL, Valkey or MongoDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+        "Make a database host (MariaDB, MySQL, PostgreSQL, Valkey or MongoDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
     ),
     method::<DbHostPower, Done>(
         "db_host_power",
@@ -380,7 +380,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseCreate, Option<DatabaseView>>(
         "database_create",
-        "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB, PostgreSQL and MongoDB, with LABEL_MONGODB_URI for MongoDB; LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), postgres, valkey or mongodb; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
+        "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB, MySQL, PostgreSQL and MongoDB, with LABEL_MONGODB_URI for MongoDB; LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), mysql, postgres, valkey or mongodb; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
     ),
     method::<DatabaseDelete, Done>(
         "database_delete",
@@ -431,12 +431,12 @@ pub static METHODS: &[Method] = &[
     .destructive(),
     method::<DatabaseImport, DatabaseJobStarted>(
         "database_import",
-        "Run a .sql or .sql.gz file on this computer into a database (MongoDB: a mongodump .archive or .archive.gz, or a collection's documents as .json), as the database's own user (so it can't touch anything else), in the background. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
+        "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. For Valkey the file is a .rdb snapshot that replaces all its data (checked by Valkey first); for MongoDB a mongodump .archive or .archive.gz, or a collection's documents as .json. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
     )
     .destructive(),
     method::<DatabaseExport, DatabaseJobStarted>(
         "database_export",
-        "Save a database to a .sql.gz file on this computer (MongoDB: a mongodump .archive.gz), in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
+        "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Valkey's is a .rdb snapshot of its keys, MongoDB's a mongodump .archive.gz. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<DatabaseJobsQuery, Vec<DatabaseJob>>(
@@ -460,7 +460,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseTablesQuery, Vec<DbTable>>(
         "database_tables",
-        "The tables and views in a MariaDB or PostgreSQL database (a MongoDB database's collections and views), with the engine's estimate of their rows (documents) and their size.",
+        "The tables and views in a MariaDB, MySQL or PostgreSQL database (a MongoDB database's collections and views), with the engine's estimate of their rows (documents) and their size.",
     )
     .read_only(),
     method::<DatabaseTableQuery, DbTableStructure>(
@@ -485,12 +485,12 @@ pub static METHODS: &[Method] = &[
     .destructive(),
     method::<DatabaseQuery, DbQueryOutcome>(
         "database_query",
-        "Run SQL in a MariaDB or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
+        "Run SQL in a MariaDB, MySQL or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<DatabaseQueriesQuery, Vec<DbRunningQuery>>(
         "database_queries",
-        "The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL; MongoDB: their operations).",
+        "The connections of a database's users and the queries they're running now (MariaDB, MySQL or PostgreSQL; MongoDB: their operations).",
     )
     .read_only(),
     method::<DatabaseQueryKill, Done>(
@@ -545,7 +545,7 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<DatabaseId, DatabaseReader>(
         "database_reader_add",
-        "Give a database a read-only user: it can read that database and nothing else. A Valkey host restarts for it (its servers must be stopped).",
+        "Give a database a read-only user: it can read that database and nothing else.",
     ),
     method::<DatabaseReaderPasswordQuery, DatabasePassword>(
         "database_reader_password",

@@ -12,6 +12,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use raptr_core::Core;
+use raptr_core::databases::api::HostAction;
 use raptr_core::databases::browse::{DocumentPage, FindOptions};
 use raptr_core::databases::jobs;
 use raptr_core::databases::updates::UpdateState;
@@ -165,7 +166,7 @@ fn a_mongodb_database_from_start_to_end() {
     assert_eq!(db.id, "mongodb/shop");
     let h = core.db_hosts().into_iter().next().unwrap().host;
     assert_eq!((h.engine, h.version.as_str()), (DbEngine::Mongodb, "8.0"));
-    assert!((17017..18017).contains(&h.port), "{}", h.port);
+    assert!((19017..20017).contains(&h.port), "{}", h.port);
     let name = host::docker_name(&paths, "mongodb");
     // Reserved names are refused.
     assert!(
@@ -463,7 +464,7 @@ fn a_mongodb_database_from_start_to_end() {
     // Its operations, from the admin's view.
     assert!(core.block_on(core.database_queries(&db.id)).is_ok());
     // Sizes are known.
-    core.block_on(core.db_host_power("mongodb", raptr_core::databases::api::HostAction::Start))
+    core.block_on(core.db_host_power("mongodb", HostAction::Start))
         .unwrap();
     assert!(core.db_hosts()[0].size_bytes.is_some());
 
@@ -612,10 +613,46 @@ fn mongodb_updates_in_place_and_moves_to_a_new_version() {
     assert_eq!(u.patch.as_deref(), Some("8.0.38"));
     assert_eq!(u.majors, ["9.0"]);
 
-    // A patch: the same volume, its feature compatibility version kept.
-    let (state, message) = update(&core, "mongodb", None);
-    assert_eq!(state, UpdateState::Done, "{message}");
-    assert_eq!(core.db_host_updates("mongodb").unwrap().running, "8.0.38");
+    // A patch cut short (Raptr closed) after its image changed: the next start picks it
+    // up and finishes it with its check (every collection validated, the feature
+    // compatibility version the host's line).
+    let backup = core.block_on(core.backup_db_host("mongodb")).unwrap();
+    core.block_on(core.db_host_power("mongodb", HostAction::Stop))
+        .unwrap();
+    drop(core);
+    let state_file = dir.path().join("databases/state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
+    let old_image = state["hosts"][0]["image"].as_str().unwrap().to_string();
+    let new_image = old_image.replace(
+        "8.0.34@sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142",
+        "8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4",
+    );
+    assert_ne!(old_image, new_image);
+    state["hosts"][0]["image"] = new_image.clone().into();
+    state["patches"] = serde_json::json!([{
+        "host": "mongodb",
+        "from": "8.0.34",
+        "from_image": old_image,
+        "to": "8.0.38",
+        "to_image": new_image,
+        "backup": backup.name,
+    }]);
+    std::fs::write(&state_file, state.to_string()).unwrap();
+    let core = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+    core.block_on(core.db_host_power("mongodb", HostAction::Start))
+        .unwrap();
+    let u = core.db_host_updates("mongodb").unwrap();
+    let p = u.progress.expect("the update picked up");
+    assert_eq!(p.state, UpdateState::Done, "{p:?}");
+    assert!(p.steps.iter().any(|s| s.contains("check clean")), "{p:?}");
+    assert_eq!(u.running, "8.0.38");
+    let state: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
+    assert!(
+        state["patches"].as_array().is_none_or(Vec::is_empty),
+        "{state}"
+    );
     assert_eq!(ids(&name, &c, "perms"), "1,2");
 
     // A major move: a new volume set up on 9.0, the data and users put in.

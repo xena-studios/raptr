@@ -44,7 +44,7 @@ test("databases: make a MongoDB one from a server", async ({ page }) => {
   const card = await makeShop(page);
   await expect(card.getByRole("button", { name: "Copy SHOP_MONGODB_URI" })).toBeVisible();
   await expect(card.getByRole("button", { name: "Copy SHOP_DATABASE_URL" })).toBeVisible();
-  await expect(card.getByText("17017")).toBeVisible();
+  await expect(card.getByText("19017")).toBeVisible();
 
   // Its files: a mongodump archive or JSON in, an archive out.
   await card.getByRole("button", { name: "Export smp_shop" }).click();
@@ -57,7 +57,7 @@ test("databases: make a MongoDB one from a server", async ({ page }) => {
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
   await page.goto("/#/databases");
-  await expect(page.getByText(/MongoDB 8\.0 · port 17017 on this computer/)).toBeVisible();
+  await expect(page.getByText(/MongoDB 8\.0 · port 19017 on this computer/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -119,9 +119,22 @@ test("databases: browse a MongoDB database's documents, edit one and find", asyn
   await page.getByRole("textbox", { name: "Projection" }).fill('{"name": 1, "_id": 0}');
   expect(await violations(page)).toEqual([]);
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText(/3 documents as smp_shop_ro in \d+ ms · read-only/)).toBeVisible();
+  await expect(
+    page.getByText(/Documents 1–3 · as smp_shop_ro in \d+ ms · read-only/),
+  ).toBeVisible();
   const found = page.getByRole("list", { name: "Found documents" });
   await expect(found.getByText(/"name": "Dinnerbone"/)).toBeVisible();
+
+  // A page at a time: the same find again for the next ones.
+  await page.getByRole("textbox", { name: "Find sort" }).fill('{"name": 1}');
+  await page.getByRole("textbox", { name: "Most documents" }).fill("2");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText(/Documents 1–2, and more · as smp_shop_ro/)).toBeVisible();
+  await expect(found.getByText(/"name": "jeb_"/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Load more documents" }).click();
+  await expect(page.getByText(/Documents 1–3 · as smp_shop_ro/)).toBeVisible();
+  await expect(found.getByText(/"name": "jeb_"/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load more documents" })).toHaveCount(0);
 
   // A pipeline that would write is refused.
   await page.getByRole("button", { name: "Aggregation pipeline" }).click();

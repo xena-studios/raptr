@@ -1,4 +1,4 @@
-//! Databases (decision 0010): database hosts Raptr runs in containers (MariaDB,
+//! Databases (decision 0010): database hosts Raptr runs in containers (MariaDB, MySQL,
 //! PostgreSQL, Valkey and MongoDB),
 //! the databases in them (each with its own user), and their links to the servers that
 //! use them.
@@ -51,6 +51,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum DbEngine {
     Mariadb,
+    /// MySQL 8.4 LTS: MariaDB's habits, with MySQL's own clients and SQL where they differ.
+    Mysql,
     Postgres,
     /// Redis-compatible: one keyspace, so one database per host.
     Valkey,
@@ -62,6 +64,7 @@ impl DbEngine {
     pub fn name(self) -> &'static str {
         match self {
             DbEngine::Mariadb => "MariaDB",
+            DbEngine::Mysql => "MySQL",
             DbEngine::Postgres => "PostgreSQL",
             DbEngine::Valkey => "Valkey",
             DbEngine::Mongodb => "MongoDB",
@@ -72,20 +75,40 @@ impl DbEngine {
     pub fn id(self) -> &'static str {
         match self {
             DbEngine::Mariadb => "mariadb",
+            DbEngine::Mysql => "mysql",
             DbEngine::Postgres => "postgres",
             DbEngine::Valkey => "valkey",
             DbEngine::Mongodb => "mongodb",
         }
     }
 
+    /// MariaDB or MySQL: the same protocol, SQL and habits, with their own clients
+    /// ([`engines::client`]) where they differ.
+    pub fn mysql_like(self) -> bool {
+        matches!(self, DbEngine::Mariadb | DbEngine::Mysql)
+    }
+
     /// The engine called `id` ([`DbEngine::id`]; `postgresql`, `redis` and `mongo` too).
     pub fn from_id(id: &str) -> Option<DbEngine> {
         match id.trim().to_lowercase().as_str() {
-            "mariadb" | "mysql" => Some(DbEngine::Mariadb),
+            "mariadb" => Some(DbEngine::Mariadb),
+            "mysql" => Some(DbEngine::Mysql),
             "postgres" | "postgresql" => Some(DbEngine::Postgres),
             "valkey" | "redis" => Some(DbEngine::Valkey),
             "mongodb" | "mongo" => Some(DbEngine::Mongodb),
             _ => None,
+        }
+    }
+}
+
+impl From<DbEngine> for crate::protocol::DbEngine {
+    fn from(e: DbEngine) -> Self {
+        match e {
+            DbEngine::Mariadb => crate::protocol::DbEngine::Mariadb,
+            DbEngine::Mysql => crate::protocol::DbEngine::Mysql,
+            DbEngine::Postgres => crate::protocol::DbEngine::Postgres,
+            DbEngine::Valkey => crate::protocol::DbEngine::Valkey,
+            DbEngine::Mongodb => crate::protocol::DbEngine::Mongodb,
         }
     }
 }
@@ -111,8 +134,8 @@ pub struct DbHost {
     /// What it ran before a major move, kept 7 days for "Go back".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<Previous>,
-    /// Published on 127.0.0.1 only, from Raptr's range (13306+ for MariaDB, 15432+ for
-    /// PostgreSQL, 16379+ for Valkey, 17017+ for MongoDB).
+    /// Published on 127.0.0.1 only, from Raptr's range (13306+ for MariaDB, 14306+ for
+    /// MySQL, 15432+ for PostgreSQL, 16379+ for Valkey, 19017+ for MongoDB).
     pub port: u16,
     pub memory_mb: u32,
     /// Don't stop it after its last linked server stops.
@@ -245,10 +268,10 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// `mysql://user:password@host:port/database` (MariaDB), `postgres://…` (PostgreSQL),
-    /// `redis://user:password@host:port` (Valkey, which has no database names),
-    /// `mongodb://user:password@host:port/database?authSource=database` (MongoDB: each
-    /// database's users live in that database).
+    /// `mysql://user:password@host:port/database` (MariaDB and MySQL), `postgres://…`
+    /// (PostgreSQL), `redis://user:password@host:port` (Valkey, which has no database
+    /// names), `mongodb://user:password@host:port/database?authSource=database` (MongoDB:
+    /// each database's users live in that database).
     pub fn url(&self, engine: DbEngine) -> String {
         self.url_with(engine, Some(&self.password))
     }
@@ -265,7 +288,7 @@ impl Connection {
         };
         let at = format!("{account}@{}:{}", self.host, self.port);
         match engine {
-            DbEngine::Mariadb => format!("mysql://{at}/{}", self.database),
+            DbEngine::Mariadb | DbEngine::Mysql => format!("mysql://{at}/{}", self.database),
             DbEngine::Postgres => format!("postgres://{at}/{}", self.database),
             DbEngine::Valkey => format!("redis://{at}"),
             DbEngine::Mongodb => format!("mongodb://{at}/{db}?authSource={db}", db = self.database),
@@ -390,6 +413,7 @@ mod tests {
     fn engines_by_id() {
         for e in [
             DbEngine::Mariadb,
+            DbEngine::Mysql,
             DbEngine::Postgres,
             DbEngine::Valkey,
             DbEngine::Mongodb,
@@ -397,6 +421,7 @@ mod tests {
             assert_eq!(DbEngine::from_id(e.id()), Some(e));
         }
         assert_eq!(DbEngine::from_id("PostgreSQL"), Some(DbEngine::Postgres));
+        assert_eq!(DbEngine::from_id("MySQL"), Some(DbEngine::Mysql));
         assert_eq!(DbEngine::from_id("mongo"), Some(DbEngine::Mongodb));
         assert_eq!(DbEngine::from_id("cassandra"), None);
     }

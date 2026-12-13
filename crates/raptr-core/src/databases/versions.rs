@@ -193,8 +193,9 @@ pub fn target(
 mod tests {
     use super::*;
 
-    const ALL: [DbEngine; 4] = [
+    const ALL: [DbEngine; 5] = [
         DbEngine::Mariadb,
+        DbEngine::Mysql,
         DbEngine::Postgres,
         DbEngine::Valkey,
         DbEngine::Mongodb,
@@ -204,7 +205,9 @@ mod tests {
     fn the_table_is_pinned_and_in_order() {
         for engine in ALL {
             let lines = lines(engine);
-            assert!(lines.len() >= 2, "{engine:?}");
+            // MySQL's one line: 9.x has no mysql_native_password for old drivers.
+            let least = if engine == DbEngine::Mysql { 1 } else { 2 };
+            assert!(lines.len() >= least, "{engine:?}");
             for pair in lines.windows(2) {
                 assert_eq!(compare(&pair[0].line, &pair[1].line), Ordering::Less);
             }

@@ -3,10 +3,10 @@
 //! before every restore and delete. A deleted host's final backup, and safety dumps
 //! ("Before restore", "Before deleting …"), are kept 30 days.
 //!
-//! What a backup holds is the engine's (`engines::dump_parts`): MariaDB one
-//! `dump.sql.gz` of the host's databases (never the engine's own), with routines,
-//! triggers and events; PostgreSQL a `<database>.pgdump` per database; Valkey its
-//! `dump.rdb`. A host with no databases yet has an `empty.txt`. Restoring puts them back
+//! What a backup holds is the engine's (`engines::dump_parts`): MariaDB and MySQL a
+//! `db-<database>.sql.gz` per database (never the engine's own), with routines,
+//! triggers and events (older backups have one `dump.sql.gz` of them all); PostgreSQL a
+//! `<database>.pgdump` per database; Valkey its `dump.rdb`. A host with no databases yet has an `empty.txt`. Restoring puts them back
 //! as `engines::restore_kind` says, and gives each database's user its saved password
 //! again (users live in the engine's own tables, which dumps leave out).
 
@@ -218,7 +218,10 @@ pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, backup_name: &str) -> 
     } else {
         host::Setup::Normal
     };
-    host::start_with(inner, id, &|_| {}, setup).await?;
+    // A patch update cut short (or one that couldn't go back) isn't picked up first: the
+    // host goes on its image from before it, and the backup puts its data back.
+    let patched = super::updates::old_image_for_restore(inner, id)?;
+    host::start_now(inner, id, &|_| {}, setup).await?;
     let host = host::host(inner, id)?;
     // Unless it was just set up empty (a new mark), what's there now is kept first.
     if host.volume_mark == before.volume_mark {
@@ -226,6 +229,9 @@ pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, backup_name: &str) -> 
     }
     let dir = temp_dir(&inner.paths, id);
     let result = load(inner, &host, backup_name, &dir).await;
+    if patched && result.is_ok() {
+        super::updates::forget_patch(inner, id)?;
+    }
     let _ = std::fs::remove_dir_all(&dir);
     let _ = host::refresh_sizes(inner, id).await;
     drop(one);
@@ -269,11 +275,21 @@ async fn load(
     let name = host::docker_name(&inner.paths, &host.id);
     match engines::restore_kind(host.engine) {
         engines::Restore::Script => {
-            let file = dir.join(engines::MARIADB_DUMP_FILE);
-            if file.exists() {
+            // Each database's own file, or an older backup's one file of them all, run
+            // whole (never cut apart).
+            let mut files: Vec<PathBuf> = databases_of(inner, &host.id)
+                .iter()
+                .map(|d| dir.join(engines::host_dump_file(host.engine, &d.name).0))
+                .filter(|f| f.exists())
+                .collect();
+            let legacy = dir.join(engines::MARIADB_DUMP_FILE);
+            if legacy.exists() {
+                files.push(legacy);
+            }
+            let cmd = engines::restore_command(host.engine, "");
+            for file in files {
                 let reader =
                     GzDecoder::new(std::fs::File::open(&file).map_err(Error::io("open", &file))?);
-                let cmd = engines::admin_command(host.engine);
                 run_restore(&docker, &name, &cmd, Box::new(reader)).await?;
             }
             restore_users(inner, host).await
@@ -315,7 +331,7 @@ async fn put_one(
             // The dump drops the database itself: one that isn't this database's is
             // refused before it runs.
             let mut input = std::io::BufReader::new(open()?);
-            let holds = engines::extract_one(h.engine, &d.name, &mut input, &mut std::io::sink())
+            let holds = engines::dump_is_of(h.engine, &d.name, &mut input)
                 .map_err(|e| Error::Other(format!("the dump can't be read: {e}")))?;
             if !holds {
                 return Err(Error::InvalidState(format!(
@@ -356,7 +372,12 @@ async fn put_one(
         engines::Restore::DataFile(data_file) => {
             let bytes = std::fs::read(file).map_err(Error::io("read", file))?;
             let users = host::file_users(inner, h)?;
-            return host::restart_with(inner, h, &users, &[(data_file, &bytes)]).await;
+            // Loaded in place of its append-only file at the start.
+            let files = [
+                (data_file, bytes.as_slice()),
+                (engines::VALKEY_LOAD_MARK, &[][..]),
+            ];
+            return host::restart_with(inner, h, &users, &files).await;
         }
     }
     // Its user, with its saved password (dumps leave users out), and its read-only user.
@@ -599,6 +620,11 @@ async fn put_back_in(
     std::fs::create_dir_all(dir).map_err(Error::io("create folder", dir))?;
     let one = dir.join(format!("one.{}", engines::dump_extension(h.engine)));
     let (paths, from, engine, database) = (inner.paths.clone(), from.clone(), h.engine, d.clone());
+    // The host's databases in the order Raptr dumps them, for an older backup's one file.
+    let order: Vec<String> = databases_of(inner, &h.id)
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
     let (one_file, unpack) = (one.clone(), dir.join("backup"));
     tokio::task::spawn_blocking(move || -> Result<()> {
         let out = std::fs::File::create(&one_file).map_err(Error::io("create", &one_file))?;
@@ -610,8 +636,15 @@ async fn put_back_in(
             DumpSource::Host { backup } => {
                 std::fs::create_dir_all(&unpack).map_err(Error::io("create folder", &unpack))?;
                 backup::restore_all(&paths, &backup_id(&database.host), &backup, &unpack, &[])?;
-                let (name, gzipped) = engines::host_dump_file(engine, &database.name);
-                let file = unpack.join(name);
+                let (name, mut gzipped) = engines::host_dump_file(engine, &database.name);
+                let mut file = unpack.join(name);
+                // An older MariaDB or MySQL backup: one file of every database, cut
+                // apart only where it's safe to.
+                let mut combined = false;
+                if !file.exists() && engine.mysql_like() {
+                    file = unpack.join(engines::MARIADB_DUMP_FILE);
+                    (gzipped, combined) = (true, true);
+                }
                 let missing = || {
                     Error::InvalidState(format!(
                         "The backup {backup} doesn't hold {}.",
@@ -624,8 +657,12 @@ async fn put_back_in(
                 } else {
                     Box::new(std::io::BufReader::new(input))
                 };
-                let found = engines::extract_one(engine, &database.name, &mut input, &mut out)
-                    .map_err(|e| Error::Other(format!("the backup can't be read: {e}")))?;
+                let found = if combined {
+                    engines::extract_one(engine, &database.name, &order, &mut input, &mut out)
+                } else {
+                    std::io::copy(&mut input, &mut out).map(|_| true)
+                }
+                .map_err(|e| Error::Other(format!("the backup can't be read: {e}")))?;
                 if !found {
                     return Err(missing());
                 }

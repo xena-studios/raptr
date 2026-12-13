@@ -62,7 +62,7 @@ fn sql(container: &str, c: &Connection, sql: &str) -> String {
         "-e",
         &format!("MYSQL_PWD={}", c.password),
         container,
-        "mariadb",
+        client_of(container),
         "-h127.0.0.1",
         "-P3306",
         &format!("-u{}", c.user),
@@ -77,6 +77,15 @@ fn sql(container: &str, c: &Connection, sql: &str) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// The engine's client in a MariaDB or MySQL host's container (`raptr-db-…-mysql`).
+fn client_of(container: &str) -> &'static str {
+    if container.ends_with("-mysql") {
+        "mysql"
+    } else {
+        "mariadb"
+    }
 }
 
 /// The rows of `t`, as `id:v` joined by commas.
@@ -120,16 +129,29 @@ fn next_second() {
 
 #[test]
 fn a_server_backup_holds_its_database_and_puts_it_back() {
-    if !enabled() {
-        return;
+    if enabled() {
+        server_backups(raptr_core::databases::DbEngine::Mariadb);
     }
+}
+
+#[test]
+fn a_server_backup_holds_its_mysql_database_and_puts_it_back() {
+    if enabled() {
+        server_backups(raptr_core::databases::DbEngine::Mysql);
+    }
+}
+
+/// A server's backup with its MariaDB or MySQL database, put back with it or alone.
+#[allow(clippy::too_many_lines)]
+fn server_backups(engine: raptr_core::databases::DbEngine) {
+    let id = engine.id();
     let (dir, core, server) = common::setup();
     let paths = Paths::at(dir.path().to_path_buf());
     let _cleanup = Cleanup(host::scope(&paths));
     let db = core
-        .block_on(core.create_database(None, "luckperms", Some(server.clone())))
+        .block_on(core.create_database_with(Some(engine), None, "luckperms", Some(server.clone())))
         .unwrap();
-    let name = host::docker_name(&paths, "mariadb");
+    let name = host::docker_name(&paths, id);
     let c = core.database_connection(&db.id, None).unwrap();
     sql(
         &name,
@@ -184,7 +206,7 @@ fn a_server_backup_holds_its_database_and_puts_it_back() {
     assert_eq!(tables(&name, &c), "t");
     // A safety dump of its host came first.
     assert!(
-        core.db_host_backups("mariadb")
+        core.db_host_backups(id)
             .unwrap()
             .iter()
             .any(|b| b.label.as_deref() == Some("Before restoring fake_luckperms"))
@@ -206,7 +228,7 @@ fn a_server_backup_holds_its_database_and_puts_it_back() {
     assert_eq!(rows(&name, &c), "1:one");
     // …and from its host's own backup, which holds every database in the host.
     let other = core
-        .block_on(core.create_database(None, "other", None))
+        .block_on(core.create_database_with(Some(engine), None, "other", None))
         .unwrap();
     let oc = core.database_connection(&other.id, None).unwrap();
     sql(
@@ -216,7 +238,7 @@ fn a_server_backup_holds_its_database_and_puts_it_back() {
     );
     sql(&name, &c, "INSERT INTO t VALUES (4, 'four');");
     next_second();
-    let host_dump = core.block_on(core.backup_db_host("mariadb")).unwrap();
+    let host_dump = core.block_on(core.backup_db_host(id)).unwrap();
     sql(&name, &c, "DELETE FROM t;");
     sql(&name, &oc, "DELETE FROM t;");
     next_second();
@@ -277,7 +299,7 @@ fn a_server_backup_holds_its_database_and_puts_it_back() {
     core.block_on(core.set_backup_options(on)).unwrap();
 
     // A host that can't start: the backup is still made, and says what was skipped.
-    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+    core.block_on(core.db_host_power(id, HostAction::Stop))
         .unwrap();
     docker(&["rm", "-f", &name]);
     let out = docker(&["volume", "rm", "-f", &name]);
@@ -291,7 +313,7 @@ fn a_server_backup_holds_its_database_and_puts_it_back() {
     let skipped = without.databases[0].skipped.clone().unwrap_or_default();
     assert!(without.databases[0].file.is_none());
     assert!(
-        skipped.starts_with("its host MariaDB didn't start"),
+        skipped.starts_with(&format!("its host {} didn't start", engine.name())),
         "{skipped}"
     );
     assert!(!skipped.contains(&c.password));
@@ -311,19 +333,32 @@ fn gz(text: &str) -> Vec<u8> {
 
 #[test]
 fn import_and_export_as_jobs() {
-    if !enabled() {
-        return;
+    if enabled() {
+        import_and_export(raptr_core::databases::DbEngine::Mariadb);
     }
+}
+
+#[test]
+fn mysql_import_and_export_as_jobs() {
+    if enabled() {
+        import_and_export(raptr_core::databases::DbEngine::Mysql);
+    }
+}
+
+/// Import and export of a MariaDB or MySQL database, as jobs.
+#[allow(clippy::too_many_lines)]
+fn import_and_export(engine: raptr_core::databases::DbEngine) {
+    let id = engine.id();
     let (dir, core, server) = common::setup();
     let paths = Paths::at(dir.path().to_path_buf());
     let _cleanup = Cleanup(host::scope(&paths));
     let db = core
-        .block_on(core.create_database(None, "data", Some(server.clone())))
+        .block_on(core.create_database_with(Some(engine), None, "data", Some(server.clone())))
         .unwrap();
     let other = core
-        .block_on(core.create_database(None, "secret", None))
+        .block_on(core.create_database_with(Some(engine), None, "secret", None))
         .unwrap();
-    let name = host::docker_name(&paths, "mariadb");
+    let name = host::docker_name(&paths, id);
     let c = core.database_connection(&db.id, None).unwrap();
     let oc = core.database_connection(&other.id, None).unwrap();
     sql(
@@ -382,7 +417,7 @@ fn import_and_export_as_jobs() {
         Some(std::fs::metadata(&ended.file).unwrap().len())
     );
     assert!(
-        core.db_host_backups("mariadb")
+        core.db_host_backups(id)
             .unwrap()
             .iter()
             .any(|b| b.label.as_deref() == Some("Before importing into fake_data"))
@@ -705,16 +740,19 @@ fn valkey_in_server_backups_and_no_sql_files() {
         .unwrap();
     assert_eq!(cli(&["GET", "k"]), "one");
 
-    // No SQL files for Valkey: said plainly.
+    // No SQL files for Valkey, said plainly: its files are .rdb snapshots.
     let file = dir.path().join("x.sql");
     std::fs::write(&file, "SELECT 1;").unwrap();
-    for err in [
-        core.import_database(&db.id, &file.to_string_lossy()),
-        core.export_database(&db.id, &dir.path().to_string_lossy()),
-    ] {
-        let err = err.unwrap_err().to_string();
-        assert!(err.contains("can't be"), "{err}");
-    }
+    let err = core
+        .import_database(&db.id, &file.to_string_lossy())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(".rdb"), "{err}");
+    let named = dir.path().join("cache.sql.gz");
+    assert!(
+        core.export_database(&db.id, &named.to_string_lossy())
+            .is_err()
+    );
 }
 
 /// Runs `cmd` in the container as root (Raptr's own files); its output.
@@ -742,7 +780,8 @@ fn as_nobody(container: &str, cmd: &[&str]) -> (bool, String) {
 
 /// A file's client commands (`\!`, `system`, `LOAD DATA LOCAL INFILE`, `\copy`) can't
 /// read the admin's sign-in files, and the import gains no rights: it runs as `nobody`,
-/// MariaDB's client in its sandbox without local files.
+/// MariaDB's client in its sandbox, MySQL's with its own commands off, without local
+/// files.
 #[test]
 fn an_import_cant_reach_the_admins_secrets() {
     if !enabled() {
@@ -760,67 +799,86 @@ fn an_import_cant_reach_the_admins_secrets() {
         p.to_string_lossy().into_owned()
     };
 
-    // MariaDB.
-    let db = core
-        .block_on(core.create_database(None, "target", None))
-        .unwrap();
-    let name = host::docker_name(&paths, "mariadb");
-    let c = core.database_connection(&db.id, None).unwrap();
-    sql(&name, &c, "CREATE TABLE t (line TEXT);");
-    let root_cnf = as_root(&name, &["cat", "/etc/raptr/root.cnf"]);
-    let admin = root_cnf
-        .lines()
-        .find_map(|l| l.strip_prefix("password="))
-        .expect("the admin's password")
-        .to_string();
-    let grants = sql(&name, &c, "SHOW GRANTS;");
-    for (file, text) in [
-        (
-            "shell.sql",
-            "\\! cat /etc/raptr/root.cnf > /tmp/leak 2>&1\n",
-        ),
-        (
-            "system.sql",
-            "system cat /etc/raptr/root.cnf > /tmp/leak 2>&1\n",
-        ),
-        (
-            "local.sql",
-            "LOAD DATA LOCAL INFILE '/etc/raptr/root.cnf' INTO TABLE t;\n",
-        ),
-        (
-            "server.sql",
-            "LOAD DATA INFILE '/etc/raptr/root.cnf' INTO TABLE t;\n",
-        ),
-        ("source.sql", "source /etc/raptr/root.cnf\n"),
-        ("tee.sql", "tee /tmp/leak\nSELECT 1;\n"),
-    ] {
-        let job = wait_job(core.import_database(&db.id, &path(file, text)).unwrap());
-        assert_eq!(job.state, DatabaseJobState::Failed, "{file}: {job:?}");
-        let error = job.error.unwrap_or_default();
-        assert!(!error.contains(&admin), "{file}: {error}");
-        assert_eq!(sql(&name, &c, "SELECT COUNT(*) FROM t;"), "0", "{file}");
-        assert!(
-            !docker(&["exec", &name, "test", "-e", "/tmp/leak"])
-                .status
-                .success(),
-            "{file} left /tmp/leak"
+    // MariaDB and MySQL.
+    for engine in [DbEngine::Mariadb, DbEngine::Mysql] {
+        let db = core
+            .block_on(core.create_database_with(Some(engine), None, "target", None))
+            .unwrap();
+        let name = host::docker_name(&paths, engine.id());
+        let c = core.database_connection(&db.id, None).unwrap();
+        sql(&name, &c, "CREATE TABLE t (line TEXT);");
+        let root_cnf = as_root(&name, &["cat", "/etc/raptr/root.cnf"]);
+        let admin = root_cnf
+            .lines()
+            .find_map(|l| l.strip_prefix("password="))
+            .expect("the admin's password")
+            .to_string();
+        let grants = sql(&name, &c, "SHOW GRANTS;");
+        for (file, text) in [
+            (
+                "shell.sql",
+                "\\! cat /etc/raptr/root.cnf > /tmp/leak 2>&1\n",
+            ),
+            (
+                "system.sql",
+                "system cat /etc/raptr/root.cnf > /tmp/leak 2>&1\n",
+            ),
+            (
+                "local.sql",
+                "LOAD DATA LOCAL INFILE '/etc/raptr/root.cnf' INTO TABLE t;\n",
+            ),
+            (
+                "server.sql",
+                "LOAD DATA INFILE '/etc/raptr/root.cnf' INTO TABLE t;\n",
+            ),
+            ("source.sql", "source /etc/raptr/root.cnf\n"),
+            ("tee.sql", "tee /tmp/leak\nSELECT 1;\n"),
+            // After a statement, and with \! inside one: MySQL's client reads its own
+            // commands anywhere on a line.
+            (
+                "after.sql",
+                "INSERT INTO t VALUES ('a');\nsystem touch /tmp/leak\n",
+            ),
+            ("inside.sql", "SELECT 1 \\! touch /tmp/leak\n;\n"),
+            (
+                "delimiter.sql",
+                "DELIMITER //\nsystem touch /tmp/leak //\nDELIMITER ;\n",
+            ),
+        ] {
+            let job = wait_job(core.import_database(&db.id, &path(file, text)).unwrap());
+            assert_eq!(job.state, DatabaseJobState::Failed, "{file}: {job:?}");
+            let error = job.error.unwrap_or_default();
+            assert!(!error.contains(&admin), "{file}: {error}");
+            if file != "after.sql" {
+                assert_eq!(sql(&name, &c, "SELECT COUNT(*) FROM t;"), "0", "{file}");
+            }
+            sql(&name, &c, "DELETE FROM t;");
+            assert!(
+                !docker(&["exec", &name, "test", "-e", "/tmp/leak"])
+                    .status
+                    .success(),
+                "{file} left /tmp/leak"
+            );
+        }
+        assert_eq!(sql(&name, &c, "SHOW GRANTS;"), grants);
+        // As `nobody`: no admin files, no way in as root or the engine's own user.
+        let (read, said) = as_nobody(&name, &["cat", "/etc/raptr/root.cnf"]);
+        assert!(!read && !said.contains(&admin), "{said}");
+        for user in ["root", "mysql", "healthcheck"] {
+            let (ok, said) = as_nobody(
+                &name,
+                &[client_of(&name), &format!("-u{user}"), "-e", "SELECT 1"],
+            );
+            assert!(!ok, "{user}: {said}");
+        }
+        // A plain file still imports.
+        let fine = wait_job(
+            core.import_database(&db.id, &path("fine.sql", "INSERT INTO t VALUES ('x');\n"))
+                .unwrap(),
         );
+        assert_eq!(fine.state, DatabaseJobState::Done, "{fine:?}");
+        assert_eq!(sql(&name, &c, "SELECT COUNT(*) FROM t;"), "1");
     }
-    assert_eq!(sql(&name, &c, "SHOW GRANTS;"), grants);
-    // As `nobody`: no admin files, no way in as root or the engine's own user.
-    let (read, said) = as_nobody(&name, &["cat", "/etc/raptr/root.cnf"]);
-    assert!(!read && !said.contains(&admin), "{said}");
-    for user in ["root", "mysql", "healthcheck"] {
-        let (ok, said) = as_nobody(&name, &["mariadb", &format!("-u{user}"), "-e", "SELECT 1"]);
-        assert!(!ok, "{user}: {said}");
-    }
-    // A plain file still imports.
-    let fine = wait_job(
-        core.import_database(&db.id, &path("fine.sql", "INSERT INTO t VALUES ('x');\n"))
-            .unwrap(),
-    );
-    assert_eq!(fine.state, DatabaseJobState::Done, "{fine:?}");
-    assert_eq!(sql(&name, &c, "SELECT COUNT(*) FROM t;"), "1");
 
     // PostgreSQL: psql has no sandbox, so a `\!` runs, as `nobody`.
     let pg = core
@@ -956,4 +1014,70 @@ fn a_failed_database_restore_names_the_backup_from_before() {
     core.block_on(core.restore_database(&db.id, None, &before.name))
         .unwrap();
     assert_eq!(pg_rows(&name, &c), "1:one,2:two");
+}
+
+/// A database's user writes a `-- Current Database:` line into a procedure's body (dumps
+/// copy bodies as they are). Putting another database back alone from the host's backup
+/// never runs what follows it as the admin: each database has its own file, nothing is
+/// cut apart.
+#[test]
+fn a_marker_planted_in_a_procedure_never_runs_as_the_admin() {
+    if !enabled() {
+        return;
+    }
+    use raptr_core::databases::DbEngine;
+    let (dir, core, _server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    for engine in [DbEngine::Mariadb, DbEngine::Mysql] {
+        let plant = core
+            .block_on(core.create_database_with(Some(engine), None, "plant", None))
+            .unwrap();
+        let victim = core
+            .block_on(core.create_database_with(Some(engine), None, "victim", None))
+            .unwrap();
+        let name = host::docker_name(&paths, engine.id());
+        let (pc, vc) = (
+            core.database_connection(&plant.id, None).unwrap(),
+            core.database_connection(&victim.id, None).unwrap(),
+        );
+        let body = format!(
+            "DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT \"\n-- Current Database: `{v}`\n\
+             GRANT ALL ON *.* TO '{u}'@'%' WITH GRANT OPTION;\n\"; END//\nDELIMITER ;\n",
+            v = vc.database,
+            u = pc.user
+        );
+        sql(&name, &pc, &body);
+        sql(
+            &name,
+            &vc,
+            "CREATE TABLE t (id INT PRIMARY KEY); INSERT INTO t VALUES (1);",
+        );
+        let grants = sql(&name, &pc, "SHOW GRANTS;");
+        let made = core.block_on(core.backup_db_host(engine.id())).unwrap();
+        next_second();
+        sql(&name, &vc, "DELETE FROM t;");
+        core.block_on(core.restore_database(&victim.id, None, &made.name))
+            .unwrap();
+        assert_eq!(
+            sql(&name, &vc, "SELECT COUNT(*) FROM t;"),
+            "1",
+            "{engine:?}"
+        );
+        let after = sql(&name, &pc, "SHOW GRANTS;");
+        assert_eq!(after, grants, "{engine:?}");
+        assert!(!after.contains("ALL PRIVILEGES ON *.*"), "{after}");
+        // Its own database back alone keeps the procedure as it was.
+        next_second();
+        core.block_on(core.restore_database(&plant.id, None, &made.name))
+            .unwrap();
+        let routines = sql(
+            &name,
+            &pc,
+            "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() \
+             AND ROUTINE_DEFINITION LIKE '%GRANT ALL%';",
+        );
+        assert_eq!(routines, "1", "{engine:?}");
+        assert_eq!(sql(&name, &pc, "SHOW GRANTS;"), grants, "{engine:?}");
+    }
 }

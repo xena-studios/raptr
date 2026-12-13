@@ -1,4 +1,4 @@
-// The fake engine's databases: MariaDB, PostgreSQL, Valkey and MongoDB hosts in made-up
+// The fake engine's databases: MariaDB, MySQL, PostgreSQL, Valkey and MongoDB hosts in made-up
 // containers, their databases, links to servers, passwords, logs and backups, all in
 // memory. Like the real one, each Valkey database gets a host of its own.
 
@@ -42,6 +42,18 @@ const ENGINES: Record<
       { line: "11.8", releases: ["11.8.8", "11.8.9"] },
     ],
   },
+  mysql: {
+    name: "MySQL",
+    version: "8.4",
+    port: 3306,
+    firstPort: 14306,
+    memory: 512,
+    scheme: "mysql",
+    variables: ["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DATABASE_URL"],
+    ready: "/usr/sbin/mysqld: ready for connections.",
+    // One line so far: no major moves.
+    lines: [{ line: "8.4", releases: ["8.4.10", "8.4.11"] }],
+  },
   postgres: {
     name: "PostgreSQL",
     version: "17",
@@ -74,7 +86,7 @@ const ENGINES: Record<
     name: "MongoDB",
     version: "8.0",
     port: 27017,
-    firstPort: 17017,
+    firstPort: 19017,
     memory: 512,
     scheme: "mongodb",
     variables: [
@@ -237,58 +249,64 @@ export interface DatabaseWorld {
   later(ms: number, run: () => void): void;
 }
 
-/** Plugins whose database settings Raptr knows how to write (plugins-db.yaml). */
-const PLUGINS: {
-  id: string;
-  name: string;
-  can_move_data: boolean;
-  notes: string | null;
-  engines: Engine[];
-}[] = [
-  // LuckPerms takes MongoDB too; the rest want MariaDB.
+/** Plugins whose database settings Raptr knows how to write (plugins-db.yaml), and the
+ *  engines it can set each up for. */
+const SQL: Engine[] = ["mariadb", "mysql", "postgres"];
+const MYSQL_ONLY: Engine[] = ["mariadb", "mysql"];
+const PLUGINS: Pick<
+  Result<"database_plugins">[number],
+  "id" | "name" | "can_move_data" | "notes" | "engines"
+>[] = [
+  // LuckPerms takes MongoDB too.
   {
     id: "luckperms",
     name: "LuckPerms",
     can_move_data: true,
     notes: null,
-    engines: ["mariadb", "mongodb"],
+    engines: [...SQL, "mongodb"],
   },
   {
     id: "coreprotect",
     name: "CoreProtect",
     can_move_data: false,
     notes: "https://github.com/PlayPro/CoreProtect/blob/master/docs/database-migration.md",
-    engines: ["mariadb"],
+    engines: MYSQL_ONLY,
   },
   {
     id: "litebans",
     name: "LiteBans",
     can_move_data: false,
     notes: "https://gitlab.com/ruany/LiteBans/-/wikis/Importing#litebans",
-    engines: ["mariadb"],
+    engines: SQL,
   },
   {
     id: "plan",
     name: "Plan",
     can_move_data: true,
     notes: "https://github.com/plan-player-analytics/Plan/wiki/Database-management",
-    engines: ["mariadb"],
+    engines: MYSQL_ONLY,
   },
   {
     id: "advancedban",
     name: "AdvancedBan",
     can_move_data: false,
     notes: "https://github.com/DevLeoko/AdvancedBan/wiki",
-    engines: ["mariadb"],
+    engines: MYSQL_ONLY,
   },
   {
     id: "cmi",
     name: "CMI",
     can_move_data: false,
     notes: "https://www.zrips.net/cmi/first-run/",
-    engines: ["mariadb"],
+    engines: MYSQL_ONLY,
   },
 ];
+
+/** "MariaDB, MySQL or PostgreSQL", like the engine's `engine_names`. */
+function engineNames(engines: Engine[]): string {
+  const names = engines.map((e) => ENGINES[e].name);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names.join("");
+}
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 const backupName = (iso: string, auto: boolean) =>
@@ -1361,10 +1379,9 @@ export class FakeDatabases {
     const link = d.links.find((l) => l.server === server);
     if (!link) throw failed(`${d.name} isn't linked to ${this.serverName(server)}.`);
     const engine = this.host(d.host).engine;
-    const takes = p.engines;
-    if (!takes.includes(engine))
+    if (!p.engines.includes(engine))
       throw failed(
-        `Raptr writes ${p.name}'s settings for ${takes.map((e) => ENGINES[e].name).join(" and ")} databases only, and ${d.name} is a ${ENGINES[engine].name} one.`,
+        `${p.name} works with ${engineNames(p.engines)} databases, and ${id} is a ${ENGINES[engine].name} one. Make a ${ENGINES[p.engines[0] ?? "mariadb"].name} database for it.`,
       );
     const local = this.installed.get(server)?.get(plugin);
     const leftBehind = local?.local && !p.can_move_data;
@@ -1439,24 +1456,31 @@ export class FakeDatabases {
     };
   }
 
-  /** Valkey's data isn't SQL: its host's backups keep it. */
-  private sqlFiles(d: FakeDatabase, done: string): void {
-    if (this.host(d.host).engine === "valkey")
-      throw failed(
-        `A Valkey database can't be ${done} as an SQL file. Its host's backups keep its data.`,
-      );
+  /** Valkey's files are its snapshots (.rdb); MongoDB's mongodump archives (exported
+   *  gzipped) or a collection's JSON; the others' are SQL (exported gzipped). */
+  private files(d: FakeDatabase): { ext: string; takes: RegExp; pick: string } {
+    const engine = this.host(d.host).engine;
+    if (engine === "valkey")
+      return { ext: ".rdb", takes: /\.rdb$/i, pick: "Choose a .rdb file to import." };
+    if (engine === "mongodb")
+      return {
+        ext: ".archive.gz",
+        takes: /\.(archive|archive\.gz|json|json\.gz|gz)$/i,
+        pick: "Pick a mongodump archive (.archive or .archive.gz) or a collection's documents as JSON (.json or .json.gz).",
+      };
+    return { ext: ".sql.gz", takes: /\.(sql|sql\.gz|gz)$/i, pick: "Pick a .sql or .sql.gz file." };
   }
 
   import({ id, file, confirm }: Params<"database_import">): Result<"database_import"> {
     const d = this.db(id);
-    this.sqlFiles(d, "imported");
+    const files = this.files(d);
     if (!file.startsWith("/")) throw failed("Give the file's full path, starting with /.");
-    if (this.host(d.host).engine === "mongodb") {
-      if (!/\.(archive|json)(\.gz)?$/i.test(file))
-        throw failed(
-          "Pick a mongodump archive (.archive or .archive.gz) or a collection's documents as JSON (.json or .json.gz).",
-        );
-    } else if (!/\.sql(\.gz)?$/i.test(file)) throw failed("Pick a .sql or .sql.gz file.");
+    if (!files.takes.test(file)) throw failed(files.pick);
+    // A file named like "notes.rdb" isn't a snapshot, as Raptr finds from its first bytes.
+    if (files.ext === ".rdb" && /notes/i.test(file))
+      throw failed(
+        `${file} isn't a Valkey or Redis snapshot (it doesn't start with REDIS or VALKEY and a version).`,
+      );
     this.needsConfirm(confirm, `Run ${file} in ${d.name}?`);
     this.needsStopped(d, "import into it");
     // A file named like "broken.sql" fails halfway, to show what that looks like.
@@ -1465,10 +1489,9 @@ export class FakeDatabases {
 
   export({ id, to }: Params<"database_export">): Result<"database_export"> {
     const d = this.db(id);
-    this.sqlFiles(d, "exported");
+    const { ext } = this.files(d);
     if (!to.startsWith("/")) throw failed("Give the folder's full path, starting with /.");
     let file: string;
-    const ext = this.host(d.host).engine === "mongodb" ? ".archive.gz" : ".sql.gz";
     if (to.toLowerCase().endsWith(ext)) file = to;
     else if (/\.[a-z0-9]+$/i.test(to))
       throw failed(`Give a folder, or a file name ending in ${ext}.`);
@@ -1579,6 +1602,18 @@ function remoteConnection(
       command: tls
         ? `mariadb --host=${address} --port=${port} --user=${user} --password --ssl-ca=${caFile} --ssl-verify-server-cert ${database}`
         : `mariadb --host=${address} --port=${port} --user=${user} --password ${database}`,
+    };
+  // Connector/J wants a Java trust store, not a PEM file: MySQL's own URI form.
+  if (engine === "mysql")
+    return {
+      database,
+      user,
+      url: tls
+        ? `mysql://${user}@${at}:${port}/${database}?ssl-mode=VERIFY_IDENTITY&ssl-ca=${caFile}`
+        : `mysql://${user}@${at}:${port}/${database}`,
+      command: tls
+        ? `mysql --host=${address} --port=${port} --user=${user} --password --ssl-ca=${caFile} --ssl-mode=VERIFY_IDENTITY ${database}`
+        : `mysql --host=${address} --port=${port} --user=${user} --password ${database}`,
     };
   if (engine === "postgres")
     return {

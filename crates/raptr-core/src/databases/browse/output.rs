@@ -1,5 +1,5 @@
 //! Reading what the engines' clients print, exactly:
-//! - **MariaDB**: `mariadb --xml`, where NULL is `xsi:nil` (so it's never mistaken for
+//! - **MariaDB** and **MySQL**: `mariadb --xml` / `mysql --xml`, where NULL is `xsi:nil` (so it's never mistaken for
 //!   the text `NULL`), text is escaped XML, and binary columns come as `0x…` hex
 //!   (`--binary-as-hex`). A result set with no rows names no columns.
 //! - **PostgreSQL**: `psql --csv`, with NULL printed as a random word no value holds, and

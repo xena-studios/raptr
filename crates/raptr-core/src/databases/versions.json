@@ -1,5 +1,5 @@
 {
-  "_comment": "The database images Raptr runs (decision 0010): per engine, its version lines (the first is what new hosts get) and the patch releases Raptr has tested, oldest first, each pinned by its multi-arch index digest. Only images pushed at least two weeks before they're added. scripts/check-db-images.sh checks every week that each digest is still there and says when a newer patch is out.",
+  "_comment": "The database images Raptr runs (decision 0010): per engine, its version lines (the first is what new hosts get) and the patch releases Raptr has tested, oldest first, each pinned by its multi-arch index digest. Only images pushed at least two weeks before they're added. MySQL has one line, 8.4 LTS: 9.x drops the mysql_native_password sign-in plugins' drivers need. scripts/check-db-images.sh checks every week that each digest is still there and says when a newer patch is out.",
   "mariadb": [
     {
       "line": "11.4",
@@ -13,6 +13,15 @@
       "releases": [
         {"version": "11.8.8", "image": "mariadb:11.8.8@sha256:24e76fcec8c003a0362d0dd53f4806e7e79458d7fdeaf47437760e19496f5a9c", "pushed": "2026-08-19"},
         {"version": "11.8.9", "image": "mariadb:11.8.9@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc", "pushed": "2026-11-20"}
+      ]
+    }
+  ],
+  "mysql": [
+    {
+      "line": "8.4",
+      "releases": [
+        {"version": "8.4.10", "image": "mysql:8.4.10@sha256:8dbcf531a03aade657e181b9cf2f1d1803ce621a1d55610cb44cb531ab7d7db6", "pushed": "2026-07-24"},
+        {"version": "8.4.11", "image": "mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364", "pushed": "2026-10-19"}
       ]
     }
   ],

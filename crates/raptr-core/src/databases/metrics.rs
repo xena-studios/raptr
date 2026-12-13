@@ -86,6 +86,11 @@ pub fn connections_sql(engine: DbEngine) -> &'static str {
             "SELECT 'connected', VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS \
              WHERE VARIABLE_NAME = 'THREADS_CONNECTED';\nSELECT 'max', @@max_connections;\n"
         }
+        // MySQL keeps its status in performance_schema (there even while it's off).
+        DbEngine::Mysql => {
+            "SELECT 'connected', VARIABLE_VALUE FROM performance_schema.global_status \
+             WHERE VARIABLE_NAME = 'Threads_connected';\nSELECT 'max', @@max_connections;\n"
+        }
         DbEngine::Postgres => {
             "SELECT 'connected' || E'\\t' || count(*) FROM pg_stat_activity \
              WHERE backend_type = 'client backend';\n\
@@ -106,7 +111,9 @@ pub fn connections_sql(engine: DbEngine) -> &'static str {
 pub fn parse_connections(engine: DbEngine, output: &str) -> Option<Connections> {
     let (connected, max) = match engine {
         DbEngine::Valkey => ("connected_clients", "maxclients"),
-        DbEngine::Mariadb | DbEngine::Postgres | DbEngine::Mongodb => ("connected", "max"),
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres | DbEngine::Mongodb => {
+            ("connected", "max")
+        }
     };
     let value = |key: &str| {
         output.lines().find_map(|line| {

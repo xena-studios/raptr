@@ -570,7 +570,7 @@
       "type": "object",
       "properties": {
         "engine": {
-          "description": "The engine: `mariadb` (the default), `postgres`, `valkey` or `mongodb`, as far as this\nRaptr runs them.",
+          "description": "The engine: `mariadb` (the default), `mysql`, `postgres`, `valkey` or `mongodb`, as\nfar as this Raptr runs them.",
           "type": [
             "string",
             "null"
@@ -578,6 +578,7 @@
           "default": null,
           "enum": [
             "mariadb",
+            "mysql",
             "postgres",
             "valkey"
           ]

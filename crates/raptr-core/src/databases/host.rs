@@ -93,7 +93,26 @@ pub(crate) fn admin_key(host: &str) -> String {
 
 /// The first port from `first` that isn't `taken` (by other hosts) and is `free`.
 pub(crate) fn pick_port(first: u16, taken: &[u16], free: impl Fn(u16) -> bool) -> Option<u16> {
-    (first..first.saturating_add(1000)).find(|p| !taken.contains(p) && free(*p))
+    port_range(first).find(|p| !taken.contains(p) && free(*p))
+}
+
+/// The ports searched from `first`: up to 1000, stopping short of the next engine's
+/// range (PostgreSQL's 15432+ would otherwise reach Valkey's 16379), so no two engines'
+/// hosts are ever given ports from each other's ranges.
+pub(crate) fn port_range(first: u16) -> std::ops::Range<u16> {
+    let end = [
+        super::DbEngine::Mariadb,
+        super::DbEngine::Mysql,
+        super::DbEngine::Postgres,
+        super::DbEngine::Valkey,
+        super::DbEngine::Mongodb,
+    ]
+    .into_iter()
+    .map(|e| engines::spec(e).first_port)
+    .chain([super::reach::first_tls_port()])
+    .filter(|p| *p > first)
+    .fold(first.saturating_add(1000), u16::min);
+    first..end
 }
 
 fn unknown(host: &str) -> Error {
@@ -449,8 +468,26 @@ pub(crate) async fn start_locked(
     start_with(inner, id, say, Setup::Normal).await
 }
 
-/// [`start_locked`], treating the volume as `setup` says. Bounded as a whole.
+/// [`start_locked`], treating the volume as `setup` says. Bounded as a whole. A patch
+/// update that was cut short is picked up first, so the host never runs an image that
+/// wasn't checked (not for a volume set up afresh, which no image has run on).
 pub(crate) async fn start_with(
+    inner: &Arc<Inner>,
+    id: &str,
+    say: &(dyn Fn(String) + Send + Sync),
+    setup: Setup,
+) -> Result<()> {
+    if setup != Setup::Fresh && super::updates::cut_short(inner, id) {
+        let name = host(inner, id).map_or_else(|_| id.to_string(), |h| h.name);
+        say(format!("Finishing an update of {name} that was cut short…"));
+        super::updates::resume_patch(inner, id).await?;
+    }
+    start_now(inner, id, say, setup).await
+}
+
+/// [`start_with`] without looking for an update cut short: for the update itself, a
+/// restore (which puts the backup from before it in) and a host's final backup.
+pub(crate) async fn start_now(
     inner: &Arc<Inner>,
     id: &str,
     say: &(dyn Fn(String) + Send + Sync),
@@ -657,7 +694,7 @@ async fn start_container(
         image: image.clone(),
         labels: container_labels.clone(),
         env: engines::env(host.engine, init),
-        cmd: cmd.clone(),
+        cmd: engines::container_cmd(host.engine, cmd.clone()),
         volume: volume.clone(),
         data_dir: spec.data_dir.to_string(),
         network: name.clone(),
@@ -867,6 +904,39 @@ pub(crate) async fn restart_with(
     wait_until_ready(&docker, host, &name, &|_| {}, READY_TIMEOUT, auth_of(users)).await
 }
 
+/// Puts the host's users file (Valkey's) in its running container for `users` and its
+/// read-only users, and has it read the file again at once (`ACL LOAD`), so nothing
+/// restarts and the file is what its next start reads. A host started before its users
+/// could do that restarts instead, which needs the servers using it stopped (`then`:
+/// what that's for). Raptr signs in as `before` (the users as the running host knows
+/// them). The caller holds its lock and has started it.
+pub(crate) async fn reload_users(
+    inner: &Inner,
+    host: &DbHost,
+    users: &[(String, String)],
+    before: &[(String, String)],
+    then: &str,
+) -> Result<()> {
+    let docker = docker::connect().await?;
+    let name = docker_name(&inner.paths, &host.id);
+    let readers = super::browse::readers::file_readers(inner, host)?;
+    put_config(
+        &docker,
+        &name,
+        &engines::config_files(host.engine, users, &readers),
+    )
+    .await?;
+    match admin_sql_as(inner, host, "ACL LOAD\n", &[], before).await {
+        Ok(_) => Ok(()),
+        // Users from before they could (`NOPERM`), or none to sign in as yet.
+        Err(e) if e.to_string().contains("NOPERM") || before.is_empty() => {
+            require_stopped(&running_of(inner, &servers_of(inner, &host.id)), then)?;
+            restart_with(inner, host, users, &[]).await
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn new_mark() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the system has a random number source");
@@ -1036,10 +1106,51 @@ pub(crate) async fn admin_sql(
     sql: &str,
     hide: &[&str],
 ) -> Result<String> {
+    let users = file_users(inner, host)?;
+    admin_sql_as(inner, host, sql, hide, &users).await
+}
+
+/// Runs the `KILL`s MariaDB's or MySQL's SQL printed (one a line), every one even when
+/// an earlier connection has closed meanwhile (`Unknown thread id`): the client's
+/// `--force` goes on past errors. Whatever's left is said in the log only.
+pub(crate) async fn admin_kills(inner: &Inner, host: &DbHost, kills: &str) {
+    if kills.trim().is_empty() {
+        return;
+    }
+    let run = async {
+        let docker = docker::connect().await?;
+        let name = docker_name(&inner.paths, &host.id);
+        let mut cmd = engines::admin_command(host.engine);
+        cmd.push("--force".into());
+        db::exec_within(
+            ADMIN_LIMIT,
+            &docker,
+            &name,
+            &cmd,
+            Input::Bytes(kills.as_bytes()),
+            Output::Keep,
+        )
+        .await
+    };
+    match run.await {
+        Ok(out) if out.ok() || out.stderr.contains("1094") => {}
+        Ok(out) => tracing::debug!("ending connections: {}", out.stderr.trim()),
+        Err(e) => tracing::debug!("ending connections: {e}"),
+    }
+}
+
+/// [`admin_sql`], signed in (Valkey) as the first of `users` rather than as the host's
+/// users are saved now (a password that's being changed).
+async fn admin_sql_as(
+    inner: &Inner,
+    host: &DbHost,
+    sql: &str,
+    hide: &[&str],
+    users: &[(String, String)],
+) -> Result<String> {
     let docker = docker::connect().await?;
     let name = docker_name(&inner.paths, &host.id);
-    let users = file_users(inner, host)?;
-    let auth = auth_of(&users);
+    let auth = auth_of(users);
     let mut hide = hide.to_vec();
     hide.extend(auth.map(|(_, p)| p));
     let input = engines::admin_input(host.engine, auth, sql);
@@ -1260,6 +1371,10 @@ mod tests {
         assert_eq!(pick_port(13306, &[13306, 13307], |_| true), Some(13308));
         assert_eq!(pick_port(13306, &[13307], |p| p != 13306), Some(13308));
         assert_eq!(pick_port(13306, &[], |_| false), None);
+        // Never into the next engine's range.
+        assert_eq!(port_range(15432), 15432..16379);
+        assert_eq!(port_range(13306), 13306..14306);
+        assert_eq!(port_range(19017), 19017..20017);
     }
 
     #[test]

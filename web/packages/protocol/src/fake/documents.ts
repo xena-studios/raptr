@@ -391,9 +391,11 @@ export class FakeDocuments {
     sort?: string | null;
     pipeline?: string | null;
     limit?: number | null;
-  }): { documents: Shown[]; more: boolean } {
+    offset?: number | null;
+  }): { documents: Shown[]; more: boolean; offset: number } {
     const name = checkedCollection(p.collection);
     const limit = Math.min(Math.max(1, p.limit ?? 500), 5000);
+    const offset = Math.max(0, Math.floor(p.offset ?? 0));
     const has = (t?: string | null) => Boolean(t?.trim());
     let docs: Doc[];
     if (has(p.pipeline)) {
@@ -428,7 +430,13 @@ export class FakeDocuments {
         sort,
       ).map((d) => project(d, projection));
     }
-    return { documents: docs.slice(0, limit).map(show), more: docs.length > limit };
+    // Skip what came before, then one past the limit tells whether there are more.
+    const page = docs.slice(offset, offset + limit + 1);
+    return {
+      documents: page.slice(0, limit).map(show),
+      more: page.length > limit,
+      offset,
+    };
   }
 
   /** What its users are doing now, like the engine's $currentOp. */

@@ -31,12 +31,12 @@ pub(crate) struct Plugin {
     pub id: String,
     pub name: String,
     installs: Vec<Install>,
-    /// Key (`name`, `section.name`, deeper) → value, in the file's order.
+    /// The engines it works with (`mariadb`, `mysql`, `postgres`), each with the keys
+    /// that differ for it (`storage-method: MySQL`), written before `set`'s.
+    engines: serde_norway::Mapping,
+    /// Key (`name`, `section.name`, deeper) → value, in the file's order: the same for
+    /// every engine, unless the engine's own keys say otherwise.
     set: serde_norway::Mapping,
-    /// Engines other than MariaDB the plugin takes (by id: `mongodb`), each with the
-    /// values of `set` that differ for it (`storage-method: MongoDB`).
-    #[serde(default)]
-    engines: HashMap<String, serde_norway::Mapping>,
     #[serde(default)]
     also: Option<Also>,
     local: Local,
@@ -150,30 +150,33 @@ impl Plugin {
         catalog().iter().find(|p| p.id == id)
     }
 
-    /// The `set` pairs, in the file's order.
-    fn set(&self) -> impl Iterator<Item = (&str, Value<'_>)> {
-        self.set_for(DbEngine::Mariadb)
+    /// What Raptr writes for a database of `engine`: the engine's own keys, then the
+    /// `set` pairs it doesn't override, in the file's order. Nothing for an engine the
+    /// plugin doesn't work with.
+    fn set(&self, engine: DbEngine) -> Vec<(&str, Value<'_>)> {
+        let own = self
+            .engines
+            .iter()
+            .find(|(k, _)| k.as_str().and_then(DbEngine::from_id) == Some(engine))
+            .and_then(|(_, v)| v.as_mapping());
+        let Some(own) = own else {
+            return Vec::new();
+        };
+        let mut all = pairs(own);
+        for (key, value) in pairs(&self.set) {
+            if !all.iter().any(|(k, _)| *k == key) {
+                all.push((key, value));
+            }
+        }
+        all
     }
 
-    /// Whether Raptr writes its settings for a database of `engine`.
-    fn takes(&self, engine: DbEngine) -> bool {
-        engine == DbEngine::Mariadb || self.engines.contains_key(engine.id())
-    }
-
-    /// The `set` pairs for a database of `engine`, in the file's order.
-    fn set_for(&self, engine: DbEngine) -> impl Iterator<Item = (&str, Value<'_>)> {
-        let changed = self.engines.get(engine.id());
-        self.set.iter().filter_map(move |(k, v)| {
-            let v = changed.and_then(|c| c.get(k)).unwrap_or(v);
-            let value = match v {
-                serde_norway::Value::String(s) if s == "{port}" => Value::Port,
-                serde_norway::Value::String(s) => Value::Text(s),
-                serde_norway::Value::Bool(true) => Value::Bare("true"),
-                serde_norway::Value::Bool(false) => Value::Bare("false"),
-                _ => return None,
-            };
-            Some((k.as_str()?, value))
-        })
+    /// The engines it works with, in the list's order.
+    pub(crate) fn engines(&self) -> Vec<DbEngine> {
+        self.engines
+            .keys()
+            .filter_map(|k| k.as_str().and_then(DbEngine::from_id))
+            .collect()
     }
 
     /// Whether `key` is one of the keys that say where it keeps its data.
@@ -194,6 +197,22 @@ fn catalog() -> &'static [Plugin] {
             .plugins
     });
     &CATALOG
+}
+
+/// A mapping's `key: value` pairs Raptr writes, in its order.
+fn pairs(m: &serde_norway::Mapping) -> Vec<(&str, Value<'_>)> {
+    m.iter()
+        .filter_map(|(k, v)| {
+            let value = match v {
+                serde_norway::Value::String(s) if s == "{port}" => Value::Port,
+                serde_norway::Value::String(s) => Value::Text(s),
+                serde_norway::Value::Bool(true) => Value::Bare("true"),
+                serde_norway::Value::Bool(false) => Value::Bare("false"),
+                _ => return None,
+            };
+            Some((k.as_str()?, value))
+        })
+        .collect()
 }
 
 // ---- Finding it on a server ----
@@ -352,18 +371,11 @@ pub fn on_server(core: &Core, server: &str) -> Result<Vec<p::DatabasePlugin>> {
                     .is_some_and(|i| has_local_data(plugin, &i.settings(&folder))),
                 can_move_data: plugin.r#move.is_some(),
                 notes: plugin.notes.clone(),
+                engines: plugin.engines().into_iter().map(Into::into).collect(),
                 database: links
                     .iter()
                     .find(|l| l.plugins.contains(&plugin.id))
                     .map(|l| l.database.clone()),
-                engines: [DbEngine::Mariadb, DbEngine::Mongodb]
-                    .into_iter()
-                    .filter(|e| plugin.takes(*e))
-                    .map(|e| match e {
-                        DbEngine::Mongodb => p::DbEngine::Mongodb,
-                        _ => p::DbEngine::Mariadb,
-                    })
-                    .collect(),
             })
         })
         .collect())
@@ -393,9 +405,14 @@ fn quote(value: &str) -> String {
 
 /// The settings with Raptr's values written in: each of the plugin's `set` keys.
 #[cfg(test)]
-fn settings_text(plugin: &Plugin, before: Option<&str>, connection: &Connection) -> String {
+fn settings_text(
+    plugin: &Plugin,
+    engine: DbEngine,
+    before: Option<&str>,
+    connection: &Connection,
+) -> String {
     let mut text = before.unwrap_or_default().to_string();
-    for (key, value) in plugin.set() {
+    for (key, value) in plugin.set(engine) {
         text = set_yaml_as(&text, key, &written(value, connection));
     }
     text
@@ -597,22 +614,12 @@ impl Files {
     fn with(
         &self,
         plugin: &Plugin,
-        connection: &Connection,
-        wanted: impl Fn(&str) -> bool,
-    ) -> Files {
-        self.with_for(plugin, connection, DbEngine::Mariadb, wanted)
-    }
-
-    /// [`Files::with`] for a database of `engine`.
-    fn with_for(
-        &self,
-        plugin: &Plugin,
-        connection: &Connection,
         engine: DbEngine,
+        connection: &Connection,
         wanted: impl Fn(&str) -> bool,
     ) -> Files {
         let mut files = self.clone();
-        for (key, value) in plugin.set_for(engine).filter(|(k, _)| wanted(k)) {
+        for (key, value) in plugin.set(engine).into_iter().filter(|(k, _)| wanted(k)) {
             let elsewhere = plugin
                 .also
                 .as_ref()
@@ -638,35 +645,16 @@ impl Files {
 /// everything else in its files. Returns the files as they were.
 fn write_settings(
     plugin: &Plugin,
-    settings: &Path,
-    connection: &Connection,
-    wanted: impl Fn(&str) -> bool,
-) -> Result<Files> {
-    write_settings_for(plugin, settings, connection, DbEngine::Mariadb, wanted)
-}
-
-/// [`write_settings`] for a database of `engine`.
-fn write_settings_for(
-    plugin: &Plugin,
-    settings: &Path,
-    connection: &Connection,
     engine: DbEngine,
+    settings: &Path,
+    connection: &Connection,
     wanted: impl Fn(&str) -> bool,
 ) -> Result<Files> {
     let before = Files::read(plugin, settings)?;
     before
-        .with_for(plugin, connection, engine, wanted)
+        .with(plugin, engine, connection, wanted)
         .write_over(&before)?;
     Ok(before)
-}
-
-/// The engine of the database `id`.
-fn engine_of(inner: &Inner, id: &str) -> DbEngine {
-    let state = inner.dbs.snapshot();
-    state
-        .database(id)
-        .and_then(|d| state.host(&d.host))
-        .map_or(DbEngine::Mariadb, |h| h.engine)
 }
 
 /// Puts the files back as they were.
@@ -695,6 +683,7 @@ pub(crate) fn rewrite(
         .filter(|l| !l.plugins.is_empty())
         .cloned()
         .collect();
+    let engine = engine_of(inner, database);
     let mut failed = Vec::new();
     for link in links {
         let folder = inner.paths.server(&link.server);
@@ -707,8 +696,9 @@ pub(crate) fn rewrite(
                 continue;
             };
             let settings = install.settings(&folder);
-            let written = connection(&link.server)
-                .and_then(|c| write_settings(plugin, &settings, &c, |k| !plugin.picks_storage(k)));
+            let written = connection(&link.server).and_then(|c| {
+                write_settings(plugin, engine, &settings, &c, |k| !plugin.picks_storage(k))
+            });
             match written {
                 Ok(_) => inner.say(
                     &link.server,
@@ -1103,9 +1093,9 @@ struct Switch<'a> {
     file: PathBuf,
     /// The link's label, for what's said: "the luckperms database".
     label: String,
-    connection: Connection,
-    /// The database's engine, for the settings that differ by engine.
+    /// The database's engine, which picks the settings written.
     engine: DbEngine,
+    connection: Connection,
     /// Switch even when its data in its own files stays behind.
     start_empty: bool,
     waits: Waits,
@@ -1146,7 +1136,7 @@ async fn switch(
         )));
     }
     let Some(moving) = moving else {
-        let before = write_settings_for(s.plugin, &s.file, &s.connection, s.engine, |_| true)?;
+        let before = write_settings(s.plugin, s.engine, &s.file, &s.connection, |_| true)?;
         if let Err(e) = record(true) {
             let _ = restore_settings(&before);
             return Err(e);
@@ -1176,7 +1166,9 @@ async fn switch(
             // The database's details, while it still uses its own files.
             stop_and_wait(server).await?;
             before
-                .with(s.plugin, &s.connection, |k| !s.plugin.picks_storage(k))
+                .with(s.plugin, s.engine, &s.connection, |k| {
+                    !s.plugin.picks_storage(k)
+                })
                 .write_over(&before)?;
             server.say(format!("Starting the server to move {its} data…"));
             server.start()?;
@@ -1225,7 +1217,7 @@ async fn switch(
     // Switch, then import into the database. From here a failure puts it all back.
     let moved = async {
         Files::read(s.plugin, &s.file)?
-            .with_for(s.plugin, &s.connection, s.engine, |_| true)
+            .with(s.plugin, s.engine, &s.connection, |_| true)
             .write_over(&before)?;
         record(true)?;
         server.say(format!("Raptr set {name} to use the {} database.", s.label));
@@ -1455,22 +1447,14 @@ async fn before_moving(
     let result = async {
         super::host::start_locked(inner, &d.host, &|line| tracing::debug!("{line}")).await?;
         let h = super::host::host(inner, &d.host)?;
-        let sql = if h.engine == DbEngine::Mongodb {
-            format!(
-                "print(db.getSiblingDB({}).getCollectionNames().length);\n",
-                super::engines::js_str(&d.name)
-            )
-        } else {
-            format!(
-                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = {};\n",
-                super::engines::quote_str(&d.name)
-            )
+        let tables: u64 = match super::engines::table_count_sql(h.engine, &d.name) {
+            Some(sql) => super::host::admin_sql(inner, &h, &sql, &[])
+                .await?
+                .trim()
+                .parse()
+                .unwrap_or(u64::MAX),
+            None => 0,
         };
-        let tables: u64 = super::host::admin_sql(inner, &h, &sql, &[])
-            .await?
-            .trim()
-            .parse()
-            .unwrap_or(u64::MAX);
         if tables > 0 {
             return Err(Error::InvalidState(format!(
                 "{} has tables in it already, and moving {its} data into it would replace \
@@ -1488,26 +1472,50 @@ async fn before_moving(
     result
 }
 
-/// Whether Raptr writes the plugin `id`'s settings for a database of `engine` (unknown
-/// plugins: no).
-pub(crate) fn takes(id: &str, engine: DbEngine) -> bool {
-    Plugin::find(id).is_some_and(|p| p.takes(engine))
+/// The engine of `database`'s host (MariaDB when it's gone).
+fn engine_of(inner: &Inner, database: &str) -> DbEngine {
+    let state = inner.dbs.snapshot();
+    state
+        .database(database)
+        .and_then(|d| state.host(&d.host))
+        .map_or(DbEngine::Mariadb, |h| h.engine)
 }
 
-/// Plugins get MySQL/MariaDB settings (and some, like LuckPerms, MongoDB's): another
-/// engine's database is refused, saying so.
-fn refuse_other_engines(inner: &Inner, database: &str, plugin: &Plugin) -> Result<()> {
-    let engine = engine_of(inner, database);
-    if plugin.takes(engine) {
-        return Ok(());
+/// "MariaDB, MySQL or PostgreSQL".
+fn engine_names(engines: &[DbEngine]) -> String {
+    let names: Vec<&str> = engines.iter().map(|e| e.name()).collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
     }
-    let plugin = &plugin.name;
+}
+
+/// A database of an engine the plugin doesn't work with is refused, saying so.
+fn refuse_other_engines(inner: &Inner, database: &str, plugin: &Plugin) -> Result<DbEngine> {
+    let engine = engine_of(inner, database);
+    let engines = plugin.engines();
+    if engines.contains(&engine) {
+        return Ok(engine);
+    }
     Err(Error::InvalidState(format!(
-        "Raptr writes {plugin}'s settings for MariaDB databases only, and {database} is a {} \
-         one. Make a MariaDB database for {plugin}, or put this one's details in its settings \
-         yourself.",
-        engine.name()
+        "{} works with {} databases, and {database} is a {} one. Make a {} database for it.",
+        plugin.name,
+        engine_names(&engines),
+        engine.name(),
+        engines.first().map_or("MariaDB", |e| e.name()),
     )))
+}
+
+/// Whether Raptr can set the plugin (`luckperms`) up for a database of `engine`.
+pub fn supports(id: &str, engine: DbEngine) -> bool {
+    Plugin::find(id).is_some_and(|p| p.engines().contains(&engine))
+}
+
+/// The engines the plugin (`luckperms`) works with, in words: "MariaDB, MySQL or
+/// PostgreSQL".
+pub fn engines_in_words(id: &str) -> String {
+    Plugin::find(id).map_or_else(String::new, |p| engine_names(&p.engines()))
 }
 
 impl Core {
@@ -1525,7 +1533,7 @@ impl Core {
         let inner = self.inner.clone();
         let (server, database) = (server.to_string(), database.to_string());
         self.spawn(async move {
-            let (plugin, install, file, label, connection) = ready?;
+            let (plugin, install, file, label, engine, connection) = ready?;
             // Its data is moved in with the plugin's own command, which replaces what's in
             // the database: only into one of this server's own, empty, and backed up first.
             if has_local_data(plugin, &file) && plugin.r#move.is_some() {
@@ -1536,8 +1544,8 @@ impl Core {
                 install,
                 file,
                 label,
+                engine,
                 connection,
-                engine: engine_of(&inner, &database),
                 start_empty,
                 waits: Waits::default(),
             };
@@ -1568,6 +1576,7 @@ impl Core {
         &'static Install,
         PathBuf,
         String,
+        DbEngine,
         Connection,
     )> {
         self.inner.config(server)?;
@@ -1585,7 +1594,7 @@ impl Core {
             .ok_or_else(|| {
                 Error::InvalidState(format!("Link the database {database} to {server} first."))
             })?;
-        refuse_other_engines(&self.inner, database, plugin)?;
+        let engine = refuse_other_engines(&self.inner, database, plugin)?;
         let folder = self.inner.paths.server(server);
         let install = installed(plugin, &folder).ok_or_else(|| {
             Error::InvalidState(format!(
@@ -1608,7 +1617,7 @@ impl Core {
             )));
         }
         let connection = self.database_connection(database, Some(server))?;
-        Ok((plugin, install, file, label, connection))
+        Ok((plugin, install, file, label, engine, connection))
     }
 }
 
@@ -1735,9 +1744,9 @@ pub(crate) fn connect(inner: &Arc<Inner>, server: &str, database: &str, id: &str
             plugin.name
         )));
     }
+    let engine = refuse_other_engines(inner, database, plugin)?;
     let connection = super::api::connection(inner, database, Some(server))?;
-    let engine = engine_of(inner, database);
-    let before = write_settings_for(plugin, &settings, &connection, engine, |_| true)?;
+    let before = write_settings(plugin, engine, &settings, &connection, |_| true)?;
     if let Err(e) = links_recorder(inner, server, database, id)(true) {
         let _ = restore_settings(&before);
         return Err(e);
@@ -1750,7 +1759,13 @@ pub(crate) fn connect(inner: &Arc<Inner>, server: &str, database: &str, id: &str
 /// the database's details don't. Only keys already in the file change (a plugin whose
 /// settings span two files has each file's own). `None` when `rel` isn't a settings
 /// file Raptr writes.
-pub(crate) fn templated(id: &str, rel: &str, text: &str, label: &str) -> Option<String> {
+pub(crate) fn templated(
+    id: &str,
+    engine: DbEngine,
+    rel: &str,
+    text: &str,
+    label: &str,
+) -> Option<String> {
     let plugin = Plugin::find(id)?;
     let is_settings = |f: &str| f.eq_ignore_ascii_case(rel);
     let ours = plugin
@@ -1769,9 +1784,8 @@ pub(crate) fn templated(id: &str, rel: &str, text: &str, label: &str) -> Option<
         password: format!("{{{{db.{label}.password}}}}"),
     };
     let mut out = text.to_string();
-    for (key, value) in plugin.set() {
-        // Where it keeps its data stays as Raptr wrote it (it differs by engine).
-        if yaml_value(&out, key).is_none() || plugin.picks_storage(key) {
+    for (key, value) in plugin.set(engine) {
+        if yaml_value(&out, key).is_none() {
             continue;
         }
         let port = format!("{{{{db.{label}.port}}}}");

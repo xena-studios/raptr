@@ -47,13 +47,20 @@ fn docker(args: &[&str]) -> Output {
 
 /// Runs SQL as a database user over TCP from `container`, with the password in the
 /// client's environment.
-fn sql_as(container: &str, user: &str, password: &str, database: &str, sql: &str) -> Output {
+fn sql_as(
+    client: &str,
+    container: &str,
+    user: &str,
+    password: &str,
+    database: &str,
+    sql: &str,
+) -> Output {
     docker(&[
         "exec",
         "-e",
         &format!("MYSQL_PWD={password}"),
         container,
-        "mariadb",
+        client,
         "-h127.0.0.1",
         "-P3306",
         &format!("-u{user}"),
@@ -72,8 +79,9 @@ fn text(out: &Output) -> String {
     )
 }
 
-/// Whether something answers on 127.0.0.1:`port` with MariaDB's greeting.
-fn greets(port: u16) -> bool {
+/// Whether something answers on 127.0.0.1:`port` with a greeting holding `what`
+/// (MariaDB's name, MySQL's version).
+fn greets(port: u16, what: &str) -> bool {
     let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
         return false;
     };
@@ -82,7 +90,7 @@ fn greets(port: u16) -> bool {
         .unwrap();
     let mut buf = [0u8; 128];
     let n = stream.read(&mut buf).unwrap_or(0);
-    String::from_utf8_lossy(&buf[..n]).contains("MariaDB")
+    String::from_utf8_lossy(&buf[..n]).contains(what)
 }
 
 #[test]
@@ -91,28 +99,52 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
         eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
         return;
     }
+    mysql_like_hosts(DbEngine::Mariadb);
+}
+
+#[test]
+fn mysql_hosts_databases_passwords_and_dumps() {
+    if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
+        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
+        return;
+    }
+    mysql_like_hosts(DbEngine::Mysql);
+}
+
+/// A MariaDB or MySQL host: made for a server's database, published on 127.0.0.1 only,
+/// its admin refused from the network, passwords, dumps, lost volumes, a taken port and
+/// deleting.
+#[allow(clippy::too_many_lines)]
+fn mysql_like_hosts(engine: DbEngine) {
+    let id = engine.id();
+    let client = engines::client(engine);
+    // What its greeting says it is.
+    let greeting = match engine {
+        DbEngine::Mysql => "8.4.",
+        _ => "MariaDB",
+    };
     let (dir, core, server) = common::setup();
     let paths = Paths::at(dir.path().to_path_buf());
     let _cleanup = Cleanup(host::scope(&paths));
 
     // A database for a server makes the host the first time.
     let db = core
-        .block_on(core.create_database(None, "LuckPerms", Some(server.clone())))
+        .block_on(core.create_database_with(Some(engine), None, "LuckPerms", Some(server.clone())))
         .unwrap();
     assert_eq!(db.name, "fake_luckperms");
-    assert_eq!(db.id, "mariadb/fake_luckperms");
+    assert_eq!(db.id, format!("{id}/fake_luckperms"));
     let hosts = core.db_hosts();
     assert_eq!(hosts.len(), 1);
     let h = &hosts[0];
-    assert_eq!(h.host.id, "mariadb");
+    assert_eq!(h.host.id, id);
     assert_eq!(h.state, HostState::Running, "{:?}", h.last_error);
-    assert!(h.host.port >= 13306);
+    assert!(h.host.port >= engines::spec(engine).first_port);
     assert!(h.host.volume_mark.is_some());
-    let name = host::docker_name(&paths, "mariadb");
+    let name = host::docker_name(&paths, id);
     let links = &core.databases(Some(&server))[0].links;
     assert_eq!(links[0].label, "luckperms");
     // The first, empty dump.
-    assert_eq!(core.db_host_backups("mariadb").unwrap().len(), 1);
+    assert_eq!(core.db_host_backups(id).unwrap().len(), 1);
 
     // Published on 127.0.0.1 only.
     let published = text(&docker(&["port", &name]));
@@ -121,7 +153,7 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
         "{published}"
     );
     assert!(!published.contains("0.0.0.0"), "{published}");
-    assert!(greets(h.host.port));
+    assert!(greets(h.host.port, greeting));
 
     // A native server reaches it on this computer.
     let c = core.database_connection(&db.id, Some(&server)).unwrap();
@@ -130,6 +162,7 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
 
     // The user signs in over TCP and has its database.
     let out = sql_as(
+        client,
         &name,
         &c.user,
         &c.password,
@@ -138,7 +171,14 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
     );
     assert!(out.status.success(), "{}", text(&out));
     // …and nothing else.
-    let out = sql_as(&name, &c.user, &c.password, &c.database, "SHOW DATABASES;");
+    let out = sql_as(
+        client,
+        &name,
+        &c.user,
+        &c.password,
+        &c.database,
+        "SHOW DATABASES;",
+    );
     let shown = text(&out);
     assert!(
         !shown.contains("mysql") && shown.contains("fake_luckperms"),
@@ -158,7 +198,7 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
         .find_map(|l| l.strip_prefix("password="))
         .expect("the option file has the password")
         .to_string();
-    let image = engines::spec(DbEngine::Mariadb).image;
+    let image = engines::spec(engine).image;
     let image = format!(
         "{}@{}",
         image.split(':').next().unwrap(),
@@ -173,9 +213,9 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
             "-e",
             &format!("MYSQL_PWD={password}"),
             "--entrypoint",
-            "mariadb",
+            client,
             &image,
-            "-hdb-mariadb",
+            &format!("-hdb-{id}"),
             &format!("-u{user}"),
             "-e",
             "SELECT 1",
@@ -187,8 +227,25 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
     let user = from_network(&c.user, &c.password);
     assert!(user.status.success(), "{}", text(&user));
     // Not over TCP inside the container either.
-    let out = sql_as(&name, "root", &root_pw, "mysql", "SELECT 1");
+    let out = sql_as(client, &name, "root", &root_pw, "mysql", "SELECT 1");
     assert!(!out.status.success());
+    // MySQL's user signs in with mysql_native_password, which plugins' old drivers know.
+    if engine == DbEngine::Mysql {
+        let out = docker(&[
+            "exec",
+            &name,
+            "mysql",
+            &format!(
+                "--defaults-extra-file={}/{}",
+                engines::SECRETS_DIR,
+                engines::ROOT_OPTIONS_FILE
+            ),
+            "-N",
+            "-e",
+            &format!("SELECT plugin FROM mysql.user WHERE user = '{}'", c.user),
+        ]);
+        assert_eq!(text(&out).trim(), "mysql_native_password", "{}", text(&out));
+    }
     // And never in the container's settings.
     let inspect = text(&docker(&["inspect", &name]));
     assert!(!inspect.contains(&root_pw) && !inspect.contains(&c.password));
@@ -199,13 +256,14 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
     let rotated = core.database_connection(&db.id, None).unwrap();
     assert_ne!(rotated.password, c.password);
     assert!(
-        !sql_as(&name, &c.user, &c.password, &c.database, "SELECT 1")
+        !sql_as(client, &name, &c.user, &c.password, &c.database, "SELECT 1")
             .status
             .success()
     );
     let c = rotated;
     let count = |c: &raptr_core::databases::Connection| {
         let out = sql_as(
+            client,
             &name,
             &c.user,
             &c.password,
@@ -217,14 +275,20 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
     assert_eq!(count(&c), "1");
 
     // Dump, lose the table, restore: the row is back.
-    let made = core.block_on(core.backup_db_host("mariadb")).unwrap();
-    let out = sql_as(&name, &c.user, &c.password, &c.database, "DROP TABLE t;");
+    let made = core.block_on(core.backup_db_host(id)).unwrap();
+    let out = sql_as(
+        client,
+        &name,
+        &c.user,
+        &c.password,
+        &c.database,
+        "DROP TABLE t;",
+    );
     assert!(out.status.success(), "{}", text(&out));
     std::thread::sleep(Duration::from_millis(1100)); // backups are named by the second
-    core.block_on(core.restore_db_host("mariadb", &made.name))
-        .unwrap();
+    core.block_on(core.restore_db_host(id, &made.name)).unwrap();
     assert_eq!(count(&c), "1");
-    let backups = core.db_host_backups("mariadb").unwrap();
+    let backups = core.db_host_backups(id).unwrap();
     assert!(
         backups
             .iter()
@@ -233,7 +297,7 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
 
     // Its volume is replaced by one with another mark (as after switching container
     // engines and back): noticed, and nothing deleted.
-    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+    core.block_on(core.db_host_power(id, HostAction::Stop))
         .unwrap();
     assert_eq!(core.db_hosts()[0].state, HostState::Stopped);
     let in_volume = |script: &str| {
@@ -252,28 +316,28 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
     };
     in_volume("echo someone-else > /d/.raptr-mark");
     let err = core
-        .block_on(core.db_host_power("mariadb", HostAction::Start))
+        .block_on(core.db_host_power(id, HostAction::Start))
         .unwrap_err();
     assert!(err.to_string().contains("is gone"), "{err}");
     assert_eq!(core.db_hosts()[0].state, HostState::DataGone);
     // A restore won't set up over it either.
     let err = core
-        .block_on(core.restore_db_host("mariadb", &made.name))
+        .block_on(core.restore_db_host(id, &made.name))
         .unwrap_err();
     assert!(err.to_string().contains("docker volume rm"), "{err}");
     assert!(docker(&["volume", "inspect", &name]).status.success());
     // Keeping it: the data is all there.
-    core.block_on(core.keep_db_host_data("mariadb")).unwrap();
+    core.block_on(core.keep_db_host_data(id)).unwrap();
     assert_eq!(core.db_hosts()[0].state, HostState::Running);
     assert_eq!(count(&c), "1");
 
     // The volume goes behind Raptr's back: noticed, not set up again empty.
-    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+    core.block_on(core.db_host_power(id, HostAction::Stop))
         .unwrap();
     docker(&["rm", "-f", &name]);
     assert!(docker(&["volume", "rm", &name]).status.success());
     let err = core
-        .block_on(core.db_host_power("mariadb", HostAction::Start))
+        .block_on(core.db_host_power(id, HostAction::Start))
         .unwrap_err();
     assert!(err.to_string().contains("is gone"), "{err}");
     assert_eq!(core.db_hosts()[0].state, HostState::DataGone);
@@ -282,21 +346,20 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
     drop(core);
     let core = raptr_core::Core::new(paths.clone()).unwrap();
     assert_eq!(core.db_hosts()[0].state, HostState::DataGone);
-    core.block_on(core.restore_db_host("mariadb", &made.name))
-        .unwrap();
+    core.block_on(core.restore_db_host(id, &made.name)).unwrap();
     assert_eq!(core.db_hosts()[0].state, HostState::Running);
     assert_eq!(count(&c), "1");
 
     // Its port taken by another program while stopped: it moves.
-    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+    core.block_on(core.db_host_power(id, HostAction::Stop))
         .unwrap();
     let old = core.db_hosts()[0].host.port;
     let blocker = std::net::TcpListener::bind(("127.0.0.1", old)).unwrap();
-    core.block_on(core.db_host_power("mariadb", HostAction::Start))
+    core.block_on(core.db_host_power(id, HostAction::Start))
         .unwrap();
     let moved = core.db_hosts()[0].host.port;
     assert_ne!(moved, old);
-    assert!(greets(moved));
+    assert!(greets(moved, greeting));
     drop(blocker);
     assert_eq!(
         core.database_connection(&db.id, Some(&server))
@@ -309,9 +372,9 @@ fn mariadb_hosts_databases_passwords_and_dumps() {
     core.block_on(core.delete_database(&db.id)).unwrap();
     assert!(core.databases(None).is_empty());
     assert!(core.databases(Some(&server)).is_empty());
-    core.block_on(core.delete_db_host("mariadb")).unwrap();
+    core.block_on(core.delete_db_host(id)).unwrap();
     assert!(core.db_hosts().is_empty());
-    let kept = raptr_core::storage::backup::list(&paths, "_db-mariadb");
+    let kept = raptr_core::storage::backup::list(&paths, &format!("_db-{id}"));
     assert!(
         kept.iter()
             .any(|b| b.label.as_deref() == Some("Final backup"))
@@ -1029,6 +1092,7 @@ fn a_plugins_data_moves_only_into_an_empty_database_backed_up_first() {
     };
 
     let out = sql_as(
+        "mariadb",
         &name,
         &c.user,
         &c.password,
@@ -1047,7 +1111,14 @@ fn a_plugins_data_moves_only_into_an_empty_database_backed_up_first() {
         config
     );
 
-    let out = sql_as(&name, &c.user, &c.password, &c.database, "DROP TABLE x;");
+    let out = sql_as(
+        "mariadb",
+        &name,
+        &c.user,
+        &c.password,
+        &c.database,
+        "DROP TABLE x;",
+    );
     assert!(out.status.success(), "{}", text(&out));
     let e = core
         .block_on(core.use_database_for_plugin(&server, &db.id, "luckperms", false))
@@ -1055,6 +1126,35 @@ fn a_plugins_data_moves_only_into_an_empty_database_backed_up_first() {
         .to_string();
     assert!(e.contains("Nothing was changed"), "{e}");
     assert_eq!(before_moving(), 1);
+    assert_eq!(
+        std::fs::read_to_string(lp.join("config.yml")).unwrap(),
+        config
+    );
+
+    // PostgreSQL: its tables are counted in the database itself (not in `postgres`,
+    // where information_schema would see none of them).
+    let pg = core
+        .block_on(core.create_database_with(
+            Some(DbEngine::Postgres),
+            None,
+            "lp_pg",
+            Some(server.clone()),
+        ))
+        .unwrap();
+    core.block_on(core.query_database(
+        &pg.id,
+        "CREATE TABLE luckperms_players (uuid TEXT PRIMARY KEY)",
+        raptr_core::databases::browse::QueryOptions {
+            write: true,
+            ..Default::default()
+        },
+    ))
+    .unwrap();
+    let e = core
+        .block_on(core.use_database_for_plugin(&server, &pg.id, "luckperms", false))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("has tables in it already"), "{e}");
     assert_eq!(
         std::fs::read_to_string(lp.join("config.yml")).unwrap(),
         config

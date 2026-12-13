@@ -849,3 +849,32 @@ fn mongodb_lets_in_only_a_tls_client_hello() {
     not_tls[1] = 0x01;
     assert!(!mongo_tls_hello(&not_tls));
 }
+
+#[test]
+fn no_two_engines_share_ports() {
+    // Each range as Raptr searches it: on this computer up to 1000 ports (stopping
+    // before the next engine's), Valkey's TLS ports and other computers' 100.
+    let local = host::port_range;
+    let remote = |first: u16| first..first + 100;
+    let mongo = engines::spec(DbEngine::Mongodb).first_port;
+    let mut others = vec![remote(first_tls_port())];
+    for e in [
+        DbEngine::Mariadb,
+        DbEngine::Mysql,
+        DbEngine::Postgres,
+        DbEngine::Valkey,
+    ] {
+        others.push(local(engines::spec(e).first_port));
+        others.push(remote(first_port(e)));
+    }
+    let overlaps =
+        |a: &std::ops::Range<u16>, b: &std::ops::Range<u16>| a.start < b.end && b.start < a.end;
+    others.push(local(mongo));
+    others.push(remote(first_port(DbEngine::Mongodb)));
+    for (i, a) in others.iter().enumerate() {
+        for b in &others[i + 1..] {
+            assert!(!overlaps(a, b), "{a:?} overlaps {b:?}");
+        }
+    }
+    assert_eq!((mongo, first_port(DbEngine::Mongodb)), (19017, 39017));
+}

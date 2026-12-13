@@ -52,7 +52,14 @@ interface EngineInfo {
 const ENGINE_INFO: Record<Engine, EngineInfo> = {
   mariadb: {
     name: "MariaDB",
-    for: "what most plugins want (MySQL)",
+    for: "what most plugins want (MySQL-compatible)",
+    memory: 512,
+    memoryChoices: [256, 512, 1024, 2048, 4096],
+    icon: DatabaseIcon,
+  },
+  mysql: {
+    name: "MySQL",
+    for: "for plugins and apps that need MySQL itself",
     memory: 512,
     memoryChoices: [256, 512, 1024, 2048, 4096],
     icon: DatabaseIcon,
@@ -82,13 +89,21 @@ const ENGINE_INFO: Record<Engine, EngineInfo> = {
 };
 
 /** The engines, in the order they're offered: MariaDB first (what plugins want). */
-export const ENGINES = (["mariadb", "postgres", "valkey", "mongodb"] as const).map((id) => ({
-  id,
-  ...ENGINE_INFO[id],
-}));
+export const ENGINES = (["mariadb", "mysql", "postgres", "valkey", "mongodb"] as const).map(
+  (id) => ({
+    id,
+    ...ENGINE_INFO[id],
+  }),
+);
 
 export function engineInfo(id: Engine): EngineInfo {
   return ENGINE_INFO[id];
+}
+
+/** "MariaDB, MySQL or PostgreSQL": a few engines, like the ones a plugin works with. */
+export function enginesList(engines: Engine[]): string {
+  const names = engines.map((e) => engineInfo(e).name);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names.join("");
 }
 
 export const hostStateLabel: Record<HostState, string> = {

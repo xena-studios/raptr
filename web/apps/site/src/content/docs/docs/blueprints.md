@@ -88,7 +88,7 @@ does. A network's shared LuckPerms is one block:
 
 ```toml
 [databases.luckperms]
-engine = "mariadb"                # the default; or "postgres", "valkey", "mongodb"
+engine = "mariadb"                # the default; or "mysql", "postgres", "valkey", "mongodb"
 plugins = ["luckperms"]           # set up to use it on each server that lists it
 
 [servers.survival]
@@ -107,7 +107,10 @@ databases = ["luckperms"]
   `CACHE_REDIS_URL`, and templates as `{{db.cache.host}}` and so on (no `.name`).
 - A MongoDB database gets the same `DB_*` variables and templates as MariaDB's, and
   `DOCS_MONGODB_URI` too: `mongodb://user:password@host:port/docs?authSource=docs`.
-- `plugins` sets up MariaDB databases, and MongoDB ones for LuckPerms.
+- `plugins` works with the engines each plugin does: LuckPerms with MariaDB, MySQL,
+  PostgreSQL and MongoDB; LiteBans with MariaDB, MySQL and PostgreSQL; CoreProtect, Plan,
+  AdvancedBan and CMI with MariaDB and MySQL. Raptr writes the right driver for the
+  engine (LuckPerms' `storage-method: MySQL`, say).
 - A server that already uses a database by that label (linked by hand) keeps it, and it
   becomes the blueprint's.
 - A plugin with data in its own files (LuckPerms' H2) isn't switched by a sync: the preview

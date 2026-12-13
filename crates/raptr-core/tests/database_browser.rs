@@ -108,7 +108,7 @@ fn sql_engine(engine: DbEngine) {
         .unwrap();
     let id = db.id.as_str();
     let (blob, hex) = match engine {
-        DbEngine::Mariadb => ("BLOB", "X'00ff10'"),
+        DbEngine::Mariadb | DbEngine::Mysql => ("BLOB", "X'00ff10'"),
         _ => ("BYTEA", "'\\x00ff10'"),
     };
     run(
@@ -309,6 +309,54 @@ fn sql_engine(engine: DbEngine) {
     .unwrap();
     assert_eq!(out.results[0].rows.len(), 2);
     assert!(out.results[0].more);
+    // Every row was read and counted; the rest come a page at a time.
+    assert_eq!(out.results[0].total, Some(3));
+    let page = |offset: u64| {
+        run(
+            &core,
+            id,
+            "SELECT id FROM players ORDER BY id",
+            QueryOptions {
+                max_rows: Some(2),
+                page: Some(raptr_core::databases::browse::tables::QueryPage {
+                    statement: 1,
+                    result: 1,
+                    offset,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let all = run(
+        &core,
+        id,
+        "SELECT id FROM players ORDER BY id",
+        Default::default(),
+    )
+    .unwrap();
+    let next = page(2);
+    assert_eq!(next.results[0].rows, all.results[0].rows[2..]);
+    assert_eq!((next.results[0].offset, next.results[0].more), (2, false));
+    assert_eq!(next.results[0].total, Some(3));
+    // Pages are for read-only SQL only: changes would run again.
+    assert!(
+        run(
+            &core,
+            id,
+            "SELECT 1",
+            QueryOptions {
+                write: true,
+                page: Some(raptr_core::databases::browse::tables::QueryPage {
+                    statement: 1,
+                    result: 1,
+                    offset: 0,
+                }),
+                ..Default::default()
+            },
+        )
+        .is_err()
+    );
     // An error says which statement.
     let e = run(
         &core,
@@ -321,7 +369,7 @@ fn sql_engine(engine: DbEngine) {
 
     // A time limit.
     let sleep = match engine {
-        DbEngine::Mariadb => "SELECT SLEEP(20)",
+        DbEngine::Mariadb | DbEngine::Mysql => "SELECT SLEEP(20)",
         _ => "SELECT pg_sleep(20)",
     };
     let started = Instant::now();
@@ -336,8 +384,8 @@ fn sql_engine(engine: DbEngine) {
     );
     assert!(started.elapsed() < Duration::from_secs(10));
     match engine {
-        // MariaDB's SLEEP ends early with 1 when its statement time is up.
-        DbEngine::Mariadb => {
+        // MariaDB's and MySQL's SLEEP end early with 1 when the statement's time is up.
+        DbEngine::Mariadb | DbEngine::Mysql => {
             if let Ok(out) = &e {
                 assert_eq!(rows(out), [[Some("1".to_string())]]);
             } else {
@@ -420,7 +468,7 @@ fn sql_engine(engine: DbEngine) {
     assert!(e.to_string().to_lowercase().contains("denied"), "{e}");
     // Another database is out of reach.
     let other_table = match engine {
-        DbEngine::Mariadb => format!("{}.secret", other.name),
+        DbEngine::Mariadb | DbEngine::Mysql => format!("{}.secret", other.name),
         _ => "secret".into(),
     };
     let e = run(&core, id, &format!("SELECT * FROM {other_table}"), reader()).unwrap_err();
@@ -517,7 +565,8 @@ fn said(out: &raptr_core::Result<DbQueryOutcome>) -> String {
 /// The client's own commands (`\!`, `system`), hidden from Raptr's reading of the SQL by
 /// the engine's settings or quoting (the client reads it differently), reach nothing:
 /// the client runs as `nobody`, which can't read the admin's files, never as root;
-/// PostgreSQL's SQL never goes through `psql`'s lexer; MariaDB's client is sandboxed.
+/// PostgreSQL's SQL never goes through `psql`'s lexer; MariaDB's client is sandboxed,
+/// MySQL's runs none of its own commands.
 fn client_commands_reach_nothing(
     core: &Core,
     paths: &Paths,
@@ -527,7 +576,7 @@ fn client_commands_reach_nothing(
 ) {
     let container = host::docker_name(paths, host_id);
     let (file, secret_of) = match engine {
-        DbEngine::Mariadb => ("/etc/raptr/root.cnf", "password="),
+        DbEngine::Mariadb | DbEngine::Mysql => ("/etc/raptr/root.cnf", "password="),
         _ => ("/etc/raptr/pgpass", ":postgres:"),
     };
     let root = docker(&["exec", &container, "cat", file]);
@@ -544,13 +593,18 @@ fn client_commands_reach_nothing(
         assert!(!out.status.success(), "{path}: {}", text(&out));
     }
     let payloads: Vec<String> = match engine {
-        DbEngine::Mariadb => vec![
+        DbEngine::Mariadb | DbEngine::Mysql => vec![
             // After NO_BACKSLASH_ESCAPES the client ends the string at \' and runs \!.
             format!("SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT '\\'; \\! cat {file}\nSELECT '"),
             "SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT '\\'; \\! touch /tmp/pwned\nSELECT '"
                 .into(),
             "SELECT 1 /*! \\! touch /tmp/pwned */".into(),
             format!("SELECT 1 /*!\nsystem cat {file}\n*/"),
+            // The client's own `system` and `source` on a line of their own, once it
+            // thinks the string ended.
+            "SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT '\\';\nsystem touch /tmp/pwned\nSELECT '"
+                .into(),
+            format!("SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT '\\';\nsource {file}\nSELECT '"),
         ],
         _ => vec![
             // psql reads a dollar-quote tag with any byte \200-\377 in it.
@@ -586,7 +640,7 @@ fn read_only_cant_be_escaped(core: &Core, id: &str, engine: DbEngine) {
     };
     let before = count();
     let payloads: &[&str] = match engine {
-        DbEngine::Mariadb => &[
+        DbEngine::Mariadb | DbEngine::Mysql => &[
             "SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT '\\'; COMMIT; SET SESSION TRANSACTION \
              READ WRITE; DELETE FROM players; SELECT '",
             "SET sql_mode='ANSI_QUOTES'; SELECT 1 AS \"\\\"; COMMIT; SET SESSION TRANSACTION \
@@ -616,13 +670,25 @@ fn read_only_cant_be_escaped(core: &Core, id: &str, engine: DbEngine) {
     run(core, id, "SELECT 1", QueryOptions::default()).unwrap();
 }
 
-/// A client that printed too much is left, and ends: its connection and its process
-/// in the container, with nothing left in the container's /tmp.
+/// A client left once the page it was asked for is there ends: its connection (and the
+/// query still printing rows) and its process in the container, with nothing left in
+/// the container's /tmp.
 fn left_clients_end(core: &Core, paths: &Paths, id: &str, host_id: &str, engine: DbEngine) {
     let container = host::docker_name(paths, host_id);
+    // 40 MB of rows over 20 seconds.
     let sql = match engine {
-        DbEngine::Mariadb => "SELECT REPEAT('x', 1000000) AS x FROM seq_1_to_40; SELECT SLEEP(40)",
-        _ => "SELECT repeat('x', 1000000) AS x FROM generate_series(1, 40); SELECT pg_sleep(40)",
+        DbEngine::Mariadb => {
+            "SELECT REPEAT('x', 100000) AS x FROM seq_1_to_400 WHERE SLEEP(0.05) = 0; \
+             SELECT SLEEP(40)"
+        }
+        DbEngine::Mysql => {
+            "WITH RECURSIVE s (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 400) \
+             SELECT REPEAT('x', 100000) AS x FROM s WHERE SLEEP(0.05) = 0; SELECT SLEEP(40)"
+        }
+        _ => {
+            "SELECT repeat('x', 100000) AS x FROM generate_series(1, 400) g \
+             WHERE pg_sleep(0.05) IS NOT NULL; SELECT pg_sleep(40)"
+        }
     };
     let started = Instant::now();
     let out = run(
@@ -631,11 +697,26 @@ fn left_clients_end(core: &Core, paths: &Paths, id: &str, host_id: &str, engine:
         sql,
         QueryOptions {
             timeout_secs: Some(120),
+            max_rows: Some(2),
+            page: Some(raptr_core::databases::browse::tables::QueryPage {
+                statement: 1,
+                result: 1,
+                offset: 3,
+            }),
             ..Default::default()
         },
     );
     assert!(out.is_ok(), "{}", said(&out));
-    assert!(started.elapsed() < Duration::from_secs(30));
+    let out = out.unwrap();
+    assert_eq!(out.results.len(), 1);
+    assert_eq!(out.results[0].offset, 3);
+    assert_eq!(out.results[0].rows.len(), 2);
+    assert!(out.results[0].more && out.results[0].total.is_none());
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
     let mut left = String::new();
     for _ in 0..40 {
         let out = docker(&[
@@ -656,10 +737,10 @@ fn left_clients_end(core: &Core, paths: &Paths, id: &str, host_id: &str, engine:
     // Nor is its query still running.
     let running = core.block_on(core.database_queries(id)).unwrap();
     assert!(
-        !running.iter().any(|q| q
-            .query
-            .as_deref()
-            .is_some_and(|t| t.to_lowercase().contains("sleep(40)"))),
+        !running.iter().any(|q| q.query.as_deref().is_some_and(|t| {
+            let t = t.to_lowercase();
+            t.contains("sleep(40)") || t.contains("sleep(0.05)")
+        })),
         "{running:?}"
     );
 }
@@ -668,6 +749,13 @@ fn left_clients_end(core: &Core, paths: &Paths, id: &str, host_id: &str, engine:
 fn mariadb_browser_and_read_only_users() {
     if enabled() {
         sql_engine(DbEngine::Mariadb);
+    }
+}
+
+#[test]
+fn mysql_browser_and_read_only_users() {
+    if enabled() {
+        sql_engine(DbEngine::Mysql);
     }
 }
 

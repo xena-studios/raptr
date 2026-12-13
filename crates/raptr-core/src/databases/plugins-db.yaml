@@ -13,8 +13,11 @@
 #                `format` is how Raptr edits it (`yaml`: in place, keeping comments and
 #                other settings; anything else isn't written yet), and `command` the
 #                plugin's console command on that platform.
-#   engines      Engines other than MariaDB the plugin takes (`mongodb`), each with the
-#                `set` values that differ for it. Others' databases are refused.
+#   engines      The database engines it works with (`mariadb`, `mysql`, `postgres`,
+#                `mongodb`),
+#                each with the keys that differ for it (`storage-method: MySQL`); `{}`
+#                when none do. Only these are offered for it, and a database of another
+#                engine is refused. Its keys are written first, then `set`'s.
 #   set          What Raptr writes. A key is a path of names (`data.address`,
 #                `Database.MySQL.Host`). Values may use {host} {port} {database} {user}
 #                {password}; a value that is just {port} is written as a number, and
@@ -49,17 +52,20 @@ plugins:
       - { folder: plugins, jar: luckperms, file: plugins/LuckPerms/config.yml, format: yaml, command: lp }
       # Fabric, Forge and NeoForge keep it in HOCON, which Raptr doesn't write yet.
       - { folder: mods, jar: luckperms, file: config/luckperms/luckperms.conf, format: hocon, command: lp }
+    # StorageType.java: its own driver for each (MariaDB Connector/J, MySQL Connector/J,
+    # the PostgreSQL driver), fetched as it starts; an address without a port gets the
+    # engine's default, so Raptr always writes it.
+    engines:
+      mariadb: { storage-method: MariaDB }
+      mysql: { storage-method: MySQL }
+      postgres: { storage-method: PostgreSQL }
+      # Its MongoDB storage signs in to the database itself (Raptr's users' authSource).
+      mongodb: { storage-method: MongoDB }
     set:
-      storage-method: MariaDB
       data.address: "{host}:{port}"
       data.database: "{database}"
       data.username: "{user}"
       data.password: "{password}"
-    # LuckPerms also takes MongoDB, signing in to the database itself (Raptr's users'
-    # authSource).
-    engines:
-      mongodb:
-        storage-method: MongoDB
     local:
       keys: [storage-method]
       default: h2
@@ -74,7 +80,8 @@ plugins:
         - toml-storage
     move:
       file: raptr-move.json.gz
-      export: "{command} export raptr-move.json.gz"
+      # LuckPerms adds `.json.gz` to the name it's given (ExportCommand.java).
+      export: "{command} export raptr-move"
       # "[LP] Successfully exported to …/raptr-move.json.gz"
       exported: [Successfully exported to]
       import: "{command} import raptr-move.json.gz"
@@ -101,6 +108,9 @@ plugins:
     name: CoreProtect
     installs:
       - { folder: plugins, jar: coreprotect, file: plugins/CoreProtect/config.yml, format: yaml, command: co }
+    # MySQL's protocol only (the server's own MySQL Connector/J), so MariaDB too; no
+    # PostgreSQL.
+    engines: { mariadb: {}, mysql: {} }
     set:
       database-type: mysql
       use-mysql: true
@@ -125,8 +135,12 @@ plugins:
     installs:
       - { folder: plugins, jar: litebans, file: plugins/LiteBans/config.yml, format: yaml, command: litebans }
       - { folder: mods, jar: litebans, file: config/litebans/config.yml, format: yaml, command: litebans }
+    # Its `sql.driver` picks the driver it fetches: MariaDB, MySQL or PostgreSQL.
+    engines:
+      mariadb: { sql.driver: MariaDB }
+      mysql: { sql.driver: MySQL }
+      postgres: { sql.driver: PostgreSQL }
     set:
-      sql.driver: MariaDB
       sql.address: "{host}:{port}"
       sql.database: "{database}"
       sql.username: "{user}"
@@ -147,6 +161,8 @@ plugins:
     name: Plan
     installs:
       - { folder: plugins, jar: plan, file: plugins/Plan/config.yml, format: yaml, command: plan }
+    # DBType.java: MySQL (MySQL Connector/J, for MariaDB too) or SQLite; no PostgreSQL.
+    engines: { mariadb: {}, mysql: {} }
     set:
       Database.Type: MySQL
       Database.MySQL.Host: "{host}"
@@ -187,6 +203,9 @@ plugins:
     name: AdvancedBan
     installs:
       - { folder: plugins, jar: advancedban, file: plugins/AdvancedBan/config.yml, format: yaml, command: advancedban }
+    # The server's MySQL Connector/J (DynamicDataSource.java), so MariaDB too; no
+    # PostgreSQL.
+    engines: { mariadb: {}, mysql: {} }
     set:
       UseMySQL: true
       MySQL.IP: "{host}"
@@ -215,6 +234,8 @@ plugins:
         file: [plugins/CMI/Settings/DataBaseInfo.yml, plugins/CMI/dataBaseInfo.yml]
         format: yaml
         command: cmi
+    # MySQL or SQLite (CMI-API's storage types), so MariaDB too; no PostgreSQL.
+    engines: { mariadb: {}, mysql: {} }
     set:
       storage.method: MySQL
       mysql.hostname: "{host}:{port}"

@@ -9,10 +9,10 @@
 //! - refuses it unless its address is on the list (and, on the local network, local),
 //!   and when one address tries too often;
 //! - when TLS is required, refuses it unless it starts TLS (PostgreSQL's `SSLRequest`
-//!   or direct TLS; MariaDB's TLS request packet after the server's greeting; Valkey's
-//!   own TLS-only port; MongoDB's TLS from the first byte, which has no request to
-//!   start it: anything but a TLS handshake is closed), so a password never crosses the
-//!   network in plain;
+//!   or direct TLS; MariaDB's and MySQL's TLS request packet after the server's
+//!   greeting; Valkey's own TLS-only port; MongoDB's TLS ClientHello from the first byte,
+//!   which has no request to start it: anything else is closed), so a password never
+//!   crosses the network in plain;
 //! - passes the bytes both ways to `127.0.0.1:<host port>` and nothing more. TLS is the
 //!   database's own, end to end, with the host's certificate (see `tls`).
 //!
@@ -78,8 +78,8 @@ pub struct AllowEntry {
 pub struct Reach {
     #[serde(default)]
     pub mode: ReachMode,
-    /// Where other computers connect. Raptr's own range (33306+ for MariaDB, 35432+ for
-    /// PostgreSQL, 36379+ for Valkey); 0 until it's first opened.
+    /// Where other computers connect. Raptr's own range (33306+ for MariaDB, 34306+ for
+    /// MySQL, 35432+ for PostgreSQL, 36379+ for Valkey); 0 until it's first opened.
     #[serde(default)]
     pub port: u16,
     #[serde(default)]
@@ -157,7 +157,7 @@ pub fn first_port(engine: DbEngine) -> u16 {
 }
 
 /// The range for Valkey's TLS port on 127.0.0.1.
-fn first_tls_port() -> u16 {
+pub(crate) fn first_tls_port() -> u16 {
     engines::spec(DbEngine::Valkey).first_port + 1000
 }
 
@@ -646,7 +646,7 @@ const PG_SSL_REQUEST: [u8; 8] = [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f];
 const PG_GSS_REQUEST: [u8; 8] = [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x30];
 /// The first byte of a TLS handshake.
 const TLS_HANDSHAKE: u8 = 0x16;
-/// MariaDB's "client wants TLS" capability, and its TLS request's size.
+/// MariaDB's and MySQL's "client wants TLS" capability, and its TLS request's size.
 const MYSQL_CLIENT_SSL: u32 = 0x0800;
 const MYSQL_SSL_REQUEST_LEN: usize = 32;
 
@@ -704,7 +704,7 @@ async fn connect_to(target: u16) -> std::io::Result<TcpStream> {
     Ok(upstream)
 }
 
-/// Waits for the client to speak (after MariaDB's greeting), and with TLS required for
+/// Waits for the client to speak (after MariaDB's or MySQL's greeting), and with TLS required for
 /// it to start TLS: the connection to the database then, or `None` (refused for TLS;
 /// the client was told why).
 async fn first_contact(
@@ -716,7 +716,7 @@ async fn first_contact(
         return starts_tls(client, rules.engine, rules.target).await;
     }
     let mut upstream = None;
-    if rules.engine == DbEngine::Mariadb {
+    if rules.engine.mysql_like() {
         let mut u = connect_to(rules.target).await?;
         relay_greeting(&mut u, client).await?;
         upstream = Some(u);
@@ -731,7 +731,7 @@ async fn first_contact(
     }
 }
 
-/// MariaDB's server speaks first: its greeting, passed to the client.
+/// MariaDB's and MySQL's servers speak first: its greeting, passed to the client.
 async fn relay_greeting(upstream: &mut TcpStream, client: &mut TcpStream) -> std::io::Result<()> {
     let mut header = [0u8; 4];
     upstream.read_exact(&mut header).await?;
@@ -787,7 +787,7 @@ async fn starts_tls(
             let _ = client.write_all(&pg_error(NO_TLS)).await;
             Ok(None)
         }
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             let mut upstream = connect_to(target).await?;
             relay_greeting(&mut upstream, client).await?;
             // The client's answer: a TLS request (its capabilities, nothing about who it
@@ -859,7 +859,7 @@ fn pg_error(message: &str) -> Vec<u8> {
     out
 }
 
-/// MariaDB's error packet: 1045, "access denied".
+/// MariaDB's and MySQL's error packet: 1045, "access denied".
 fn mysql_error(sequence: u8, message: &str) -> Vec<u8> {
     let mut payload = vec![0xff];
     payload.extend_from_slice(&1045u16.to_le_bytes());
@@ -1284,8 +1284,18 @@ fn cached_public_ip() -> Option<IpAddr> {
         .map(|(_, ip)| ip)
 }
 
-/// This network's internet address, asked at most every 10 minutes.
+/// When this network's internet address wasn't found (offline): not asked again for a
+/// minute.
+static NO_PUBLIC_IP: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// This network's internet address, asked at most every 10 minutes (a minute after it
+/// couldn't be found), from several services that must agree
+/// ([`network::internet_address`](crate::integrations::network::internet_address)).
+/// Never asked when the settings say not to.
 async fn public_ip(inner: &Inner) -> Option<IpAddr> {
+    if !crate::storage::settings::load(&inner.paths).look_up_internet_address {
+        return None;
+    }
     let fresh = PUBLIC_IP
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1293,13 +1303,25 @@ async fn public_ip(inner: &Inner) -> Option<IpAddr> {
     if let Some((_, ip)) = fresh {
         return Some(ip);
     }
-    let ip = tokio::time::timeout(
-        Duration::from_secs(8),
-        crate::server::tools::public_ip(&inner.http),
+    let failed_lately = NO_PUBLIC_IP
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(60));
+    if failed_lately {
+        return None;
+    }
+    let found = tokio::time::timeout(
+        Duration::from_secs(15),
+        crate::integrations::network::internet_address(),
     )
     .await
-    .ok()?
-    .ok()?;
+    .ok()
+    .flatten();
+    let Some(ip) = found else {
+        *NO_PUBLIC_IP.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        return None;
+    };
+    let ip = IpAddr::V4(ip);
     *PUBLIC_IP.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), ip));
     Some(ip)
 }
@@ -1374,6 +1396,20 @@ pub fn remote_connection(
         (DbEngine::Mariadb, false) => (
             format!("mysql://{user}@{at}:{port}/{database}"),
             format!("mariadb --host={address} --port={port} --user={user} --password {database}"),
+        ),
+        // Connector/J wants a Java trust store, not a PEM file: MySQL's own URI form.
+        (DbEngine::Mysql, true) => (
+            format!(
+                "mysql://{user}@{at}:{port}/{database}?ssl-mode=VERIFY_IDENTITY&ssl-ca={ca_file}"
+            ),
+            format!(
+                "mysql --host={address} --port={port} --user={user} --password \
+                 --ssl-ca={ca_file} --ssl-mode=VERIFY_IDENTITY {database}"
+            ),
+        ),
+        (DbEngine::Mysql, false) => (
+            format!("mysql://{user}@{at}:{port}/{database}"),
+            format!("mysql --host={address} --port={port} --user={user} --password {database}"),
         ),
         (DbEngine::Postgres, true) => (
             format!(

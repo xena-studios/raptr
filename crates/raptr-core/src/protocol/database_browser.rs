@@ -1,6 +1,6 @@
 //! The database browser (decision 0010, stage 3): tables, rows and structure, the SQL
-//! editor and running queries for MariaDB and PostgreSQL, keys for Valkey, collections,
-//! documents and finds for MongoDB, and each database's read-only user.
+//! editor and running queries for MariaDB, MySQL and PostgreSQL, keys for Valkey,
+//! collections, documents and finds for MongoDB, and each database's read-only user.
 
 use std::collections::BTreeMap;
 
@@ -63,7 +63,7 @@ pub struct DbColumn {
     pub default: Option<String>,
     /// Filled in by the engine (auto increment, identity, generated).
     pub auto: bool,
-    /// Holds bytes, not text: shown as hex (`0x…` for MariaDB, `\x…` for PostgreSQL).
+    /// Holds bytes, not text: shown as hex (`0x…` for MariaDB and MySQL, `\x…` for PostgreSQL).
     pub binary: bool,
 }
 
@@ -212,7 +212,7 @@ pub struct DatabaseRowDelete {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseQuery {
-    /// The database's id, from databases_list (MariaDB or PostgreSQL).
+    /// The database's id, from databases_list (MariaDB, MySQL or PostgreSQL).
     pub id: String,
     /// SQL: one or more statements, separated by `;`.
     pub sql: String,
@@ -226,20 +226,39 @@ pub struct DatabaseQuery {
     /// Stop it after this many seconds (default 30, at most 300).
     #[serde(default)]
     pub timeout_secs: Option<u32>,
-    /// The most rows to return from each statement (default 500, at most 5000).
+    /// The most rows to return from each result (default 500, at most 5000).
     #[serde(default)]
     pub max_rows: Option<u32>,
+    /// Only the next rows of one result that had more: the same SQL runs again
+    /// (read-only only), up to that statement, and returns that result's rows from
+    /// `offset`.
+    #[serde(default)]
+    pub page: Option<DbQueryPage>,
     /// Must be true when an AI tool runs it with write: it can change data. Ask the user
     /// first.
     #[serde(default)]
     pub confirm: bool,
 }
 
-/// What one statement returned.
+/// Which rows of a query's result to return.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DbQueryPage {
+    /// The result's statement, from 1.
+    pub statement: u32,
+    /// Which of the statement's results, from 1.
+    pub result: u32,
+    /// Rows to skip: how many of the result were returned already.
+    pub offset: u64,
+}
+
+/// What one statement returned (one result of it: a procedure can return several).
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct DbQueryResult {
     /// Which statement it is, from 1.
     pub statement: u32,
+    /// Which of the statement's results, from 1.
+    pub result: u32,
     /// Its columns; empty when it returned no rows (or none came back to name them).
     pub columns: Vec<String>,
     /// Each row's values; null is SQL NULL.
@@ -248,8 +267,12 @@ pub struct DbQueryResult {
     pub cells: Vec<DbCellNote>,
     /// Rows it changed, for statements that change rows.
     pub affected: Option<u64>,
-    /// It returned more rows than max_rows (the rest were left out).
+    /// There are more rows after these: ask for them with page.
     pub more: bool,
+    /// Where these rows start in the whole result (0 for the first page).
+    pub offset: u64,
+    /// How many rows the result has in all, when every one was read.
+    pub total: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -269,7 +292,7 @@ pub struct DbQueryOutcome {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseQueriesQuery {
-    /// The database's id, from databases_list (MariaDB or PostgreSQL).
+    /// The database's id, from databases_list (MariaDB, MySQL or PostgreSQL).
     pub id: String,
 }
 
@@ -547,6 +570,10 @@ pub struct DatabaseFind {
     /// The most documents to return (default 500, at most 5000).
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Documents to skip: how many were returned already, for the next page of a find
+    /// (or pipeline) that had more (default 0).
+    #[serde(default)]
+    pub offset: Option<u64>,
     /// Run as the database's read-only user that was added (database_reader_add); it
     /// runs read-only either way.
     #[serde(default)]
@@ -559,8 +586,10 @@ pub struct DatabaseFind {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct DbFindOutcome {
     pub documents: Vec<DbDocument>,
-    /// There were more than limit (the rest were left out).
+    /// There are more after these: ask for them with offset.
     pub more: bool,
+    /// Where these start among all it found (0 for the first page).
+    pub offset: u64,
     /// The user it ran as (a read-only one: finds can't change anything).
     pub user: String,
     pub elapsed_ms: u64,

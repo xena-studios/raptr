@@ -117,6 +117,11 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 as_reader: q.as_reader,
                 timeout_secs: q.timeout_secs,
                 max_rows: q.max_rows,
+                page: q.page.map(|p| crate::databases::browse::tables::QueryPage {
+                    statement: p.statement,
+                    result: p.result,
+                    offset: p.offset,
+                }),
             };
             reply(core.query_database(&q.id, &q.sql, options).await?)
         }
@@ -223,6 +228,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 sort: q.sort.filter(|s| !s.trim().is_empty()),
                 pipeline: q.pipeline.filter(|s| !s.trim().is_empty()),
                 limit: q.limit,
+                offset: q.offset.unwrap_or(0),
                 as_reader: q.as_reader,
                 timeout_secs: q.timeout_secs,
             };

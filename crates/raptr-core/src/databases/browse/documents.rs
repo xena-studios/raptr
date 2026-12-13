@@ -127,7 +127,7 @@ fn server_javascript(value: &Value) -> Option<&'static str> {
 
 fn no_javascript(what: &str, key: &str) -> Error {
     Error::InvalidState(format!(
-        "The {what} uses {key}, which runs JavaScript in the database: Raptr doesn't run          that. Use the query operators instead ($expr, $regex, $gt…)."
+        "The {what} uses {key}, which runs JavaScript in the database: Raptr doesn't run that. Use the query operators instead ($expr, $regex, $gt…)."
     ))
 }
 
@@ -406,6 +406,8 @@ pub struct FindOptions {
     pub sort: Option<String>,
     pub pipeline: Option<String>,
     pub limit: Option<u32>,
+    /// Documents to skip (a page after the first).
+    pub offset: u64,
     pub as_reader: bool,
     pub timeout_secs: Option<u32>,
 }
@@ -450,8 +452,9 @@ pub(crate) fn find_js(
                 ));
             }
             js.push_str(&format!(
-                "const docs = {c}.aggregate({}.concat([{{ $limit: {} }}]), {{ maxTimeMS: {ms}, comment: {} }}).toArray();\n",
+                "const docs = {c}.aggregate({}.concat([{{ $skip: {} }}, {{ $limit: {} }}]), {{ maxTimeMS: {ms}, comment: {} }}).toArray();\n",
                 ejson(&p),
+                options.offset,
                 u64::from(limit) + 1,
                 engines::js_str(mark),
             ));
@@ -464,10 +467,11 @@ pub(crate) fn find_js(
                 })
             };
             js.push_str(&format!(
-                "const docs = {c}.find({}, {}).sort({}).limit({}).maxTimeMS({ms}).comment({}).toArray();\n",
+                "const docs = {c}.find({}, {}).sort({}).skip({}).limit({}).maxTimeMS({ms}).comment({}).toArray();\n",
                 part(&options.filter, "filter")?,
                 part(&options.projection, "projection")?,
                 part(&options.sort, "sort")?,
+                options.offset,
                 u64::from(limit) + 1,
                 engines::js_str(mark),
             ));
@@ -511,6 +515,7 @@ pub(crate) async fn find(
     Ok(DbFindOutcome {
         documents: documents_of(&value["docs"]),
         more: value["more"].as_bool().unwrap_or(false),
+        offset: options.offset,
         user: t.user.clone(),
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     })
@@ -582,7 +587,7 @@ mod tests {
                 name: "MongoDB".into(),
                 engine: DbEngine::Mongodb,
                 version: "8.0".into(),
-                port: 17017,
+                port: 19017,
                 ..DbHost::test()
             },
             database: Database {
@@ -793,7 +798,7 @@ mod tests {
         let js = find_js(&t, "items", &options, Duration::from_secs(5), "m").unwrap();
         assert!(js.contains(".aggregate(EJSON.parse("), "{js}");
         assert!(js.contains("maxTimeMS: 5000"), "{js}");
-        assert!(js.contains("$limit: 501"), "{js}");
+        assert!(js.contains("{ $skip: 0 }, { $limit: 501 }"), "{js}");
         let options = FindOptions {
             filter: Some("{\"a\": {\"$gt\": 1}}".into()),
             limit: Some(10),
@@ -805,9 +810,17 @@ mod tests {
             "{js}"
         );
         assert!(
-            js.contains(".limit(11).maxTimeMS(5000).comment(\"m\")"),
+            js.contains(".skip(0).limit(11).maxTimeMS(5000).comment(\"m\")"),
             "{js}"
         );
+        // The next page.
+        let options = FindOptions {
+            offset: 10,
+            limit: Some(10),
+            ..Default::default()
+        };
+        let js = find_js(&t, "items", &options, Duration::from_secs(5), "m").unwrap();
+        assert!(js.contains(".skip(10).limit(11)"), "{js}");
     }
 
     #[test]

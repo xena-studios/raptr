@@ -154,7 +154,7 @@ pub(crate) fn forget_server(inner: &Arc<Inner>, server: &str) -> Result<bool> {
 /// has no database names, and its clients want a user with the password.
 fn variables(engine: DbEngine) -> &'static [(&'static str, Value)] {
     match engine {
-        DbEngine::Mariadb | DbEngine::Postgres => &[
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => &[
             ("DB_HOST", Value::Host),
             ("DB_PORT", Value::Port),
             ("DB_NAME", Value::Name),

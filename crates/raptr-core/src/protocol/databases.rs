@@ -4,13 +4,14 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A database engine: MariaDB, PostgreSQL, Valkey (Redis-compatible, one database per
-/// host) or MongoDB (documents, not tables).
+/// A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database
+/// per host) or MongoDB (documents, not tables).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DbEngine {
     #[default]
     Mariadb,
+    Mysql,
     Postgres,
     Valkey,
     Mongodb,
@@ -102,11 +103,12 @@ pub struct DbHostCreate {
     /// A name; defaults to the engine's ("MariaDB").
     #[serde(default)]
     pub name: Option<String>,
-    /// mariadb (the default), postgres, valkey or mongodb. A Valkey host holds one
+    /// mariadb (the default), mysql, postgres, valkey or mongodb. A Valkey host holds one
     /// database.
     #[serde(default)]
     pub engine: DbEngine,
-    /// Defaults to the engine's (512 for MariaDB, PostgreSQL and MongoDB, 128 for Valkey).
+    /// Defaults to the engine's (512 for MariaDB, MySQL, PostgreSQL and MongoDB, 128 for
+    /// Valkey).
     #[serde(default)]
     pub memory_mb: Option<u32>,
     /// A version ("11.4", "11.8", "17", "18", "8.1", "9.1", "8.0") or one of its tested
@@ -180,8 +182,8 @@ pub struct DatabaseCreate {
     /// valkey, a host of its own).
     #[serde(default)]
     pub host: Option<String>,
-    /// Which engine when no host is given: mariadb (the default), postgres, valkey or
-    /// mongodb.
+    /// Which engine when no host is given: mariadb (the default), mysql, postgres, valkey
+    /// or mongodb.
     #[serde(default)]
     pub engine: Option<DbEngine>,
     /// What it's for: "luckperms". Letters, digits and _.
@@ -292,11 +294,10 @@ pub struct DatabasePlugin {
     /// Where the plugin explains moving its data itself (a web page), for plugins
     /// Raptr can't move.
     pub notes: Option<String>,
+    /// The engines Raptr can set it up for (a database of another engine is refused).
+    pub engines: Vec<DbEngine>,
     /// The database it uses now, when Raptr set it up.
     pub database: Option<String>,
-    /// The engines whose databases Raptr sets it up for: mariadb, and mongodb for
-    /// LuckPerms.
-    pub engines: Vec<DbEngine>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -476,9 +477,10 @@ pub struct DatabaseBackup {
 pub struct DatabaseImport {
     /// The database's id, from databases_list.
     pub id: String,
-    /// A .sql or .sql.gz file on this computer (absolute path). MongoDB: a mongodump
-    /// archive (.archive, .archive.gz) or a collection's documents as JSON (.json,
-    /// .json.gz: one per line, or an array), named after the collection.
+    /// A .sql or .sql.gz file on this computer (absolute path); for Valkey, a .rdb
+    /// snapshot, which replaces all its data. MongoDB: a mongodump archive (.archive,
+    /// .archive.gz) or a collection's documents as JSON (.json, .json.gz: one per line, or
+    /// an array), named after the collection.
     pub file: String,
     /// Must be true: the file's SQL runs in the database. Ask the user first.
     #[serde(default)]
@@ -491,9 +493,9 @@ pub struct DatabaseImport {
 pub struct DatabaseExport {
     /// The database's id, from databases_list.
     pub id: String,
-    /// A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in, or a
-    /// new file's path ending in .sql.gz (MongoDB: `.archive.gz`, a mongodump archive).
-    /// Nothing there is replaced.
+    /// A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in (Valkey:
+    /// `.rdb`, MongoDB: `.archive.gz`, a mongodump archive), or a new file's path ending in
+    /// .sql.gz (.rdb, .archive.gz). Nothing there is replaced.
     pub to: String,
     /// AI tools: must be true (the database's data is written to a file on this
     /// computer, which could be a server's folder). Ask the user first.
@@ -596,8 +598,8 @@ pub struct DbHostReachSet {
     #[serde(default)]
     pub allow: Option<Vec<DbAllowEntry>>,
     /// The port other computers connect to. Empty: the current one, or the next free one
-    /// from Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey,
-    /// 37017+ for MongoDB).
+    /// from Raptr's range (33306+ for MariaDB, 34306+ for MySQL, 35432+ for PostgreSQL,
+    /// 36379+ for Valkey, 39017+ for MongoDB).
     #[serde(default)]
     pub port: Option<u16>,
     /// Refuse connections that don't use TLS (the default). Always on for internet.

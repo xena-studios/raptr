@@ -42,6 +42,7 @@ pub fn to_protocol(b: &BackupInfo, locations: Vec<String>) -> p::Backup {
             label: d.label.clone(),
             engine: match d.engine {
                 crate::databases::DbEngine::Mariadb => p::DbEngine::Mariadb,
+                crate::databases::DbEngine::Mysql => p::DbEngine::Mysql,
                 crate::databases::DbEngine::Postgres => p::DbEngine::Postgres,
                 crate::databases::DbEngine::Valkey => p::DbEngine::Valkey,
                 crate::databases::DbEngine::Mongodb => p::DbEngine::Mongodb,

@@ -81,7 +81,9 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
                 Some(e) => Some(
                     DbEngine::from_id(e)
                         .with_context(|| {
-                            format!("no engine {e}: try mariadb, postgres, valkey or mongodb")
+                            format!(
+                                "no engine {e}: try mariadb, mysql, postgres, valkey or mongodb"
+                            )
                         })?
                         .id(),
                 ),
@@ -118,9 +120,9 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
         }
         Some("import") => {
             let id = args.get(1).context("which database? see `raptr db ls`")?;
-            let file = args
-                .get(2)
-                .context("which file? raptr db import <database> <file.sql | file.sql.gz>")?;
+            let file = args.get(2).context(
+                "which file? raptr db import <database> <file.sql | file.sql.gz | file.rdb>",
+            )?;
             let file = absolute(file)?;
             run_job(
                 paths,
@@ -459,10 +461,10 @@ fn query(paths: &Paths, id: &str, sql: &str, args: &[String], json_out: bool) ->
             .collect();
         print!("{}", table(&columns, &rows));
         let n = rows.len();
-        let more = if r["more"] == true {
-            " (more left out)"
-        } else {
-            ""
+        let more = match (r["more"] == true, r["total"].as_u64()) {
+            (true, Some(total)) => format!(" of {total}; the rest left out"),
+            (true, None) => " (more left out)".into(),
+            _ => String::new(),
         };
         println!("({n} {}{more})", if n == 1 { "row" } else { "rows" });
     }
@@ -501,6 +503,7 @@ fn find(
             "sort": flag(args, "--sort"),
             "pipeline": flag(args, "--pipeline"),
             "limit": number("--limit")?,
+            "offset": flag(args, "--offset").map(|o| o.parse::<u64>()).transpose().context("--offset takes a number")?,
             "timeout_secs": number("--timeout")?,
             "as_reader": args.iter().any(|a| a == "--reader"),
         }),
@@ -514,9 +517,12 @@ fn find(
     }
     let n = documents.len();
     let more = if out["more"] == true {
-        " (more left out)"
+        format!(
+            " (more: --offset {})",
+            out["offset"].as_u64().unwrap_or(0) + n as u64
+        )
     } else {
-        ""
+        String::new()
     };
     println!(
         "({n} {}{more}, read-only as {})",
@@ -688,9 +694,13 @@ fn run_job(paths: &Paths, method: &str, params: Value, json_out: bool) -> Result
 /// it reads the password from, and the command.
 fn client(engine: DbEngine, user: &str, database: &str) -> (&'static str, Vec<String>) {
     match engine {
-        DbEngine::Mariadb => (
+        DbEngine::Mariadb | DbEngine::Mysql => (
             "MYSQL_PWD",
-            vec!["mariadb".into(), format!("-u{user}"), database.into()],
+            vec![
+                raptr_core::databases::engines::client(engine).into(),
+                format!("-u{user}"),
+                database.into(),
+            ],
         ),
         DbEngine::Postgres => (
             "PGPASSWORD",
@@ -769,6 +779,7 @@ mod tests {
     fn shells_never_take_the_password_as_an_argument() {
         for engine in [
             DbEngine::Mariadb,
+            DbEngine::Mysql,
             DbEngine::Postgres,
             DbEngine::Valkey,
             DbEngine::Mongodb,
@@ -791,6 +802,7 @@ mod tests {
             assert!(command.iter().any(|a| a.contains("smp_lp")));
         }
         assert_eq!(client(DbEngine::Postgres, "u", "d").1[0], "psql");
+        assert_eq!(client(DbEngine::Mysql, "u", "d").1[0], "mysql");
         assert_eq!(shown("a\tb\nc\\"), "a\\tb\\nc\\\\");
         let t = table(
             &["id".into(), "name".into()],

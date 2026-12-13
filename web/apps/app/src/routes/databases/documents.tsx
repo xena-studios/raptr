@@ -5,6 +5,7 @@
 // as the database's own user, or its read-only user when browsing as it.
 import type {
   DatabaseDocumentsResult,
+  DatabaseFindParams,
   DatabaseFindResult,
   DatabaseTablesResult,
 } from "@raptr/protocol";
@@ -507,9 +508,11 @@ function Find({ db, asReader }: { db: Database; asReader: boolean }) {
     stages: "",
   });
   const [outcome, setOutcome] = useState<DatabaseFindResult | null>(null);
+  // The find the results are of: later pages run it again, whatever the form says now.
+  const [ran, setRan] = useState<DatabaseFindParams | null>(null);
   const run = useMutation({
-    mutationFn: (collection: string) =>
-      raptr.call("database_find", {
+    mutationFn: (collection: string) => {
+      const params: DatabaseFindParams = {
         id: db.id,
         collection,
         ...(pipeline
@@ -521,9 +524,31 @@ function Find({ db, asReader }: { db: Database; asReader: boolean }) {
             }),
         limit: form.limit ? Number(form.limit) : null,
         as_reader: asReader,
-      }),
-    onSuccess: (r) => setOutcome(r),
-    onError: () => setOutcome(null),
+      };
+      return raptr.call("database_find", params).then((r) => ({ r, params }));
+    },
+    onSuccess: ({ r, params }) => {
+      setOutcome(r);
+      setRan(params);
+    },
+    onError: () => {
+      setOutcome(null);
+      setRan(null);
+    },
+  });
+  // The next documents: the same read-only find again, from where it got to.
+  const more = useMutation({
+    mutationFn: () => {
+      if (!ran || !outcome) throw new Error("Those documents aren't there any more.");
+      return raptr.call("database_find", {
+        ...ran,
+        offset: outcome.offset + outcome.documents.length,
+      });
+    },
+    onSuccess: (page) =>
+      setOutcome((o) =>
+        o ? { ...o, documents: [...o.documents, ...page.documents], more: page.more } : o,
+      ),
   });
   if (list.isPending) return <Loading label="Loading its collections" />;
   if (list.isError) return <Failed error={list.error} retry={() => void list.refetch()} />;
@@ -640,18 +665,36 @@ function Find({ db, asReader }: { db: Database; asReader: boolean }) {
         </span>
       </div>
       {run.isError && <ErrorNote error={run.error} />}
-      {outcome && <FindResults outcome={outcome} />}
+      {outcome && (
+        <FindResults outcome={outcome} loading={more.isPending} loadMore={() => more.mutate()} />
+      )}
+      {more.isError && <ErrorNote error={more.error} />}
     </form>
   );
 }
 
-function FindResults({ outcome }: { outcome: DatabaseFindResult }) {
+/** "Documents 1–500", "Documents 1–500, and more", or "1 document". */
+function foundCount(outcome: DatabaseFindResult): string {
+  const shown = outcome.documents.length;
+  if (shown === 0) return documents(0);
+  const n = (k: number) => k.toLocaleString();
+  const span = `Documents ${n(outcome.offset + 1)}–${n(outcome.offset + shown)}`;
+  return outcome.more ? `${span}, and more` : span;
+}
+
+function FindResults({
+  outcome,
+  loading,
+  loadMore,
+}: {
+  outcome: DatabaseFindResult;
+  loading: boolean;
+  loadMore: () => void;
+}) {
   return (
     <div className="flex flex-col gap-2">
       <p className="text-xs text-muted-foreground">
-        {documents(outcome.documents.length)}
-        {outcome.more ? " (more left out)" : ""} as {outcome.user} in {outcome.elapsed_ms} ms ·
-        read-only
+        {foundCount(outcome)} · as {outcome.user} in {outcome.elapsed_ms} ms · read-only
       </p>
       {outcome.documents.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing matches.</p>
@@ -660,10 +703,17 @@ function FindResults({ outcome }: { outcome: DatabaseFindResult }) {
           {outcome.documents.map((d, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: results are in order and never move
             <li key={i}>
-              <DocumentCard doc={d} label={`Found document ${i + 1}`} />
+              <DocumentCard doc={d} label={`Found document ${outcome.offset + i + 1}`} />
             </li>
           ))}
         </ul>
+      )}
+      {outcome.more && (
+        <div>
+          <Button type="button" variant="outline" size="sm" disabled={loading} onClick={loadMore}>
+            {loading ? "Loading…" : "Load more documents"}
+          </Button>
+        </div>
       )}
     </div>
   );

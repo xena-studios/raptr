@@ -176,6 +176,34 @@ describe("the fake engine", () => {
     expect(used.message).toContain("old data stays");
   });
 
+  it("pages through a big query result, read-only only", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const id = "mariadb/smp_luckperms";
+    const sql = "SELECT * FROM luckperms_actions";
+    const first = await raptr.call("database_query", { id, sql });
+    expect(first.results[0]).toMatchObject({ offset: 0, more: true, total: 1234 });
+    expect(first.results[0]?.rows).toHaveLength(500);
+    const last = await raptr.call("database_query", {
+      id,
+      sql,
+      page: { statement: 1, result: 1, offset: 1000 },
+    });
+    expect(last.results).toHaveLength(1);
+    expect(last.results[0]).toMatchObject({ offset: 1000, more: false, total: 1234 });
+    expect(last.results[0]?.rows).toHaveLength(234);
+    const refused = await raptr
+      .call("database_query", {
+        id,
+        sql,
+        write: true,
+        confirm: true,
+        page: { statement: 1, result: 1, offset: 500 },
+      })
+      .catch((e) => e);
+    expect((refused as RpcError).message).toMatch(/read-only/);
+  });
+
   it("backs databases up with their server, restores, imports and exports them", async () => {
     engine = new FakeEngine({ speed: 0 });
     const raptr = new RaptrClient(engine);
@@ -284,6 +312,17 @@ describe("the fake engine", () => {
       .call("database_create", { label: "more", host: "valkey-smp-cache" })
       .catch((e) => e);
     expect((full as RpcError).message).toMatch(/holds one/);
+    // Its files are .rdb snapshots, not SQL.
+    const sqlFile = await raptr
+      .call("database_import", { id: vk.id, file: "/tmp/dump.sql", confirm: true })
+      .catch((e) => e);
+    expect((sqlFile as RpcError).message).toMatch(/\.rdb/);
+    const exported = await raptr.call("database_export", { id: vk.id, to: "/tmp/exports" });
+    const jobs = await raptr.call("database_jobs", { id: vk.id });
+    expect(jobs.find((j) => j.job === exported.job)?.file).toMatch(
+      /^\/tmp\/exports\/smp_cache-\d{4}-\d{2}-\d{2}\.rdb$/,
+    );
+    await raptr.call("database_job_cancel", { job: exported.job });
     await raptr.call("database_delete", { id: "valkey-smp-cache/smp_cache", confirm: true });
     const after = await raptr.call("db_hosts_list");
     expect(after.some((h) => h.id === "valkey-smp-cache")).toBe(false);
@@ -299,9 +338,9 @@ describe("the fake engine", () => {
     });
     expect(db).toMatchObject({ id: "mongodb/smp_shop", engine: "mongodb" });
     const host = (await raptr.call("db_hosts_list")).find((h) => h.id === "mongodb");
-    expect(host).toMatchObject({ port: 17017, memory_mb: 512, version: "8.0", release: "8.0.38" });
+    expect(host).toMatchObject({ port: 19017, memory_mb: 512, version: "8.0", release: "8.0.38" });
     const conn = await raptr.call("database_connection", { id: db.id, server: "smp" });
-    expect(conn.url).toBe("mongodb://smp_shop@127.0.0.1:17017/smp_shop?authSource=smp_shop");
+    expect(conn.url).toBe("mongodb://smp_shop@127.0.0.1:19017/smp_shop?authSource=smp_shop");
     expect(conn.variables).toEqual(
       expect.arrayContaining(["SHOP_DB_HOST", "SHOP_DATABASE_URL", "SHOP_MONGODB_URI"]),
     );
@@ -338,10 +377,10 @@ describe("the fake engine", () => {
       allow: [{ address: "192.168.1.0/24", note: "" }],
       confirm: true,
     });
-    expect(reach.reach.port).toBe(37017);
+    expect(reach.reach.port).toBe(39017);
     const c = reach.reach.connections[0];
     expect(c?.url).toMatch(
-      /^mongodb:\/\/smp_shop@.*:37017\/smp_shop\?authSource=smp_shop&tls=true&tlsCAFile=/,
+      /^mongodb:\/\/smp_shop@.*:39017\/smp_shop\?authSource=smp_shop&tls=true&tlsCAFile=/,
     );
     expect(c?.command).toMatch(
       /^mongosh "mongodb:\/\/.*" --tls --tlsCAFile .* --username smp_shop$/,
@@ -433,6 +472,37 @@ describe("the fake engine", () => {
       { name: "Notch" },
       { name: "jeb_" },
     ]);
+    expect(found).toMatchObject({ offset: 0, more: false });
+
+    // A page at a time: skip what came before, and more says there's another.
+    const first = await raptr.call("database_find", {
+      id,
+      collection: "players",
+      filter: '{"coins": {"$gt": 500}}',
+      sort: '{"name": 1}',
+      limit: 2,
+    });
+    expect(first).toMatchObject({ offset: 0, more: true });
+    expect(first.documents.map((d) => JSON.parse(d.json).name)).toEqual(["Dinnerbone", "Notch"]);
+    const next = await raptr.call("database_find", {
+      id,
+      collection: "players",
+      filter: '{"coins": {"$gt": 500}}',
+      sort: '{"name": 1}',
+      limit: 2,
+      offset: 2,
+    });
+    expect(next).toMatchObject({ offset: 2, more: false });
+    expect(next.documents.map((d) => JSON.parse(d.json).name)).toEqual(["jeb_"]);
+    const piped = await raptr.call("database_find", {
+      id,
+      collection: "players",
+      pipeline: '[{"$match": {"coins": {"$gt": 500}}}, {"$sort": {"name": 1}}]',
+      limit: 1,
+      offset: 1,
+    });
+    expect(piped).toMatchObject({ offset: 1, more: true });
+    expect(JSON.parse(piped.documents[0]?.json ?? "{}").name).toBe("Notch");
     const counted = await raptr.call("database_find", {
       id,
       collection: "players",
@@ -461,6 +531,82 @@ describe("the fake engine", () => {
     expect((await raptr.call("database_tables", { id }))[1]?.rows_estimate).toBe(3);
     const ops = await raptr.call("database_queries", { id });
     expect(ops[0]?.query).toMatch(/"find"/);
+  });
+
+  it("makes MySQL databases like MariaDB's, and sets plugins up only for their engines", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const my = await raptr.call("database_create", {
+      label: "litebans",
+      server: "smp",
+      engine: "mysql",
+    });
+    expect(my).toMatchObject({ id: "mysql/smp_litebans", engine: "mysql" });
+    const host = (await raptr.call("db_hosts_list")).find((h) => h.id === "mysql");
+    expect(host).toMatchObject({ name: "MySQL", port: 14306, memory_mb: 512, version: "8.4" });
+    const second = await raptr.call("db_host_create", { engine: "mysql" });
+    expect(second).toMatchObject({ id: "mysql-2", port: 14307 });
+    const conn = await raptr.call("database_connection", {
+      id: "mysql/smp_litebans",
+      server: "smp",
+    });
+    expect(conn.url).toBe("mysql://smp_litebans@127.0.0.1:14306/smp_litebans");
+    expect(conn.variables).toContain("LITEBANS_DB_PASSWORD");
+    const updates = await raptr.call("db_host_updates", { id: "mysql" });
+    expect(updates).toMatchObject({ version: "8.4", release: "8.4.11" });
+
+    // The browser treats it like MariaDB.
+    const missing = await raptr
+      .call("database_query", { id: "mysql/smp_litebans", sql: "SELECT * FROM `missing`" })
+      .catch((e) => e);
+    expect((missing as RpcError).message).toMatch(/Table 'smp_litebans\.missing' doesn't exist/);
+    const reader = await raptr.call("database_reader_add", { id: "mysql/smp_litebans" });
+    expect(reader.url).toMatch(/^mysql:\/\/smp_litebans_ro@127\.0\.0\.1:14306\/smp_litebans$/);
+
+    // Each plugin says which engines it works with.
+    const plugins = await raptr.call("database_plugins", { server: "smp" });
+    const engines = Object.fromEntries(plugins.map((p) => [p.id, p.engines]));
+    expect(engines.luckperms).toEqual(["mariadb", "mysql", "postgres", "mongodb"]);
+    expect(engines.litebans).toEqual(["mariadb", "mysql", "postgres"]);
+    expect(engines.coreprotect).toEqual(["mariadb", "mysql"]);
+    expect(engines.plan).toEqual(["mariadb", "mysql"]);
+    const used = await raptr.call("database_use_plugin", {
+      id: "mysql/smp_litebans",
+      server: "smp",
+      plugin: "litebans",
+      confirm: true,
+    });
+    expect(used.message).toBeTruthy();
+    await raptr.call("database_create", { label: "plan", server: "smp", engine: "postgres" });
+    const refused = await raptr
+      .call("database_use_plugin", {
+        id: "postgres/smp_plan",
+        server: "smp",
+        plugin: "plan",
+        start_empty: true,
+        confirm: true,
+      })
+      .catch((e) => e);
+    expect((refused as RpcError).message).toBe(
+      "Plan works with MariaDB or MySQL databases, and postgres/smp_plan is a PostgreSQL one. Make a MariaDB database for it.",
+    );
+
+    // Other computers: MySQL's own TLS form, from port 34306.
+    const saved = await raptr.call("db_host_reach_set", {
+      id: "mysql",
+      mode: "lan",
+      allow: [{ address: "192.168.1.0/24", note: "" }],
+      confirm: true,
+    });
+    expect(saved.reach.port).toBe(34306);
+    const c = saved.reach.connections[0];
+    expect(c?.url).toMatch(
+      /^mysql:\/\/smp_litebans@[^/]+:34306\/smp_litebans\?ssl-mode=VERIFY_IDENTITY&ssl-ca=raptr-mysql-ca\.pem$/,
+    );
+    expect(c?.command).toMatch(
+      /^mysql --host=\S+ --port=34306 --user=smp_litebans --password --ssl-ca=raptr-mysql-ca\.pem --ssl-mode=VERIFY_IDENTITY smp_litebans$/,
+    );
+    expect((await raptr.call("db_host_ca", { id: "mysql" })).file_name).toBe("raptr-mysql-ca.pem");
   });
 
   it("watches a database host's health and follows its backups", async () => {

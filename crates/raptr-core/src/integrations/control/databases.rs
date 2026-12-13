@@ -58,6 +58,7 @@ fn done(message: impl Into<String>) -> RpcResult {
 fn engine(e: DbEngine) -> p::DbEngine {
     match e {
         DbEngine::Mariadb => p::DbEngine::Mariadb,
+        DbEngine::Mysql => p::DbEngine::Mysql,
         DbEngine::Postgres => p::DbEngine::Postgres,
         DbEngine::Valkey => p::DbEngine::Valkey,
         DbEngine::Mongodb => p::DbEngine::Mongodb,
@@ -67,6 +68,7 @@ fn engine(e: DbEngine) -> p::DbEngine {
 fn from_protocol(e: p::DbEngine) -> DbEngine {
     match e {
         p::DbEngine::Mariadb => DbEngine::Mariadb,
+        p::DbEngine::Mysql => DbEngine::Mysql,
         p::DbEngine::Postgres => DbEngine::Postgres,
         p::DbEngine::Valkey => DbEngine::Valkey,
         p::DbEngine::Mongodb => DbEngine::Mongodb,

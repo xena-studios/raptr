@@ -1,5 +1,5 @@
-// The fake engine's database browser: a few tables of made-up rows for MariaDB and
-// PostgreSQL databases (LuckPerms' for smp_luckperms), a tiny SQL reader for the editor
+// The fake engine's database browser: a few tables of made-up rows for MariaDB, MySQL
+// and PostgreSQL databases (LuckPerms' for smp_luckperms), a tiny SQL reader for the editor
 // (SELECT * FROM a table, and changes refused unless allowed, like the engine), running
 // queries, Valkey keys of each type, MongoDB documents (in ./documents) and read-only
 // users. All in memory.
@@ -12,7 +12,7 @@ type Result<M extends MethodName> = Methods[M]["result"];
 type Params<M extends MethodName> = Methods[M]["params"];
 type Structure = Result<"database_table">;
 type KeyType = Result<"database_keys">["keys"][number]["type"];
-type Engine = "mariadb" | "postgres" | "valkey" | "mongodb";
+type Engine = Result<"db_hosts_list">[number]["engine"];
 
 /** What the browser needs to know of a database, from the fake databases. */
 export interface BrowserWorld {
@@ -108,7 +108,14 @@ function sampleTables(engine: Engine): Map<string, FakeTable> {
       primary_key: [],
       indexes: [],
     },
-    rows: [["1765540000", "jeb_ promoted Notch\tto default"]],
+    // Long enough to page through.
+    rows: [
+      ["1765540000", "jeb_ promoted Notch\tto default"],
+      ...Array.from({ length: 1233 }, (_, i) => [
+        String(1765540060 + i * 60),
+        `Notch set luckperms.test.${i + 1} for Dinnerbone`,
+      ]),
+    ],
   };
   return new Map([
     [players.structure.name, players],
@@ -376,9 +383,14 @@ export class FakeBrowser {
       .map((s) => s.trim())
       .filter(Boolean);
     if (!statements.length) throw failed("There's no SQL to run.");
+    const page = p.page ?? null;
+    if (page && p.write)
+      throw failed("Only read-only SQL is shown a page at a time: it runs again for each page.");
     const results: Result<"database_query">["results"] = [];
+    const done = { statement: 0, result: 1, offset: 0, more: false, total: null };
     statements.forEach((s, i) => {
       const n = i + 1;
+      if (page && n > page.statement) return;
       if (/^(commit|rollback|begin|start|end|abort)\b/i.test(s) && !p.write)
         throw failed(
           `Statement ${n} is ${s.split(/\s/)[0]?.toUpperCase()}, and the query is read-only. Allow changes to run it.`,
@@ -394,7 +406,7 @@ export class FakeBrowser {
               ? `Statement ${n}: cannot execute ${s.split(/\s/)[0]?.toUpperCase()} in a read-only transaction. The query is read-only: allow changes to run it.`
               : `Statement ${n}: Cannot execute statement in a READ ONLY transaction (1792 (25006)). The query is read-only: allow changes to run it.`,
           );
-        results.push({ statement: n, columns: [], rows: [], cells: [], affected: 1, more: false });
+        results.push({ ...done, statement: n, columns: [], rows: [], cells: [], affected: 1 });
         return;
       }
       const from = /^select\s+\*\s+from\s+[`"]?(\w+)[`"]?/i.exec(s);
@@ -406,31 +418,50 @@ export class FakeBrowser {
               ? `Statement ${n}: relation "${from[1]}" does not exist`
               : `Statement ${n}: Table '${info.name}.${from[1]}' doesn't exist (1146 (42S02))`,
           );
-        const max = p.max_rows ?? 500;
+        const max = Math.min(p.max_rows ?? 500, 5000);
+        const offset = page?.statement === n ? page.offset : 0;
         results.push({
           statement: n,
+          result: 1,
           columns: t.structure.columns.map((c) => c.name),
-          rows: t.rows.slice(0, max),
+          rows: t.rows.slice(offset, offset + max),
           cells: [],
           affected: null,
-          more: t.rows.length > max,
+          more: t.rows.length > offset + max,
+          offset,
+          total: t.rows.length,
         });
         return;
       }
       const select = /^select\s+(.+)$/is.exec(s);
       if (select?.[1]) {
         results.push({
+          ...done,
           statement: n,
           columns: [select[1].trim()],
           rows: [[select[1].trim().replace(/^'(.*)'$/, "$1")]],
           cells: [],
           affected: null,
-          more: false,
+          total: 1,
         });
         return;
       }
-      results.push({ statement: n, columns: [], rows: [], cells: [], affected: 0, more: false });
+      results.push({ ...done, statement: n, columns: [], rows: [], cells: [], affected: 0 });
     });
+    if (page) {
+      const one = results.find((r) => r.statement === page.statement && r.result === page.result);
+      if (!one?.columns.length)
+        throw failed(
+          `Statement ${page.statement} has no result ${page.result} any more (its rows may have changed). Run it again.`,
+        );
+      return {
+        results: [one],
+        statements: statements.length,
+        user: p.as_reader ? (this.readers.get(p.id)?.user ?? info.user) : info.user,
+        read_only: true,
+        elapsed_ms: 9,
+      };
+    }
     return {
       results,
       statements: statements.length,
@@ -557,9 +588,13 @@ export class FakeBrowser {
     const r = this.readers.get(id);
     if (!r) return null;
     const info = this.world.info(id);
-    const scheme = { mariadb: "mysql", postgres: "postgres", valkey: "redis", mongodb: "mongodb" }[
-      info.engine
-    ];
+    const scheme = {
+      mariadb: "mysql",
+      mysql: "mysql",
+      postgres: "postgres",
+      valkey: "redis",
+      mongodb: "mongodb",
+    }[info.engine];
     const url =
       info.engine === "valkey"
         ? `redis://${r.user}@127.0.0.1:${info.port}`
