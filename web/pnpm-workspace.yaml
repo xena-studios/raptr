@@ -4,3 +4,6 @@ packages:
 # Install scripts allowed to run: esbuild fetches its native binary (Vite and Vitest).
 allowBuilds:
   esbuild: true
+# monaco-editor pins an older DOMPurify with known template-bypass advisories.
+overrides:
+  dompurify: 3.5.0
