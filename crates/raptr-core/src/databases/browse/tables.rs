@@ -1,4 +1,4 @@
-//! MariaDB's and PostgreSQL's tables: listed, their structure, a page of rows, one row
+//! MariaDB's, MySQL's and PostgreSQL's tables: listed, their structure, a page of rows, one row
 //! changed, added or deleted by its primary key, and the SQL editor. All as the
 //! database's own user (or its read-only user), read-only unless it's a change.
 
@@ -80,7 +80,7 @@ fn number(value: Option<String>) -> Option<u64> {
 pub(crate) async fn tables(inner: &Arc<Inner>, t: &Target) -> Result<Vec<DbTable>> {
     let engine = sql_engine(t)?;
     let statement = match engine {
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS, DATA_LENGTH + INDEX_LENGTH \
              FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME"
                 .to_string()
@@ -97,7 +97,7 @@ pub(crate) async fn tables(inner: &Arc<Inner>, t: &Target) -> Result<Vec<DbTable
     let mut found = Vec::new();
     for r in 0..set.rows.len() {
         let table = match engine {
-            DbEngine::Mariadb => DbTable {
+            DbEngine::Mariadb | DbEngine::Mysql => DbTable {
                 name: text(&set, r, 0).unwrap_or_default(),
                 schema: None,
                 kind: if text(&set, r, 1).is_some_and(|k| k.contains("VIEW")) {
@@ -146,7 +146,7 @@ pub(crate) async fn structure(
 ) -> Result<DbTableStructure> {
     let engine = sql_engine(t)?;
     let statements = match engine {
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             let name = sql::literal(engine, table).map_err(Error::InvalidState)?;
             vec![
                 format!(
@@ -198,7 +198,7 @@ pub(crate) async fn structure(
     let mut columns = Vec::new();
     for r in 0..cols.rows.len() {
         let column = match engine {
-            DbEngine::Mariadb => {
+            DbEngine::Mariadb | DbEngine::Mysql => {
                 let extra = text(cols, r, 4).unwrap_or_default().to_lowercase();
                 let data_type = text(cols, r, 5).unwrap_or_default().to_lowercase();
                 DbColumn {
@@ -206,7 +206,10 @@ pub(crate) async fn structure(
                     data_type: text(cols, r, 1).unwrap_or_default(),
                     nullable: text(cols, r, 2).as_deref() == Some("YES"),
                     default: text(cols, r, 3).filter(|d| d != "NULL"),
-                    auto: extra.contains("auto_increment") || extra.contains("generated"),
+                    // MySQL marks a column with an expression for its default
+                    // DEFAULT_GENERATED: that one can still be set.
+                    auto: extra.contains("auto_increment")
+                        || (extra.contains("generated") && !extra.contains("default_generated")),
                     binary: data_type.contains("binary")
                         || data_type.contains("blob")
                         || data_type == "bit",
@@ -227,7 +230,7 @@ pub(crate) async fn structure(
     for r in 0..idx.rows.len() {
         let name = text(idx, r, 0).unwrap_or_default();
         let column = match engine {
-            DbEngine::Mariadb => text(idx, r, 2),
+            DbEngine::Mariadb | DbEngine::Mysql => text(idx, r, 2),
             _ => text(idx, r, 3),
         }
         .unwrap_or_default();
@@ -236,7 +239,9 @@ pub(crate) async fn structure(
             continue;
         }
         let (unique, primary) = match engine {
-            DbEngine::Mariadb => (text(idx, r, 1).as_deref() == Some("0"), name == "PRIMARY"),
+            DbEngine::Mariadb | DbEngine::Mysql => {
+                (text(idx, r, 1).as_deref() == Some("0"), name == "PRIMARY")
+            }
             _ => (yes(text(idx, r, 1)), yes(text(idx, r, 2))),
         };
         indexes.push(DbIndex {
@@ -688,7 +693,7 @@ pub(crate) async fn running(inner: &Arc<Inner>, t: &Target) -> Result<Vec<DbRunn
     let users = user_list(engine, &users_of(inner, t));
     // Tab-separated, the SQL as base64: it may hold tabs and line breaks.
     let statement = match engine {
-        DbEngine::Mariadb => format!(
+        DbEngine::Mariadb | DbEngine::Mysql => format!(
             "SELECT ID, USER, COMMAND, TIME, REPLACE(COALESCE(TO_BASE64(LEFT(INFO, 1000)), ''), \
              '\\n', '') FROM information_schema.PROCESSLIST WHERE USER IN ({users}) ORDER BY \
              TIME DESC;\n"
@@ -740,7 +745,7 @@ pub(crate) async fn kill(inner: &Arc<Inner>, t: &Target, process: &str) -> Resul
     let users = user_list(engine, &users_of(inner, t));
     let gone = || Error::InvalidState("That query isn't running any more.".into());
     match engine {
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             let theirs = host::admin_sql(
                 inner,
                 &t.host,

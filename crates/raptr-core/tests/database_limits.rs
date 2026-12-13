@@ -108,14 +108,26 @@ fn wait_job(job: u64) -> DatabaseJob {
 /// DELIMITER lines) and from an imported file; the client's own commands still refused.
 #[test]
 fn mariadb_delimiter_in_the_editor_and_imports() {
-    if !enabled() {
-        return;
+    if enabled() {
+        delimiter_in_the_editor_and_imports(DbEngine::Mariadb);
     }
+}
+
+#[test]
+fn mysql_delimiter_in_the_editor_and_imports() {
+    if enabled() {
+        delimiter_in_the_editor_and_imports(DbEngine::Mysql);
+    }
+}
+
+/// MariaDB's or MySQL's DELIMITER lines, from the editor and an import, and big results
+/// a page at a time.
+fn delimiter_in_the_editor_and_imports(engine: DbEngine) {
     let (dir, core) = common::setup_empty();
     let paths = Paths::at(dir.path().to_path_buf());
     let _cleanup = Cleanup(host::scope(&paths));
     let db = core
-        .block_on(core.create_database_with(Some(DbEngine::Mariadb), None, "shop", None))
+        .block_on(core.create_database_with(Some(engine), None, "shop", None))
         .unwrap();
     let id = db.id.as_str();
     let out = run(
@@ -140,7 +152,8 @@ fn mariadb_delimiter_in_the_editor_and_imports() {
     // Read-only, a procedure can't be called; the client's commands never run.
     assert!(run(&core, id, "CALL add_row(2)", Default::default()).is_err());
     let e = run(&core, id, "DELIMITER //\nsystem id//", write()).unwrap_err();
-    assert!(e.to_string().contains("mariadb client"), "{e}");
+    let client = raptr_core::databases::engines::client(engine);
+    assert!(e.to_string().contains(&format!("{client} client")), "{e}");
     let e = run(&core, id, "DELIMITER $$\nSELECT 1 \\! id$$", write()).unwrap_err();
     assert!(e.to_string().contains('\\'), "{e}");
 
@@ -160,7 +173,17 @@ fn mariadb_delimiter_in_the_editor_and_imports() {
     assert_eq!(done.state, DatabaseJobState::Done, "{done:?}");
     let out = run(&core, id, "SELECT v FROM t ORDER BY id", Default::default()).unwrap();
     assert_eq!(values(&out), ["A;B,X;Y,Z"]);
-    big_results_come_a_page_at_a_time(&core, id, "SELECT seq FROM seq_1_to_200000");
+    let numbers = match engine {
+        DbEngine::Mysql => {
+            "WITH d (n) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 \
+             UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 \
+             UNION ALL SELECT 8 UNION ALL SELECT 9) SELECT 1 + a.n + 10 * b.n + 100 * c.n + \
+             1000 * e.n + 10000 * f.n + 100000 * g.n AS seq FROM d a, d b, d c, d e, d f, \
+             (SELECT 0 AS n UNION ALL SELECT 1) g ORDER BY seq"
+        }
+        _ => "SELECT seq FROM seq_1_to_200000",
+    };
+    big_results_come_a_page_at_a_time(&core, id, numbers);
 }
 
 /// A result far bigger than a page: read through and counted, a page kept, the next
@@ -425,18 +448,31 @@ fn edit_state(paths: &Paths, f: impl FnOnce(&mut serde_json::Value)) {
 /// backup from before put back) when it was going back. Never the new image unchecked.
 #[test]
 fn a_patch_update_cut_short_is_finished_or_rolled_back() {
+    if enabled() {
+        patch_cut_short(DbEngine::Mariadb, "11.4.13", "11.4.14");
+    }
+}
+
+/// The same for MySQL, whose check after the update is `CHECK TABLE`.
+#[test]
+fn a_mysql_patch_update_cut_short_is_finished_or_rolled_back() {
+    if enabled() {
+        patch_cut_short(DbEngine::Mysql, "8.4.10", "8.4.11");
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn patch_cut_short(engine: DbEngine, from: &str, to: &str) {
     use raptr_core::databases::api::HostAction;
     use raptr_core::databases::updates::{self, UpdateState};
-    if !enabled() {
-        return;
-    }
+    let host_id = engine.id();
     let (dir, core) = common::setup_empty();
     let paths = Paths::at(dir.path().to_path_buf());
     let _cleanup = Cleanup(host::scope(&paths));
-    core.block_on(core.create_db_host(None, DbEngine::Mariadb, None, Some("11.4.13".into())))
+    core.block_on(core.create_db_host(None, engine, None, Some(from.into())))
         .unwrap();
     let db = core
-        .block_on(core.create_database_with(None, Some("mariadb".into()), "kept", None))
+        .block_on(core.create_database_with(None, Some(host_id.into()), "kept", None))
         .unwrap();
     run(
         &core,
@@ -448,17 +484,17 @@ fn a_patch_update_cut_short_is_finished_or_rolled_back() {
     let old_image = core
         .db_hosts()
         .into_iter()
-        .find(|h| h.host.id == "mariadb")
+        .find(|h| h.host.id == host_id)
         .unwrap()
         .host
         .image;
-    let new_image = raptr_core::databases::versions::find(DbEngine::Mariadb, &old_image)
+    let new_image = raptr_core::databases::versions::find(engine, &old_image)
         .and_then(|(line, _)| line.releases.last().cloned())
         .unwrap()
         .image;
     assert_ne!(old_image, new_image);
-    let backup = core.block_on(core.backup_db_host("mariadb")).unwrap();
-    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+    let backup = core.block_on(core.backup_db_host(host_id)).unwrap();
+    core.block_on(core.db_host_power(host_id, HostAction::Stop))
         .unwrap();
     drop(core);
 
@@ -468,10 +504,10 @@ fn a_patch_update_cut_short_is_finished_or_rolled_back() {
         move |state: &mut serde_json::Value| {
             state["hosts"][0]["image"] = new.clone().into();
             state["patches"] = serde_json::json!([{
-                "host": "mariadb",
-                "from": "11.4.13",
+                "host": host_id,
+                "from": from,
                 "from_image": old,
-                "to": "11.4.14",
+                "to": to,
                 "to_image": new,
                 "backup": backup,
                 "going_back": going_back,
@@ -480,41 +516,44 @@ fn a_patch_update_cut_short_is_finished_or_rolled_back() {
     };
     edit_state(&paths, cut_short(false));
     let core = Core::new(paths.clone()).unwrap();
-    core.block_on(core.db_host_power("mariadb", HostAction::Start))
+    core.block_on(core.db_host_power(host_id, HostAction::Start))
         .unwrap();
     let h = core
         .db_hosts()
         .into_iter()
-        .find(|h| h.host.id == "mariadb")
+        .find(|h| h.host.id == host_id)
         .unwrap();
-    assert_eq!(updates::running_version(&h.host), "11.4.14");
-    let p = core.db_host_updates("mariadb").unwrap().progress.unwrap();
+    assert_eq!(updates::running_version(&h.host), to);
+    let p = core.db_host_updates(host_id).unwrap().progress.unwrap();
     assert_eq!(p.state, UpdateState::Done, "{p:?}");
     assert!(
-        p.steps.iter().any(|s| s.starts_with("Checking 11.4.14")),
+        p.steps
+            .iter()
+            .any(|s| s.starts_with(&format!("Checking {to}"))),
         "{p:?}"
     );
     let out = run(&core, &db.id, "SELECT v FROM t", Default::default()).unwrap();
     assert_eq!(values(&out), ["one"]);
     run(&core, &db.id, "INSERT INTO t VALUES (2, 'after')", write()).unwrap();
-    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+    core.block_on(core.db_host_power(host_id, HostAction::Stop))
         .unwrap();
     drop(core);
     let state = std::fs::read_to_string(paths.root().join("databases/state.json")).unwrap();
     assert!(!state.contains("\"patches\""), "{state}");
 
-    // Closed while going back: back on 11.4.13, with the backup from before put back.
+    // Closed while going back: back on the old release, with the backup from before put
+    // back.
     edit_state(&paths, cut_short(true));
     let core = Core::new(paths.clone()).unwrap();
-    core.block_on(core.db_host_power("mariadb", HostAction::Start))
+    core.block_on(core.db_host_power(host_id, HostAction::Start))
         .unwrap();
     let h = core
         .db_hosts()
         .into_iter()
-        .find(|h| h.host.id == "mariadb")
+        .find(|h| h.host.id == host_id)
         .unwrap();
-    assert_eq!(updates::running_version(&h.host), "11.4.13");
-    let p = core.db_host_updates("mariadb").unwrap().progress.unwrap();
+    assert_eq!(updates::running_version(&h.host), from);
+    let p = core.db_host_updates(host_id).unwrap().progress.unwrap();
     assert_eq!(p.state, UpdateState::RolledBack, "{p:?}");
     let out = run(
         &core,
@@ -524,7 +563,7 @@ fn a_patch_update_cut_short_is_finished_or_rolled_back() {
     )
     .unwrap();
     assert_eq!(values(&out), ["one"]);
-    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+    core.block_on(core.db_host_power(host_id, HostAction::Stop))
         .unwrap();
     drop(core);
 
@@ -536,29 +575,32 @@ fn a_patch_update_cut_short_is_finished_or_rolled_back() {
         updates::fail_next_check(paths);
         updates::fail_next_check(paths);
         let e = core
-            .block_on(core.db_host_power("mariadb", HostAction::Start))
+            .block_on(core.db_host_power(host_id, HostAction::Start))
             .unwrap_err();
-        assert!(e.to_string().contains("Before update to 11.4.14"), "{e}");
-        let p = core.db_host_updates("mariadb").unwrap().progress.unwrap();
+        assert!(
+            e.to_string().contains(&format!("Before update to {to}")),
+            "{e}"
+        );
+        let p = core.db_host_updates(host_id).unwrap().progress.unwrap();
         assert_eq!(p.state, UpdateState::Failed, "{p:?}");
         core
     };
     let core = failing_going_back(&paths);
-    core.block_on(core.restore_db_host("mariadb", &backup.name))
+    core.block_on(core.restore_db_host(host_id, &backup.name))
         .unwrap();
     let state = std::fs::read_to_string(paths.root().join("databases/state.json")).unwrap();
     assert!(!state.contains("\"patches\""), "{state}");
-    core.block_on(core.db_host_power("mariadb", HostAction::Restart))
+    core.block_on(core.db_host_power(host_id, HostAction::Restart))
         .unwrap();
     let out = run(&core, &db.id, "SELECT v FROM t", Default::default()).unwrap();
     assert_eq!(values(&out), ["one"]);
-    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+    core.block_on(core.db_host_power(host_id, HostAction::Stop))
         .unwrap();
     drop(core);
 
     // Or the host deleted, its update with it.
     let core = failing_going_back(&paths);
-    core.block_on(core.delete_db_host("mariadb")).unwrap();
+    core.block_on(core.delete_db_host(host_id)).unwrap();
     let state = std::fs::read_to_string(paths.root().join("databases/state.json")).unwrap();
     assert!(!state.contains("\"patches\""), "{state}");
 }

@@ -1,7 +1,7 @@
 // A server's Databases tab: the databases it uses, with how it reaches each (its address
 // depends on how the server runs), the variables it gets, the password and Unlink; "New
-// database" (one click: Raptr makes the MariaDB host the first time; PostgreSQL and Valkey
-// a choice away), "Link an existing one", and "Use for a plugin" for plugins whose
+// database" (one click: Raptr makes the MariaDB host the first time; MySQL, PostgreSQL and
+// Valkey a choice away), "Link an existing one", and "Use for a plugin" for plugins whose
 // database settings Raptr can write.
 import type { DatabasePluginsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
@@ -26,6 +26,7 @@ import {
   ENGINES,
   type Engine,
   engineInfo,
+  enginesList,
   HostNotice,
 } from "../databases/shared";
 import { DatabaseTools } from "../databases/tools";
@@ -83,12 +84,12 @@ export default function DatabasesTab({ server }: { server: ServerDetails }) {
         >
           <ul className="divide-y rounded-lg border bg-card">
             {installed.map((p) => (
-              // Raptr writes plugins' MariaDB settings so far.
+              // Only the databases of an engine Raptr can set the plugin up for.
               <PluginRow
                 key={p.id}
                 plugin={p}
                 server={server}
-                linked={list.filter((d) => d.engine === "mariadb")}
+                linked={list.filter((d) => p.engines.includes(d.engine))}
               />
             ))}
           </ul>
@@ -402,7 +403,9 @@ function PluginRow({
         </p>
       </div>
       {linked.length === 0 ? (
-        <span className="text-xs text-muted-foreground">Make a database above first.</span>
+        <span className="text-xs text-muted-foreground">
+          Works with {enginesList(p.engines)} databases. Make one above first.
+        </span>
       ) : (
         <div className="flex items-center gap-2">
           {linked.length > 1 && (

@@ -66,12 +66,12 @@ fn enabled() -> bool {
 /// Runs SQL as a database user over TCP from inside the host's container.
 fn sql(engine: DbEngine, container: &str, user: &str, password: &str, db: &str, q: &str) -> Output {
     match engine {
-        DbEngine::Mariadb => docker(&[
+        DbEngine::Mariadb | DbEngine::Mysql => docker(&[
             "exec",
             "-e",
             &format!("MYSQL_PWD={password}"),
             container,
-            "mariadb",
+            raptr_core::databases::engines::client(engine),
             "-h127.0.0.1",
             "-P3306",
             &format!("-u{user}"),
@@ -195,7 +195,8 @@ fn mariadb_patch_update_rollback_major_move_and_go_back() {
         "mariadb",
         &db.id,
         &paths,
-        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT) ENGINE=InnoDB; INSERT INTO t VALUES (1, 'one'), (2, 'two');",
+        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT) ENGINE=InnoDB; INSERT INTO t VALUES (1, 'one'), (2, 'two'); \
+         CREATE TABLE `back\\slash` (id INT); CREATE TABLE `new\nline\ttab` (id INT);",
     );
     let u = core.db_host_updates("mariadb").unwrap();
     assert_eq!(u.running, "11.4.13");
@@ -281,6 +282,76 @@ fn mariadb_patch_update_rollback_major_move_and_go_back() {
     assert_eq!(rows(e, &core, "mariadb", &db.id, &paths), "one,two");
     assert!(!volume_exists(&new_volume));
     assert!(labels(&core, "mariadb").contains(&"Before going back to 11.4".to_string()));
+}
+
+/// MySQL has one line (8.4 LTS): patch updates, with a rollback, and no major moves.
+#[test]
+fn mysql_patch_update_and_rollback() {
+    if !enabled() {
+        return;
+    }
+    let (dir, core, server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let e = DbEngine::Mysql;
+    let made = core
+        .block_on(core.create_db_host(None, e, None, Some("8.4.10".into())))
+        .unwrap();
+    assert_eq!((made.id.as_str(), made.version.as_str()), ("mysql", "8.4"));
+    let db = core
+        .block_on(core.create_database(Some("mysql".into()), "kept", Some(server)))
+        .unwrap();
+    insert(
+        e,
+        &core,
+        "mysql",
+        &db.id,
+        &paths,
+        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT) ENGINE=InnoDB; INSERT INTO t VALUES (1, 'one'), (2, 'two');",
+    );
+    // Tables whose names hold a backslash, a tab and a line break still check clean.
+    insert(
+        e,
+        &core,
+        "mysql",
+        &db.id,
+        &paths,
+        "CREATE TABLE `back\\slash` (id INT); CREATE TABLE `new\nline\ttab` (id INT);",
+    );
+    let u = core.db_host_updates("mysql").unwrap();
+    assert_eq!(u.running, "8.4.10");
+    assert_eq!(u.patch.as_deref(), Some("8.4.11"));
+    assert!(u.majors.is_empty(), "{:?}", u.majors);
+
+    // A check that fails: back on 8.4.10 (with the dump, since MySQL upgraded its
+    // files), data as it was.
+    updates::fail_next_check(&paths);
+    let (state, message) = update(&core, "mysql", None);
+    assert_eq!(state, UpdateState::RolledBack, "{message}");
+    assert!(message.contains("back on 8.4.10"), "{message}");
+    let h = host_of(&core, "mysql");
+    assert_eq!(h.state, HostState::Running, "{:?}", h.last_error);
+    assert_eq!(updates::running_version(&h.host), "8.4.10");
+    assert_eq!(rows(e, &core, "mysql", &db.id, &paths), "one,two");
+
+    // The update keeps the data, and mysqlcheck finds its tables clean.
+    let (state, message) = update(&core, "mysql", None);
+    assert_eq!(state, UpdateState::Done, "{message}");
+    let steps = core
+        .db_host_updates("mysql")
+        .unwrap()
+        .progress
+        .unwrap()
+        .steps;
+    assert!(
+        steps.iter().any(|s| s.ends_with("3 tables check clean")),
+        "{steps:?}"
+    );
+    let h = host_of(&core, "mysql");
+    assert_eq!(updates::running_version(&h.host), "8.4.11");
+    assert_eq!(rows(e, &core, "mysql", &db.id, &paths), "one,two");
+    assert_eq!(core.db_host_updates("mysql").unwrap().patch, None);
+    assert!(labels(&core, "mysql").contains(&"Before update to 8.4.11".to_string()));
 }
 
 #[test]

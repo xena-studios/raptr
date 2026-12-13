@@ -13,7 +13,9 @@
 //! reach nothing.
 //!
 //! - **MariaDB** reads the SQL from stdin, with `--sandbox` (no commands that reach
-//!   files or a shell) and `--local-infile=0`.
+//!   files or a shell) and `--local-infile=0`. **MySQL**'s client has no sandbox: its own
+//!   commands are off instead (`--skip-commands`, `--skip-system-command`): only
+//!   `delimiter` and `\C` stay, and `use` goes to the server as SQL.
 //! - **PostgreSQL** gets each statement as its own `-c` argument: `psql` sends a `-c`
 //!   that isn't a backslash command to the server as it is, so its own lexer (and its
 //!   backslash commands, variables and `\gexec`) never sees the SQL. A statement that
@@ -28,12 +30,13 @@
 //! only when it isn't running, marked busy so it isn't stopped meanwhile, and let go
 //! after as a linked server does.
 //!
-//! A query has a time limit, set in the engine (MariaDB's `max_statement_time`,
-//! PostgreSQL's `statement_timeout`) and kept by Raptr too. Its output is read as it
-//! comes (`stream`), a page of each result kept: past the time limit, once a later page
-//! it asked for is there, or for a single value too long to read, the client is left,
-//! its connection ended by the admin (by the connection's id, which the run prints
-//! first) and its process in the container ended.
+//! A query has a time limit, set in the engine (MariaDB's `max_statement_time`, MySQL's
+//! `max_execution_time` for `SELECT`s, PostgreSQL's `statement_timeout`) and kept by
+//! Raptr too. Its output is read as it comes (`stream`), a page of each result kept:
+//! past the time limit, once a later page it asked for is there, or for a single value
+//! too long to read, the client is left, its connection ended by the admin (by the
+//! connection's id, which the run prints first) and its process in the container
+//! ended.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -172,7 +175,7 @@ fn run_folder() -> String {
 const SIGN_IN: &str = "sign-in";
 
 /// `program` (with its arguments) as `nobody` in a new folder `folder`, writing its pid
-/// there: MariaDB and PostgreSQL read the sign-in file from stdin's first lines (up to
+/// there: MariaDB, MySQL and PostgreSQL read the sign-in file from stdin's first lines (up to
 /// an empty one), Valkey its password from the first line.
 fn wrapped(engine: DbEngine, folder: &str, program: Vec<String>) -> Vec<String> {
     let sign_in = match engine {
@@ -221,25 +224,30 @@ fn client(
     let port = engines::spec(t.host.engine).port.to_string();
     let file = format!("{folder}/{SIGN_IN}");
     let program = match t.host.engine {
-        DbEngine::Mariadb => vec![
-            // Only this file (it must come first): nothing else the container has.
-            format!("--defaults-file={file}"),
-            "--protocol=tcp".into(),
-            "--host=127.0.0.1".into(),
-            format!("--port={port}"),
-            format!("--user={}", t.user),
-            format!("--database={}", t.database.name),
-            "--default-character-set=utf8mb4".into(),
-            "--xml".into(),
-            "--binary-as-hex".into(),
+        DbEngine::Mariadb | DbEngine::Mysql => [
+            vec![
+                // Only this file (it must come first): nothing else the container has.
+                format!("--defaults-file={file}"),
+                "--protocol=tcp".into(),
+                "--host=127.0.0.1".into(),
+                format!("--port={port}"),
+                format!("--user={}", t.user),
+                format!("--database={}", t.database.name),
+                "--default-character-set=utf8mb4".into(),
+                "--xml".into(),
+                "--binary-as-hex".into(),
+            ],
             // Nothing that reaches the container's files or a shell.
-            "--sandbox".into(),
-            "--local-infile=0".into(),
-            // Each result as soon as it's there (the connection's id first), its rows
-            // as they come, never all of them held by the client.
-            "--unbuffered".into(),
-            "--quick".into(),
-        ],
+            engines::sandbox_args(t.host.engine),
+            vec![
+                "--local-infile=0".into(),
+                // Each result as soon as it's there (the connection's id first), its
+                // rows as they come, never all of them held by the client.
+                "--unbuffered".into(),
+                "--quick".into(),
+            ],
+        ]
+        .concat(),
         DbEngine::Postgres => {
             let mut info = format!(
                 "host=127.0.0.1 port={port} user={} dbname={} application_name={} \
@@ -275,7 +283,7 @@ fn client(
         ],
     };
     let name = match t.host.engine {
-        DbEngine::Mariadb => "mariadb",
+        DbEngine::Mariadb | DbEngine::Mysql => engines::client(t.host.engine),
         DbEngine::Postgres => "psql",
         DbEngine::Valkey => "valkey-cli",
     };
@@ -513,9 +521,14 @@ async fn sql_once(
     let mut script = String::new();
     let mut commands = Vec::new();
     match t.host.engine {
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             script.push_str("SELECT CONNECTION_ID() AS raptr_connection;\n");
-            script.push_str(&format!("SET SESSION max_statement_time = {secs};\n"));
+            if t.host.engine == DbEngine::Mysql {
+                let ms = secs * 1000;
+                script.push_str(&format!("SET SESSION max_execution_time = {ms};\n"));
+            } else {
+                script.push_str(&format!("SET SESSION max_statement_time = {secs};\n"));
+            }
             if read_only {
                 script
                     .push_str("SET SESSION TRANSACTION READ ONLY;\nSTART TRANSACTION READ ONLY;\n");
@@ -569,7 +582,7 @@ async fn sql_once(
     }
     let cmd = client(t, read_only, &app_name, &folder, &commands);
     let reader = match t.host.engine {
-        DbEngine::Mariadb => Reader::Mariadb(MariadbReader::new(&mark)),
+        DbEngine::Mariadb | DbEngine::Mysql => Reader::Mariadb(MariadbReader::new(&mark)),
         _ => Reader::Postgres(PsqlReader::new(&mark, &null)),
     };
     let mut sink = Streamed {
@@ -672,7 +685,7 @@ fn engine_error(engine: DbEngine, stderr: &str, done: usize, secs: u64, read_onl
         .unwrap_or(stderr)
         .trim();
     let text = match engine {
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             // "ERROR 1792 (25006) at line 7: Cannot execute…"
             match line.split_once(": ") {
                 Some((head, rest)) if head.starts_with("ERROR") => {
@@ -688,7 +701,10 @@ fn engine_error(engine: DbEngine, stderr: &str, done: usize, secs: u64, read_onl
             rest.to_string()
         }
     };
-    if text.contains("max_statement_time") || text.contains("statement timeout") {
+    if text.contains("max_statement_time")
+        || text.contains("maximum statement execution time")
+        || text.contains("statement timeout")
+    {
         return timed_out(done, secs);
     }
     let text = if text.is_empty() {
@@ -714,9 +730,9 @@ fn engine_error(engine: DbEngine, stderr: &str, done: usize, secs: u64, read_onl
 /// Ends a connection the client left (it took too long, or printed too much).
 async fn end_connection(inner: &Inner, t: &Target, connection: Option<u64>, app_name: &str) {
     let sql = match (t.host.engine, connection) {
-        (DbEngine::Mariadb, Some(id)) => format!("KILL CONNECTION {id};\n"),
+        (DbEngine::Mariadb | DbEngine::Mysql, Some(id)) => format!("KILL CONNECTION {id};\n"),
         // Without its id: every connection of the user that's running (never others').
-        (DbEngine::Mariadb, None) => format!(
+        (DbEngine::Mariadb | DbEngine::Mysql, None) => format!(
             "SELECT CONCAT('KILL CONNECTION ', id, ';') FROM information_schema.PROCESSLIST \
              WHERE USER = {} AND COMMAND = 'Query';\n",
             engines::quote_str(&t.user)
@@ -736,10 +752,10 @@ async fn end_connection(inner: &Inner, t: &Target, connection: Option<u64>, app_
         (DbEngine::Valkey, _) => return,
     };
     let ended = host::admin_sql(inner, &t.host, &sql, &[]).await;
-    if let (DbEngine::Mariadb, None, Ok(kills)) = (t.host.engine, connection, &ended)
+    if let (true, None, Ok(kills)) = (t.host.engine.mysql_like(), connection, &ended)
         && !kills.trim().is_empty()
     {
-        let _ = host::admin_sql(inner, &t.host, kills, &[]).await;
+        host::admin_kills(inner, &t.host, kills).await;
     }
     if let Err(e) = ended {
         tracing::warn!("couldn't end a query that ran too long: {e}");

@@ -66,28 +66,67 @@ fn the_list_is_valid() {
             "{}",
             plugin.id
         );
+        // Its engines are ones Raptr runs, with SQL (Valkey's keys aren't a plugin's
+        // database here), each with a mapping of its own keys.
+        assert!(!plugin.engines().is_empty(), "{}", plugin.id);
         assert_eq!(
-            plugin.set().count(),
-            plugin.set.len(),
-            "{}: set is text or true/false",
+            plugin.engines().len(),
+            plugin.engines.len(),
+            "{}",
             plugin.id
         );
-        for (key, value) in plugin.set() {
-            assert!(!key.split('.').any(str::is_empty), "{}: {key}", plugin.id);
-            let Value::Text(value) = value else { continue };
-            let mut rest = value.to_string();
-            for k in known {
-                rest = rest.replace(k, "");
-            }
+        assert!(
+            plugin.engines.values().all(serde_norway::Value::is_mapping),
+            "{}",
+            plugin.id
+        );
+        assert!(
+            !plugin.engines().contains(&DbEngine::Valkey),
+            "{}",
+            plugin.id
+        );
+        // Every plugin that speaks MySQL's protocol takes MariaDB and MySQL alike.
+        assert!(
+            plugin.engines().contains(&DbEngine::Mariadb)
+                && plugin.engines().contains(&DbEngine::Mysql),
+            "{}",
+            plugin.id
+        );
+        assert!(plugin.set(DbEngine::Valkey).is_empty());
+        for engine in plugin.engines() {
+            let own = plugin
+                .engines
+                .iter()
+                .find(|(k, _)| k.as_str() == Some(engine.id()))
+                .and_then(|(_, v)| v.as_mapping())
+                .map_or(0, serde_norway::Mapping::len);
             assert!(
-                !rest.contains('{'),
-                "{}: unknown placeholder in {value}",
+                plugin.set(engine).len() >= plugin.set.len()
+                    && plugin.set(engine).len() <= plugin.set.len() + own,
+                "{}: set is text or true/false",
                 plugin.id
             );
-        }
-        // The keys that pick its storage are among those written.
-        for key in &plugin.local.keys {
-            assert!(plugin.set().any(|(k, _)| k == key), "{}: {key}", plugin.id);
+            for (key, value) in plugin.set(engine) {
+                assert!(!key.split('.').any(str::is_empty), "{}: {key}", plugin.id);
+                let Value::Text(value) = value else { continue };
+                let mut rest = value.to_string();
+                for k in known {
+                    rest = rest.replace(k, "");
+                }
+                assert!(
+                    !rest.contains('{'),
+                    "{}: unknown placeholder in {value}",
+                    plugin.id
+                );
+            }
+            // The keys that pick its storage are among those written.
+            for key in &plugin.local.keys {
+                assert!(
+                    plugin.set(engine).iter().any(|(k, _)| k == key),
+                    "{}: {key}",
+                    plugin.id
+                );
+            }
         }
         if let Some(m) = &plugin.r#move {
             assert!(
@@ -121,7 +160,12 @@ fn the_list_is_valid() {
 
 #[test]
 fn writes_luckperms_settings_keeping_the_rest() {
-    let out = settings_text(luckperms(), Some(LUCKPERMS), &connection());
+    let out = settings_text(
+        luckperms(),
+        DbEngine::Mariadb,
+        Some(LUCKPERMS),
+        &connection(),
+    );
     let expected = LUCKPERMS
         .replace("storage-method: h2", "storage-method: 'MariaDB'")
         .replace(
@@ -143,7 +187,10 @@ fn writes_luckperms_settings_keeping_the_rest() {
         Some(10)
     );
     // Twice is the same as once.
-    assert_eq!(settings_text(luckperms(), Some(&out), &connection()), out);
+    assert_eq!(
+        settings_text(luckperms(), DbEngine::Mariadb, Some(&out), &connection()),
+        out
+    );
 }
 
 #[test]
@@ -159,7 +206,7 @@ fn missing_keys_and_sections_are_added() {
         "a: 1\ndata:\n  address: 'h'\n"
     );
     assert_eq!(set_yaml("a: 1", "b", "2"), "a: 1\nb: '2'");
-    let fresh = settings_text(luckperms(), None, &connection());
+    let fresh = settings_text(luckperms(), DbEngine::Mariadb, None, &connection());
     let value: serde_norway::Value = serde_norway::from_str(&fresh).unwrap();
     assert_eq!(value["data"]["address"].as_str(), Some("127.0.0.1:13306"));
 }
@@ -270,7 +317,7 @@ impl Server for Fake {
         let rx = self.lines.subscribe();
         self.commands.lock().unwrap().push(command.to_string());
         let _ = self.lines.send(format!("echo: {command}"));
-        if command == "lp export raptr-move.json.gz" && self.exports {
+        if command == "lp export raptr-move" && self.exports {
             std::fs::write(self.file.with_file_name("raptr-move.json.gz"), "data").unwrap();
             let _ = self.lines.send("[LP] Export > Starting.".into());
             let _ = self
@@ -326,6 +373,7 @@ fn switch_for<'a>(file: &Path, install: &'a Install) -> Switch<'a> {
         install,
         file: file.to_path_buf(),
         label: "luckperms".into(),
+        engine: DbEngine::Mariadb,
         connection: connection(),
         start_empty: false,
         waits: waits(),
@@ -401,10 +449,7 @@ async fn moves_data_from_a_stopped_server_and_stops_it_again() {
     );
     assert_eq!(
         *fake.commands.lock().unwrap(),
-        [
-            "lp export raptr-move.json.gz",
-            "lp import raptr-move.json.gz"
-        ]
+        ["lp export raptr-move", "lp import raptr-move.json.gz"]
     );
     // The import ran with the new settings, and the server is stopped as it was.
     assert_eq!(fake.import_saw.lock().unwrap().as_deref(), Some("MariaDB"));
@@ -549,15 +594,15 @@ fn a_switch_needs_a_link_and_the_plugin() {
     assert!(e.unwrap_err().to_string().contains("Link the database"));
     let e = core.block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "nope", false));
     assert!(e.unwrap_err().to_string().contains("can't set up"));
-    // Plugins get MariaDB settings: another engine's database is refused, saying so.
+    // A database of an engine the plugin doesn't work with is refused, saying so.
     core.inner
         .dbs
         .modify(&core.inner.paths, |s| {
             s.hosts.push(crate::databases::DbHost {
-                name: "PostgreSQL".into(),
-                engine: crate::databases::DbEngine::Postgres,
-                version: "17".into(),
-                port: 15432,
+                name: "Valkey".into(),
+                engine: crate::databases::DbEngine::Valkey,
+                version: "8.1".into(),
+                port: 16379,
                 ..crate::databases::DbHost::test()
             });
             s.databases.push(crate::databases::Database {
@@ -574,7 +619,8 @@ fn a_switch_needs_a_link_and_the_plugin() {
         core.block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "luckperms", false));
     let e = e.unwrap_err().to_string();
     assert!(
-        e.contains("MariaDB databases only") && e.contains("PostgreSQL"),
+        e.contains("LuckPerms works with MariaDB, MySQL or PostgreSQL databases")
+            && e.contains("a Valkey one"),
         "{e}"
     );
 }
@@ -941,7 +987,7 @@ fn each_plugin_is_found_switched_and_rotated() {
         assert_eq!(install.settings(dir.path()), file, "{}", case.id);
         assert!(has_local_data(plugin, &file), "{}: local data", case.jar);
 
-        write_settings(plugin, &file, &connection(), |_| true).unwrap();
+        write_settings(plugin, DbEngine::Mariadb, &file, &connection(), |_| true).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         for (key, want) in case.expect {
             assert_eq!(parsed(&text, key), *want, "{}: {key}\n{text}", case.jar);
@@ -954,7 +1000,7 @@ fn each_plugin_is_found_switched_and_rotated() {
         // A new password changes the password's line and nothing else.
         let mut c = connection();
         c.password = "Rotated42".into();
-        write_settings(plugin, &file, &c, |_| true).unwrap();
+        write_settings(plugin, DbEngine::Mariadb, &file, &c, |_| true).unwrap();
         let rotated = std::fs::read_to_string(&file).unwrap();
         let changed: Vec<(&str, &str)> = text
             .lines()
@@ -965,7 +1011,7 @@ fn each_plugin_is_found_switched_and_rotated() {
         assert!(changed[0].1.contains("'Rotated42'"), "{}", case.jar);
         assert_eq!(text.lines().count(), rotated.lines().count());
         // Twice is the same as once.
-        write_settings(plugin, &file, &c, |_| true).unwrap();
+        write_settings(plugin, DbEngine::Mariadb, &file, &c, |_| true).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), rotated);
     }
 }
@@ -1030,7 +1076,7 @@ fn advancedban_writes_mysql_yml_when_it_has_one() {
     let old = "MySQL:\n  IP: localhost\n  DB-Name: bans\n  Username: root\n  Password: ''\n  Port: 3306\n";
     let mysql = file.with_file_name("MySQL.yml");
     std::fs::write(&mysql, old).unwrap();
-    write_settings(ab, &file, &connection(), |_| true).unwrap();
+    write_settings(ab, DbEngine::Mariadb, &file, &connection(), |_| true).unwrap();
     let config = std::fs::read_to_string(&file).unwrap();
     let mysql = std::fs::read_to_string(&mysql).unwrap();
     assert_eq!(parsed(&config, "UseMySQL"), "true");
@@ -1068,6 +1114,7 @@ fn switch_of<'a>(plugin: &'a Plugin, file: &Path, install: &'a Install) -> Switc
         install,
         file: file.to_path_buf(),
         label: "stats".into(),
+        engine: DbEngine::Mariadb,
         connection: connection(),
         start_empty: false,
         waits: waits(),
@@ -1386,4 +1433,138 @@ fn data_is_never_moved_into_a_shared_database() {
         std::fs::read_to_string(folder.join("config.yml")).unwrap(),
         LUCKPERMS
     );
+}
+
+#[test]
+fn each_engine_gets_its_own_driver() {
+    let mut pg = connection();
+    pg.port = 15432;
+    let lp = |engine, c: &Connection| {
+        let out = settings_text(luckperms(), engine, Some(LUCKPERMS), c);
+        let v: serde_norway::Value = serde_norway::from_str(&out).unwrap();
+        (
+            v["storage-method"].as_str().unwrap().to_string(),
+            v["data"]["address"].as_str().unwrap().to_string(),
+        )
+    };
+    assert_eq!(lp(DbEngine::Mariadb, &connection()).0, "MariaDB");
+    assert_eq!(lp(DbEngine::Mysql, &connection()).0, "MySQL");
+    assert_eq!(
+        lp(DbEngine::Postgres, &pg),
+        ("PostgreSQL".to_string(), "127.0.0.1:15432".to_string())
+    );
+    // Switching engines rewrites the driver, and twice is the same as once.
+    let mysql = settings_text(luckperms(), DbEngine::Mysql, Some(LUCKPERMS), &connection());
+    let back = settings_text(luckperms(), DbEngine::Mariadb, Some(&mysql), &connection());
+    assert_eq!(
+        back,
+        settings_text(
+            luckperms(),
+            DbEngine::Mariadb,
+            Some(LUCKPERMS),
+            &connection()
+        )
+    );
+
+    let lb = Plugin::find("litebans").unwrap();
+    for (engine, driver) in [
+        (DbEngine::Mariadb, "MariaDB"),
+        (DbEngine::Mysql, "MySQL"),
+        (DbEngine::Postgres, "PostgreSQL"),
+    ] {
+        let out = settings_text(lb, engine, Some(LITEBANS), &pg);
+        assert_eq!(parsed(&out, "sql.driver"), driver, "{engine:?}");
+        assert_eq!(parsed(&out, "sql.address"), "127.0.0.1:15432");
+    }
+
+    // The MySQL-protocol ones write the same for MariaDB and MySQL, and nothing else.
+    for id in ["coreprotect", "plan", "advancedban", "cmi"] {
+        let plugin = Plugin::find(id).unwrap();
+        assert_eq!(
+            plugin.engines(),
+            [DbEngine::Mariadb, DbEngine::Mysql],
+            "{id}"
+        );
+        let keys = |e| {
+            plugin
+                .set(e)
+                .iter()
+                .map(|(k, _)| k.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(DbEngine::Mariadb), keys(DbEngine::Mysql), "{id}");
+        assert!(plugin.set(DbEngine::Postgres).is_empty(), "{id}");
+        assert!(!supports(id, DbEngine::Postgres) && supports(id, DbEngine::Mysql));
+    }
+    for id in ["luckperms", "litebans"] {
+        assert!(supports(id, DbEngine::Postgres), "{id}");
+        assert_eq!(engines_in_words(id), "MariaDB, MySQL or PostgreSQL");
+    }
+}
+
+#[test]
+fn a_mysql_database_is_used_for_a_plugin() {
+    let (_dir, core) = core_with_link(&[]);
+    let paths = core.inner.paths.clone();
+    // The linked database's host is MySQL: LuckPerms gets its MySQL driver.
+    core.inner
+        .dbs
+        .modify(&paths, |s| {
+            s.hosts.push(crate::databases::DbHost {
+                id: "mariadb".into(),
+                name: "MySQL".into(),
+                engine: DbEngine::Mysql,
+                version: "8.4".into(),
+                port: 14306,
+                ..crate::databases::DbHost::test()
+            });
+            s.databases.push(crate::databases::Database {
+                id: "mariadb/s_luckperms".into(),
+                host: "mariadb".into(),
+                name: "s_luckperms".into(),
+                user: "s_luckperms".into(),
+                created: String::new(),
+            });
+            Ok(())
+        })
+        .unwrap();
+    super::super::secrets::set(
+        &paths,
+        &super::super::dumps::password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    let plugins = on_server(&core, "s").unwrap();
+    let lp = plugins.iter().find(|p| p.id == "luckperms").unwrap();
+    assert_eq!(
+        lp.engines,
+        [
+            crate::protocol::DbEngine::Mariadb,
+            crate::protocol::DbEngine::Mysql,
+            crate::protocol::DbEngine::Postgres
+        ]
+    );
+    let folder = core.inner.paths.server("s");
+    let settings = folder.join("plugins/LuckPerms/config.yml");
+    connect(&core.inner, "s", "mariadb/s_luckperms", "luckperms").unwrap();
+    let text = std::fs::read_to_string(&settings).unwrap();
+    assert_eq!(parsed(&text, "storage-method"), "MySQL");
+    assert_eq!(parsed(&text, "data.address"), "127.0.0.1:14306");
+    // CoreProtect would be refused on a Valkey one; on MySQL it's welcome.
+    assert!(supports("coreprotect", DbEngine::Mysql));
+}
+
+#[test]
+fn templates_keep_the_engines_driver() {
+    let mysql = settings_text(luckperms(), DbEngine::Mysql, Some(LUCKPERMS), &connection());
+    let t = templated(
+        "luckperms",
+        DbEngine::Mysql,
+        "plugins/LuckPerms/config.yml",
+        &mysql,
+        "lp",
+    )
+    .unwrap();
+    assert_eq!(parsed(&t, "storage-method"), "MySQL");
+    assert_eq!(parsed(&t, "data.password"), "{{db.lp.password}}");
 }

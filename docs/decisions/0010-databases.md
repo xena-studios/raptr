@@ -1,6 +1,6 @@
 # 0010: Databases
 
-Status: accepted (2026-12-12); stage 1 in progress
+Status: accepted (2026-12-12); stage 1 in progress; MySQL 8.4 added (2026-12-12)
 
 ## Context
 
@@ -51,7 +51,7 @@ data across. Backups, blueprints, the AI tools and (later) remote access cover t
 | | Native game server (on this computer) | Container game server |
 | --- | --- | --- |
 | Reaches the host at | `127.0.0.1:<port>` | `db-<host>:<engine port>` on that host's network |
-| Port | Raptr's own range (13306+, 15432+, 16379+), published on 127.0.0.1 only | not published for it |
+| Port | Raptr's own range (13306+ MariaDB, 14306+ MySQL, 15432+, 16379+), published on 127.0.0.1 only | not published for it |
 
 - **Engines and versions.** MariaDB 11.4 LTS first (what Minecraft plugins want). Then
   PostgreSQL 17 and Valkey 8 (Valkey rather than Redis: same protocol, BSD licence).
@@ -60,6 +60,24 @@ data across. Backups, blueprints, the AI tools and (later) remote access cover t
   for. MariaDB starts with `utf8mb4` / `utf8mb4_unicode_ci` and the default
   authentication old Java drivers (bundled in plugins) understand; tested against the
   MySQL Connector/J and MariaDB Connector/J versions popular plugins ship.
+- **MySQL 8.4 LTS** (as built, 2026-12-12), for plugins and apps that want MySQL itself.
+  It runs as MariaDB does in every respect below, with MySQL's own clients (`mysql`,
+  `mysqldump`) and SQL where they differ: `MYSQL_ROOT_HOST=localhost` and
+  `MYSQL_ROOT_PASSWORD_FILE`, no binary log or X protocol, dumps with
+  `--set-gtid-purged=OFF`, `ALTER INSTANCE RELOAD TLS`, connections ended by id (it has
+  no `KILL USER`), and `CHECK TABLE` after an update (its image has no `mysqlcheck`).
+  Its users sign in with `mysql_native_password`, turned back on with
+  `--mysql-native-password=ON`: MySQL 8.4's default, `caching_sha2_password`, needs TLS
+  or the server's RSA key ("Public Key Retrieval is not allowed"), and plugins'
+  default settings connect without TLS (AdvancedBan's and LiteBans' `useSSL=false`)
+  through old drivers (the server's MySQL Connector/J, LiteBans' 8.0.29). Native
+  passwords work with every one of them; the live plugin test checks LuckPerms,
+  CoreProtect, Plan and AdvancedBan against MySQL 8.4. Only the 8.4 line, so no major
+  moves: 9.x drops `mysql_native_password`.
+  Its client has no `--sandbox`: Raptr runs it with `--skip-commands` and
+  `--skip-system-command` (only `delimiter`, which dumps need, and `\C` are left; `use`
+  goes to the server as SQL), so
+  `system`, `\!`, `source` and `tee` in an imported file or the SQL editor never run.
 - **Networks.** Each host has its own container network (`raptr-db-<host>`), and a
   container server joins the networks of the hosts it's linked to, and no others. So an
   imported egg can't reach databases it wasn't given. Container servers keep publishing
@@ -145,6 +163,17 @@ then CoreProtect, LiteBans, Plan, AdvancedBan, CMI), the server's Databases tab 
 2. **Write the settings** (storage type, address, database, user, password) and keep
    them in step: a new password or port is rewritten into the file.
 
+As built (2026-12-12): each plugin lists the engines it works with and the keys that
+differ for each. LuckPerms and LiteBans take MariaDB, MySQL and PostgreSQL
+(`storage-method` / `sql.driver` written to match); CoreProtect, Plan, AdvancedBan and CMI
+speak MySQL's protocol only, so MariaDB and MySQL. Only those are offered, and a
+database of another engine is refused. A docker test (`tests/database_plugins.rs`, with
+`RAPTR_PLUGIN_TESTS=1`) runs real Paper with LuckPerms, CoreProtect, Plan and AdvancedBan
+against each engine, through "Use for …", including LuckPerms' and Plan's moves. It
+found that LuckPerms adds `.json.gz` to an export's name, so Raptr asks for
+`lp export raptr-move`.
+LiteBans and CMI are paid, so theirs are checked against their documentation only.
+
 The list is data (`plugins-db.yaml`: plugin, file, format, keys, how to tell it has local
 data, its migration steps), like eggs, so adding one is a pull request without code.
 
@@ -182,6 +211,12 @@ data, its migration steps), like eggs, so adding one is a pull request without c
   `pg_dump -Fc`, and for Valkey `BGSAVE` then `valkey-cli --rdb -` streamed out. Run in
   the host's container, stored in Raptr's backup store with the same chunking, retention
   and destinations as server backups.
+- **One file per database** (as built, 2026-12-12): a MariaDB or MySQL host's backup
+  holds a `db-<database>.sql.gz` each, so one database goes back alone without cutting
+  a file apart (routines' bodies can hold any line, `-- Current Database:` too). An
+  older backup's single `dump.sql.gz` is still read: whole for the host, and for one
+  database only when its markers are the host's databases, each once, in the order
+  Raptr dumps them; otherwise it's refused.
 - **A host's own schedule**: daily by default, keep 7, and "Back up now". Always one
   before an update, a restore, a delete (kept 30 days) and a password-free export.
 - **Lost data noticed.** Each host remembers its volume's identity. If the volume is gone
@@ -195,8 +230,8 @@ data, its migration steps), like eggs, so adding one is a pull request without c
   under its name), goes back; one shared with other servers isn't ticked to start with.
 - **Import and export** (stage 2): run a `.sql` / `.sql.gz` (or Postgres dump) from a
   file, or export one, as a job with progress and cancel. The file runs as the
-  database's own user, from a client running as `nobody` (MariaDB's with `--sandbox`
-  and no local files), so client commands in it (`\!`, `\copy`, `LOAD DATA LOCAL`)
+  database's own user, from a client running as `nobody` (MariaDB's with `--sandbox`,
+  MySQL's with its own commands off, and no local files), so client commands in it (`\!`, `\copy`, `LOAD DATA LOCAL`)
   can't read the admin's sign-in files.
 
 ### Updates
@@ -245,7 +280,7 @@ images** workflow checks every pinned digest is still there and flags newer patc
   Databases tab). Everything runs as the database's user or its read-only user, never
   an admin, through the engine's client in the container, run as `nobody` (never root:
   it can't read `/etc/raptr` or the TLS key) and signed in with a file in a folder only
-  it can read, made for the run and removed after. MariaDB's client is sandboxed;
+  it can read, made for the run and removed after. MariaDB's client is sandboxed, MySQL's runs none of its own commands;
   `psql` gets each statement as its own `-c` argument, so its own commands (`\!`,
   `\copy`) and lexer never see the SQL. Results come in machine-readable form (`mariadb
   --xml --binary-as-hex`, `psql --csv` with a random NULL word and a line of Raptr's
@@ -262,7 +297,7 @@ images** workflow checks every pinned digest is still there and flags newer patc
   of the database's own and read-only users. Valkey's keys come a page at a time with
   `SCAN`; only strings are set here.
 
-  **Read-only users** (`<user>_ro`): MariaDB `SELECT, SHOW VIEW` on the database; a
+  **Read-only users** (`<user>_ro`): MariaDB and MySQL `SELECT, SHOW VIEW` on the database; a
   PostgreSQL role with `CONNECT`, `USAGE` on its user's schemas, `SELECT` on their tables
   and default privileges for tables made later (a removed one stays as a role that can't
   sign in, so older backups that grant it something still restore); a Valkey ACL user
@@ -293,7 +328,8 @@ Linking or creating servers from it makes the host (or reuses the blueprint's), 
 database and the links; templates and plugin connections fill in the rest. Passwords
 never go in the repo.
 
-As built (stage 2): `[databases.<label>]` takes `engine` (default `mariadb`) and
+As built (stage 2): `[databases.<label>]` takes `engine` (default `mariadb`; or `mysql`,
+`postgres`, `valkey`) and
 `plugins` (set up with "Use for …" when that's only writing their settings; a plugin with
 data of its own is left to the Databases tab, and the preview says so). A server lists
 them with `databases = [...]`, by label. The database is made once per blueprint

@@ -3767,7 +3767,7 @@
       }
     },
     "db_hosts_list": {
-      "description": "The database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
+      "description": "The database hosts Raptr runs (MariaDB, MySQL, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -3786,10 +3786,11 @@
               "type": "string"
             },
             "engine": {
-              "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+              "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
               "type": "string",
               "enum": [
                 "mariadb",
+                "mysql",
                 "postgres",
                 "valkey"
               ]
@@ -3914,7 +3915,7 @@
       }
     },
     "db_host_create": {
-      "description": "Make a database host (MariaDB, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+      "description": "Make a database host (MariaDB, MySQL, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -3929,17 +3930,18 @@
             "default": null
           },
           "engine": {
-            "description": "mariadb (the default), postgres or valkey. A Valkey host holds one database.",
+            "description": "mariadb (the default), mysql, postgres or valkey. A Valkey host holds one database.",
             "type": "string",
             "enum": [
               "mariadb",
+              "mysql",
               "postgres",
               "valkey"
             ],
             "default": "mariadb"
           },
           "memory_mb": {
-            "description": "Defaults to the engine's (512 for MariaDB and PostgreSQL, 128 for Valkey).",
+            "description": "Defaults to the engine's (512 for MariaDB, MySQL and PostgreSQL, 128 for Valkey).",
             "type": [
               "integer",
               "null"
@@ -3984,10 +3986,11 @@
             "type": "string"
           },
           "engine": {
-            "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+            "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
             "type": "string",
             "enum": [
               "mariadb",
+              "mysql",
               "postgres",
               "valkey"
             ]
@@ -4566,7 +4569,7 @@
             "default": null
           },
           "port": {
-            "description": "The port other computers connect to. Empty: the current one, or the next free one\nfrom Raptr's range (33306+ for MariaDB, 35432+ for PostgreSQL, 36379+ for Valkey).",
+            "description": "The port other computers connect to. Empty: the current one, or the next free one\nfrom Raptr's range (33306+ for MariaDB, 34306+ for MySQL, 35432+ for PostgreSQL,\n36379+ for Valkey).",
             "type": [
               "integer",
               "null"
@@ -4966,10 +4969,11 @@
                     "type": "string"
                   },
                   "engine": {
-                    "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+                    "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
                     "type": "string",
                     "enum": [
                       "mariadb",
+                      "mysql",
                       "postgres",
                       "valkey"
                     ]
@@ -5100,10 +5104,11 @@
                   "type": "string"
                 },
                 "engine": {
-                  "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+                  "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
                   "type": "string",
                   "enum": [
                     "mariadb",
+                    "mysql",
                     "postgres",
                     "valkey"
                   ]
@@ -5449,10 +5454,11 @@
               "type": "string"
             },
             "engine": {
-              "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+              "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
               "type": "string",
               "enum": [
                 "mariadb",
+                "mysql",
                 "postgres",
                 "valkey"
               ]
@@ -5526,7 +5532,7 @@
       }
     },
     "database_create": {
-      "description": "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
+      "description": "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB, MySQL and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), mysql, postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -5545,13 +5551,14 @@
             "default": null
           },
           "engine": {
-            "description": "Which engine when no host is given: mariadb (the default), postgres or valkey.",
+            "description": "Which engine when no host is given: mariadb (the default), mysql, postgres or\nvalkey.",
             "type": [
               "string",
               "null"
             ],
             "enum": [
               "mariadb",
+              "mysql",
               "postgres",
               "valkey",
               null
@@ -5596,10 +5603,11 @@
             "type": "string"
           },
           "engine": {
-            "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+            "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
             "type": "string",
             "enum": [
               "mariadb",
+              "mysql",
               "postgres",
               "valkey"
             ]
@@ -5955,6 +5963,20 @@
                 "null"
               ]
             },
+            "engines": {
+              "description": "The engines Raptr can set it up for (a database of another engine is refused).",
+              "type": "array",
+              "items": {
+                "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+                "type": "string",
+                "enum": [
+                  "mariadb",
+                  "mysql",
+                  "postgres",
+                  "valkey"
+                ]
+              }
+            },
             "database": {
               "description": "The database it uses now, when Raptr set it up.",
               "type": [
@@ -5970,6 +5992,7 @@
             "has_local_data",
             "can_move_data",
             "notes",
+            "engines",
             "database"
           ]
         },
@@ -6628,7 +6651,7 @@
       }
     },
     "database_tables": {
-      "description": "The tables and views in a MariaDB or PostgreSQL database, with the engine's estimate of their rows and their size.",
+      "description": "The tables and views in a MariaDB, MySQL or PostgreSQL database, with the engine's estimate of their rows and their size.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -6790,7 +6813,7 @@
                   "type": "boolean"
                 },
                 "binary": {
-                  "description": "Holds bytes, not text: shown as hex (`0x…` for MariaDB, `\\x…` for PostgreSQL).",
+                  "description": "Holds bytes, not text: shown as hex (`0x…` for MariaDB and MySQL, `\\x…` for PostgreSQL).",
                   "type": "boolean"
                 }
               },
@@ -7165,7 +7188,7 @@
       }
     },
     "database_query": {
-      "description": "Run SQL in a MariaDB or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
+      "description": "Run SQL in a MariaDB, MySQL or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. Read-only unless write is passed: then it can change data, so ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -7177,7 +7200,7 @@
         "type": "object",
         "properties": {
           "id": {
-            "description": "The database's id, from databases_list (MariaDB or PostgreSQL).",
+            "description": "The database's id, from databases_list (MariaDB, MySQL or PostgreSQL).",
             "type": "string"
           },
           "sql": {
@@ -7402,7 +7425,7 @@
       }
     },
     "database_queries": {
-      "description": "The connections of a database's users and the queries they're running now (MariaDB or PostgreSQL).",
+      "description": "The connections of a database's users and the queries they're running now (MariaDB, MySQL or PostgreSQL).",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -7413,7 +7436,7 @@
         "type": "object",
         "properties": {
           "id": {
-            "description": "The database's id, from databases_list (MariaDB or PostgreSQL).",
+            "description": "The database's id, from databases_list (MariaDB, MySQL or PostgreSQL).",
             "type": "string"
           }
         }
@@ -8170,10 +8193,11 @@
                     "type": "string"
                   },
                   "engine": {
-                    "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+                    "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
                     "type": "string",
                     "enum": [
                       "mariadb",
+                      "mysql",
                       "postgres",
                       "valkey"
                     ]
@@ -8312,10 +8336,11 @@
                   "type": "string"
                 },
                 "engine": {
-                  "description": "A database engine: MariaDB, PostgreSQL or Valkey (Redis-compatible, one database per\nhost).",
+                  "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
                   "type": "string",
                   "enum": [
                     "mariadb",
+                    "mysql",
                     "postgres",
                     "valkey"
                   ]

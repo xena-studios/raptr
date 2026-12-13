@@ -1,5 +1,5 @@
-// The fake engine's database browser: a few tables of made-up rows for MariaDB and
-// PostgreSQL databases (LuckPerms' for smp_luckperms), a tiny SQL reader for the editor
+// The fake engine's database browser: a few tables of made-up rows for MariaDB, MySQL
+// and PostgreSQL databases (LuckPerms' for smp_luckperms), a tiny SQL reader for the editor
 // (SELECT * FROM a table, and changes refused unless allowed, like the engine), running
 // queries, Valkey keys of each type, and read-only users. All in memory.
 
@@ -10,7 +10,7 @@ type Result<M extends MethodName> = Methods[M]["result"];
 type Params<M extends MethodName> = Methods[M]["params"];
 type Structure = Result<"database_table">;
 type KeyType = Result<"database_keys">["keys"][number]["type"];
-type Engine = "mariadb" | "postgres" | "valkey";
+type Engine = Result<"db_hosts_list">[number]["engine"];
 
 /** What the browser needs to know of a database, from the fake databases. */
 export interface BrowserWorld {
@@ -537,7 +537,9 @@ export class FakeBrowser {
     const r = this.readers.get(id);
     if (!r) return null;
     const info = this.world.info(id);
-    const scheme = { mariadb: "mysql", postgres: "postgres", valkey: "redis" }[info.engine];
+    const scheme = { mariadb: "mysql", mysql: "mysql", postgres: "postgres", valkey: "redis" }[
+      info.engine
+    ];
     const url =
       info.engine === "valkey"
         ? `redis://${r.user}@127.0.0.1:${info.port}`

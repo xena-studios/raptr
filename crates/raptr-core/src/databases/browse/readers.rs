@@ -1,6 +1,6 @@
 //! Read-only users: one per database, for a dashboard, a report or browsing without
 //! risk. It can read that database and nothing else:
-//! - **MariaDB**: `SELECT` and `SHOW VIEW` on the database.
+//! - **MariaDB** and **MySQL**: `SELECT` and `SHOW VIEW` on the database.
 //! - **PostgreSQL**: a role that may connect to the database, use its user's schemas and
 //!   read their tables, now and (by default privileges) the ones its user makes later.
 //!   A removed one stays as a role that can't sign in, so older backups that grant it
@@ -13,7 +13,7 @@
 //! after a restore along with the database's own user.
 //!
 //! The SQL editor's read-only queries run as it too, so what they can do is settled by
-//! the engine's rights, not by reading their SQL: a MariaDB or PostgreSQL database
+//! the engine's rights, not by reading their SQL: a MariaDB, MySQL or PostgreSQL database
 //! without one gets one made for them, not shown (`internal`) until one is asked for.
 
 use std::sync::Arc;
@@ -64,12 +64,12 @@ pub(crate) fn create_sql(
     password: &str,
 ) -> Option<String> {
     match engine {
-        DbEngine::Mariadb => {
+        DbEngine::Mariadb | DbEngine::Mysql => {
             let account = format!("{}@'%'", engines::quote_str(reader));
-            let pw = engines::quote_str(password);
+            let by = engines::identified_by(engine, password);
             Some(format!(
-                "CREATE USER IF NOT EXISTS {account} IDENTIFIED BY {pw};\n\
-                 ALTER USER {account} IDENTIFIED BY {pw};\n\
+                "CREATE USER IF NOT EXISTS {account} {by};\n\
+                 ALTER USER {account} {by};\n\
                  GRANT SELECT, SHOW VIEW ON {}.* TO {account};\n",
                 engines::quote_ident(database)
             ))
@@ -117,6 +117,11 @@ pub(crate) fn remove_sql(
         DbEngine::Mariadb => Some(format!(
             "DROP USER IF EXISTS {}@'%';\nKILL HARD USER {};\n",
             engines::quote_str(reader),
+            engines::quote_str(reader)
+        )),
+        // Its connections are ended next ([`engines::kill_user_sql`]).
+        DbEngine::Mysql => Some(format!(
+            "DROP USER IF EXISTS {}@'%';\n",
             engines::quote_str(reader)
         )),
         DbEngine::Postgres => {
@@ -288,7 +293,7 @@ pub(crate) async fn add(inner: &Arc<Inner>, id: &str) -> Result<DatabaseReader> 
 
 /// For the browser's read-only queries: the database's read-only user, made (not shown)
 /// when it has none, so they run with read-only rights whatever their SQL says.
-/// MariaDB and PostgreSQL only.
+/// MariaDB, MySQL and PostgreSQL only.
 pub(crate) async fn ensure_internal(inner: &Arc<Inner>, id: &str) -> Result<()> {
     let has = |inner: &Inner| inner.dbs.snapshot().reader(id).is_some_and(|r| !r.removed);
     if has(inner) {
@@ -455,6 +460,13 @@ pub(crate) async fn remove(inner: &Arc<Inner>, id: &str) -> Result<()> {
             })?;
             return Err(e);
         }
+        // MySQL's DROP USER leaves its connections: they're ended by name.
+        if h.engine == DbEngine::Mysql {
+            let kill = engines::kill_user_sql(h.engine, &r.user);
+            if let Ok(kills) = host::admin_sql(inner, &h, &kill, &[]).await {
+                host::admin_kills(inner, &h, &kills).await;
+            }
+        }
         secrets::remove(&inner.paths, &reader_key(id))
     }
     .await;
@@ -470,7 +482,9 @@ pub(crate) async fn drop_with(inner: &Inner, h: &DbHost, d: &Database) {
         return;
     };
     let sql = match h.engine {
-        DbEngine::Mariadb => format!("DROP USER IF EXISTS {}@'%';\n", engines::quote_str(&r.user)),
+        DbEngine::Mariadb | DbEngine::Mysql => {
+            format!("DROP USER IF EXISTS {}@'%';\n", engines::quote_str(&r.user))
+        }
         DbEngine::Postgres => format!("DROP ROLE IF EXISTS {};\n", engines::pg_ident(&r.user)),
         DbEngine::Valkey => String::new(),
     };

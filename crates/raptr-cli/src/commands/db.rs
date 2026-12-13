@@ -80,7 +80,9 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
             let engine = match flag(args, "--engine") {
                 Some(e) => Some(
                     DbEngine::from_id(e)
-                        .with_context(|| format!("no engine {e}: try mariadb, postgres or valkey"))?
+                        .with_context(|| {
+                            format!("no engine {e}: try mariadb, mysql, postgres or valkey")
+                        })?
                         .id(),
                 ),
                 None => None,
@@ -617,9 +619,13 @@ fn run_job(paths: &Paths, method: &str, params: Value, json_out: bool) -> Result
 /// it reads the password from, and the command.
 fn client(engine: DbEngine, user: &str, database: &str) -> (&'static str, Vec<String>) {
     match engine {
-        DbEngine::Mariadb => (
+        DbEngine::Mariadb | DbEngine::Mysql => (
             "MYSQL_PWD",
-            vec!["mariadb".into(), format!("-u{user}"), database.into()],
+            vec![
+                raptr_core::databases::engines::client(engine).into(),
+                format!("-u{user}"),
+                database.into(),
+            ],
         ),
         DbEngine::Postgres => (
             "PGPASSWORD",
@@ -678,7 +684,12 @@ mod tests {
 
     #[test]
     fn shells_never_take_the_password_as_an_argument() {
-        for engine in [DbEngine::Mariadb, DbEngine::Postgres, DbEngine::Valkey] {
+        for engine in [
+            DbEngine::Mariadb,
+            DbEngine::Mysql,
+            DbEngine::Postgres,
+            DbEngine::Valkey,
+        ] {
             let (variable, command) = client(engine, "smp_lp", "smp_lp");
             assert!(["MYSQL_PWD", "PGPASSWORD", "REDISCLI_AUTH"].contains(&variable));
             assert!(
@@ -689,6 +700,7 @@ mod tests {
             assert!(command.iter().any(|a| a.contains("smp_lp")));
         }
         assert_eq!(client(DbEngine::Postgres, "u", "d").1[0], "psql");
+        assert_eq!(client(DbEngine::Mysql, "u", "d").1[0], "mysql");
         assert_eq!(shown("a\tb\nc\\"), "a\\tb\\nc\\\\");
         let t = table(
             &["id".into(), "name".into()],

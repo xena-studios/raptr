@@ -1,11 +1,11 @@
 //! Import and export: a `.sql` / `.sql.gz` file run into a database, or a database saved
 //! to a `.sql.gz` file, as background jobs with progress and cancel ([`super::jobs`]).
-//! MariaDB and PostgreSQL (plain SQL, as `pg_dump` writes it without owners). Valkey's
-//! data isn't SQL: its file is a snapshot (`.rdb`, what `BGSAVE` writes), exported as
-//! its user (`valkey-cli --rdb`, as `nobody`), and imported in place of all its data:
-//! its first bytes must say it's one (`REDIS`/`VALKEY` and a version), Valkey's own
-//! check (`valkey-check-rdb`, as `nobody`) must read it through, and the host restarts
-//! on it, after a dump that's put back if it doesn't come up.
+//! MariaDB, MySQL and PostgreSQL (plain SQL, as `pg_dump` writes it without owners).
+//! Valkey's data isn't SQL: its file is a snapshot (`.rdb`, what `BGSAVE` writes),
+//! exported as its user (`valkey-cli --rdb`, as `nobody`), and imported in place of all
+//! its data: its first bytes must say it's one (`REDIS`/`VALKEY` and a version), Valkey's
+//! own check (`valkey-check-rdb`, as `nobody`) must read it through, and the host
+//! restarts on it, after a dump that's put back if it doesn't come up.
 //!
 //! An import runs as the database's own user (never the admin), the file streamed over
 //! the client's stdin, by a client running as `nobody` (which can't read the admin's
@@ -112,7 +112,7 @@ pub(crate) fn checked_import_file(file: &str, engine: DbEngine) -> Result<(PathB
         .map_err(Error::io("read", &path))?;
     let gzipped = head.starts_with(&[0x1f, 0x8b]);
     match engine {
-        DbEngine::Mariadb | DbEngine::Postgres => {}
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => {}
         DbEngine::Valkey => {
             if !engines::is_valkey_snapshot(&head) {
                 return Err(Error::InvalidState(format!(
@@ -373,7 +373,7 @@ async fn run_import(
     job: &Job,
 ) -> Result<()> {
     match h.engine {
-        DbEngine::Mariadb | DbEngine::Postgres => {
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => {
             run_sql_import(inner, h, d, path, gzipped, job).await
         }
         DbEngine::Valkey => run_snapshot_import(inner, h, path, job).await,
@@ -518,7 +518,13 @@ async fn run_sql_import(
             None => {
                 // Whatever it was running stops now.
                 let kill = engines::kill_user_sql(h.engine, &d.user);
-                let _ = host::admin_sql(inner, h, &kill, &[]).await;
+                let killed = host::admin_sql(inner, h, &kill, &[]).await;
+                // MySQL's printed the KILLs to run.
+                if let (DbEngine::Mysql, Ok(kills)) = (h.engine, &killed)
+                    && !kills.trim().is_empty()
+                {
+                    host::admin_kills(inner, h, kills).await;
+                }
                 Err(Error::Other("cancelled".into()))
             }
         }

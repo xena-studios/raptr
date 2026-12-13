@@ -48,10 +48,10 @@ pub struct Blueprint {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Database {
-    /// The engine: `mariadb` (the default), `postgres` or `valkey`, as far as this
-    /// Raptr runs them.
+    /// The engine: `mariadb` (the default), `mysql`, `postgres` or `valkey`, as far as
+    /// this Raptr runs them.
     #[serde(default)]
-    #[schemars(extend("enum" = ["mariadb", "postgres", "valkey"]))]
+    #[schemars(extend("enum" = ["mariadb", "mysql", "postgres", "valkey"]))]
     pub engine: Option<String>,
     /// Plugins Raptr sets up to use it on the servers that list it (`luckperms`), as
     /// "Use for LuckPerms" does.
@@ -456,22 +456,27 @@ impl Blueprint {
                 problem(
                     format!("{at}.engine"),
                     format!(
-                        "{:?} isn't an engine this Raptr runs (mariadb, postgres or valkey)",
+                        "{:?} isn't an engine this Raptr runs (mariadb, mysql, postgres or valkey)",
                         database.engine.as_deref().unwrap_or_default()
                     ),
                 );
             }
-            if let Some(engine) = database.engine()
-                && engine != crate::databases::DbEngine::Mariadb
-                && !database.plugins.is_empty()
-            {
-                problem(
-                    format!("{at}.plugins"),
-                    format!(
-                        "Raptr sets plugins up for MariaDB databases only, not {}",
-                        engine.name()
-                    ),
-                );
+            if let Some(engine) = database.engine() {
+                for plugin in &database.plugins {
+                    if crate::databases::plugins::known(plugin)
+                        && !crate::databases::plugins::supports(plugin, engine)
+                    {
+                        problem(
+                            format!("{at}.plugins"),
+                            format!(
+                                "{} works with {} databases, not {}",
+                                crate::databases::plugins::name_of(plugin),
+                                crate::databases::plugins::engines_in_words(plugin),
+                                engine.name()
+                            ),
+                        );
+                    }
+                }
             }
             let mut seen = BTreeSet::new();
             for plugin in &database.plugins {

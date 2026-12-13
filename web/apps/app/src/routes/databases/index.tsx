@@ -1,8 +1,7 @@
-// The Databases page: the database hosts Raptr runs (MariaDB, PostgreSQL or Valkey, each
-// in a container), each with
-// its state, port on this computer, memory, databases and size, to start, stop or delete,
-// and "New database host" for those who want more than one. Most people never need this
-// page: a server's Databases tab makes the first host by itself.
+// The Databases page: the database hosts Raptr runs (MariaDB, MySQL, PostgreSQL or Valkey,
+// each in a container), each with its state, port on this computer, memory, databases and
+// size, to start, stop or delete, and "New database host" for those who want more than one.
+// Most people never need this page: a server's Databases tab makes the first host by itself.
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, Database as DatabaseIcon, Plus, Trash2 } from "lucide-react";

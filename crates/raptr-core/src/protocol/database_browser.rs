@@ -1,5 +1,5 @@
 //! The database browser (decision 0010, stage 3): tables, rows and structure, the SQL
-//! editor and running queries for MariaDB and PostgreSQL, keys for Valkey, and each
+//! editor and running queries for MariaDB, MySQL and PostgreSQL, keys for Valkey, and each
 //! database's read-only user.
 
 use std::collections::BTreeMap;
@@ -63,7 +63,7 @@ pub struct DbColumn {
     pub default: Option<String>,
     /// Filled in by the engine (auto increment, identity, generated).
     pub auto: bool,
-    /// Holds bytes, not text: shown as hex (`0x…` for MariaDB, `\x…` for PostgreSQL).
+    /// Holds bytes, not text: shown as hex (`0x…` for MariaDB and MySQL, `\x…` for PostgreSQL).
     pub binary: bool,
 }
 
@@ -212,7 +212,7 @@ pub struct DatabaseRowDelete {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseQuery {
-    /// The database's id, from databases_list (MariaDB or PostgreSQL).
+    /// The database's id, from databases_list (MariaDB, MySQL or PostgreSQL).
     pub id: String,
     /// SQL: one or more statements, separated by `;`.
     pub sql: String,
@@ -292,7 +292,7 @@ pub struct DbQueryOutcome {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseQueriesQuery {
-    /// The database's id, from databases_list (MariaDB or PostgreSQL).
+    /// The database's id, from databases_list (MariaDB, MySQL or PostgreSQL).
     pub id: String,
 }
 
