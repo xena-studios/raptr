@@ -1,0 +1,165 @@
+# 0011: Raptr 0.1, a beta with your servers on any machine and teams
+
+Status: proposed (2026-12-12)
+
+## Context
+The roadmap shipped the desktop app as 1.0, remote servers as release 2 and our own relay
+as release 3. Two things changed:
+
+- The first public release should be a **beta**, not 1.0. Raptr is big (352 eggs,
+  databases, blueprints, five container engines) and has only run on a Mac. A beta says
+  "expect rough edges" and leaves room to fix them before promises are made.
+- Running servers on **another machine** (a spare PC, a rented box), the web and phone
+  app, and teams should all be in the first release, not wait for a "version 2". They're
+  what many people want once one server works.
+
+Most of the groundwork exists: one engine owns each machine ([0001](0001-control-protocol.md)),
+every client speaks the same typed protocol, `raptr serve` runs headless with an install
+script and a systemd service, and the app talks to the engine only through a transport
+(`tauri` today, `fake` in tests).
+
+## Decision
+
+### Versions
+- The first release is **`0.1.0`**: a plain version, no prerelease tag, called a beta in
+  words. Each big release after it moves the minor version (`0.2.0`, `0.3.0`, …), with
+  patch releases (`0.1.1`) for fixes. 1.0 comes when Raptr has run on real Windows and
+  Linux machines and the formats are ready to freeze.
+- 0.x releases are ordinary GitHub releases on the Stable update channel. The Beta channel
+  stays for prereleases (`0.2.0-rc.1`), if they're ever wanted.
+- **What freezes when.** The egg format and the protocol still change freely until 1.0.
+  The **data folder** doesn't: from 0.1, people have real servers in it, so every change
+  to it comes with a migration and a test.
+
+### What 0.1 holds, built in three steps
+All three ship together in 0.1.0. They're built in this order because each one rests on
+the one before, and each is tested and merged on its own along the way.
+
+**Step 1: machines you reach over SSH.** Nothing hosted is needed.
+- **`raptr proxy`** connects stdin and stdout to the machine's control socket. So
+  `ssh box raptr proxy` is a full protocol connection, using the SSH keys, agent and
+  `~/.ssh/config` people already have. No new open ports, and no passwords in Raptr.
+- **Add a machine** in the app: an SSH address (or a `Host` from `~/.ssh/config`). Raptr
+  checks that `raptr` is there and the engine is running, and offers to install it
+  (`install.sh --service`) when it isn't. Machines appear as groups in the sidebar, each
+  with its state ("connected", "reconnecting", "engine 0.1.0, update available").
+- **One app, many engines.** Each machine gets its own protocol client, query cache and
+  event stream. Server ids are scoped by machine (`box/smp`), and routes carry the
+  machine (`/m/box/server/smp`). The local engine is the machine "This Mac" or "This PC".
+- **Local-only features hide on remote machines.** "Open in editor" or "Open in
+  terminal" over SSH, revealing files in Finder, and importing a local folder become
+  "Copy files to the machine". Raptr uploads the files with new chunked file methods
+  (`file_upload_begin/chunk/end`, `file_download`), not by sending a local path. Each
+  method declares `local_only`, so the app knows from the protocol what to hide.
+- **The engine checks who's calling.** A caller is the owner (the local socket, or SSH
+  as the machine's user, both trusted as they are today) or holds a device token (below).
+  Every method declares the permission it needs (the permission names in
+  [0005](0005-organisations.md)), and the engine checks it before running. This is
+  0005's "permission checks in the engine first", and later steps build on it.
+- **Version handshake.** `hello` returns the engine's version and protocol version. The
+  app works with engines one minor version apart (older or newer) and says clearly when
+  one needs updating. Headless engines update with `raptr update`, through the same
+  signed releases and channels as the app.
+- **Services everywhere.** `install.sh --service` sets up systemd (exists), launchd on
+  macOS, and a Windows service (or a per-user scheduled task when not admin), so
+  `raptr serve` survives reboots.
+- **AI tools reach remote machines.** `raptr mcp --machine box` works over the same SSH
+  proxy.
+
+**Step 2: Raptr Cloud, with the web and phone app.** For machines you can't SSH to, and
+for using Raptr from a browser or phone. This is [0002](0002-link-and-tunnel.md)'s
+Remote access (Link).
+- **Raptr Cloud** (Cloudflare Workers, Durable Objects, D1, Hono; `web/apps/cloud`):
+  - accounts with passkeys;
+  - pairing a machine by code or QR, from the machine (`raptr link`) or from the app;
+  - one Durable Object per machine, holding the engine's outbound WebSocket;
+  - the device list and revoking a device.
+- **Link tokens.** At pairing, the engine pins Link's public key. Every request through
+  Link carries a short-lived token (minutes) naming the user, device and permissions,
+  which the engine checks itself. A compromised Link can't grant access it didn't sign.
+- **The web app at `app.raptr.dev`**: the same React app with a `websocket` transport and
+  the local-only features hidden, deployed separately from the site
+  ([0004](0004-website-and-web-app.md)). The phone app is the same app, installable from
+  the browser (PWA); a store app only when push notifications need one.
+- **The desktop app** can use Link for a machine as well as SSH.
+- **End-to-end encryption** (Link forwards only sealed messages) is on by default for
+  personal use. Teams' per-device keys come in step 3.
+
+**Step 3: teams.** [0005](0005-organisations.md) as written:
+- organisations that own machines;
+- roles (Owner, Admin, Operator, Viewer) and per-server grants;
+- invites with passkeys;
+- protected servers;
+- the audit log (who, what, when, from which device and tool);
+- service accounts and API tokens for AI agents and CI, scoped like people.
+
+Then 0.2 and on as the next big releases, and **1.0** once real Windows and Linux runs
+are behind it and the formats freeze. Our own relay and `name.raptr.games` come after
+0.1, as one of those releases. playit.gg keeps working throughout.
+
+### Why this order
+- **SSH first** because it needs nothing hosted, costs nothing to run, works for the
+  people most likely to have a second machine (they already SSH into it), and forces
+  the hard parts every later step needs: many engines in one app, permissions in the
+  engine, chunked files, version skew.
+- **Cloud second** because it needs the owner's Cloudflare account, domains, passkey
+  setup and running costs, and its security model (pinned keys, short-lived tokens)
+  sits on the engine's permission checks from step 1.
+- **Teams last** because they're only safe once both of those are solid.
+
+## Work, as pull requests
+
+**First**
+1. **Version to `0.1.0`** (PR #100): release notes, changelog, site and roadmap; the
+   data-folder migration rule.
+2. **The audit's fixes** (the project-wide audit run alongside this plan).
+
+**Step 1 (SSH machines)**
+3. **Engine: callers and permissions.** A `Caller` on every request, a permission on
+   every method (checked by a test: no method without one), and device tokens
+   (`raptr devices add/list/revoke`, stored hashed).
+4. **Engine: chunked files and `local_only`.** Upload and download methods with resume
+   and limits; `local_only` on methods that need this computer; protocol tests.
+5. **`raptr proxy`** and the SSH transport in `@raptr/protocol`. Desktop side: Rust
+   spawns the system `ssh` and pipes frames, so the web view never runs `ssh` itself.
+   A contract test runs against an engine in a container reached over SSH.
+6. **The app: machines.** Clients per machine, machine-scoped routes and ids, sidebar
+   groups, connection states, Add a machine (check and install), local-only features
+   hidden, uploads instead of paths.
+7. **Services and updates.** launchd and Windows service in `install.sh` / `install.ps1`,
+   `raptr update`, and the version handshake with the "update this machine" banner.
+8. **MCP remote** (`--machine`), plus docs: "Your servers on another machine".
+
+**Step 2 (Raptr Cloud)**
+9. Cloud: accounts and passkeys, D1 schema, deploy setup (the owner's account).
+10. Pairing, the per-machine Durable Object, the engine's Link client, token signing
+    and checking.
+11. The `websocket` transport, the web app build and deploy, PWA install.
+12. End-to-end encryption, device revocation, the security review of Link.
+
+**Step 3 (teams)**
+13. Organisations, roles and grants (Cloud and engine).
+14. Invites, protected servers, the audit log and its export.
+15. Service accounts and API tokens; MCP with scoped rights.
+
+## What the owner needs to do
+- **For step 1:** nothing new.
+- **For step 2:** a Cloudflare account for Raptr Cloud, `api.raptr.dev` and
+  `app.raptr.dev` on it, and a budget for Workers, Durable Objects and D1 (small at
+  first: billed per request and per connected machine).
+- **For step 3:** an email sender for invites, and a short privacy policy and terms
+  for accounts.
+- **To ship 0.1.0:** the roadmap's checklist (Actions billing, signing secrets, the
+  updater key, yolks published), then tag `v0.1.0`.
+
+## Consequences
+- The roadmap's "Release 1 / 2" become one release, 0.1. Later big releases are 0.2,
+  0.3, …, then 1.0.
+- 0.1 ships later than the desktop app alone would have: it waits for all three steps.
+  In exchange, the first thing people see already covers more than one computer.
+- From 0.1 the data folder needs migrations, which costs a little on every change to
+  stored state.
+- Every new protocol method needs a permission and a `local_only` answer. A test keeps
+  that true.
+- People can run Raptr on a headless box and drive it from their Mac with no account and
+  nothing hosted (SSH), or sign in to Raptr Cloud for the web, phone and teams.
