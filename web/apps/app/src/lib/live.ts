@@ -124,6 +124,12 @@ export class Live {
   onEvent = (event: Event): void => {
     const queryClient = this.queryClient;
     switch (event.type) {
+      case "link_changed":
+        // Linked to Raptr Cloud, connected or unlinked: hello says which Cloud machine
+        // this engine is, and the account's machines list changes with it.
+        for (const key of [["link-status"], ["hello"], ["cloud", "machines"]])
+          void queryClient.invalidateQueries({ queryKey: key });
+        break;
       case "machines_changed":
         void queryClient.invalidateQueries({ queryKey: ["machines"] });
         break;

@@ -11,11 +11,11 @@
     "desktop": "pnpm tauri dev",
     "site": "pnpm --filter @raptr/site dev",
     "tauri": "cd ../crates/raptr-desktop && tauri",
-    "build": "pnpm --filter @raptr/tokens build && pnpm --filter @raptr/app build && pnpm --filter @raptr/site build",
+    "build": "pnpm --filter @raptr/tokens build && pnpm --filter @raptr/app build && pnpm --filter @raptr/app build:web && pnpm --filter @raptr/cloud build && pnpm --filter @raptr/site build",
     "check": "biome check && pnpm --filter @raptr/tokens check && pnpm --filter @raptr/protocol check && pnpm --filter @raptr/app check && pnpm --filter @raptr/cloud check && pnpm --filter @raptr/site check",
     "format": "biome check --write",
     "cloud": "pnpm --filter @raptr/cloud dev",
-    "test": "pnpm --filter @raptr/protocol test && pnpm --filter @raptr/app test",
+    "test": "pnpm --filter @raptr/protocol test && pnpm --filter @raptr/app test && pnpm --filter @raptr/cloud test",
     "e2e": "pnpm --filter @raptr/app e2e"
   },
   "devDependencies": {

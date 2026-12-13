@@ -1,0 +1,460 @@
+// A made-up Raptr Cloud for dev mode and e2e: an account (signed in with a pretend
+// passkey), its devices, and one machine, "friends-box", with a FakeEngine of its own.
+// Sessions to it go through a fake relay socket that runs the real end-to-end handshake
+// and sealing (the engine side of @raptr/protocol/link), so the app's `websocket`
+// transport is exercised as it is against the real Cloud. Pairing codes and desktop
+// sign-in codes that work are in FAKE_CLOUD_CODES.
+import type { CloudApi, CloudDevice, CloudMachine, HttpMethod } from "../cloud";
+import { CloudError, normalizeCode } from "../cloud";
+import { type Event, LOCAL_ONLY, type MethodName } from "../gen/protocol";
+import { b64url, fromB64url, fromUtf8, utf8 } from "../link/b64";
+import { type E2EChannel, engineAccept } from "../link/e2e";
+import { importSeed, publicKeyOf } from "../link/ed25519";
+import type { Transport, Unsubscribe } from "../transport";
+import type { CloudSessionSource, WebSocketLike } from "../websocket";
+import { FakeEngine } from "./index";
+
+/** Codes the fake Cloud accepts. */
+export const FAKE_CLOUD_CODES = {
+  /** A machine waiting to be claimed ("Add a machine → With a code"). */
+  pair: "WXYZ-2345",
+  /** A desktop waiting for approval (`/device?code=`). */
+  device: "QRST-UVWX",
+  /** This computer's own code, from "Link this computer" (link_start). */
+  link: "MNPQ-RS67",
+} as const;
+
+export interface FakeCloudOptions {
+  /** Start signed in. */
+  signedIn?: boolean;
+  speed?: number;
+  /** The app's version (the fake machines run the same). */
+  version?: string;
+}
+
+interface Machine {
+  info: CloudMachine;
+  seed: Uint8Array<ArrayBuffer>;
+  engine: FakeEngine;
+}
+
+const now = () => Math.floor(Date.now() / 1000);
+
+function seedOf(n: number): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from({ length: 32 }, (_, i) => (i * 7 + n) & 0xff);
+}
+
+export class FakeCloud implements CloudApi {
+  signedIn: boolean;
+  private readonly speed: number;
+  private readonly version: string;
+  private readonly machines = new Map<string, Machine>();
+  private devices: CloudDevice[];
+  /** The browser's E2E key, as registered at sign-in. */
+  private deviceKey: string | null = null;
+  private pairClaimed = false;
+  private deviceAnswered = false;
+  /** Tests: the account the engine hears claimed its link code (someone else's, say). */
+  claimAs: { id: string; name: string; email: string | null } | null = null;
+  private sockets = new Set<FakeRelaySocket>();
+  /** This computer, waiting to be claimed (link_start). */
+  private offered: {
+    engine: FakeEngine;
+    name: string;
+    claimed: (id: string, account: { id: string; name: string; email: string | null }) => void;
+  } | null = null;
+  private ready: Promise<void>;
+
+  constructor(options: FakeCloudOptions = {}) {
+    this.signedIn = options.signedIn ?? false;
+    this.speed = options.speed ?? 1;
+    this.version = options.version ?? "1.0.0";
+    const t = now();
+    this.devices = [
+      {
+        id: "dev_fakethisbrowser",
+        name: "This browser",
+        kind: "web",
+        key_id: null,
+        created_at: t - 86_400,
+        last_used_at: t,
+        current: true,
+      },
+      {
+        id: "dev_fakeadasphone",
+        name: "Ada's iPhone",
+        kind: "web",
+        key_id: "k1",
+        created_at: t - 7 * 86_400,
+        last_used_at: t - 3_600,
+        current: false,
+      },
+      {
+        id: "dev_fakeadasmac",
+        name: "Ada's Mac",
+        kind: "desktop",
+        key_id: "k2",
+        created_at: t - 30 * 86_400,
+        last_used_at: t - 600,
+        current: false,
+      },
+    ];
+    this.ready = this.addMachine("mch_fakefriendsbox", "friends-box", 1, "cloud").then(() => {});
+  }
+
+  private async addMachine(
+    id: string,
+    name: string,
+    n: number,
+    seed: "cloud" | "empty" | FakeEngine,
+  ): Promise<CloudMachine> {
+    const key = seedOf(n);
+    const info: CloudMachine = {
+      id,
+      org_id: "org_fakeada",
+      name,
+      os: "linux",
+      arch: "x86_64",
+      version: this.version,
+      public_key: await publicKeyOf(await importSeed(key)),
+      online: true,
+      last_seen: now(),
+      created_at: now() - 86_400,
+      role: "owner",
+    };
+    this.machines.set(id, {
+      info,
+      seed: key,
+      engine:
+        seed instanceof FakeEngine
+          ? seed
+          : new FakeEngine({ seed, speed: this.speed, hostname: name, version: this.version }),
+    });
+    return info;
+  }
+
+  // For tests and dev mode -------------------------------------------------------------
+
+  /** Takes a machine's engine off Cloud (or brings it back). */
+  setOnline(id: string, online: boolean): void {
+    const m = this.machines.get(id);
+    if (!m) return;
+    m.info.online = online;
+    if (!online) for (const s of [...this.sockets]) if (s.machine === id) s.kill(4010, "offline");
+  }
+
+  /** This computer's engine offers itself for linking (the fake link_start): claiming
+   *  FAKE_CLOUD_CODES.link adds it, and `claimed` hears its machine id. */
+  offerLink(
+    engine: FakeEngine,
+    name: string,
+    claimed: (id: string, account: { id: string; name: string; email: string | null }) => void,
+  ): string {
+    this.offered = { engine, name, claimed };
+    return FAKE_CLOUD_CODES.link;
+  }
+
+  /** This computer was unlinked (the fake `unlink`). */
+  dropLink(id: string): void {
+    this.offered = null;
+    this.machines.delete(id);
+  }
+
+  /** The machine's engine, to drive it from a test. */
+  engineOf(id: string): FakeEngine | undefined {
+    return this.machines.get(id)?.engine;
+  }
+
+  // The session pieces the websocket transport needs ----------------------------------
+
+  /** Everything a CloudSession needs, against this fake. */
+  sessionSource(deviceKey: () => Promise<CryptoKey>): CloudSessionSource {
+    return {
+      sessionUrl: async (machine) => {
+        const r = await this.request<{ ticket: string }>("POST", `/v1/machines/${machine}/ticket`);
+        return `wss://fake.cloud/v1/machines/${machine}/session?ticket=${r.ticket}`;
+      },
+      token: async (machine) =>
+        this.request<{ token: string; expires_in: number }>(
+          "POST",
+          `/v1/machines/${machine}/token`,
+        ),
+      deviceKey,
+      machineKey: async (machine) => {
+        await this.ready;
+        const m = this.machines.get(machine);
+        if (!m) throw new CloudError(404, "not_found", "No such machine.");
+        return m.info.public_key;
+      },
+      socket: (url) => {
+        const id = /\/v1\/machines\/([^/]+)\/session/.exec(url)?.[1] ?? "";
+        const m = this.machines.get(id);
+        const socket = new FakeRelaySocket(id, m ?? null, this.speed, () =>
+          this.sockets.delete(socket),
+        );
+        this.sockets.add(socket);
+        return socket;
+      },
+    };
+  }
+
+  // CloudApi --------------------------------------------------------------------------
+
+  async request<T>(method: HttpMethod, path: string, body: object = {}): Promise<T> {
+    await this.ready;
+    await new Promise((r) => setTimeout(r, 60 * this.speed));
+    return (await this.route(method, path, body as Record<string, unknown>)) as T;
+  }
+
+  private signedInOnly(): void {
+    if (!this.signedIn) throw new CloudError(401, "unauthorized", "Sign in to Raptr Cloud first.");
+  }
+
+  private async route(
+    method: HttpMethod,
+    path: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown> {
+    const route = `${method} ${path.split("?")[0]}`;
+    switch (route) {
+      case "POST /v1/auth/register/options":
+      case "POST /v1/auth/login/options":
+      case "POST /v1/auth/passkeys/options":
+        return { flow_id: "flow_fake", options: { challenge: "fake", fake: true } };
+      case "POST /v1/auth/register/verify":
+      case "POST /v1/auth/login/verify": {
+        const device = body.device as { public_key?: string } | undefined;
+        if (device?.public_key) this.deviceKey = device.public_key;
+        this.signedIn = true;
+        return { user_id: "usr_fakeada", device_id: "dev_fakethisbrowser" };
+      }
+      case "POST /v1/auth/logout":
+        this.signedInOnly();
+        this.signedIn = false;
+        return { ok: true };
+      case "GET /v1/me":
+        this.signedInOnly();
+        return {
+          user: { id: "usr_fakeada", name: "Ada", email: null, created_at: now() - 86_400 },
+          org: { id: "org_fakeada", name: "Ada", role: "owner" },
+          device_id: "dev_fakethisbrowser",
+          passkeys: [
+            { id: "pk1", name: "iCloud Keychain", created_at: now(), last_used_at: now() },
+          ],
+        };
+      case "GET /v1/devices":
+        this.signedInOnly();
+        return this.devices;
+      case "GET /v1/machines":
+        this.signedInOnly();
+        return [...this.machines.values()].map((x) => ({ ...x.info }));
+      case "POST /v1/pair/claim": {
+        this.signedInOnly();
+        const code = normalizeCode(String(body.code ?? ""));
+        if (code === FAKE_CLOUD_CODES.link && this.offered) {
+          const { engine, name, claimed } = this.offered;
+          this.offered = null;
+          const info = await this.addMachine(
+            "mch_fakethiscomputer",
+            String(body.name ?? "") || name,
+            3,
+            engine,
+          );
+          claimed(info.id, this.claimAs ?? { id: "usr_fakeada", name: "Ada", email: null });
+          return info;
+        }
+        if (code !== FAKE_CLOUD_CODES.pair || this.pairClaimed)
+          throw new CloudError(404, "invalid_code", "That code is wrong or has expired.");
+        this.pairClaimed = true;
+        return this.addMachine("mch_fakeadaspc", String(body.name ?? "") || "adas-pc", 2, "empty");
+      }
+      case "POST /v1/device/lookup":
+      case "POST /v1/device/approve": {
+        this.signedInOnly();
+        const code = normalizeCode(String(body.user_code ?? ""));
+        if (code !== FAKE_CLOUD_CODES.device || this.deviceAnswered)
+          throw new CloudError(404, "invalid_code", "That code is wrong or has expired.");
+        if (route.endsWith("lookup"))
+          return {
+            name: "Ada's MacBook",
+            created_at: now() - 30,
+            ip: "203.0.113.7",
+            location: "Lyon, FR",
+          };
+        this.deviceAnswered = true;
+        return { ok: true, name: "Ada's MacBook", approved: !body.deny };
+      }
+      case "POST /v1/device/code":
+        return {
+          device_code: "dc_fake",
+          user_code: FAKE_CLOUD_CODES.device,
+          verification_uri: "https://app.raptr.dev/device",
+          verification_uri_complete: `https://app.raptr.dev/device?code=${FAKE_CLOUD_CODES.device}`,
+          expires_in: 600,
+          interval: 5,
+        };
+    }
+    const dev = /^DELETE \/v1\/devices\/([^/]+)$/.exec(route);
+    if (dev) {
+      this.signedInOnly();
+      const id = dev[1];
+      this.devices = this.devices.filter((d) => d.id !== id);
+      if (id === "dev_fakethisbrowser") this.signedIn = false;
+      return { ok: true };
+    }
+    const del = /^DELETE \/v1\/machines\/([^/]+)$/.exec(route);
+    if (del) {
+      this.signedInOnly();
+      this.machines.delete(del[1] as string);
+      return { ok: true };
+    }
+    const patch = /^PATCH \/v1\/machines\/([^/]+)$/.exec(route);
+    if (patch) {
+      this.signedInOnly();
+      const machine = this.machines.get(patch[1] as string);
+      if (!machine) throw new CloudError(404, "not_found", "No such machine.");
+      machine.info.name = String(body.name ?? machine.info.name);
+      return { ...machine.info };
+    }
+    const tok = /^POST \/v1\/machines\/([^/]+)\/(ticket|token)$/.exec(route);
+    if (tok) {
+      this.signedInOnly();
+      if (!this.machines.has(tok[1] as string))
+        throw new CloudError(404, "not_found", "No such machine.");
+      if (tok[2] === "ticket")
+        return { ticket: `tkt_${Math.random().toString(36).slice(2)}`, expires_in: 60 };
+      if (!this.deviceKey)
+        throw new CloudError(409, "device_key_missing", "This device has no encryption key yet.");
+      const claims = { aud: tok[1], dev: "dev_fakethisbrowser", dk: { pub: this.deviceKey } };
+      return {
+        token: `fake.${b64url(utf8(JSON.stringify(claims)))}.sig`,
+        expires_at: now() + 600,
+        expires_in: 600,
+      };
+    }
+    throw new CloudError(404, "not_found", `No such endpoint: ${route}`);
+  }
+}
+
+/** A client socket through the fake relay, straight to the machine's fake engine, with
+ *  the engine's half of the end-to-end encryption. */
+class FakeRelaySocket implements WebSocketLike {
+  onopen: ((ev: unknown) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+  onerror: ((ev: unknown) => void) | null = null;
+  private readonly session = `ses_${Math.random().toString(36).slice(2, 10)}`;
+  private devicePub: string | null = null;
+  private channel: E2EChannel | null = null;
+  private closed = false;
+  private stop: Unsubscribe | null = null;
+  private inq: Promise<void> = Promise.resolve();
+  private outq: Promise<void> = Promise.resolve();
+
+  constructor(
+    readonly machine: string,
+    private readonly target: Machine | null,
+    private readonly speed: number,
+    private readonly gone: () => void,
+  ) {
+    setTimeout(() => this.onopen?.({}), 20 * speed);
+  }
+
+  send(data: string): void {
+    if (this.closed) return;
+    this.inq = this.inq.then(() => this.handle(data)).catch(() => this.kill(4002, "protocol"));
+  }
+
+  close(code = 1000, reason = ""): void {
+    this.kill(code, reason);
+  }
+
+  /** The relay (or engine) ends the session. */
+  kill(code: number, reason: string): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.stop?.();
+    this.gone();
+    setTimeout(() => this.onclose?.({ code, reason }), 0);
+  }
+
+  private deliver(frame: object): void {
+    if (this.closed) return;
+    const data = JSON.stringify(frame);
+    setTimeout(() => !this.closed && this.onmessage?.({ data }), 5 * this.speed);
+  }
+
+  private sealed(text: string): void {
+    const channel = this.channel;
+    if (!channel) return;
+    this.outq = this.outq.then(async () => {
+      this.deliver({ t: "data", session: this.session, body: await channel.seal(text) });
+    });
+  }
+
+  private async handle(data: string): Promise<void> {
+    const f = JSON.parse(data) as { t?: string; token?: string; body?: string };
+    const engine: Transport | undefined = this.target?.engine;
+    if (f.t === "ping") return this.deliver({ t: "pong" });
+    if (f.t === "close") return this.kill(1000, "");
+    if (f.t === "open") {
+      if (!this.target || !engine) return this.kill(4004, "unlinked");
+      if (!this.target.info.online) {
+        this.deliver({ t: "refused", reason: "offline" });
+        return this.kill(4010, "offline");
+      }
+      const claims = JSON.parse(fromUtf8(fromB64url(String(f.token).split(".")[1] ?? ""))) as {
+        dk: { pub: string };
+      };
+      this.devicePub = claims.dk.pub;
+      return this.deliver({ t: "opened", session: this.session });
+    }
+    if (f.t !== "data" || typeof f.body !== "string" || !this.target || !engine) return;
+    if (!this.channel) {
+      const hello = JSON.parse(f.body) as { e2e: 1; epk: string };
+      const { reply, channel } = await engineAccept({
+        hello,
+        devicePub: this.devicePub ?? "",
+        machineId: this.machine,
+        session: this.session,
+        machineKey: await importSeed(this.target.seed),
+      });
+      this.deliver({ t: "data", session: this.session, body: JSON.stringify(reply) });
+      this.channel = channel;
+      return;
+    }
+    const text = await this.channel.open(f.body);
+    const message = JSON.parse(text) as {
+      t?: string;
+      id?: number;
+      method?: string;
+      params?: object;
+    };
+    if (message.t === "renew")
+      return this.sealed(JSON.stringify({ t: "renewed", exp: now() + 600 }));
+    const { id, method = "", params = {} } = message;
+    const answer = (reply: object) => this.sealed(JSON.stringify({ jsonrpc: "2.0", id, ...reply }));
+    if (method === "subscribe") {
+      this.stop?.();
+      this.stop = engine.subscribe(params as never, (event: Event) =>
+        this.sealed(JSON.stringify({ jsonrpc: "2.0", method: "event", params: event })),
+      );
+      return answer({ result: { subscribed: true } });
+    }
+    if (method === "unsubscribe") {
+      this.stop?.();
+      this.stop = null;
+      return answer({ result: { unsubscribed: true } });
+    }
+    // Link callers never get the methods that mean "this computer" (as the engine decides).
+    if (LOCAL_ONLY.has(method as MethodName))
+      return answer({
+        error: { code: -32002, message: `${method} only works on the machine itself.` },
+      });
+    engine.call(method, params).then(
+      (result) => answer({ result: result ?? null }),
+      (e: { code?: number; message?: string }) =>
+        answer({ error: { code: e.code ?? -32000, message: e.message ?? String(e) } }),
+    );
+  }
+}

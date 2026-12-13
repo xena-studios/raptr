@@ -3,9 +3,9 @@
 // machine" with what comes after it (installing or starting Raptr there). The machines
 // list lives in this computer's engine, so these all talk to it (`raptr`, not the
 // screen's machine).
-import { type ConnectionState, isUsable } from "@raptr/protocol";
+import { type ConnectionState, isCloudMachine, isUsable } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Database, Plus, Server, TerminalSquare } from "lucide-react";
+import { ChevronDown, Cloud, Database, Plus, Server, TerminalSquare } from "lucide-react";
 import {
   type FormEvent,
   type ReactNode,
@@ -14,6 +14,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { ClaimCodeForm, SignIn } from "@/components/cloud";
 import { useConfirm } from "@/components/confirm";
 import { Section } from "@/components/page";
 import { Tip } from "@/components/tip";
@@ -38,6 +39,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
 import { modKey } from "@/lib/chrome";
+import { renameCloudMachine, unlinkCloudMachine, useCloudMe } from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { Link, useNavigate } from "@/lib/link";
@@ -51,12 +53,14 @@ import {
   useMachineName,
 } from "@/lib/machine-list";
 import { q, queryClient } from "@/lib/queries";
-import { inDesktop, raptr } from "@/lib/raptr";
+import { inDesktop, raptr, webBuild } from "@/lib/raptr";
 import { useSshHosts } from "@/lib/ssh-hosts";
 
 // The dialog, opened from the + menu, Settings or a machine's section --------------------
 
-type DialogState = { open: false } | { open: true; machine: string | null };
+type DialogState =
+  | { open: false }
+  | { open: true; machine: string | null; way?: "ssh" | "code"; code?: string };
 let dialog: DialogState = { open: false };
 const dialogListeners = new Set<() => void>();
 function setDialog(next: DialogState) {
@@ -64,9 +68,9 @@ function setDialog(next: DialogState) {
   for (const l of dialogListeners) l();
 }
 
-/** Opens "Add a machine". */
-export function openAddMachine(): void {
-  setDialog({ open: true, machine: null });
+/** Opens "Add a machine" (over SSH, or with a code from Raptr Cloud). */
+export function openAddMachine(way?: "ssh" | "code", code?: string): void {
+  setDialog({ open: true, machine: null, way, code });
 }
 
 /** Opens the steps to get Raptr going on a machine already added. */
@@ -87,6 +91,8 @@ export function MachineDialogs() {
     <AddMachineDialog
       open={state.open}
       machine={state.open ? state.machine : null}
+      way={state.open ? state.way : undefined}
+      code={state.open ? state.code : undefined}
       onClose={() => setDialog({ open: false })}
     />
   );
@@ -111,7 +117,7 @@ export function NewMenu() {
           <Plus /> New server
           <span className="ml-auto pl-4 text-xs text-muted-foreground">{modKey}N</span>
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={openAddMachine}>
+        <DropdownMenuItem onClick={() => openAddMachine()}>
           <Server /> Add a machine…
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -207,6 +213,9 @@ export function MachineSection({ id, children }: { id: string; children: ReactNo
     >
       <MachineDot state={state} />
       <span className="truncate">{shown}</span>
+      {isCloudMachine(id) && !webBuild && (
+        <Cloud className="size-3 shrink-0 text-sidebar-muted" aria-label="through Raptr Cloud" />
+      )}
       <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs font-normal text-sidebar-muted">
         {!usable ? (
           <span>{connectionText(state)}</span>
@@ -248,31 +257,48 @@ function MachineContextMenu({ id, children }: { id: string; children: ReactNode 
   const navigate = useNavigate();
   const terminal = useQuery(q.settings(), queryClient).data?.settings.preferred_terminal;
 
+  const cloud = isCloudMachine(id);
+
   const rename = async () => {
     const next = (
       await prompt({ title: "Rename machine", label: "Name", initial: name, confirm: "Rename" })
     )?.trim();
     if (!next || next === name) return;
     try {
-      await raptr.call("machine_rename", { id, name: next });
-      void queryClient.invalidateQueries({ queryKey: ["machines"] });
+      if (cloud) await renameCloudMachine(id, next);
+      else {
+        await raptr.call("machine_rename", { id, name: next });
+        void queryClient.invalidateQueries({ queryKey: ["machines"] });
+      }
     } catch (e) {
       toast.error("Couldn't rename it", message(e));
     }
   };
 
   const remove = async () => {
-    const ok = await confirm({
-      title: `Remove ${name}?`,
-      description:
-        "Raptr forgets this machine. Nothing on it changes: its servers keep running there, and you can add it again.",
-      confirm: "Remove",
-    });
+    const ok = await confirm(
+      cloud
+        ? {
+            title: `Unlink ${name}?`,
+            description:
+              "It leaves your Raptr Cloud account, and forgets its link. Its servers keep running there; link it again with a new code whenever you like.",
+            confirm: "Unlink",
+          }
+        : {
+            title: `Remove ${name}?`,
+            description:
+              "Raptr forgets this machine. Nothing on it changes: its servers keep running there, and you can add it again.",
+            confirm: "Remove",
+          },
+    );
     if (!ok) return;
     try {
-      await raptr.call("machine_remove", { id });
-      forgetMachine(id);
-      await queryClient.invalidateQueries({ queryKey: ["machines"] });
+      if (cloud) await unlinkCloudMachine(id);
+      else {
+        await raptr.call("machine_remove", { id });
+        forgetMachine(id);
+        await queryClient.invalidateQueries({ queryKey: ["machines"] });
+      }
       if (location.hash.startsWith(`#/m/${id}/`)) void navigate({ to: "/" });
     } catch (e) {
       toast.error("Couldn't remove it", message(e));
@@ -291,7 +317,7 @@ function MachineContextMenu({ id, children }: { id: string; children: ReactNode 
           <Database /> Databases
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => void reconnect(id)}>Reconnect</DropdownMenuItem>
-        {Boolean(terminal) && (
+        {Boolean(terminal) && !cloud && (
           <DropdownMenuItem onClick={() => void openMachineTerminal(id)}>
             <TerminalSquare /> Open a terminal there
           </DropdownMenuItem>
@@ -299,7 +325,7 @@ function MachineContextMenu({ id, children }: { id: string; children: ReactNode 
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => void rename()}>Rename…</DropdownMenuItem>
         <DropdownMenuItem variant="destructive" onClick={() => void remove()}>
-          Remove…
+          {cloud ? "Unlink…" : "Remove…"}
         </DropdownMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -332,14 +358,24 @@ type Step =
 function AddMachineDialog({
   open,
   machine,
+  way,
+  code,
   onClose,
 }: {
   open: boolean;
   /** A machine already added, to get Raptr going there. */
   machine: string | null;
+  /** Over SSH (the default) or with a code from Raptr Cloud. */
+  way?: "ssh" | "code";
+  /** A pairing code to fill in. */
+  code?: string;
   onClose: () => void;
 }) {
   const list = useMachineList();
+  const [mode, setMode] = useState<"ssh" | "code">("ssh");
+  useEffect(() => {
+    if (open) setMode(webBuild ? "code" : (way ?? "ssh"));
+  }, [open, way]);
   const hosts = useSshHosts();
   const [host, setHost] = useState("");
   const [name, setName] = useState("");
@@ -428,7 +464,19 @@ function AddMachineDialog({
   return (
     <Dialog open={open} onOpenChange={(o) => !o && step.kind !== "running" && onClose()}>
       <DialogContent className="sm:max-w-lg">
-        {step.kind === "form" ? (
+        {step.kind === "form" && mode === "code" ? (
+          <div className="flex flex-col gap-4">
+            <DialogHeader>
+              <DialogTitle>Add a machine</DialogTitle>
+              <DialogDescription>
+                Link a machine with the code it shows, and reach its servers through Raptr Cloud
+                from anywhere. Nothing opens on its router.
+              </DialogDescription>
+            </DialogHeader>
+            {!webBuild && <WayTabs mode={mode} setMode={setMode} />}
+            <CodeWay code={code} onClose={onClose} />
+          </div>
+        ) : step.kind === "form" ? (
           <form onSubmit={add} className="flex flex-col gap-4">
             <DialogHeader>
               <DialogTitle>Add a machine</DialogTitle>
@@ -437,6 +485,7 @@ function AddMachineDialog({
                 here. Raptr signs in with your SSH keys, like <code>ssh</code> in a terminal.
               </DialogDescription>
             </DialogHeader>
+            <WayTabs mode={mode} setMode={setMode} />
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="machine-host">SSH host</Label>
               <Input
@@ -565,6 +614,65 @@ function AddMachineDialog({
   );
 }
 
+/** Over SSH, or with a code from Raptr Cloud. */
+function WayTabs({
+  mode,
+  setMode,
+}: {
+  mode: "ssh" | "code";
+  setMode: (m: "ssh" | "code") => void;
+}) {
+  const tab = (id: "ssh" | "code", label: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={mode === id}
+      onClick={() => setMode(id)}
+      className={cn(
+        "flex-1 rounded-md px-3 py-1.5 text-sm transition-colors",
+        mode === id
+          ? "bg-background font-medium text-foreground shadow-sm"
+          : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div role="tablist" aria-label="How to reach it" className="flex gap-1 rounded-lg bg-muted p-1">
+      {tab("ssh", "Over SSH")}
+      {tab("code", "With a code from Raptr Cloud")}
+    </div>
+  );
+}
+
+/** Claiming a pairing code; signing in to Raptr Cloud first if need be. */
+function CodeWay({ code, onClose }: { code?: string; onClose: () => void }) {
+  const me = useCloudMe();
+  if (me === undefined) return <p className="text-sm text-muted-foreground">Checking…</p>;
+  if (me === null)
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-sm">Sign in to Raptr Cloud first.</p>
+        <SignIn />
+      </div>
+    );
+  return (
+    <ClaimCodeForm
+      initialCode={code}
+      onDone={onClose}
+      footer={(submit) => (
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          {submit}
+        </DialogFooter>
+      )}
+    />
+  );
+}
+
 // Settings → Machines ---------------------------------------------------------------------
 
 /** The machines added, and adding another. */
@@ -581,7 +689,7 @@ export function MachinesSettings() {
         </>
       }
       actions={
-        <Button size="sm" onClick={openAddMachine}>
+        <Button size="sm" onClick={() => openAddMachine()}>
           <Plus data-icon="inline-start" /> Add a machine
         </Button>
       }
@@ -593,7 +701,12 @@ export function MachinesSettings() {
       ) : (
         <ul className="flex flex-col divide-y rounded-lg border bg-card">
           {list.map((m) => (
-            <MachineRow key={m.id} id={m.id} name={m.name} host={sshText(m.ssh)} />
+            <MachineRow
+              key={m.id}
+              id={m.id}
+              name={m.name}
+              host={m.kind === "cloud" ? "Raptr Cloud" : sshText(m.ssh)}
+            />
           ))}
         </ul>
       )}

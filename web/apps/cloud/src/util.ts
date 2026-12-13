@@ -1,0 +1,240 @@
+// Small shared pieces: errors, request bodies, ids, rate limits, the audit trail and the
+// signing key.
+
+import { b64url, loadSigningKey, randomBytes, type SigningKey, sha256 } from "@raptr/protocol/link";
+import type { Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { AppEnv, Env } from "./env.ts";
+
+export class ApiError extends Error {
+  constructor(
+    public status: ContentfulStatusCode,
+    public code: string,
+    message: string,
+    public headers: Record<string, string> = {},
+  ) {
+    super(message);
+  }
+}
+
+export const now = (): number => Math.floor(Date.now() / 1000);
+
+/** Request bodies are small JSON objects; anything over 64 KiB is refused. */
+const MAX_BODY = 64 * 1024;
+
+export async function readBody(c: Context<AppEnv>): Promise<Record<string, unknown>> {
+  const length = Number(c.req.header("content-length") ?? "0");
+  if (length > MAX_BODY) throw new ApiError(413, "payload_too_large", "That request is too big.");
+  const text = await c.req.text();
+  if (text.length > MAX_BODY)
+    throw new ApiError(413, "payload_too_large", "That request is too big.");
+  if (text.trim() === "") return {};
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new ApiError(400, "bad_request", "The request body isn't valid JSON.");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new ApiError(400, "bad_request", "The request body must be a JSON object.");
+  }
+  return body as Record<string, unknown>;
+}
+
+export function str(
+  body: Record<string, unknown>,
+  key: string,
+  opts: { max?: number; optional?: boolean } = {},
+): string | undefined {
+  const v = body[key];
+  if (v === undefined || v === null || v === "") {
+    if (opts.optional) return undefined;
+    throw new ApiError(400, "bad_request", `"${key}" is required.`);
+  }
+  if (typeof v !== "string") throw new ApiError(400, "bad_request", `"${key}" must be a string.`);
+  if (v.length > (opts.max ?? 200)) throw new ApiError(400, "bad_request", `"${key}" is too long.`);
+  return v;
+}
+
+export function reqStr(body: Record<string, unknown>, key: string, max?: number): string {
+  return str(body, key, { max }) as string;
+}
+
+/** Opaque ids: a short prefix and 120 random bits in lowercase base32 (24 characters). */
+export function newId(prefix: string): string {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+  const bytes = randomBytes(15);
+  let out = "";
+  let acc = 0;
+  let bits = 0;
+  for (const b of bytes) {
+    acc = (acc << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      out += alphabet[(acc >> bits) & 31];
+    }
+  }
+  return `${prefix}_${out}`;
+}
+
+/** A random secret (cookie, device token, device code): 256 bits, base64url. */
+export function newSecret(prefix = ""): string {
+  return prefix + b64url(randomBytes(32));
+}
+
+export async function hashSecret(secret: string): Promise<string> {
+  return b64url(await sha256(secret));
+}
+
+/** Pairing and device codes: 8 characters from an alphabet without look-alikes (0/O, 1/I/L). */
+export const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+export function newCode(): string {
+  // Rejection sampling keeps every character equally likely.
+  let out = "";
+  while (out.length < 8) {
+    for (const b of randomBytes(16)) {
+      if (b < 248 && out.length < 8) out += CODE_ALPHABET[b % 31];
+    }
+  }
+  return out;
+}
+
+/** "abcd efgh", "ABCD-EFGH" and "abcdefgh" are all the code ABCDEFGH. */
+export function normalizeCode(input: string): string | null {
+  const code = input.toUpperCase().replace(/[\s-]/g, "");
+  if (code.length !== 8) return null;
+  for (const ch of code) if (!CODE_ALPHABET.includes(ch)) return null;
+  return code;
+}
+
+export const formatCode = (code: string): string => `${code.slice(0, 4)}-${code.slice(4)}`;
+
+export function clientIp(c: Context<AppEnv>): string {
+  return c.req.header("cf-connecting-ip") ?? "unknown";
+}
+
+/**
+ * The address a rate limit counts: IPv4 as it is, IPv6 by its /64 (one home or one
+ * server gets a whole /64, so counting single addresses would be no limit at all).
+ */
+export function ipBucket(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  // An embedded IPv4 tail (::ffff:1.2.3.4) is two groups.
+  const groups = [
+    ...left,
+    ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"),
+    ...right,
+  ];
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
+}
+
+// --- Rate limits ---------------------------------------------------------------------------
+
+export interface Limit {
+  bucket: string;
+  max: number;
+  /** Window length in seconds. */
+  window: number;
+}
+
+export const LIMITS = {
+  auth: { bucket: "auth", max: 30, window: 600 },
+  pairStart: { bucket: "pair-start", max: 10, window: 3600 },
+  pairClaim: { bucket: "pair-claim", max: 10, window: 600 },
+  pairPoll: { bucket: "pair-poll", max: 600, window: 600 },
+  deviceCode: { bucket: "device-code", max: 10, window: 3600 },
+  deviceApprove: { bucket: "device-approve", max: 20, window: 600 },
+  /** Per account: claiming codes and approving sign-ins, wherever the tries come from. */
+  pairClaimUser: { bucket: "pair-claim-user", max: 20, window: 600 },
+  deviceApproveUser: { bucket: "device-approve-user", max: 20, window: 600 },
+  /** Wrong pairing codes from everyone together: guessing from many addresses and
+   *  accounts stops here (the alphabet has 31^8 codes, a few hundred live at once). */
+  pairClaimFailed: { bucket: "pair-claim-failed", max: 1000, window: 600 },
+  deviceToken: { bucket: "device-token", max: 600, window: 600 },
+} satisfies Record<string, Limit>;
+
+/** Throws 429 if `limit` for `who` is already full, without counting a hit. */
+export async function checkLimit(env: Env, limit: Limit, who: string): Promise<void> {
+  const t = now();
+  const window = Math.floor(t / limit.window) * limit.window;
+  const row = await env.DB.prepare("SELECT count FROM rate_limits WHERE key = ? AND window = ?")
+    .bind(`${limit.bucket}:${who}`, window)
+    .first<{ count: number }>();
+  if ((row?.count ?? 0) >= limit.max) {
+    throw new ApiError(429, "rate_limited", "Too many tries. Wait a little and try again.", {
+      "Retry-After": String(window + limit.window - t),
+    });
+  }
+}
+
+/** Counts one hit against `limit` for `who`; throws 429 once the window is full. */
+export async function rateLimit(env: Env, limit: Limit, who: string): Promise<void> {
+  const t = now();
+  // The window's start time, so the hourly cleanup can drop old windows of any length.
+  const window = Math.floor(t / limit.window) * limit.window;
+  const row = await env.DB.prepare(
+    `INSERT INTO rate_limits (key, window, count) VALUES (?, ?, 1)
+     ON CONFLICT (key, window) DO UPDATE SET count = count + 1 RETURNING count`,
+  )
+    .bind(`${limit.bucket}:${who}`, window)
+    .first<{ count: number }>();
+  if ((row?.count ?? 0) > limit.max) {
+    const retry = window + limit.window - t;
+    throw new ApiError(429, "rate_limited", "Too many tries. Wait a little and try again.", {
+      "Retry-After": String(retry),
+    });
+  }
+}
+
+// --- Audit ----------------------------------------------------------------------------------
+
+export async function audit(
+  c: Context<AppEnv>,
+  entry: {
+    action: string;
+    userId?: string | null;
+    orgId?: string | null;
+    deviceId?: string | null;
+    target?: string | null;
+  },
+): Promise<void> {
+  await c.env.DB.prepare(
+    "INSERT INTO audit (at, org_id, user_id, device_id, action, target, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  )
+    .bind(
+      now(),
+      entry.orgId ?? null,
+      entry.userId ?? null,
+      entry.deviceId ?? null,
+      entry.action,
+      entry.target ?? null,
+      clientIp(c),
+    )
+    .run();
+}
+
+// --- The signing key, loaded once per isolate ------------------------------------------------
+
+let cached: { secret: string; key: Promise<SigningKey> } | undefined;
+
+export function signingKey(env: Env): Promise<SigningKey> {
+  if (!env.LINK_SIGNING_KEY) throw new ApiError(500, "internal", "LINK_SIGNING_KEY isn't set.");
+  if (cached?.secret !== env.LINK_SIGNING_KEY) {
+    cached = { secret: env.LINK_SIGNING_KEY, key: loadSigningKey(env.LINK_SIGNING_KEY) };
+  }
+  return cached.key;
+}
+
+export function appOrigins(env: Env): string[] {
+  return env.APP_ORIGIN.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}

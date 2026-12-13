@@ -8,7 +8,7 @@ export type EntryIn = Pick<Entry, "time" | "kind" | "text"> & Partial<Entry>;
 
 /** An activity entry with the fields it doesn't say left empty. */
 export function fill(e: EntryIn): Entry {
-  return { actor: null, detail: null, event: null, subject: null, tab: null, ...e };
+  return { actor: null, by: null, detail: null, event: null, subject: null, tab: null, ...e };
 }
 type Step = Result<"network_check">["steps"][number];
 

@@ -192,6 +192,10 @@ pub(super) async fn dispatch(
                 data_dir: core.paths().root().display().to_string(),
                 methods: method_names(),
                 machine: crate::integrations::machines::this_machine(),
+                link_machine_id: crate::integrations::link::file::load(core.paths())
+                    .ok()
+                    .flatten()
+                    .map(|f| f.machine_id),
             })
         }
         "show_window" => {
@@ -688,6 +692,25 @@ pub(super) async fn dispatch(
         m if super::backups::METHODS.contains(&m) => {
             super::backups::dispatch(core, m, params).await
         }
+        "settings_set" => {
+            // Whether this machine is reachable through Raptr Cloud, and how, is decided
+            // at this computer only.
+            if !caller.is_local()
+                && ["cloud_link", "cloud_allow_unencrypted"]
+                    .iter()
+                    .any(|f| params.get(f).is_some_and(|v| !v.is_null()))
+            {
+                return Err(RpcError::new(
+                    RpcError::FORBIDDEN,
+                    "Raptr Cloud's settings can only be changed at the computer itself",
+                ));
+            }
+            let result = super::app::dispatch(core, method, params).await;
+            if result.is_ok() {
+                ctx.link.refresh();
+            }
+            result
+        }
         m if super::app::METHODS.contains(&m) => super::app::dispatch(core, m, params).await,
         m if super::blueprints::METHODS.contains(&m) => {
             super::blueprints::dispatch(core, m, params).await
@@ -698,6 +721,7 @@ pub(super) async fn dispatch(
         m if super::machines::METHODS.contains(&m) => {
             super::machines::dispatch(ctx, m, params).await
         }
+        m if super::link::METHODS.contains(&m) => super::link::dispatch(ctx, m, params).await,
         _ => Err(RpcError::new(
             RpcError::NO_METHOD,
             format!(

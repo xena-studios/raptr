@@ -447,6 +447,11 @@ impl Core {
         }
     }
 
+    /// The core's runtime, for long-lived tasks that shouldn't carry a request's actor.
+    pub(crate) fn runtime_handle(&self) -> tokio::runtime::Handle {
+        self.runtime.handle().clone()
+    }
+
     /// Blocks the current thread on `future`. For the CLI; never call it from the UI thread.
     pub fn block_on<T>(&self, future: impl Future<Output = T>) -> T {
         self.runtime.block_on(future)

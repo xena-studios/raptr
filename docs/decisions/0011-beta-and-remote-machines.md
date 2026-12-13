@@ -1,6 +1,6 @@
 # 0011: Raptr 0.1, a beta with your servers on any machine and teams
 
-Status: accepted (2026-12-12); step 1 built
+Status: accepted (2026-12-12); step 1 built; step 2's Cloud service and engine built
 
 ## Context
 The roadmap shipped the desktop app as 1.0, remote servers as release 2 and our own relay
@@ -126,6 +126,103 @@ Remote access (Link).
 - **The desktop app** can use Link for a machine as well as SSH.
 - **End-to-end encryption** (Link forwards only sealed messages) is on by default for
   personal use. Teams' per-device keys come in step 3.
+
+**Step 2 as built: the engine** (`integrations::link`, `raptr link`). The wire contract
+is [the Link protocol](../link-protocol.md); choices made while building the engine's side:
+- **Pairing goes through the running engine.** `link_start`, `link_status`,
+  `link_cancel` and `unlink` are `admin` and `local_only`; `raptr link` calls them and
+  waits for the code to be claimed. The engine makes the Ed25519 machine key, polls with
+  signed requests, and only then writes `<data>/link.toml` (0600): machine id, org, the
+  Cloud URL it dials, the issuer tokens name, the pinned Cloud key and its own key. A
+  damaged link.toml is an error, never silently "not linked". Without a running engine,
+  `raptr link status` and `raptr unlink` work on the file itself.
+- **Only the owner connects.** `control::Server::start` starts the Link client next to
+  the owner's other jobs; settings changes start or stop it. One outbound WebSocket
+  (tokio-tungstenite with rustls and ring, Mozilla roots, the two crates new to the
+  workspace), signed auth over Cloud's nonce, a 30 s ping, reconnecting after 75 s of
+  silence, with jittered backoff from 1 s to 60 s (reset after a connection that
+  lasted a minute).
+- **A Cloud session is a control connection.** Each one becomes a
+  `control::RemoteSession`: the same request handling, subscriptions and event filter as
+  the socket, with `Caller::Link { user, org, device, perms }` and the actor
+  `Actor::Cloud("<name> via Raptr Cloud (<device>)")`. The activity log keeps the actor
+  word `cloud` and the credit in a new `by` field. `["*"]` maps to every permission;
+  unknown names are dropped; a token with none is refused. Link callers never see this
+  computer's own events (SSH machines, its Cloud link).
+- **Cloud can't change how it's reached.** `cloud_link` (on) and
+  `cloud_allow_unencrypted` (off) are app settings that a Link caller's `settings_set`
+  can't touch.
+- **E2E in Rust with the crates already locked** (`p256`, `hkdf`, `sha2`, `aes-gcm`,
+  `ed25519-dalek`), no `ring` for it. The client half (`ClientHandshake`) lives beside
+  the engine's, for Rust clients and the tests. Both pass the shared vectors.
+- **Limits at the engine, where backpressure can be seen.** 64 sessions; per session
+  a bounded output queue (console lines and stats dropped first, as for `subscribe`),
+  closed if the socket has no room for 30 s, and up to 64 queued requests. A reply over
+  768 KiB becomes an error reply (big files go through `file_download`), and an event
+  that big is dropped. Sessions close after 10 idle minutes without a subscription, or
+  60 s after their token expires without a renewal. A revoked device's new sessions are
+  refused for 10 minutes.
+- **An engine can unlink itself.** `raptr unlink` sends `{"t":"unlink"}` on the socket,
+  so Cloud drops the machine too (a protocol addition, in the doc and the Worker).
+- **Tests.** Unit tests against the shared vectors (tokens, handshake, messages,
+  rejects, signatures); an in-process fake Cloud that pairs a real control server and
+  relays an E2E session (`tests/link.rs`); and, with `RAPTR_CLOUD_TESTS=1`, the real
+  Worker under `wrangler dev` with a real `raptr serve` linked by `raptr link`
+  (`pnpm --filter @raptr/cloud e2e:engine`).
+
+**Step 2 as built: the clients** (`@raptr/protocol`, the app, the desktop). Choices made
+while building it; the wire is [the Link protocol](../link-protocol.md):
+- **The `websocket` transport** is `CloudSession`: a single-use ticket in the URL (never
+  the long-lived token), the `open` frame with a link token, then the end-to-end
+  handshake, then JSON-RPC lines sealed one per message with LineTransport's semantics.
+  The client checks the engine's hello against the machine's Ed25519 key, **pinned on
+  first sight** per machine; a different key later stops the session until the machine is
+  removed and added again. It renews the token inside the session at 80% of its life,
+  pings every 30 s (a socket quiet for 75 s is dropped), and reconnects with a jittered
+  backoff (1 s up to 60 s). Signed out, revoked, unlinked, a changed key or a refused
+  hello stop it for good; "the engine isn't connected" shows as offline at once while it
+  keeps trying. The Link crypto lives in `@raptr/protocol/link`, shared with the Worker,
+  and is checked against the shared vectors.
+- **The desktop runs Cloud sessions in Rust** (`crates/raptr-desktop/src/cloud.rs`),
+  beside the SSH ones and through the same bookkeeping (`remote.rs`), reusing raptr-core's
+  Link code (`ClientHandshake`, `Channel`, its TLS config). The device token and the P-256
+  device key are in `<data>/cloud.toml` (0600) and never reach the web view, which calls
+  Cloud's HTTP API through one command that adds the token. It signs in with the device
+  authorization flow: Rust asks for a code, opens the system browser at
+  `app.raptr.dev/device?code=…`, and polls.
+- **The web app keeps its key non-extractable** in IndexedDB (WebCrypto), registered at
+  every sign-in; signing out revokes the device and forgets the key. Passkeys via
+  `@simplewebauthn/browser` 14.0.0 (the two-week rule).
+- **Cloud and SSH machines share routes.** Cloud ids have an underscore (`mch_…`) and SSH
+  ids never do, so `/m/<id>/…` and one `Machines` serve both. The engine's `hello` gained
+  `link_machine_id`, so a machine reachable both ways shows once: by SSH while it works
+  (configurable in Settings → Raptr Cloud), else through Cloud. This computer's own Cloud
+  entry never shows.
+- **"Link this computer" is one click**: the app calls the engine's `link_start` and
+  claims the code for the signed-in account straight away. Other machines link with
+  `raptr link` and "Add a machine → With a code from Raptr Cloud" (or `/pair?code=`).
+- **The web app is the same React app** built with `build:web` into `dist-web/`: no engine
+  of its own (a small stand-in answers the look and text size from the browser's
+  storage), no made-up servers, only Cloud machines. Its CSP allows connections to the
+  Cloud origin only (set at build time with `VITE_RAPTR_CLOUD_URL`, so a self-hoster
+  builds their own), as a `<meta>` and in `_headers` for the static host, with copies of
+  `index.html` at `/pair`, `/device` and `/signin` so links work on any static host.
+- **PWA, minimal**: a manifest, icons from the app icon, and a service worker that caches
+  the shell (the page and its hashed files) and never Cloud's answers. On phones the
+  sidebar is a drawer; e2e checks the main screens at 390 px for anything wider than the
+  screen.
+- **File pieces are 512 KiB** for every machine (was 1 MiB), so a piece fits a Cloud
+  message (768 KiB of plaintext) as base64.
+- **After the security review:** the machine's owner confirms the account that claimed
+  its code before anything links (`pair/confirm`, `link_confirm`, `raptr link`'s y/N; the
+  app says yes by itself only for its own claim by the signed-in account); `/device`
+  makes you type the code and shows what's asking (`device/lookup`) before Approve, and a
+  code is answered once; passkeys need user verification; the cookie is
+  `__Host-raptr_session`; rate limits count IPv6 by /64, per account, and failed claims
+  globally; the relay evicts the oldest unauthenticated engine socket instead of the
+  newcomer and never routes to a replaced one; unencrypted sessions only through a Cloud
+  on the same computer; the desktop's Cloud URL is https (http only for loopback) and a
+  sign-in keeps the Cloud it started with. The shared vectors gained the failure cases.
 
 **Step 3: teams.** [0005](0005-organisations.md) as written:
 - organisations that own machines;

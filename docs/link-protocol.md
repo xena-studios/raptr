@@ -1,0 +1,557 @@
+# Raptr Link protocol
+
+The wire contract between Raptr Cloud (`web/apps/cloud`), engines (`raptr-core`'s Link
+client) and clients (`@raptr/protocol`'s `websocket` transport, the app, the desktop). It is
+step 2 of [decision 0011](decisions/0011-beta-and-remote-machines.md), building on
+[0002](decisions/0002-link-and-tunnel.md) and [0005](decisions/0005-organisations.md).
+
+The Cloud service is the reference implementation. When this document and the code
+disagree, that's a bug in one of them; fix both together. Shared test vectors live in
+[`web/apps/cloud/test/vectors/e2e.json`](../web/apps/cloud/test/vectors/e2e.json) (see
+[Test vectors](#test-vectors)).
+
+Raptr Cloud is optional: the app and the engine work fully without it.
+
+## Conventions
+
+- **Binary values** are base64url **without padding** (RFC 4648 §5). Decoders must refuse
+  padding, `+`, `/` and non-canonical trailing bits.
+- **Text** is UTF-8. **JSON** everywhere, one object per HTTP body or WebSocket message.
+- **Times** are integer unix seconds (`ts`, `iat`, `exp`, `created_at`, `last_seen`, …).
+- **Ids** are opaque strings. Today they look like `usr_…`, `org_…`, `dev_…`, `mch_…`
+  (a prefix and 24 lowercase base32 characters), but nobody should parse them. A passkey's
+  id is its WebAuthn credential id.
+- **Codes** people type (pairing and desktop sign-in) are 8 characters from
+  `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O, 1/I/L), shown as `ABCD-EFGH`. Input is
+  case-insensitive, and spaces and dashes are ignored.
+- The Cloud base URL defaults to `https://api.raptr.dev`; the app has a setting for it, and
+  self-hosters run their own. Below, paths are relative to it.
+
+## Keys and identities
+
+| Key | Type | Held by | Published / pinned |
+|---|---|---|---|
+| Cloud signing key | Ed25519 | the Worker secret `LINK_SIGNING_KEY` (private JWK or PKCS#8) | `GET /v1/keys`; returned at pairing and **pinned by the engine** in `link.toml` |
+| Machine key | Ed25519 | the engine, `<data>/link.toml` (0600) | registered at `POST /v1/pair/start`; listed as `public_key` in `GET /v1/machines` |
+| Device key | P-256 ECDH | each client device (web: non-extractable in IndexedDB; desktop: a 0600 file) | registered at sign-in or `POST /v1/devices/:id/key`; carried in every link token (`dk`) |
+
+Public keys on the wire: Ed25519 as the raw 32 bytes; P-256 as the 65-byte uncompressed
+SEC1 point (`0x04 || x || y`). Key ids (`kid`) are RFC 7638 JWK thumbprints (SHA-256,
+base64url).
+
+An account is a user with one or more passkeys and a **personal org** (an org of one, role
+`owner`). Machines belong to orgs (`org_id`), so teams (step 3) need no migration.
+
+## HTTP API
+
+All under `/v1`. Rules for every endpoint:
+
+- **CSRF:** every `POST`, `PATCH` and `DELETE` must carry `X-Raptr: 1`, from every client
+  (browser, desktop, engine). Without it: `403 csrf`.
+- **Auth,** where needed, is either
+  - the browser session cookie `__Host-raptr_session` (HttpOnly, Secure, SameSite=Lax, Path=/, no Domain,
+    30 days), set by sign-up and sign-in, or
+  - `Authorization: Bearer rdt_…`, a desktop device token.
+  A request with neither (or a revoked one) gets `401 unauthorized`.
+- **CORS** allows only the app origin(s) (`APP_ORIGIN`, default `https://app.raptr.dev`),
+  with credentials, for `GET POST PATCH DELETE` and the headers `Content-Type`,
+  `Authorization`, `X-Raptr`.
+- **Bodies** are JSON objects of at most 64 KiB (`413 payload_too_large`); an empty body
+  counts as `{}`.
+- **Responses** carry `Cache-Control: no-store` (except `GET /v1/keys`, cacheable for
+  5 minutes).
+- **Errors** are `{"error": "<code>", "message": "<friendly English>"}` with the status
+  below. Clients branch on `error`, and may show `message`.
+
+### Error codes
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 400 | `bad_request` | A field is missing, the wrong type or too long |
+| 400 | `webauthn_failed` | The passkey response didn't verify, or the ceremony expired (5 min) or was already used |
+| 400 | `authorization_pending` | Polling: nobody has approved yet (RFC 8628) |
+| 400 | `slow_down` | Polling faster than `interval`; wait longer between polls (RFC 8628) |
+| 400 | `expired_token` | Polling: the code expired, was already used, or never existed (RFC 8628) |
+| 400 | `access_denied` | Polling: the user declined the sign-in (RFC 8628) |
+| 401 | `unauthorized` | Not signed in, revoked, or a bad or used ticket |
+| 401 | `bad_signature` | An engine signature didn't verify, or its `ts` is more than 5 minutes off |
+| 403 | `csrf` | `X-Raptr: 1` missing |
+| 403 | `forbidden` | Signed in, but not allowed (another device's key, another org, a cookie from a foreign Origin on the WebSocket) |
+| 404 | `not_found` | No such endpoint, or nothing the caller can see by that id |
+| 404 | `invalid_code` | A pairing or sign-in code that is wrong, expired or already used |
+| 409 | `conflict` | That passkey is already registered |
+| 409 | `last_passkey` | You can't remove your only passkey |
+| 409 | `device_key_missing` | The device has no E2E key yet, so no link token can be minted |
+| 413 | `payload_too_large` | Body over 64 KiB |
+| 426 | `upgrade_required` | A WebSocket endpoint called without `Upgrade: websocket` |
+| 429 | `rate_limited` | Too many tries; see `Retry-After` (seconds) |
+| 500 | `internal` | Our fault |
+
+### Rate limits
+
+Fixed windows counted in D1, per client address (`CF-Connecting-IP`; IPv6 by its /64),
+and for signed-in calls per account too:
+
+| Bucket | Endpoints | Limit |
+|---|---|---|
+| auth | `auth/register/*`, `auth/login/*` | 30 per 10 min per address |
+| pair-start | `pair/start` | 10 per hour per address |
+| pair-claim | `pair/claim` (every attempt, right or wrong) | 10 per 10 min per address |
+| pair-claim-user | `pair/claim` | 20 per 10 min per account |
+| pair-claim-failed | wrong or expired codes on `pair/claim`, from everyone | 1000 per 10 min in all; past it, every claim gets 429 |
+| pair-poll | `pair/poll`, `pair/confirm` | 600 per 10 min per address (plus `slow_down`) |
+| device-code | `device/code` | 10 per hour per address |
+| device-approve | `device/lookup`, `device/approve` | 20 per 10 min per address |
+| device-approve-user | `device/lookup`, `device/approve` | 20 per 10 min per account |
+| device-token | `device/token` | 600 per 10 min per address (plus `slow_down`) |
+
+### Accounts and passkeys
+
+Passkey ceremonies take two calls. The first returns `{ flow_id, options }`, where
+`options` is the WebAuthn JSON for `@simplewebauthn/browser`'s `startRegistration` /
+`startAuthentication` (or `navigator.credentials` with the JSON helpers). The second sends
+back `flow_id` and the browser's `response` JSON. A `flow_id` is single use and lasts
+5 minutes. The relying party id is `RP_ID` (`raptr.dev`); the allowed origins are
+`APP_ORIGIN`. Passkeys are discoverable (resident) credentials; attestation is `none`;
+user verification is required (`userVerification: "required"`, and the response must
+carry the UV flag), so a passkey alone without a fingerprint, face or PIN doesn't sign in.
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `POST /auth/register/options` | – | `{ name, email? }` | `{ flow_id, options }` |
+| `POST /auth/register/verify` | – | `{ flow_id, response, passkey_name?, device?: { name?, public_key? } }` | `{ user: { id, name, email }, org: { id, name }, device_id }` and the cookie |
+| `POST /auth/login/options` | – | `{}` | `{ flow_id, options }` |
+| `POST /auth/login/verify` | – | `{ flow_id, response, device_id?, device?: { name?, public_key? } }` | `{ user_id, device_id }` and the cookie |
+| `POST /auth/logout` | yes | `{}` | `{ ok: true }`; ends the session **and revokes the calling device** |
+| `GET /me` | yes | | `{ user: { id, name, email, created_at }, org: { id, name, role }, device_id, passkeys: [{ id, name, created_at, last_used_at }] }` |
+| `POST /auth/passkeys/options` | yes | `{}` | `{ flow_id, options }` (existing passkeys excluded) |
+| `POST /auth/passkeys` | yes | `{ flow_id, response, name? }` | `{ id, name }` |
+| `DELETE /auth/passkeys/:id` | yes | | `{ ok: true }`, or `409 last_passkey` |
+
+Every browser sign-in is a **device** (kind `web`). Sign-up and sign-in create one, with
+the browser's E2E key if `device.public_key` is given. A browser that kept its `device_id`
+from an earlier sign-in sends it to `login/verify` and keeps that device (and its key), as
+long as it belongs to the same user and isn't revoked. Email is optional and not verified
+in 0.1.
+
+### Desktop sign-in (device authorization, RFC 8628)
+
+1. The desktop calls `POST /device/code { name?, public_key? }` (its P-256 key) and gets
+   `{ device_code, user_code: "ABCD-EFGH", verification_uri, verification_uri_complete,
+   expires_in: 600, interval: 5 }`. `verification_uri` is `<app>/device`;
+   `verification_uri_complete` adds `?code=ABCD-EFGH`. The desktop shows the code and opens
+   the system browser.
+2. The signed-in user types the code in the app (`/device`; a code in the link is never
+   filled in, since a link someone sent could carry their own desktop's code) and sees
+   what's asking: `POST /device/lookup { user_code }` (session) →
+   `{ name, created_at, ip, location }`, where `ip` and `location` (Cloudflare's rough
+   "City, CC") are where `device/code` was called from. Then
+   `POST /device/approve { user_code, deny? }` (session) → `{ ok: true, name, approved }`,
+   or `404 invalid_code`. `deny: true` declines. Both answer only a code that's still
+   waiting: the update is conditional (`approved_by IS NULL AND denied = 0`), so a code is
+   answered once.
+3. The desktop polls `POST /device/token { device_code }` every `interval` seconds:
+   `400 authorization_pending` while waiting, `400 slow_down` when polling faster than
+   every 4 s (add 5 s to the interval), `400 access_denied` if declined, and
+   `400 expired_token` after 10 minutes or once used. On approval:
+   `{ token: "rdt_…", device_id, user_id }`, once.
+
+The token is long-lived, stored hashed (SHA-256) by Cloud and 0600 by the desktop, sent as
+`Authorization: Bearer`, and ends when the device is revoked.
+
+### Devices
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `GET /devices` | yes | | `[{ id, name, kind: "web" \| "desktop", key_id, created_at, last_used_at, current }]` (not revoked) |
+| `DELETE /devices/:id` | yes | | `{ ok: true }`: revokes it (below) |
+| `POST /devices/:id/key` | yes, **as that device** | `{ public_key }` | `{ key_id }`; registers or rotates the device's P-256 key |
+
+**Revoking** a device (or signing out) deletes its browser sessions, voids its desktop
+token, and tells every machine in the user's orgs: the relay closes the device's sessions
+(close code 4003) and sends the engine `{"t":"revoke","device"}`. New link tokens can't be
+minted for it.
+
+### Pairing
+
+No ports are opened: the engine only dials out.
+
+1. **Engine:** `POST /pair/start { machine_public_key, name, os, arch, version }` →
+   `{ pair_id, code: "ABCD-EFGH", expires_in: 600, interval: 3,
+   verification_uri_complete: "<app>/pair?code=ABCD-EFGH" }`. `name` ≤ 100 characters;
+   `os`, `arch`, `version` ≤ 32. Show the code and the URL (and a QR of it).
+2. **App:** `POST /pair/claim { code, name?, org_id? }` (session) → the new machine (same
+   shape as `GET /machines`). It joins the user's personal org unless `org_id` names
+   another org where the user is `owner` or `admin`.
+3. **Engine** polls `POST /pair/poll { pair_id, ts, sig }` every `interval` seconds, where
+   `sig = Ed25519(machine key, "raptr-pair-poll\n" + pair_id + "\n" + ts)` and `ts` is now
+   (±5 minutes). Answers: `400 authorization_pending`, `400 slow_down` (polled within 2 s),
+   `400 expired_token` (expired, used or unknown), `401 bad_signature`. Once claimed:
+   `{ machine_id, org_id, cloud_public_key, cloud_url, account: { id, name, email } }`,
+   the same on every poll until step 4. `account` is who claimed the code;
+   `cloud_public_key` is the raw Ed25519 key (base64url) to pin.
+4. **The machine's owner confirms.** Whoever types a code first would get full control,
+   so nothing is linked until someone at the machine says the account is theirs: the
+   engine's `link_status` says `confirm` with the `account`, `raptr link` asks "Link to
+   <name>'s Raptr Cloud account? [y/N]", and the app shows the same question
+   (`link_confirm { accept }`). The desktop's "Link this computer" claims the code itself
+   and says yes without asking only when its own claim succeeded and the claimant is the
+   account signed in on that computer. The engine then sends
+   `POST /pair/confirm { pair_id, ts, accept, sig }`, where
+   `sig = Ed25519(machine key, "raptr-pair-confirm\n" + pair_id + "\n" + ts + "\n" + ("accept" | "decline"))`
+   → `{ ok: true, accepted }`. On accept the engine writes `link.toml` (with the account,
+   so `link_status` keeps saying who it's linked to) and connects; on decline Cloud takes
+   the machine out of the account. A claim nobody answers within 10 minutes of the claim
+   is dropped the same way.
+
+Codes are single use, last 10 minutes (and 10 more for the answer once claimed), and are
+rate-limited.
+
+### Machines
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `GET /machines` | yes | | `[{ id, org_id, name, os, arch, version, public_key, online, last_seen, created_at, role }]` |
+| `PATCH /machines/:id` | owner/admin | `{ name }` | the machine |
+| `DELETE /machines/:id` | owner/admin | | `{ ok: true }`: unlinks it (below) |
+| `POST /machines/:id/token` | yes | `{}` | `{ token, expires_at, expires_in: 600 }`, or `409 device_key_missing` |
+| `POST /machines/:id/ticket` | yes | `{}` | `{ ticket, expires_in: 60 }` |
+| `GET /machines/:id/session` | cookie, Bearer or `?ticket=` | WebSocket | [Client socket](#client-socket) |
+| `GET /machines/:id/engine` | inside the socket | WebSocket | [Engine socket](#engine-socket) |
+
+`online` is true while the engine's socket is connected and authenticated; `last_seen` is
+when it last connected or disconnected; `version` is updated from the engine's `auth`
+frame. `public_key` is the machine's Ed25519 key, which clients use to check the engine's
+E2E hello (and should pin per machine). `role` is the caller's role in the machine's org.
+
+**Unlinking** marks the machine unlinked (it disappears from lists; tokens can't be
+minted), sends a connected engine `{"t":"unlink"}` and closes everything with 4004. An
+engine that was offline hears the same the next time it connects and authenticates. On
+`unlink` the engine deletes `link.toml`. The other way round, an engine that unlinks
+itself sends `{"t":"unlink"}` on its socket first, with the same effect; one that isn't
+connected just deletes `link.toml`, and the machine stays listed (offline) until someone
+removes it in the app.
+
+### Keys and health
+
+- `GET /v1/keys` → `{ issuer, keys: [{ kty: "OKP", crv: "Ed25519", x, kid, alg: "EdDSA", use: "sig" }] }`.
+- `GET /health` and `GET /v1/health` → `{ ok: true, service: "raptr-cloud" }`.
+
+## Link tokens
+
+A compact JWS, signed with the Cloud key:
+
+- Header exactly `{"alg":"EdDSA","typ":"raptr-link"}`.
+- Claims:
+
+| Claim | Type | Meaning |
+|---|---|---|
+| `iss` | string | the Cloud URL (the engine pins it with the key) |
+| `aud` | string | the machine id |
+| `sub` | string | the user id |
+| `org` | string | the machine's org id |
+| `dev` | string | the device id |
+| `dk` | `{ kid, pub }` | the device's P-256 key: RFC 7638 thumbprint and the raw 65-byte point |
+| `perms` | string[] | permission names ([0005](decisions/0005-organisations.md)), or `["*"]` for owner |
+| `iat`, `exp` | int | issued and expiry times; `exp - iat` ≤ 600 |
+| `jti` | string | unique id |
+| `name` | string | the user's display name (for the activity log) |
+| `dn` | string | the device's name (for the activity log) |
+
+**Verification,** in this order; the first failure is the result (names as in the vectors):
+
+1. Three dot-separated base64url parts whose first two decode to JSON objects with no
+   key given twice, no `crit` header, at most 8 KiB → else `malformed`.
+2. `alg` is `EdDSA` → else `bad_alg`. (Never trust `alg` to pick a key or algorithm.)
+3. `typ` is `raptr-link` → else `bad_typ`.
+4. The Ed25519 signature over `header.payload` verifies with the **pinned** Cloud key → else
+   `bad_signature`.
+5. Every claim above is present with its type → else `bad_claims`.
+6. `iss` equals the pinned Cloud URL → else `bad_iss`.
+7. `aud` equals this machine's id → else `bad_aud`.
+8. `iat < exp` and `exp - iat ≤ 600` → else `lifetime_too_long`.
+9. `iat ≤ now + 60` → else `not_yet_valid`.
+10. `now < exp + 60` → else `expired`.
+
+The 60 s leeway covers clock differences between Cloud and the machine. The relay checks
+signature, `aud`, `sub` and `dev` (against the socket's signed-in device) before
+forwarding, but **the engine is the authority**: it verifies every token itself and maps
+`perms` onto its permission checks. `local_only` methods are refused for Link callers;
+`["*"]` passes everything else. The activity log credits
+"`<name>` via Raptr Cloud (`<dn>`)".
+
+**Tickets** (for the browser WebSocket URL) are the same JWS with `typ: "raptr-ticket"`,
+claims `{ iss, aud: machine id, sub, dev, iat, exp, jti }`, valid 60 s and single use
+(the machine's Durable Object remembers used `jti`s). Engines never accept them: their
+`typ` differs.
+
+## Engine socket
+
+`wss://<cloud>/v1/machines/<machine_id>/engine`. The engine keeps one, reconnecting with
+jittered exponential backoff from 1 s up to 60 s, and sends `{"t":"ping"}` every 30 s
+(answered `{"t":"pong"}` by the relay without waking it).
+
+Frames are JSON text, one per WebSocket message, each at most **1 MiB** (1,048,576 bytes,
+the whole message). Unknown `t` values are ignored, so either side can add frames later.
+
+1. On connect the relay sends `{"t":"nonce","nonce":"<32 random bytes>"}`.
+2. Within 10 s the engine sends
+   `{"t":"auth","machine_id","ts","sig","version"?}` where
+   `sig = Ed25519(machine key, "raptr-engine-auth\n" + machine_id + "\n" + ts + "\n" + nonce)`,
+   `ts` is now in unix seconds (±5 minutes) written in decimal, and `version` is the engine
+   version (optional, ≤ 32 characters).
+3. The relay answers `{"t":"ready"}`, or closes with 4001. If the machine was unlinked it
+   sends `{"t":"unlink"}` and closes with 4004.
+
+One engine per machine: a newly authenticated connection replaces the old one (marked
+dead at once so nothing is routed to it, then closed with 4013), and the old connection's
+client sessions are closed (4010). At most 8 connections may be waiting to authenticate,
+3 from one address (IPv6 by /64): past either, the **oldest** waiting one is closed with
+4008, never the newcomer, so sockets held without the key can't keep the real engine out
+(it authenticates within moments). Waiting connections time out after 10 s, on unlinked
+machines too.
+
+**Relay → engine**
+
+| Frame | Meaning |
+|---|---|
+| `{"t":"open","session","token"}` | A client session starts. Verify the token, then answer `opened` or `refused`. |
+| `{"t":"data","session","body"}` | One message from the client (see [E2E](#end-to-end-encryption)). |
+| `{"t":"close","session","reason"?}` | The client went away (`reason` may be `timeout`, `frame_too_large`, `gone`…). |
+| `{"t":"revoke","device"}` | Close every session of that device, and refuse new `open`s from it for the next 10 minutes (the longest a token can live). |
+| `{"t":"unlink"}` | Delete `link.toml` and stop the Link client. |
+
+**Engine → relay**
+
+| Frame | Meaning |
+|---|---|
+| `{"t":"opened","session"}` | Accepted. |
+| `{"t":"refused","session","reason"}` | Refused; `reason` ≤ 100 characters (`bad_token`, `expired`, `forbidden`, `e2e_required`, `revoked`, `too_many_sessions`, …). |
+| `{"t":"data","session","body"}` | One message to the client. |
+| `{"t":"close","session","reason"?}` | The engine ends the session (`idle`, `token_expired`, …). |
+| `{"t":"unlink"}` | The machine unlinked itself (`raptr unlink`): Cloud marks it unlinked, as `DELETE /machines/:id` does, and closes everything with 4004. |
+
+The engine's reasons today: `refused` with `bad_token`, `expired`, `revoked`, `forbidden`
+(a token granting no permission) or `too_many_sessions`; `close` with `idle`,
+`token_expired`, `bad_token` (a failed renewal), `revoked`, `e2e_required`, `bad_hello`
+(a first message that isn't a hello), an E2E error (`malformed`, `bad_direction`,
+`bad_counter`, `bad_tag`, `bad_key`), `too_busy` (more than 64 requests queued),
+`too_slow` (its output couldn't leave for 30 s) or `gone`.
+
+A frame for a session the relay doesn't have is answered with
+`{"t":"close","session","reason":"gone"}`. A `close` for an unknown session is ignored by
+both sides.
+
+## Client socket
+
+`wss://<cloud>/v1/machines/<machine_id>/session`, one socket per session. Authenticated by
+one of:
+
+- the session cookie, when the request's `Origin` is an allowed app origin (else
+  `403 forbidden`, stopping cross-site WebSocket hijacking);
+- `Authorization: Bearer rdt_…` (the desktop, from Rust);
+- `?ticket=…` from `POST /machines/:id/ticket`, for browsers that can't send the cookie.
+  Never put a long-lived token in a URL.
+
+The caller must be a member of the machine's org (`404` otherwise). Then:
+
+1. Within 30 s the client sends `{"t":"open","token":"<link token>"}`. The token's `sub`
+   and `dev` must be the socket's user and device.
+2. The relay forwards it; the engine has 30 s to answer. The client gets
+   `{"t":"opened","session"}`, or `{"t":"refused","reason"}` followed by a close.
+   The relay itself refuses with `bad_token`, `offline`, `too_many_sessions` or `timeout`.
+3. Then `{"t":"data","body"}` both ways, and `{"t":"close"}` from the client to end it.
+   Data sent before `opened` is a protocol error (4002).
+
+`{"t":"ping"}` is answered `{"t":"pong"}`. At most **64 sessions** per machine, counted on
+the relay; each WebSocket message is at most 1 MiB.
+
+### Close codes
+
+| Code | Meaning |
+|---|---|
+| 1000 | Normal close; the reason may be the engine's (`idle`, `token_expired`, …) |
+| 4001 | Unauthorized: engine auth failed or timed out, or a bad link token |
+| 4002 | Protocol error: a non-JSON frame, binary, or a frame out of order |
+| 4003 | The device was revoked |
+| 4004 | The machine was unlinked |
+| 4008 | Too many sessions (or too many unauthenticated engine connections) |
+| 4009 | A frame over 1 MiB |
+| 4010 | The engine is offline, disconnected or reconnected |
+| 4011 | The engine refused the session |
+| 4012 | Timed out waiting for `open` or `opened` |
+| 4013 | Replaced by a newer engine connection |
+
+### Limits and flow control
+
+- Frames: 1 MiB per WebSocket message. With E2E a sealed JSON-RPC line grows by about a
+  third (base64url) plus 28 bytes, so keep each plaintext message under **768 KiB** (the
+  chunked file methods' chunks must fit).
+- Sessions: 64 per machine.
+- **Backpressure lives at the ends.** A Worker can't see a WebSocket's send buffer, so the
+  relay forwards every frame at once and holds nothing. The engine keeps a bounded
+  outgoing queue per session and, like `subscribe`, drops console lines and stats first
+  when a session falls behind (state changes never), closing the session if even those
+  can't fit. Clients read promptly.
+- **Idle sessions:** the engine closes a session that has had no messages for 10 minutes
+  and has no subscription (`{"t":"close","reason":"idle"}`); only it knows about
+  subscriptions.
+
+## End-to-end encryption
+
+The relay forwards only sealed messages, so a logged or compromised relay can't read
+consoles, files or commands. On by default; required unless the client explicitly can't.
+
+### Handshake
+
+The first data messages of a session, sent as plain JSON in `body`:
+
+1. Client → engine: `{"e2e":1,"epk":"<client ephemeral P-256 public key>"}`.
+2. The engine makes an ephemeral P-256 key and computes
+   - `Z1 = ECDH(engine ephemeral, client ephemeral)`,
+   - `Z2 = ECDH(engine ephemeral, device static)`, the device key being the token's
+     `dk.pub`,
+   each the 32-byte x-coordinate, and
+   `key = HKDF-SHA256(IKM = Z1 || Z2, salt = UTF-8(session id), info = UTF-8("raptr-link-e2e-v1" + machine_id), L = 32)`.
+3. Engine → client: `{"e2e":1,"epk":"<engine ephemeral>","sig":"<Ed25519>"}`, where `sig`
+   is the machine key's signature over
+   `"raptr-link-e2e-v1\n" + machine_id + "\n" + session + "\n" + client epk + "\n" + engine epk`.
+4. The client checks `sig` against the machine's `public_key` (pinned per machine on first
+   sight), computes `Z1 = ECDH(client ephemeral, engine ephemeral)` and
+   `Z2 = ECDH(device static, engine ephemeral)`, and derives the same key.
+
+Only the device whose key is in the token can compute `Z2`, so only it can finish the
+handshake; and only the machine can sign the hello. Both ephemeral keys are fresh per
+session (forward secrecy).
+
+If the client sends `{"e2e":0}` instead, the engine refuses
+(`{"t":"close","session","reason":"e2e_required"}`) unless the machine's setting "Allow
+unencrypted Cloud sessions" is on **and** the Cloud it's linked to is on the same computer
+(`localhost`, `127.0.0.1` or `::1`: debugging a self-hosted Cloud under `wrangler dev`).
+Then it answers `{"e2e":0}` and the bodies that follow are plain JSON-RPC lines. Through
+any other Cloud the setting does nothing: a plain session would give the relay readable,
+replayable owner access.
+
+### Messages
+
+After the handshake every `body` is
+`base64url(nonce (12 bytes) || AES-256-GCM ciphertext and 16-byte tag)`, with no
+additional data. The nonce is a direction byte (`0x01` client → engine, `0x02` engine →
+client), then an 11-byte big-endian counter (in practice three zero bytes and a u64). Each
+direction counts from 0 and adds 1 per message. A receiver accepts **only** the next
+counter it expects from the peer's direction, so replays and reordering fail; any failure
+(`malformed`, `bad_direction`, `bad_counter`, `bad_tag`) closes the session.
+
+The plaintext is one JSON-RPC line (the same messages as every other transport, with
+LineTransport semantics) or a control message:
+
+- Client → engine `{"t":"renew","token":"<new link token>"}`: sent before `exp` (say at
+  80% of the lifetime). The token must name the same `sub`, `dev` and `aud`; the engine
+  swaps in its claims and answers `{"t":"renewed","exp"}` (sealed, like every message).
+  A renewal that fails closes the session (`bad_token`). When `exp` (+60 s) passes
+  without a renewal, the engine closes the session with reason `token_expired`.
+
+### What Cloud can and can't see
+
+- **Can't:** consoles, files, commands, server lists or any other JSON-RPC content of an
+  E2E session; it can't forge a machine's hello either, as that needs the machine key.
+- **Can:** who connects to which machine and when, message sizes and timing, and account
+  data (names, emails, passkey public keys, device names).
+- **The trust you place in Cloud:** it signs the tokens. A compromised Cloud could mint a
+  token for a device key of its own, and the engine would accept it, because the engine
+  trusts the key it pinned at pairing. Encryption doesn't change that: it protects
+  traffic from a relay that is logged or read, not from a Cloud that has turned hostile.
+  Self-hosting moves that trust to you. (Clients pinning each machine's key does stop a
+  hostile Cloud from impersonating a machine they've seen before.)
+
+## Test vectors
+
+`web/apps/cloud/test/vectors/e2e.json`, generated from the reference implementation by
+`pnpm --filter @raptr/cloud vectors` and checked by the Cloud tests, so it can't drift:
+
+- `e2e`: fixed machine, device and ephemeral keys; the hellos; `z1`, `z2`, the HKDF
+  inputs and the derived `key`; `messages` (direction, counter, plaintext, sealed body),
+  which a receiver must open in order; `rejects` (feed the real messages up to
+  `expect_counter` first, then the body must fail with `error`: replays, reordering,
+  tampering, the wrong direction, a key from another device, padded, standard-alphabet
+  or non-canonical base64url); `hello_rejects` (engine hellos the client refuses: a
+  broken signature, another machine's key); and `bad_keys` (compressed, off-curve,
+  padded or short P-256 keys, refused as a client, engine or device key).
+- `tokens`: the Cloud key (seed, public, `kid`, PKCS#8 PEM), another key, the valid
+  claims, and `cases` of tokens with a `now` and the expected result
+  (`{"ok":true}` or `{"ok":false,"error"}` with the names above), including a float or
+  string `iat` (`bad_claims`), a claim given twice (duplicate JSON keys: `malformed`) and
+  padded base64url (`malformed`).
+- `engine_auth` and `pair_poll`: the signed messages and their signatures.
+
+The Cloud tests use the same Cloud key seed (bytes 1..32), so a token minted by a local
+test Worker verifies with `tokens.cloud_key.public`.
+
+## Decisions
+
+Where the plan left room, these are the choices, kept simple and standard:
+
+- **Unpadded base64url everywhere**, raw public keys, decimal unix seconds in signed
+  strings.
+- **One signing key, no `kid` in token headers.** The engine pins a single key; rotating
+  it means re-pairing, which is the point of pinning. `GET /v1/keys` is a JWK set so a
+  later rotation scheme fits.
+- **The client's proof is the static-key ECDH**, not a separate signature: `Z2` already
+  binds the session to the token's device key, and a signature would need a second key
+  type on the device. The engine, in turn, **signs its hello** with the machine key, so
+  clients can check they reached the machine (the plan had no engine authentication).
+- **One AES key, direction in the nonce**, nonces sent with each message (12 bytes) so
+  mistakes are easy to debug, and strict in-order counters (WebSocket is ordered).
+- **Tickets are signed, not stored:** a JWS with its own `typ`, made single use by the
+  machine's Durable Object, so no extra table.
+- **Every browser sign-in is a device;** signing out revokes it. So `dev` in a token is
+  always meaningful, and revocation covers browsers and desktops alike.
+- **`X-Raptr: 1` on every mutating request from every client**, rather than only for
+  cookie-authenticated ones: one rule, nothing to get wrong.
+- **RFC 8628 error names** for both polls (desktop sign-in and pairing).
+- **Unlinked machines keep a tombstone** so an engine that was offline still learns, after
+  proving its key, that it should forget its link.
+- **Timeouts:** an engine has 10 s to authenticate; a client has 30 s to send `open`, and
+  the engine 30 s to answer it.
+- **Backpressure at the ends** (above), since the relay can't observe send buffers.
+- **Plain SQL and small validators** in the Worker instead of Drizzle and Zod
+  ([0007](decisions/0007-stack.md) named them): fewer dependencies, and the schema is
+  small. One SQL migration file per change in `web/apps/cloud/migrations/`.
+- **Rate limits** are fixed-window counters in D1, per IP; an hourly cron drops expired
+  codes, challenges, sessions and old windows.
+
+## Deploying
+
+Nothing is deployed until the owner does this. The Worker serves `api.raptr.dev`; the web
+app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
+
+**Owner checklist**
+
+1. A Cloudflare account with the `raptr.dev` zone on it.
+2. A D1 database: `pnpm --filter @raptr/cloud exec wrangler d1 create raptr-cloud`; put the
+   printed `database_id` in `web/apps/cloud/wrangler.jsonc` (the deploy refuses the
+   placeholder) and commit it.
+3. The signing key, made once and **backed up somewhere safe** (every linked machine pins
+   it; losing or changing it means re-linking every machine):
+   `pnpm --filter @raptr/cloud keygen | pnpm --filter @raptr/cloud exec wrangler secret put LINK_SIGNING_KEY`.
+4. Routes: `api.raptr.dev` is the Worker's custom domain (`routes` in `wrangler.jsonc`,
+   created on first deploy); `app.raptr.dev` is the custom domain of the web app's
+   static-assets Worker `raptr-app` (`web/apps/app/wrangler.jsonc`, deployed from
+   `dist-web/` by the same workflow), attached by hand after its first deploy.
+5. GitHub secrets for `.github/workflows/cloud.yml`: `CLOUDFLARE_API_TOKEN` (a token with
+   Workers Scripts, Workers Routes, D1 and Durable Objects edit rights on the account and
+   zone) and `CLOUDFLARE_ACCOUNT_ID`. With both set, every push to `main` that touches
+   `web/apps/cloud` checks, tests, applies D1 migrations and deploys; "Run workflow" does
+   it by hand.
+6. A budget: Workers, Durable Objects (billed per request and per connected machine; idle
+   machines hibernate) and D1.
+
+**Self-hosting:** the same steps on your own account and domains. Change `CLOUD_URL`,
+`APP_ORIGIN`, `RP_ID` and `routes` in `wrangler.jsonc`, then set the app's Cloud URL
+setting to yours. Build the web app for your Cloud (its CSP names the Cloud origin):
+`VITE_RAPTR_CLOUD_URL=https://cloud.example.com pnpm --filter @raptr/app build:web`, and
+change the name in `web/apps/app/wrangler.jsonc`. Raptr Cloud is AGPL-3.0.
+
+**Locally:** copy `web/apps/cloud/.dev.vars.example` to `.dev.vars`, fill in a key, and run
+`pnpm cloud` (wrangler dev on `http://localhost:8787`, with a local D1:
+`pnpm --filter @raptr/cloud exec wrangler d1 migrations apply DB --local` first).

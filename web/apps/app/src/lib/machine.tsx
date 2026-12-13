@@ -3,6 +3,7 @@
 // everything is this computer's engine, exactly as before there were machines.
 import {
   type ConnectionState,
+  isCloudMachine,
   isUsable,
   LOCAL,
   LOCAL_ONLY,
@@ -28,6 +29,7 @@ import {
   refreshServer,
 } from "./queries";
 import { clientFor, forgetClient, raptr as localRaptr, machines } from "./raptr";
+import { noteHello } from "./twins";
 
 export { LOCAL };
 
@@ -35,7 +37,7 @@ export { LOCAL };
 export interface Machine {
   /** "local" for this computer's engine, otherwise its id in the machines list. */
   id: string;
-  /** Another computer, reached over SSH. */
+  /** Another computer, reached over SSH or through Raptr Cloud. */
   remote: boolean;
   raptr: RaptrClient;
   q: Queries;
@@ -44,6 +46,11 @@ export interface Machine {
   /** Everything about one server, after it changed a lot (a restore, a switch of world). */
   refreshServer: (id: string) => void;
 }
+
+// This computer's hello says whether it's linked to Raptr Cloud (so its Cloud twin hides).
+localQueryClient.getQueryCache().subscribe((e) => {
+  if (e.query.queryKey[0] === "hello" && e.type === "updated") noteHello(LOCAL, e.query.state.data);
+});
 
 let local: Machine | undefined;
 const remotes = new Map<string, Machine & { unwatch: () => void }>();
@@ -80,6 +87,13 @@ export function machineFor(id: string): Machine {
   });
   const live = new Live(raptr, queryClient, `${id}: `);
   live.start();
+  // An SSH machine's hello says whether it's also one of the account's Cloud machines.
+  const stopTwins = isCloudMachine(id)
+    ? () => {}
+    : queryClient.getQueryCache().subscribe((e) => {
+        if (e.query.queryKey[0] === "hello" && e.type === "updated")
+          noteHello(id, e.query.state.data);
+      });
   // Coming back after a drop: what changed meanwhile is fetched again.
   let usable = false;
   let unwatch = () => {};
@@ -104,6 +118,7 @@ export function machineFor(id: string): Machine {
     unwatch: () => {
       gone = true;
       unwatch();
+      stopTwins();
     },
   };
   remotes.set(id, machine);

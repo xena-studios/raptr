@@ -1,0 +1,24 @@
+// Which app this is: the desktop app (Tauri), the web app for app.raptr.dev (a build made
+// with `pnpm --filter @raptr/app build:web`: no engine of its own, only machines through
+// Raptr Cloud), or a plain browser in dev mode, against made-up servers.
+
+export const inDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+const params =
+  typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
+
+/** The web app: no engine on this computer, only Raptr Cloud machines. In dev mode,
+ *  `?web` shows it against the made-up Cloud. */
+export const webBuild =
+  !inDesktop &&
+  (import.meta.env.VITE_RAPTR_WEB === "1" || (import.meta.env.DEV && params.has("web")));
+
+/** Running against the made-up test servers (and the made-up Cloud) rather than real ones.
+ *  `?fake` forces them. Never in the web app's own build: it ships without them. */
+export const usingFake =
+  import.meta.env.VITE_RAPTR_WEB === "1" && import.meta.env.PROD
+    ? false
+    : params.has("fake") || !inDesktop;
+
+/** This app's version (the web app has no engine to ask). */
+export const appVersion: string = import.meta.env.VITE_RAPTR_VERSION ?? "0.0.0";

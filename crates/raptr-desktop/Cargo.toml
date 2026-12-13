@@ -24,6 +24,15 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender.workspace = true
+# Raptr Cloud (cloud.rs): its HTTP API, the sessions' WebSocket and end-to-end encryption,
+# with raptr-core's Link code and the same crates (rustls with ring).
+futures-util.workspace = true
+getrandom.workspace = true
+reqwest.workspace = true
+toml.workspace = true
+tokio-tungstenite.workspace = true
+ed25519-dalek.workspace = true
+p256.workspace = true
 # devtools: the Web Inspector in beta builds too (debug builds always have it).
 tauri = { version = "2", features = ["tray-icon", "image-png", "devtools"] }
 tauri-plugin-single-instance = "2"
@@ -47,6 +56,9 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
   "objc2-core-foundation",
 ] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

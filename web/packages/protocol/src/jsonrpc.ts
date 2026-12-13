@@ -25,13 +25,24 @@ export class LineTransport implements Transport {
   /** What the engine was last asked for (`null`: nothing). */
   private asked: string | null = null;
 
-  constructor(private readonly send: (line: string) => void) {}
+  /** `connected` says whether lines can go out now; while they can't, subscriptions wait
+   *  for {@link LineTransport.reconnected}. */
+  constructor(
+    private readonly send: (line: string) => void,
+    private readonly connected: () => boolean = () => true,
+  ) {}
 
   call(method: string, params: object): Promise<unknown> {
     const id = this.next++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.send(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      try {
+        this.send(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      } catch (error) {
+        // Not connected: the call fails now rather than waiting for a reply.
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -48,7 +59,7 @@ export class LineTransport implements Transport {
   private sync(): void {
     const filter = union([...this.subscribers].map((s) => s.filter));
     const key = filter && JSON.stringify(filter);
-    if (key === this.asked) return;
+    if (key === this.asked || !this.connected()) return;
     this.asked = key;
     // The engine replaces the connection's subscription with each one; lines go out in
     // order, so the last one asked for is what it keeps.
@@ -56,6 +67,8 @@ export class LineTransport implements Transport {
     done.catch((error: unknown) => {
       // Asked again at the next change (or after a reconnect).
       if (this.asked === key) this.asked = null;
+      // The connection went meanwhile: nothing to say.
+      if (!this.connected()) return;
       console.warn(`couldn't ${filter ? "subscribe to" : "unsubscribe from"} events`, error);
     });
   }
@@ -99,6 +112,12 @@ export class LineTransport implements Transport {
     for (const { reject } of this.pending.values()) reject(new RpcError(-32000, reason));
     this.pending.clear();
     this.asked = null;
+  }
+
+  /** A new connection is up: ask it for the subscribers' events again. */
+  reconnected(): void {
+    this.asked = null;
+    this.sync();
   }
 }
 

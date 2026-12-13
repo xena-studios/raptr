@@ -6,6 +6,8 @@
       "apps/cloud/**",
       "packages/protocol/**",
       "!**/dist",
+      "!**/dist-web",
+      "!**/.wrangler",
       "!**/src/gen",
       "!**/src/protocol.json",
       "!**/test-results",

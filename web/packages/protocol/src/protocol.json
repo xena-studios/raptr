@@ -21,7 +21,8 @@
           "pid",
           "data_dir",
           "methods",
-          "machine"
+          "machine",
+          "link_machine_id"
         ],
         "properties": {
           "app": {
@@ -77,6 +78,13 @@
               "name",
               "os",
               "arch"
+            ]
+          },
+          "link_machine_id": {
+            "description": "Its id in Raptr Cloud when it's linked (so an app that also reaches it over SSH\ncan tell they're the same engine).",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -6794,7 +6802,15 @@
               "type": "string"
             },
             "actor": {
-              "description": "Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto\n(automatic backups, updates, restart after a crash, stop when empty) or raptr.",
+              "description": "Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto\n(automatic backups, updates, restart after a crash, stop when empty), cloud\n(someone through Raptr Cloud) or raptr.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "by": {
+              "description": "Who exactly, for cloud: \"Ada via Raptr Cloud (Ada's Mac)\".",
               "type": [
                 "string",
                 "null"
@@ -6839,6 +6855,7 @@
             "kind",
             "text",
             "actor",
+            "by",
             "detail",
             "event",
             "subject",
@@ -15381,7 +15398,15 @@
               "type": "string"
             },
             "actor": {
-              "description": "Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto\n(automatic backups, updates, restart after a crash, stop when empty) or raptr.",
+              "description": "Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto\n(automatic backups, updates, restart after a crash, stop when empty), cloud\n(someone through Raptr Cloud) or raptr.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "by": {
+              "description": "Who exactly, for cloud: \"Ada via Raptr Cloud (Ada's Mac)\".",
               "type": [
                 "string",
                 "null"
@@ -15426,6 +15451,7 @@
             "kind",
             "text",
             "actor",
+            "by",
             "detail",
             "event",
             "subject",
@@ -16672,6 +16698,22 @@
             "items": {
               "type": "string"
             },
+            "default": null
+          },
+          "cloud_link": {
+            "description": "Keep this machine connected to Raptr Cloud while it's linked (default on). Only\nfrom this computer.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "cloud_allow_unencrypted": {
+            "description": "Allow Raptr Cloud sessions without end-to-end encryption (default off; for\ndebugging a self-hosted Cloud, and only honoured for a Cloud on this computer:\nlocalhost, 127.0.0.1 or ::1). Only from this computer.",
+            "type": [
+              "boolean",
+              "null"
+            ],
             "default": null
           }
         },
@@ -20146,6 +20188,628 @@
         "description": "How a command run on a machine over SSH went (its lines also came as\n`machine_output` events while it ran).",
         "type": "object"
       }
+    },
+    "link_status": {
+      "description": "Whether this machine is linked to Raptr Cloud, the pairing code while linking, and its connection.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "state",
+          "code",
+          "url",
+          "expires_at",
+          "cloud_url",
+          "machine_id",
+          "connection",
+          "sessions",
+          "error",
+          "account"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
+            "type": "string"
+          },
+          "code": {
+            "description": "While pairing: the code to enter in the app (ABCD-EFGH).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "While pairing: the page that claims the code (also good as a QR code).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "While pairing: when the code stops working (unix seconds).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "cloud_url": {
+            "description": "The Cloud it's linked (or linking) to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "machine_id": {
+            "description": "Its id in Raptr Cloud, once linked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection": {
+            "description": "Once linked: off (the cloud_link setting), connecting, connected or offline.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "description": "Sessions open through Raptr Cloud now.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "error": {
+            "description": "What went wrong last (a code that expired, a connection that failed).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
+            ]
+          }
+        },
+        "description": "This machine's link to Raptr Cloud.",
+        "type": "object"
+      }
+    },
+    "link_start": {
+      "description": "Start linking this machine to Raptr Cloud: returns a code (and a page) for a signed-in person to claim in the app. Watch link_status (or the link_changed event) until it's linked.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "cloud_url": {
+            "description": "The Cloud to link to; default https://api.raptr.dev (or RAPTR_CLOUD_URL).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "name": {
+            "description": "The machine's name in Raptr Cloud; default its host name.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "description": "Start linking this machine to Raptr Cloud: returns a code to enter in the app.",
+        "type": "object"
+      },
+      "result": {
+        "required": [
+          "state",
+          "code",
+          "url",
+          "expires_at",
+          "cloud_url",
+          "machine_id",
+          "connection",
+          "sessions",
+          "error",
+          "account"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
+            "type": "string"
+          },
+          "code": {
+            "description": "While pairing: the code to enter in the app (ABCD-EFGH).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "While pairing: the page that claims the code (also good as a QR code).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "While pairing: when the code stops working (unix seconds).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "cloud_url": {
+            "description": "The Cloud it's linked (or linking) to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "machine_id": {
+            "description": "Its id in Raptr Cloud, once linked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection": {
+            "description": "Once linked: off (the cloud_link setting), connecting, connected or offline.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "description": "Sessions open through Raptr Cloud now.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "error": {
+            "description": "What went wrong last (a code that expired, a connection that failed).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
+            ]
+          }
+        },
+        "description": "This machine's link to Raptr Cloud.",
+        "type": "object"
+      }
+    },
+    "link_confirm": {
+      "description": "Answer the Raptr Cloud account that claimed this machine's code (link_status says who): accept links to it; decline leaves the machine out of that account.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "required": [
+          "accept"
+        ],
+        "additionalProperties": false,
+        "description": "Answer the Raptr Cloud account that claimed this machine's code (link_status's state\n`confirm`): link to it, or not.",
+        "type": "object",
+        "properties": {
+          "accept": {
+            "description": "true links to that account; false leaves the machine out of it.",
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "state",
+          "code",
+          "url",
+          "expires_at",
+          "cloud_url",
+          "machine_id",
+          "connection",
+          "sessions",
+          "error",
+          "account"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
+            "type": "string"
+          },
+          "code": {
+            "description": "While pairing: the code to enter in the app (ABCD-EFGH).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "While pairing: the page that claims the code (also good as a QR code).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "While pairing: when the code stops working (unix seconds).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "cloud_url": {
+            "description": "The Cloud it's linked (or linking) to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "machine_id": {
+            "description": "Its id in Raptr Cloud, once linked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection": {
+            "description": "Once linked: off (the cloud_link setting), connecting, connected or offline.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "description": "Sessions open through Raptr Cloud now.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "error": {
+            "description": "What went wrong last (a code that expired, a connection that failed).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
+            ]
+          }
+        },
+        "description": "This machine's link to Raptr Cloud.",
+        "type": "object"
+      }
+    },
+    "link_cancel": {
+      "description": "Stop linking (the code stops working here).",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "state",
+          "code",
+          "url",
+          "expires_at",
+          "cloud_url",
+          "machine_id",
+          "connection",
+          "sessions",
+          "error",
+          "account"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
+            "type": "string"
+          },
+          "code": {
+            "description": "While pairing: the code to enter in the app (ABCD-EFGH).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "While pairing: the page that claims the code (also good as a QR code).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "While pairing: when the code stops working (unix seconds).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "cloud_url": {
+            "description": "The Cloud it's linked (or linking) to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "machine_id": {
+            "description": "Its id in Raptr Cloud, once linked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection": {
+            "description": "Once linked: off (the cloud_link setting), connecting, connected or offline.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "description": "Sessions open through Raptr Cloud now.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "error": {
+            "description": "What went wrong last (a code that expired, a connection that failed).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
+            ]
+          }
+        },
+        "description": "This machine's link to Raptr Cloud.",
+        "type": "object"
+      }
+    },
+    "unlink": {
+      "description": "Unlink this machine from Raptr Cloud: it forgets its link (link.toml) and closes every Cloud session. Raptr Cloud is told when it's connected.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "state",
+          "code",
+          "url",
+          "expires_at",
+          "cloud_url",
+          "machine_id",
+          "connection",
+          "sessions",
+          "error",
+          "account"
+        ],
+        "properties": {
+          "state": {
+            "description": "not_linked, pairing, confirm (someone claimed the code: link_confirm answers) or\nlinked.",
+            "type": "string"
+          },
+          "code": {
+            "description": "While pairing: the code to enter in the app (ABCD-EFGH).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "While pairing: the page that claims the code (also good as a QR code).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "While pairing: when the code stops working (unix seconds).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "cloud_url": {
+            "description": "The Cloud it's linked (or linking) to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "machine_id": {
+            "description": "Its id in Raptr Cloud, once linked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection": {
+            "description": "Once linked: off (the cloud_link setting), connecting, connected or offline.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "description": "Sessions open through Raptr Cloud now.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "error": {
+            "description": "What went wrong last (a code that expired, a connection that failed).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account": {
+            "description": "The account that claimed the code (confirm), or that it's linked to (linked).",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "description": "Its user id.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its display name.",
+                "type": "string"
+              },
+              "email": {
+                "description": "Its email, when it gave one (not verified).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
+            ]
+          }
+        },
+        "description": "This machine's link to Raptr Cloud.",
+        "type": "object"
+      }
     }
   },
   "event": {
@@ -21064,6 +21728,19 @@
           "type",
           "machine",
           "line"
+        ]
+      },
+      {
+        "description": "Linking to Raptr Cloud moved on (a code, linked, unlinked) or its connection\nchanged: re-read link_status.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "link_changed"
+          }
+        },
+        "required": [
+          "type"
         ]
       },
       {

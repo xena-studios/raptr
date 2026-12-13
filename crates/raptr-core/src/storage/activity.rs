@@ -114,7 +114,7 @@ impl Kind {
 // Who did it -------------------------------------------------------------------------------
 
 /// Who did something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Actor {
     /// The person: the app, or the `raptr` command.
     You,
@@ -125,16 +125,39 @@ pub enum Actor {
     /// Something Raptr does by itself: automatic backups and updates, restarting after a
     /// crash, stopping when empty.
     Auto,
+    /// Someone through Raptr Cloud: "Ada via Raptr Cloud (Ada's Mac)".
+    Cloud(std::sync::Arc<str>),
 }
 
 impl Actor {
-    pub fn word(self) -> &'static str {
+    pub fn word(&self) -> &'static str {
         match self {
             Actor::You => "you",
             Actor::Ai => "ai",
             Actor::Schedule => "schedule",
             Actor::Auto => "auto",
+            Actor::Cloud(_) => "cloud",
         }
+    }
+
+    /// Who exactly, when the word isn't enough (a Raptr Cloud user and device).
+    pub fn by(&self) -> Option<String> {
+        match self {
+            Actor::Cloud(by) => Some(by.to_string()),
+            _ => None,
+        }
+    }
+
+    /// Someone using this machine through Raptr Cloud, from `device`.
+    pub fn cloud(name: &str, device: &str) -> Actor {
+        let name = name.trim();
+        let name = if name.is_empty() { "Someone" } else { name };
+        let device = device.trim();
+        Actor::Cloud(if device.is_empty() {
+            format!("{name} via Raptr Cloud").into()
+        } else {
+            format!("{name} via Raptr Cloud ({device})").into()
+        })
     }
 
     /// The actor for a control connection that said it's `client` in `hello`
@@ -153,7 +176,7 @@ tokio::task_local! {
 
 /// Who the current task works for, if anyone said.
 pub fn current_actor() -> Option<Actor> {
-    ACTOR.try_with(|a| *a).ok()
+    ACTOR.try_with(Clone::clone).ok()
 }
 
 /// Runs `future` on behalf of `actor`.
@@ -185,9 +208,12 @@ pub struct Entry {
     pub time: DateTime<Local>,
     pub kind: Kind,
     pub text: String,
-    /// you, ai, schedule or auto.
+    /// you, ai, schedule, auto or cloud.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
+    /// Who exactly, for cloud: "Ada via Raptr Cloud (Ada's Mac)".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// More about it: settings changed (old → new), files, a crash's diagnosis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -219,6 +245,7 @@ impl Event {
                 kind,
                 text: text.into(),
                 actor: None,
+                by: None,
                 detail: None,
                 event: None,
                 subject: None,
@@ -229,7 +256,8 @@ impl Event {
     }
 
     pub fn actor(mut self, actor: Option<Actor>) -> Self {
-        self.entry.actor = actor.map(|a| a.word().to_string());
+        self.entry.actor = actor.as_ref().map(|a| a.word().to_string());
+        self.entry.by = actor.as_ref().and_then(Actor::by);
         self.actor_set = true;
         self
     }
@@ -270,7 +298,9 @@ impl Event {
     /// The entry as it will be written.
     pub fn into_entry(mut self) -> Entry {
         if !self.actor_set {
-            self.entry.actor = current_actor().map(|a| a.word().to_string());
+            let actor = current_actor();
+            self.entry.actor = actor.as_ref().map(|a| a.word().to_string());
+            self.entry.by = actor.as_ref().and_then(Actor::by);
         }
         self.entry
     }
@@ -845,6 +875,7 @@ mod tests {
             kind,
             text: text.into(),
             actor: None,
+            by: None,
             detail: None,
             event: event.map(str::to_string),
             subject: None,

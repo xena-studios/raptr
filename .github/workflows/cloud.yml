@@ -1,0 +1,82 @@
+name: Cloud deploy
+
+# Deploys Raptr Cloud (web/apps/cloud) to Cloudflare: D1 migrations, then the Worker; and
+# the web app (web/apps/app's build:web, app.raptr.dev) as static assets.
+# Runs only once the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets exist; until then
+# the gate job says so and the deploy is skipped. Checks and tests run in web.yml.
+# Owner checklist: docs/link-protocol.md, "Deploying".
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/apps/cloud/**"
+      - "web/apps/app/**"
+      - "web/packages/**"
+      - ".github/workflows/cloud.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-deploy
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Raptr Cloud isn't deployed: set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets."
+          fi
+
+  deploy:
+    needs: gate
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Refuse the placeholder D1 id
+        run: |
+          if grep -q '"database_id": "00000000-0000-0000-0000-000000000000"' apps/cloud/wrangler.jsonc; then
+            echo "::error::Put the real D1 database id in web/apps/cloud/wrangler.jsonc first."
+            exit 1
+          fi
+      - name: Check and test
+        run: pnpm --filter @raptr/cloud check && pnpm --filter @raptr/cloud test
+      - name: Apply D1 migrations
+        working-directory: web/apps/cloud
+        run: pnpm exec wrangler d1 migrations apply DB --remote
+      - name: Deploy the Worker
+        working-directory: web/apps/cloud
+        run: pnpm exec wrangler deploy
+      - name: Build and deploy the web app (app.raptr.dev)
+        run: |
+          pnpm --filter @raptr/tokens build
+          pnpm --filter @raptr/app build:web
+          pnpm --dir apps/cloud exec wrangler deploy -c ../app/wrangler.jsonc

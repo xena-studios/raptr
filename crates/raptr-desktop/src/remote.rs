@@ -7,6 +7,9 @@
 //! subscribers and no calls. Requests are matched to replies by their JSON-RPC id, and
 //! the engine's events go to every subscriber whose filter wants them. How the
 //! connection is doing goes to the window as `machine-state` events.
+//!
+//! Raptr Cloud's machines (ids with an underscore, `mch_…`; SSH machines' ids never have
+//! one) keep the same bookkeeping here, and [`crate::cloud::supervise`] runs their session.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -22,6 +25,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter as _, Manager as _};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::cloud::Cloud;
 use crate::engine::RpcFailure;
 
 /// How long a connection stays open with no subscribers and no calls.
@@ -69,21 +73,21 @@ struct Subscriber {
 }
 
 /// One machine's connection.
-struct Remote {
-    id: String,
-    state: Mutex<ConnState>,
+pub(crate) struct Remote {
+    pub(crate) id: String,
+    pub(crate) state: Mutex<ConnState>,
     /// Lines to send, while connected.
-    outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
+    pub(crate) outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
     pending: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
     subscribers: Mutex<HashMap<u32, Subscriber>>,
     /// The filter last sent to the engine (`None`: nothing asked).
-    asked: Mutex<Option<String>>,
+    pub(crate) asked: Mutex<Option<String>>,
     next_id: AtomicU64,
     last_used: Mutex<Instant>,
     /// Try to connect now (Reconnect, or a call while waiting to retry).
-    wake: Notify,
+    pub(crate) wake: Notify,
     /// Stop for good (the machine was removed).
-    stop: Notify,
+    pub(crate) stop: Notify,
     /// The state changed (for calls waiting to connect).
     changed: tokio::sync::watch::Sender<()>,
 }
@@ -91,15 +95,22 @@ struct Remote {
 /// Every machine's connection.
 pub struct Remotes {
     paths: Paths,
+    cloud: Arc<Cloud>,
     app: std::sync::OnceLock<AppHandle>,
     remotes: Mutex<HashMap<String, Arc<Remote>>>,
     next_sub: AtomicU32,
 }
 
+/// Raptr Cloud's machine ids hold an underscore; SSH machines' never do.
+pub fn is_cloud(id: &str) -> bool {
+    id.contains('_')
+}
+
 impl Remotes {
-    pub fn new(paths: Paths) -> Self {
+    pub fn new(paths: Paths, cloud: Arc<Cloud>) -> Self {
         Remotes {
             paths,
+            cloud,
             app: std::sync::OnceLock::new(),
             remotes: Mutex::new(HashMap::new()),
             next_sub: AtomicU32::new(1),
@@ -117,11 +128,15 @@ impl Remotes {
         if let Some(r) = remotes.get(id) {
             return Ok(r.clone());
         }
-        let known = remote::get(&self.paths, id).map_err(|e| RpcFailure::failed(e.to_string()))?;
-        if known.is_none() {
-            return Err(RpcFailure::failed(format!(
-                "no machine \"{id}\"; see machines_list"
-            )));
+        // Cloud machines are Cloud's to know; SSH ones are in machines.toml.
+        if !is_cloud(id) {
+            let known =
+                remote::get(&self.paths, id).map_err(|e| RpcFailure::failed(e.to_string()))?;
+            if known.is_none() {
+                return Err(RpcFailure::failed(format!(
+                    "no machine \"{id}\"; see machines_list"
+                )));
+            }
         }
         let (changed, _) = tokio::sync::watch::channel(());
         let r = Arc::new(Remote {
@@ -138,10 +153,17 @@ impl Remotes {
             changed,
         });
         remotes.insert(id.to_string(), r.clone());
-        let paths = self.paths.clone();
         let app = self.app.get().cloned();
         let task = r.clone();
-        tauri::async_runtime::spawn(async move { supervise(task, paths, app).await });
+        if is_cloud(id) {
+            let cloud = self.cloud.clone();
+            tauri::async_runtime::spawn(
+                async move { crate::cloud::supervise(task, cloud, app).await },
+            );
+        } else {
+            let paths = self.paths.clone();
+            tauri::async_runtime::spawn(async move { supervise(task, paths, app).await });
+        }
         Ok(r)
     }
 
@@ -219,6 +241,38 @@ impl Remotes {
         Ok(())
     }
 
+    /// Forgets every Raptr Cloud machine's session (signed out, or another Cloud).
+    pub fn forget_cloud(&self) {
+        let ids: Vec<String> = self
+            .remotes
+            .lock()
+            .unwrap()
+            .keys()
+            .filter(|id| is_cloud(id))
+            .cloned()
+            .collect();
+        for id in ids {
+            self.forget(&id);
+        }
+    }
+
+    /// Cloud machines waiting after a failure try again now (signed in again).
+    pub fn wake_cloud(&self) {
+        for (id, r) in self.remotes.lock().unwrap().iter() {
+            if is_cloud(id) {
+                r.wake.notify_one();
+            }
+        }
+    }
+
+    /// An idle connection's supervisor ended: forget it, so the next use starts afresh.
+    pub(crate) fn drop_idle(&self, r: &Arc<Remote>) {
+        let mut all = self.remotes.lock().unwrap();
+        if all.get(&r.id).is_some_and(|x| Arc::ptr_eq(x, r)) {
+            all.remove(&r.id);
+        }
+    }
+
     /// Forgets the machine (it was removed).
     pub fn forget(&self, machine: &str) {
         if let Some(r) = self.remotes.lock().unwrap().remove(machine) {
@@ -247,6 +301,9 @@ impl Remote {
             ConnState::NotInstalled => format!("Raptr isn't installed on {}.", self.id),
             ConnState::NotRunning => format!("Raptr isn't running on {}.", self.id),
             ConnState::Offline { reason } => reason.clone(),
+            _ if is_cloud(&self.id) => {
+                "Can't reach this machine through Raptr Cloud right now; reconnecting.".into()
+            }
             _ => format!("Can't reach {} right now; reconnecting.", self.id),
         }
     }
@@ -274,7 +331,7 @@ impl Remote {
         }
     }
 
-    fn set_state(&self, state: ConnState, app: Option<&AppHandle>) {
+    pub(crate) fn set_state(&self, state: ConnState, app: Option<&AppHandle>) {
         {
             let mut current = self.state.lock().unwrap();
             if *current == state {
@@ -294,7 +351,7 @@ impl Remote {
         }
     }
 
-    fn fail_pending(&self, why: &str) {
+    pub(crate) fn fail_pending(&self, why: &str) {
         for (_, tx) in self.pending.lock().unwrap().drain() {
             let _ = tx.send(Err(RpcFailure::failed(why.to_string())));
         }
@@ -302,7 +359,7 @@ impl Remote {
 
     /// Asks the engine for what the subscribers want together, if that changed. The
     /// engine keeps one subscription per connection.
-    fn sync_subscription(&self) {
+    pub(crate) fn sync_subscription(&self) {
         // The union is worked out while holding `asked`, so two changes at once can't
         // send their subscriptions in the other order.
         let mut asked = self.asked.lock().unwrap();
@@ -324,7 +381,7 @@ impl Remote {
     }
 
     /// One line from the engine: a reply, or an event for the subscribers.
-    fn receive(&self, line: &str) {
+    pub(crate) fn receive(&self, line: &str) {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             return;
         };
@@ -366,7 +423,7 @@ impl Remote {
         let _ = tx.send(reply);
     }
 
-    fn idle(&self) -> bool {
+    pub(crate) fn idle(&self) -> bool {
         self.subscribers.lock().unwrap().is_empty()
             && self.pending.lock().unwrap().is_empty()
             && self.last_used.lock().unwrap().elapsed() > IDLE
@@ -380,26 +437,26 @@ const STABLE: Duration = Duration::from_secs(30);
 /// connections drop soon after they open, back to the start only after a connection
 /// stayed up for [`STABLE`].
 #[derive(Debug)]
-struct Backoff {
+pub(crate) struct Backoff {
     next: Duration,
 }
 
 impl Backoff {
     const FIRST: Duration = Duration::from_secs(1);
 
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Backoff { next: Self::FIRST }
     }
 
     /// A try failed: wait this long.
-    fn failed(&mut self) -> Duration {
+    pub(crate) fn failed(&mut self) -> Duration {
         let wait = self.next;
         self.next = (self.next * 2).min(MAX_BACKOFF);
         wait
     }
 
     /// A connection that was up for `uptime` dropped: wait this long.
-    fn dropped(&mut self, uptime: Duration) -> Duration {
+    pub(crate) fn dropped(&mut self, uptime: Duration) -> Duration {
         if uptime >= STABLE {
             self.next = Self::FIRST;
             Duration::from_millis(500)
@@ -488,10 +545,7 @@ async fn supervise(r: Arc<Remote>, paths: Paths, app: Option<AppHandle>) {
     if let Some(app) = app
         && let Some(remotes) = app.try_state::<Remotes>()
     {
-        let mut all = remotes.remotes.lock().unwrap();
-        if all.get(&r.id).is_some_and(|x| Arc::ptr_eq(x, &r)) {
-            all.remove(&r.id);
-        }
+        remotes.drop_idle(&r);
     }
 }
 

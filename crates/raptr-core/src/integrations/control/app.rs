@@ -288,7 +288,9 @@ fn apply(mut s: AppSettings, q: p::SettingsSet) -> Result<AppSettings, RpcError>
         prefer_containers,
         keep_awake,
         look_up_internet_address,
-        collapsed_groups
+        collapsed_groups,
+        cloud_link,
+        cloud_allow_unencrypted
     );
     if let Some(v) = q.preferred_editor {
         s.preferred_editor = some_text(v);

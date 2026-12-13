@@ -8,6 +8,7 @@
 // No console window behind the app on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cloud;
 mod engine;
 mod machine_cmds;
 #[cfg(target_os = "macos")]
@@ -57,7 +58,8 @@ fn main() {
         return;
     }
 
-    let remotes = remote::Remotes::new(paths.clone());
+    let cloud = std::sync::Arc::new(cloud::Cloud::new(paths.clone()));
+    let remotes = remote::Remotes::new(paths.clone(), cloud.clone());
     let core = match Core::new(paths) {
         Ok(core) => core,
         Err(e) => {
@@ -83,6 +85,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Engine::new(core))
         .manage(remotes)
+        .manage(cloud)
         .manage(machine_cmds::Downloads::default())
         .invoke_handler(tauri::generate_handler![
             engine::rpc,
@@ -96,12 +99,21 @@ fn main() {
             machine_cmds::machine_terminal,
             machine_cmds::download_pick,
             machine_cmds::download_write,
+            cloud::cloud_request,
+            cloud::cloud_url,
+            cloud::cloud_set_url,
+            cloud::cloud_sign_in_start,
+            cloud::cloud_sign_in_cancel,
+            cloud::cloud_sign_out,
             updater::app_update_check,
             updater::app_update_install,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
             handle.state::<remote::Remotes>().set_app(handle.clone());
+            handle
+                .state::<std::sync::Arc<cloud::Cloud>>()
+                .set_app(handle.clone());
             start_engine(&handle);
             if let Err(e) = tray::install(&handle) {
                 tracing::warn!("no tray icon: {e}");

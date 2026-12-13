@@ -11,6 +11,9 @@ Raptr reaches the other machine over **SSH**, with the keys and settings you alr
 for `ssh` in a terminal. There's nothing to open on your router, no account, and Raptr
 never asks for or keeps a password.
 
+For a machine you can't reach over SSH, or to use Raptr from a browser or your phone, see
+[Raptr Cloud](/docs/raptr-cloud/).
+
 ## What you need
 
 - **The other machine** runs Linux or macOS, and you can sign in to it with SSH **without

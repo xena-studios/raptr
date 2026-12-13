@@ -11,6 +11,7 @@ import {
   CalendarClock,
   ChevronRight,
   ClipboardCopy,
+  Cloud,
   FileText,
   History,
   Network,
@@ -59,6 +60,7 @@ const ACTORS: Record<string, { label: string; icon: typeof Bot } | undefined> = 
   schedule: { label: "Schedule", icon: CalendarClock },
   auto: { label: "Automatic", icon: RotateCcw },
   raptr: { label: "Raptr", icon: Bot },
+  cloud: { label: "Raptr Cloud", icon: Cloud },
 };
 
 const TAB_LABEL: Record<string, string> = {
@@ -317,7 +319,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
     const text = entries
       .map(
         (e) =>
-          `${dateTime(e.time)}\t${KINDS[e.kind as Kind]?.label ?? e.kind}\t${e.text}${e.actor && ACTORS[e.actor] ? ` (${ACTORS[e.actor]?.label})` : ""}${e.detail ? `\n\t\t${e.detail.replace(/\n/g, "\n\t\t")}` : ""}`,
+          `${dateTime(e.time)}\t${KINDS[e.kind as Kind]?.label ?? e.kind}\t${e.text}${e.actor && ACTORS[e.actor] ? ` (${e.by ?? ACTORS[e.actor]?.label})` : ""}${e.detail ? `\n\t\t${e.detail.replace(/\n/g, "\n\t\t")}` : ""}`,
       )
       .join("\n");
     void navigator.clipboard
@@ -439,12 +441,12 @@ function Dot({ kind }: { kind: string }) {
   );
 }
 
-function Actor({ actor }: { actor: string | null }) {
+function Actor({ actor, by }: { actor: string | null; by: string | null }) {
   const a = actor ? ACTORS[actor] : undefined;
   if (!a) return null;
   return (
     <span className="inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[0.65rem] text-muted-foreground">
-      <a.icon className="size-2.5" /> {a.label}
+      <a.icon className="size-2.5" /> {by ?? a.label}
     </span>
   );
 }
@@ -483,7 +485,7 @@ function Row({ server, entry: e }: { server: ServerDetails; entry: Entry }) {
           ) : (
             <span className={cn("selectable", crash && "text-danger-text")}>{e.text}</span>
           )}
-          <Actor actor={e.actor} />
+          <Actor actor={e.actor} by={e.by} />
           {tab && (
             <Link
               to="/servers/$id/$tab"

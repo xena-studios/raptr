@@ -5,6 +5,7 @@
 import type { Event, SubscribeParams } from "../gen/protocol";
 import { type ConnectionState, LOCAL, MachineStates, type Machines } from "../machines";
 import { ErrorCode, RpcError, type Transport, type Unsubscribe } from "../transport";
+import type { FakeCloud } from "./cloud";
 import { FakeEngine } from "./index";
 
 interface Ssh {
@@ -45,6 +46,15 @@ export class FakeMachines implements Machines {
   private readonly offline = new Set<string>();
   private readonly speed: number;
   private readonly localTransport: Transport;
+  /** The made-up Raptr Cloud, for "Link this computer" (link_start and friends). */
+  cloud?: FakeCloud;
+  private link: {
+    machine_id: string | null;
+    pending: { code: string; expires_at: number } | null;
+    /** Claimed by this account, waiting for link_confirm. */
+    claimed: { id: string; name: string; email: string | null } | null;
+    linked: boolean;
+  } = { machine_id: null, pending: null, claimed: null, linked: false };
 
   constructor(
     readonly local: FakeEngine,
@@ -144,11 +154,66 @@ export class FakeMachines implements Machines {
 
   /** Whether `method` is one of the machines methods this handles. */
   handles(method: string): boolean {
-    return method.startsWith("machine");
+    return method.startsWith("machine") || method.startsWith("link_") || method === "unlink";
+  }
+
+  private linkStatus() {
+    const { linked, pending, claimed } = this.link;
+    return {
+      state: linked ? "linked" : claimed ? "confirm" : pending ? "pairing" : "not_linked",
+      code: !claimed ? (pending?.code ?? null) : null,
+      url: pending && !claimed ? `https://app.raptr.dev/pair?code=${pending.code}` : null,
+      expires_at: pending?.expires_at ?? null,
+      cloud_url: linked || pending ? "https://api.raptr.dev" : null,
+      machine_id: this.link.machine_id,
+      connection: linked ? "connected" : null,
+      sessions: 0,
+      error: null,
+      account: linked || claimed ? (claimed ?? null) : null,
+    };
+  }
+
+  private linkChanged(): void {
+    this.local.linkMachineId = this.link.linked ? this.link.machine_id : null;
+    this.local.emitEvent({ type: "link_changed" });
   }
 
   async handle(method: string, params: Record<string, unknown>): Promise<unknown> {
     switch (method) {
+      case "link_status":
+        return this.linkStatus();
+      case "link_start": {
+        if (!this.cloud) throw new RpcError(ErrorCode.Failed, "Raptr Cloud isn't available here.");
+        if (this.link.linked)
+          throw new RpcError(ErrorCode.Failed, "This computer is already linked.");
+        const code = this.cloud.offerLink(this.local, "studio", (id, account) => {
+          this.link = { ...this.link, machine_id: id, claimed: account };
+          this.linkChanged();
+        });
+        this.link.pending = { code, expires_at: Math.floor(Date.now() / 1000) + 600 };
+        this.linkChanged();
+        return this.linkStatus();
+      }
+      case "link_confirm": {
+        if (!this.link.claimed)
+          throw new RpcError(ErrorCode.Failed, "nobody has claimed this machine's code");
+        if (params.accept === true) this.link = { ...this.link, pending: null, linked: true };
+        else {
+          if (this.link.machine_id) this.cloud?.dropLink(this.link.machine_id);
+          this.link = { machine_id: null, pending: null, claimed: null, linked: false };
+        }
+        this.linkChanged();
+        return this.linkStatus();
+      }
+      case "link_cancel":
+        this.link.pending = null;
+        this.linkChanged();
+        return this.linkStatus();
+      case "unlink":
+        if (this.link.machine_id) this.cloud?.dropLink(this.link.machine_id);
+        this.link = { machine_id: null, pending: null, claimed: null, linked: false };
+        this.linkChanged();
+        return this.linkStatus();
       case "machines_list":
         return [
           { id: LOCAL, name: "This Mac", local: true, ssh: null },

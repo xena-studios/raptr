@@ -52,7 +52,7 @@ export function ServerLayout() {
     <div className="flex h-full flex-col">
       <header
         data-tauri-drag-region="deep"
-        className={cn("shrink-0 border-b px-6", inDesktop ? "pt-3" : "pt-5")}
+        className={cn("shrink-0 border-b px-6 max-md:px-4", inDesktop ? "pt-3" : "pt-5")}
       >
         <div className="title-row flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 flex-1">

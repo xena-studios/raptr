@@ -4327,6 +4327,7 @@ dependencies = [
 name = "raptr-core"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "argon2",
  "async-channel",
  "auto-launch",
@@ -4336,18 +4337,21 @@ dependencies = [
  "chacha20poly1305",
  "chrono",
  "directories",
+ "ed25519-dalek",
  "fastcdc",
  "flate2",
  "futures-util",
  "getrandom 0.4.3",
  "hex",
  "hickory-resolver",
+ "hkdf",
  "igd-next",
  "image",
  "indexmap 2.14.2",
  "libc",
  "md-5",
  "object_store",
+ "p256",
  "quick-xml 0.42.0",
  "rcgen",
  "regex",
@@ -4369,10 +4373,12 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite",
  "toml",
  "toml_edit",
  "tracing",
  "walkdir",
+ "webpki-roots",
  "windows-sys 0.101.0",
  "zip",
  "zstd",
@@ -4383,10 +4389,15 @@ name = "raptr-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "ed25519-dalek",
+ "futures-util",
+ "getrandom 0.4.3",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
+ "p256",
  "raptr-core",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tauri",
@@ -4396,7 +4407,10 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tempfile",
  "tokio",
+ "tokio-tungstenite",
+ "toml",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -6179,7 +6193,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -6324,6 +6338,21 @@ checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
  "rustls",
  "tokio",
+]
+
+[[package]]
+name = "tokio-tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
+dependencies = [
+ "futures-util",
+ "log",
+ "rustls",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tungstenite",
 ]
 
 [[package]]
@@ -6538,6 +6567,24 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand",
+ "rustls",
+ "rustls-pki-types",
+ "sha1",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "typed-path"

@@ -75,6 +75,15 @@ pub struct SettingsSet {
     /// Sidebar groups that are folded shut.
     #[serde(default)]
     pub collapsed_groups: Option<Vec<String>>,
+    /// Keep this machine connected to Raptr Cloud while it's linked (default on). Only
+    /// from this computer.
+    #[serde(default)]
+    pub cloud_link: Option<bool>,
+    /// Allow Raptr Cloud sessions without end-to-end encryption (default off; for
+    /// debugging a self-hosted Cloud, and only honoured for a Cloud on this computer:
+    /// localhost, 127.0.0.1 or ::1). Only from this computer.
+    #[serde(default)]
+    pub cloud_allow_unencrypted: Option<bool>,
 }
 
 /// A tool Raptr can open.

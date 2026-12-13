@@ -172,6 +172,22 @@ On the machine, `raptr proxy` is what the SSH session runs: it connects to the e
 there and exits with code 3 (and says so) when it isn't running. `raptr update` updates a
 machine's `raptr` and restarts its service.
 
+## Raptr Cloud
+
+Link this machine to your Raptr Cloud account, to reach it from the web, a phone or
+anywhere without SSH. The engine (`raptr serve`, or the app) must be running.
+
+```sh
+raptr link                  # shows a code to enter in the Raptr app; waits until it's claimed
+raptr link --name "Big box" # its name in Raptr Cloud (default: the host name)
+raptr link status           # linked, connected, sessions open (--json too)
+raptr unlink                # forget the link
+```
+
+`--cloud <url>` links to a self-hosted Raptr Cloud. See
+[Running headless](/docs/headless/#through-raptr-cloud) for what Raptr Cloud can and
+can't do on the machine.
+
 ## For scripts and AI tools
 
 Add `--json` to `versions`, `list`, `doctor`, `tools`, `addons list` and

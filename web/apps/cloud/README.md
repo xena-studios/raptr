@@ -1,19 +1,34 @@
 # @raptr/cloud
 
-Raptr Cloud at `api.raptr.dev`: accounts (passkeys), organisations with roles and
-per-server grants, pairing machines, and the remote-access relay for the control protocol.
-**Release 2**; today it's a placeholder that answers `/health`.
+Raptr Cloud at `api.raptr.dev`: accounts with passkeys, pairing machines by code, the
+desktop sign-in, devices and revocation, and the Link relay that carries end-to-end
+encrypted sessions between clients and engines. Optional: Raptr works fully without it.
+AGPL-3.0 and self-hostable on your own Cloudflare account.
 
-- Cloudflare Workers + Hono; a Durable Object per machine; D1 for accounts and orgs.
-- Engines connect out to it over WebSocket and speak the same JSON-RPC protocol as the
-  desktop app ([0001](../../../docs/decisions/0001-control-protocol.md)); the React app
-  reaches them through `@raptr/protocol`'s `websocket` transport.
+- Cloudflare Workers + Hono; D1 for accounts, devices and the machine registry; one
+  Durable Object per machine (`MachineRelay`, WebSocket Hibernation) holding the engine's
+  outbound socket.
+- The wire contract, deploy checklist and self-hosting: [docs/link-protocol.md](../../../docs/link-protocol.md).
+- Shared test vectors for the engine and clients: [test/vectors/e2e.json](test/vectors/e2e.json).
 - Decisions: [0002](../../../docs/decisions/0002-link-and-tunnel.md),
   [0005](../../../docs/decisions/0005-organisations.md),
-  [0007](../../../docs/decisions/0007-stack.md).
+  [0007](../../../docs/decisions/0007-stack.md), 0011 (step 2).
 
 ```sh
-pnpm --filter @raptr/cloud dev     # wrangler dev on http://localhost:8787
+pnpm --filter @raptr/cloud test      # vitest in the Workers runtime (miniflare)
+pnpm --filter @raptr/cloud check     # TypeScript
+pnpm --filter @raptr/cloud build     # bundle with wrangler (dry run, nothing deployed)
+pnpm --filter @raptr/cloud vectors   # regenerate test/vectors/e2e.json
+pnpm --filter @raptr/cloud keygen    # a new LINK_SIGNING_KEY
+pnpm cloud                           # wrangler dev on http://localhost:8787 (see .dev.vars.example)
 ```
 
-Player traffic never goes through here: that's the relay (`crates/raptr-relay`, release 3).
+| Path           | What                                                                                          |
+| -------------- | --------------------------------------------------------------------------------------------- |
+| `src/index.ts` | the Worker: CORS, CSRF, errors, `/v1/keys`, `/v1/me`, the hourly cleanup                      |
+| `src/routes/`  | auth (passkeys), devices (desktop sign-in, revoke, keys), machines (pairing, tokens, sockets) |
+| `src/relay.ts` | the per-machine Durable Object                                                                |
+| `src/link/`    | the protocol's crypto: base64url, Ed25519, tokens, E2E (pure WebCrypto)                       |
+| `migrations/`  | D1 schema                                                                                     |
+
+Player traffic never goes through here: that's the relay (`crates/raptr-relay`, later).

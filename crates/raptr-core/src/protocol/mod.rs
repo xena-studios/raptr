@@ -13,6 +13,7 @@ mod blueprints;
 mod database_browser;
 mod databases;
 mod db_health;
+mod link;
 mod machines;
 mod manage;
 mod mods;
@@ -29,6 +30,7 @@ pub use blueprints::*;
 pub use database_browser::*;
 pub use databases::*;
 pub use db_health::*;
+pub use link::*;
 pub use machines::*;
 pub use manage::*;
 pub use mods::*;
@@ -1421,6 +1423,40 @@ pub static METHODS: &[Method] = &[
     method::<MachineId, MachineRun>(
         "machine_update",
         "Update Raptr on a machine over SSH (raptr update, which restarts its service), its output arriving as machine_output events.",
+    )
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
+    // Raptr Cloud (Link)
+    method::<NoParams, LinkStatus>(
+        "link_status",
+        "Whether this machine is linked to Raptr Cloud, the pairing code while linking, and its connection.",
+    )
+    .read_only()
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
+    method::<LinkStart, LinkStatus>(
+        "link_start",
+        "Start linking this machine to Raptr Cloud: returns a code (and a page) for a signed-in person to claim in the app. Watch link_status (or the link_changed event) until it's linked.",
+    )
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
+    method::<LinkConfirm, LinkStatus>(
+        "link_confirm",
+        "Answer the Raptr Cloud account that claimed this machine's code (link_status says who): accept links to it; decline leaves the machine out of that account.",
+    )
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
+    method::<NoParams, LinkStatus>("link_cancel", "Stop linking (the code stops working here).")
+        .not_a_tool()
+        .needs(Permission::Admin)
+        .local_only(),
+    method::<NoParams, LinkStatus>(
+        "unlink",
+        "Unlink this machine from Raptr Cloud: it forgets its link (link.toml) and closes every Cloud session. Raptr Cloud is told when it's connected.",
     )
     .not_a_tool()
     .needs(Permission::Admin)

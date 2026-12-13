@@ -103,6 +103,14 @@ pub struct AppSettings {
     /// is sent.
     #[serde(default = "yes")]
     pub look_up_internet_address: bool,
+    /// Keep this machine connected to Raptr Cloud while it's linked (`<data>/link.toml`).
+    #[serde(default = "yes")]
+    pub cloud_link: bool,
+    /// Accept Raptr Cloud sessions without end-to-end encryption. Off; and honoured only
+    /// when the Cloud is on this computer (debugging a self-hosted Cloud under `wrangler
+    /// dev`), since through any other relay a plain session is replayable owner access.
+    #[serde(default)]
+    pub cloud_allow_unencrypted: bool,
 }
 
 pub const DEFAULT_TEXT_SIZE: u32 = 16;
@@ -142,6 +150,8 @@ impl Default for AppSettings {
             container_engine: None,
             keep_awake: true,
             look_up_internet_address: true,
+            cloud_link: true,
+            cloud_allow_unencrypted: false,
         }
     }
 }

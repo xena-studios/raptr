@@ -1,0 +1,200 @@
+// How the app reaches Raptr Cloud, decided once at startup:
+// - the web app (app.raptr.dev) calls the API with fetch and its session cookie, and runs
+//   each machine's session itself (the `websocket` transport, end-to-end in WebCrypto);
+// - the desktop app asks Rust, which holds the device token and key in the data folder
+//   (0600) and runs the sessions there, so neither ever enters the web view;
+// - dev mode and e2e use the made-up Cloud (@raptr/protocol/fake).
+// Nothing here imports the query cache, so lib/raptr.ts can build machines from it.
+import {
+  type CloudApi,
+  type CloudMachine,
+  type CloudSessionSource,
+  DEFAULT_CLOUD_URL,
+  type HttpMethod,
+  httpCloud,
+  SessionStop,
+  toCloudError,
+  wsUrl,
+} from "@raptr/protocol";
+import type { FakeCloud } from "@raptr/protocol/fake";
+import { deviceKeyPair, devicePublicKey } from "./device-key";
+import { inDesktop, usingFake, webBuild } from "./mode";
+
+export interface CloudBackend {
+  kind: "web" | "desktop" | "fake";
+  api: CloudApi;
+  /** The Cloud URL in use. */
+  url(): Promise<string>;
+  /** Whether the Cloud URL can be changed here (not in the web app: its CSP names one). */
+  canSetUrl: boolean;
+  setUrl(url: string): Promise<void>;
+  /** What the web view's own sessions need (`null` on the desktop: Rust runs them). */
+  source: CloudSessionSource | null;
+  /** The made-up Cloud, in dev mode and e2e. */
+  fake?: FakeCloud;
+}
+
+const URL_KEY = "raptr.cloud.url";
+const PINS_KEY = "raptr.cloud.pins";
+
+/** The machines last listed, for their keys (lib/cloud.ts keeps it fresh). */
+let known: CloudMachine[] = [];
+export function setKnownMachines(list: CloudMachine[]): void {
+  known = list;
+}
+
+function read(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function write(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Not remembered.
+  }
+}
+
+/** The web view's Cloud URL: the build's (app.raptr.dev, or a self-hoster's), or in dev a
+ *  saved one (to try against `pnpm cloud`). */
+function webUrl(): string {
+  const built = (import.meta.env.VITE_RAPTR_CLOUD_URL as string | undefined) || DEFAULT_CLOUD_URL;
+  if (webBuild && import.meta.env.PROD) return built;
+  return read(URL_KEY) || built;
+}
+
+/**
+ * The machine's Ed25519 key, pinned the first time this browser saw it: a Cloud that later
+ * hands out another key for the same machine (re-linked, or a hostile relay) is refused
+ * until the machine is removed and added again.
+ */
+async function pinnedKey(api: CloudApi, machine: string): Promise<string> {
+  let m = known.find((x) => x.id === machine);
+  if (!m) {
+    known = await api.request<CloudMachine[]>("GET", "/v1/machines");
+    m = known.find((x) => x.id === machine);
+  }
+  if (!m) throw new SessionStop("This machine isn't in your Raptr Cloud account any more.");
+  const pins = pinsOf();
+  const pin = pins[machine];
+  if (pin && pin !== m.public_key)
+    throw new SessionStop(
+      "This machine's key changed since it was linked, so Raptr didn't connect. If you linked it again, remove it here and add it back.",
+    );
+  if (!pin) {
+    pins[machine] = m.public_key;
+    write(PINS_KEY, JSON.stringify(pins));
+  }
+  return m.public_key;
+}
+
+function pinsOf(): Record<string, string> {
+  try {
+    return JSON.parse(read(PINS_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+/** Forgets a machine's pinned key (it was removed). */
+export function unpin(machine: string): void {
+  const pins = pinsOf();
+  delete pins[machine];
+  write(PINS_KEY, JSON.stringify(pins));
+}
+
+function webSource(api: CloudApi, base: () => string): CloudSessionSource {
+  return {
+    sessionUrl: async (machine) => {
+      const { ticket } = await api.request<{ ticket: string }>(
+        "POST",
+        `/v1/machines/${encodeURIComponent(machine)}/ticket`,
+      );
+      return wsUrl(
+        base(),
+        `/v1/machines/${encodeURIComponent(machine)}/session?ticket=${encodeURIComponent(ticket)}`,
+      );
+    },
+    token: (machine) =>
+      api.request("POST", `/v1/machines/${encodeURIComponent(machine)}/token`, {}),
+    deviceKey: async () => (await deviceKeyPair()).privateKey,
+    machineKey: (machine) => pinnedKey(api, machine),
+  };
+}
+
+/** `?cloud` starts the made-up Cloud signed in (dev mode); e2e signs in through the page.
+ *  Read now, before main.tsx moves a /pair or /device link's query into the hash.
+ *  (`location` is missing in unit tests, which run in Node.) */
+const startSignedIn =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("cloud");
+
+async function load(): Promise<CloudBackend> {
+  if (usingFake) return loadFake();
+  return inDesktop ? desktopBackend() : webBackend();
+}
+
+/** The made-up Cloud (dev mode and e2e; never in the web app's build). */
+async function loadFake(): Promise<CloudBackend> {
+  const { FakeCloud } = await import("@raptr/protocol/fake");
+  const fake = new FakeCloud();
+  // Signed in already: as if this browser signed in, with its key registered.
+  if (startSignedIn)
+    await fake.request("POST", "/v1/auth/login/verify", {
+      device: { public_key: await devicePublicKey() },
+    });
+  const source = fake.sessionSource(async () => (await deviceKeyPair()).privateKey);
+  return {
+    kind: "fake",
+    api: fake,
+    url: async () => webUrl(),
+    canSetUrl: true,
+    setUrl: async (url) => write(URL_KEY, url || null),
+    source: { ...source, machineKey: (m) => pinnedKey(fake, m) },
+    fake,
+  };
+}
+
+async function desktopBackend(): Promise<CloudBackend> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const api: CloudApi = {
+    async request<T>(method: HttpMethod, path: string, body?: object): Promise<T> {
+      try {
+        return await invoke<T>("cloud_request", { method, path, body: body ?? null });
+      } catch (e) {
+        throw toCloudError(e);
+      }
+    },
+  };
+  return {
+    kind: "desktop",
+    api,
+    url: () => invoke<string>("cloud_url"),
+    canSetUrl: true,
+    setUrl: (url) => invoke("cloud_set_url", { url }),
+    source: null,
+  };
+}
+
+async function webBackend(): Promise<CloudBackend> {
+  const base = webUrl();
+  const api = httpCloud(base);
+  return {
+    kind: "web",
+    api,
+    url: async () => webUrl(),
+    canSetUrl: !(webBuild && import.meta.env.PROD),
+    setUrl: async (url) => {
+      write(URL_KEY, url || null);
+      location.reload();
+    },
+    source: webSource(api, webUrl),
+  };
+}
+
+/** How the app reaches Raptr Cloud (decided once, lazily). */
+export const cloudBackend: Promise<CloudBackend> = load();

@@ -25,7 +25,9 @@ app. See [0006 Naming](decisions/0006-naming.md).
 
 | `crates/raptr-relay` | `raptr-relay` | The game relay for `name.raptr.games` addresses (release 3; a placeholder today). Separate from Raptr Cloud by design ([0002](decisions/0002-link-and-tunnel.md)). |
 
-Raptr Cloud (`api.raptr.dev`, release 2) is a Cloudflare Worker in `web/apps/cloud`.
+Raptr Cloud (`api.raptr.dev`) is a Cloudflare Worker in `web/apps/cloud`: passkey accounts,
+pairing, and a per-machine Durable Object relaying end-to-end encrypted sessions between
+clients and engines. Its wire contract is [the Link protocol](link-protocol.md).
 The UI is the React app in `web/apps/app`; it reaches the engine only through
 `@raptr/protocol` (see [The desktop app](#the-desktop-app)).
 
@@ -44,7 +46,7 @@ the `raptr` command, and Windows and macOS file names ignore case.
 | `catalog/` | Kinds of server: `recipe`, `eggs`, `library` (also which entries can run on this CPU), `configfile`, `presets` (read from `presets/`), `detect` (what kind of server an imported folder holds), and `providers/` (versions and downloads per game). |
 | `storage/` | On disk: `paths`, `store` (each server's `raptr.toml`), `files/` (paths kept inside the server's folder, archives, downloads), `trash`, `backup/`, `activity`, `settings`. |
 | `minecraft/` | `ping` and `motd`, `properties`, `modrinth` (add-ons), `modpack` (`.mrpack`), `players` (whitelist, ops, bans, console replies) and `worlds`. |
-| `integrations/` | `control/` (the control API: `methods`, `game` for players and worlds, `console` capture, the blocking `client`), `agent_guide` (`AGENTS.md` and `CLAUDE.md` in each server folder), `tools` (finding editors, terminals and AI assistants (Claude Code, Codex, Gemini CLI), opening paths in them, "Ask AI"), `ai_tools` (adding `raptr mcp` to AI tools' configs), `playit/` (share online), `network` (UPnP), `alerts` (webhooks), `updates` (the servers an app update stopped, started again after; the update itself is Tauri's updater in `raptr-desktop`). |
+| `integrations/` | `control/` (the control API: `methods`, `game` for players and worlds, `console` capture, the blocking `client`), `agent_guide` (`AGENTS.md` and `CLAUDE.md` in each server folder), `tools` (finding editors, terminals and AI assistants (Claude Code, Codex, Gemini CLI), opening paths in them, "Ask AI"), `ai_tools` (adding `raptr mcp` to AI tools' configs), `link/` (Raptr Cloud: pairing, `link.toml`, the engine socket, link tokens and E2E), `playit/` (share online), `network` (UPnP), `alerts` (webhooks), `updates` (the servers an app update stopped, started again after; the update itself is Tauri's updater in `raptr-desktop`). |
 | `schedules/` | Multi-step schedules (the daily restart and automatic backups are schedules too) and the one scheduler loop (`run.rs`): schedules once a minute, old trash hourly. |
 | `crash.rs` | Raptr's own crashes: the panic hook that writes `<data>/crashes/`, and reading the last one back. |
 | `fuzzing.rs` | What the fuzz targets in `fuzz/` call (feature `fuzzing`); not an API. |
@@ -65,9 +67,9 @@ The shell, the protocol and the screens are done ([roadmap](ROADMAP.md), phases 
 
 | Where | What lives there |
 |---|---|
-| `crates/raptr-desktop` | `main.rs` (startup, owning the data folder, quitting, logs), `engine.rs` (the `rpc`, `subscribe` and `unsubscribe` commands, each for a machine: `local` goes to `control::Server::call` and `events`, another to `remote.rs`), `remote.rs` (one `ssh … raptr proxy` connection per other machine), `machine_cmds.rs` (connection states, `~/.ssh/config` hosts, a terminal on a machine, saving downloads), `window.rs` (made on demand, destroyed on close), `tray.rs`, `notify.rs`, `tauri.conf.json` and `capabilities/` (what the web view may call). No app logic. |
-| `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). |
-| `web/packages/protocol` | `protocol.json` (every method's JSON Schema, written by the engine's tests) and the TypeScript generated from it (never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine for UI work and tests), later `websocket`. |
+| `crates/raptr-desktop` | `main.rs` (startup, owning the data folder, quitting, logs), `engine.rs` (the `rpc`, `subscribe` and `unsubscribe` commands, each for a machine: `local` goes to `control::Server::call` and `events`, another to `remote.rs`), `remote.rs` (one connection per other machine: `ssh … raptr proxy`, or a Raptr Cloud session run by `cloud.rs`), `cloud.rs` (Raptr Cloud: the sign-in and device key in `cloud.toml`, its HTTP API, the device-code sign-in, and each Cloud machine's end-to-end encrypted session), `machine_cmds.rs` (connection states, `~/.ssh/config` hosts, a terminal on a machine, saving downloads), `window.rs` (made on demand, destroyed on close), `tray.rs`, `notify.rs`, `tauri.conf.json` and `capabilities/` (what the web view may call). No app logic. |
+| `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). The same app is the web and phone app at `app.raptr.dev` (`build:web`, below). |
+| `web/packages/protocol` | `protocol.json` (every method's JSON Schema, written by the engine's tests) and the TypeScript generated from it (never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine, machines and Raptr Cloud for UI work and tests) and `websocket` (`CloudSession`, through Raptr Cloud). `cloud.ts` is the Cloud HTTP API's client and shapes; `link/` is the Link wire's crypto (base64url, Ed25519, the end-to-end encryption), shared with `web/apps/cloud`. |
 | `web/packages/tokens` | The design tokens, shared with the site. |
 
 #### Other machines in the app
@@ -98,6 +100,39 @@ machine added over SSH ([decision 0011](decisions/0011-beta-and-remote-machines.
   `ssh` itself.
 - **The fake engine** has two made-up machines (`FakeMachines`: `box` with servers of its
   own, `pi` without Raptr), so dev mode (`?machines`) and e2e cover all of this.
+
+#### Raptr Cloud in the app
+
+Machines can also be reached through Raptr Cloud ([the Link protocol](link-protocol.md)),
+from the desktop app and from the web app.
+
+- **Machine ids.** Cloud machines keep Cloud's ids (`mch_…`, with an underscore); SSH
+  machines' ids never have one (lowercase letters, digits and dashes), so both share
+  `/m/$machine/…` and one `Machines` routes by the id (`lib/raptr.ts`). The list the
+  sidebar shows (`lib/machine-list.ts`) is the engine's `machines_list` plus the account's
+  `GET /v1/machines`. A machine reachable both ways (its `hello.link_machine_id` names a
+  Cloud machine) shows once, by SSH unless set otherwise (`lib/twins.ts`), and this
+  computer's own Cloud entry never shows.
+- **Who runs the session.** On the desktop, Rust: `cloud.rs` holds the device token and
+  the P-256 device key in `<data>/cloud.toml` (0600), so neither enters the web view; the
+  window calls the HTTP API through `cloud_request`, and `rpc`/`subscribe` for a Cloud
+  machine go to `remote.rs`'s bookkeeping with `cloud::supervise` running the socket. In
+  the web app, the page: `CloudSession` (`@raptr/protocol`) with WebCrypto, the device key
+  non-extractable in IndexedDB (`lib/device-key.ts`), and each machine's Ed25519 key pinned
+  on first sight. Both renew the link token at 80% of its life, ping, reconnect with a
+  jittered backoff, and report the same states as SSH machines.
+- **Signing in.** The web app uses passkeys (`@simplewebauthn/browser`) with Cloud's
+  session cookie; the desktop uses the device authorization flow (a code approved in the
+  system browser at `/device`). "Link this computer" calls the engine's `link_start` and
+  claims the code for the signed-in account at once.
+- **The web app** (`pnpm --filter @raptr/app build:web`, into `dist-web/`): no engine of
+  its own (`lib/web-local.ts` answers the few app-level calls from the browser's storage),
+  only Cloud machines; a strict CSP whose `connect-src` is the Cloud origin
+  (`VITE_RAPTR_CLOUD_URL`, default `https://api.raptr.dev`), as a `<meta>` and in
+  `_headers`; the `/signin`, `/pair?code=` and `/device?code=` pages; and a PWA manifest,
+  icons and a service worker (`src/sw.js`) that caches the shell only. Phones get the
+  sidebar as a drawer. `?web` shows it in dev mode against the made-up Cloud
+  (`FakeCloud`, whose relay runs the real handshake), as e2e does.
 
 ## The core handle, its runtime, and events
 
@@ -195,8 +230,20 @@ touches the owner's. The `hello` reply says `"window": true` for the app.
 - **Who may call what.** Every method in `protocol::METHODS` names a `Permission`
   (decision 0005's, plus `admin`) and says whether it's `local_only` (it needs the
   computer you sit at). Each connection has a `control::Caller`; `authorize` checks it
-  before dispatch. Today every caller is the `Owner` (the socket, an SSH proxy, the
-  app's window); later callers only add a kind.
+  before dispatch. The `Owner` (the socket, an SSH proxy, the app's window) may do
+  everything; a `Link` caller (Raptr Cloud) holds its link token's `perms` and is
+  refused every `local_only` method. `Caller::may_see` filters each subscriber's events.
+- **Raptr Cloud** (decision 0011, step 2; [the Link protocol](link-protocol.md)).
+  `integrations/link/` pairs (`link_start`: a code from Cloud, then a signed poll) and
+  saves `<data>/link.toml` (0600: the machine's Ed25519 key, the pinned Cloud key).
+  While linked, the owner (`control::Server::start` calls `Link::refresh`) keeps one
+  outbound WebSocket (`client.rs`: tokio-tungstenite with rustls and ring, signed auth,
+  ping, jittered backoff). Each relayed session is checked (`token.rs`), handshaken and
+  sealed (`e2e.rs`: P-256, HKDF-SHA256, AES-256-GCM), and runs as a
+  `control::RemoteSession`: the same request handling and subscriptions as a socket
+  connection, with a `Caller::Link` and `Actor::Cloud` for the activity log. The socket
+  loop owns all session state; each session has a worker (its requests, in order) and a
+  pump (sealing its output into a bounded queue).
 - Settings → AI tools registers `"<the raptr next to the app>" mcp` under the name
   `raptr` (`integrations/ai_tools.rs`). From an AppImage that's a copy in the data
   folder's `bin/` (the mount goes away); a Mac app not yet in Applications is asked to
@@ -223,6 +270,9 @@ crashes/               Raptr's own crash reports
 tmp/                   downloads and uploads in progress, staged uploads (a day)
 settings.toml          app settings
 machines.toml          machines reached over SSH (0600)
+link.toml              this machine's link to Raptr Cloud: its key and the pinned Cloud key (0600)
+cloud.toml             the desktop app's Raptr Cloud sign-in: device token, device key, pinned
+                       machine keys (0600)
 control.sock | control.json
 ```
 
