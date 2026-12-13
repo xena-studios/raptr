@@ -27,6 +27,10 @@ test("group servers from the sidebar's right-click menu", async ({ page }) => {
   const nav = page.getByRole("navigation", { name: "Servers" });
   // The fake engine starts with Uptime Kuma in a "Tools" group.
   await expect(nav.getByRole("button", { name: /Tools/ })).toBeVisible();
+  // Survival SMP is still starting when the page opens. Once it's running the menu's
+  // power items change (Force stop becomes Stop and Restart), which moves "Move to group"
+  // out from under the pointer and closes its submenu; so open the menu after that.
+  await expect(nav.getByRole("link", { name: /Survival SMP/ })).toContainText("Running");
 
   await nav.getByText("Survival SMP").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Move to group" }).click();
@@ -426,7 +430,11 @@ test("files: the last keys typed are kept when the page changes straight away", 
   await page.goto("/#/servers/smp/files");
   await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
   await page.locator(".monaco-editor .view-lines").click();
-  await page.keyboard.type("# typed just now\n");
+  // On a line of its own, and no Enter after it: Enter would take whatever word Monaco
+  // suggests by then (on a slow machine "now" became "network").
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("# typed just now");
   await page.getByRole("link", { name: "Console" }).click();
   await expect(page.locator(".xterm")).toBeVisible();
   await page.getByRole("link", { name: "Files" }).click();

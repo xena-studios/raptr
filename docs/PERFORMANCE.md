@@ -20,11 +20,12 @@ build (`pnpm tauri build --bundles app`) and an empty data folder (`RAPTR_HOME`)
   folder, wait 10 s, `footprint -p` and `ps -o %cpu` a few times.
 - **Window open:** ask that instance to `show_window` over the control socket, note the
   WebKit processes that appear, wait 20 s, add up their footprints.
-- **Flood:** `pnpm e2e perf` (`web/apps/app/e2e/perf.spec.ts`): the fake engine prints
+- **Flood:** `pnpm e2e:perf` (`web/apps/app/e2e/perf.spec.ts`): the fake engine prints
   10,000 lines a second into the console tab while the test records the gaps between
   animation frames, then switches tabs. xterm.js keeps 10,000 lines of scrollback and the
-  engine 2,000 per server, so nothing grows without limit. It runs in CI with the other
-  flows.
+  engine 2,000 per server, so nothing grows without limit. It runs in CI as its own step
+  after the other flows, one browser at a time, so no other test loads the machine while
+  it measures.
 - **Start:** time until the control socket answers; then, on the production build of the
   web app (`vite preview`), time from navigation until the overview is on screen (five
   runs: 209, 181, 177, 182, 179 ms).

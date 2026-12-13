@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test --project=webkit --project=chromium",
+    "e2e:perf": "playwright test --project=perf-webkit --project=perf-chromium --no-deps --workers=1"
   },
   "dependencies": {
     "@base-ui/react": "1.8.0",
