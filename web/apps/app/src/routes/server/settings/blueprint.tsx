@@ -22,11 +22,12 @@ import {
   Play,
   RefreshCw,
   RotateCw,
+  ShieldCheck,
   Square,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useConfirm } from "@/components/confirm";
-import { Field, Select } from "@/components/form";
+import { CheckRow, Field, Select } from "@/components/form";
 import { StateDot } from "@/components/state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -64,6 +65,7 @@ const UNLINKED: BlueprintStatusResult = {
   latest: null,
   behind: false,
   dev: false,
+  trusted: false,
   databases: [],
 };
 
@@ -181,6 +183,15 @@ function Linked({
       queryClient.setQueryData(q.blueprint(id).queryKey, r);
       void queryClient.invalidateQueries({ queryKey: ["blueprint", id] });
       onSync();
+    },
+  });
+  const trust = useAction({
+    run: (on: boolean) => raptr.call("blueprint_trust", { id, trusted: on, confirm: true }),
+    done: (_, on) => (on ? "Trusted the blueprint" : "Stopped trusting the blueprint"),
+    failed: "Couldn't change it",
+    onDone: (r) => {
+      queryClient.setQueryData(q.blueprint(id).queryKey, r);
+      void queryClient.invalidateQueries({ queryKey: ["blueprint", id] });
     },
   });
   const dev = useAction({
@@ -305,7 +316,12 @@ function Linked({
             onChange={(e) => settings.mutate({ auto: e.target.value as Auto })}
           >
             {AUTO.map((a) => (
-              <option key={a.value} value={a.value}>
+              // Syncing by itself skips the preview: for a trusted blueprint only.
+              <option
+                key={a.value}
+                value={a.value}
+                disabled={a.value === "next_start" && !b.trusted}
+              >
                 {a.label}
               </option>
             ))}
@@ -323,15 +339,41 @@ function Linked({
             aria-label="Sync before every start"
           />
         </Row>
+        <Row
+          icon={<ShieldCheck className="size-4" />}
+          label="I trust this blueprint"
+          help="Its jars and plugins are code. Trusted, it can sync into a server on this computer and sync new changes by itself. Trust only your own blueprints, or ones from people you trust."
+        >
+          <Switch
+            checked={b.trusted}
+            disabled={trust.isPending}
+            onCheckedChange={async (v) => {
+              const ok =
+                !v ||
+                (await confirm({
+                  title: "Trust this blueprint?",
+                  description:
+                    "Its jars and plugins run on this computer as you, and it can sync new changes without showing them first.",
+                  confirm: "Trust it",
+                }));
+              if (ok) trust.mutate(v);
+            }}
+            aria-label="I trust this blueprint"
+          />
+        </Row>
         {isFolder(b.repo) && (
           <Row
             icon={<Code className="size-4" />}
             label="Dev mode"
-            help="Use your own plugin builds, and sync when they or the blueprint change."
+            help={
+              b.trusted
+                ? "Use your own plugin builds, and sync when they or the blueprint change."
+                : "Trust the blueprint first: dev mode syncs your changes without the preview."
+            }
           >
             <Switch
               checked={b.dev}
-              disabled={dev.isPending}
+              disabled={dev.isPending || !b.trusted}
               onCheckedChange={(v) => dev.mutate(v)}
               aria-label="Dev mode"
             />
@@ -737,6 +779,7 @@ function LinkDialog({
   const [path, setPath] = useState("");
   const [servers, setServers] = useState<string[] | null>(null);
   const [server, setServer] = useState("");
+  const [trusted, setTrusted] = useState(false);
   const where = { repo: repo.trim(), ref: ref.trim() || null, path: path.trim() || null };
 
   const find = useMutation({
@@ -744,10 +787,13 @@ function LinkDialog({
     onSuccess: (r) => {
       setServers(r.servers);
       setServer(r.servers.length === 1 ? (r.servers[0] as string) : "");
+      // A folder on this computer is most likely the user's own.
+      setTrusted(r.local);
     },
   });
   const link = useMutation({
-    mutationFn: () => raptr.call("blueprint_link", { id, ...where, server, confirm: true }),
+    mutationFn: () =>
+      raptr.call("blueprint_link", { id, ...where, server, trusted, confirm: true }),
     onSuccess: (p) => {
       queryClient.setQueryData(q.blueprintPreview(id, true).queryKey, p);
       void queryClient.invalidateQueries({ queryKey: ["blueprint", id], exact: true });
@@ -856,9 +902,16 @@ function LinkDialog({
             </p>
           )}
           {servers && server && (
-            <p className="text-xs text-pretty text-muted-foreground">
-              A blueprint can add plugins, which run on your server. Link only ones you trust.
-            </p>
+            <>
+              <CheckRow checked={trusted} onChange={setTrusted}>
+                <span>I trust this blueprint</span>
+              </CheckRow>
+              <p className="text-xs text-pretty text-muted-foreground">
+                A blueprint brings jars and plugins, which are code. On a server that runs on this
+                computer they run as you, so it syncs only from a blueprint you trust: your own, or
+                one from someone you trust.
+              </p>
+            </>
           )}
         </form>
         <DialogFooter>
@@ -932,9 +985,8 @@ function SaveDialog({ server, onClose }: { server: ServerDetails; onClose: () =>
               <li>
                 <span className="font-medium">{done.jars.length}</span>{" "}
                 <span className="text-muted-foreground">
-                  {plural(done.jars.length, "jar")} copied as{" "}
-                  {done.jars.length === 1 ? "it is" : "they are"} (not on Modrinth):{" "}
-                  {done.jars.join(", ")}
+                  {plural(done.jars.length, "jar")} left out (not on Modrinth), for you to add to
+                  the blueprint: {done.jars.join(", ")}
                 </span>
               </li>
             )}
@@ -953,6 +1005,16 @@ function SaveDialog({ server, onClose }: { server: ServerDetails; onClose: () =>
                     </li>
                   ))}
                 </ul>
+              </li>
+            )}
+            {done.left_out.length > 0 && (
+              <li>
+                <span className="font-medium">{done.left_out.length}</span>{" "}
+                <span className="text-muted-foreground">
+                  {plural(done.left_out.length, "config file")} left out (Raptr couldn't read{" "}
+                  {done.left_out.length === 1 ? "it" : "them"} to take secrets out):{" "}
+                  {done.left_out.join(", ")}
+                </span>
               </li>
             )}
             <li className="mt-1 font-mono text-xs break-all text-muted-foreground selectable">

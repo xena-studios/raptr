@@ -1231,14 +1231,27 @@ test("blueprints: link one, fill in a secret, see the changes and sync", async (
   await link.getByLabel("Blueprint").fill("acme/servers");
   await link.getByRole("button", { name: "Find servers" }).click();
   await link.getByLabel("Which server is this?").selectOption("game");
+  // Someone else's blueprint: not trusted unless you say so.
+  await expect(link.getByRole("checkbox", { name: "I trust this blueprint" })).not.toBeChecked();
   await link.getByRole("button", { name: "Link", exact: true }).click();
 
-  // The first sync's preview: it needs a secret before it can sync.
+  // The first sync's preview: it needs trust (the server runs on this computer) and a
+  // secret before it can sync. It shows the console commands it runs once.
   let preview = page.getByRole("dialog", { name: "Changes from the blueprint" });
   await expect(preview).toContainText("Lower the view distance");
   await expect(preview.getByText("viaversion")).toBeVisible();
+  await expect(preview).toContainText("Trust this blueprint to sync it");
+  await expect(preview).toContainText("lp group default permission");
   await expect(preview.getByRole("button", { name: "Sync", exact: true })).toBeDisabled();
   await preview.getByRole("button", { name: "Cancel" }).click();
+
+  // Trust it in the settings.
+  await part.getByRole("switch", { name: "I trust this blueprint" }).click();
+  await page
+    .getByRole("dialog", { name: "Trust this blueprint?" })
+    .getByRole("button", { name: "Trust it" })
+    .click();
+  await expect(part.getByRole("switch", { name: "I trust this blueprint" })).toBeChecked();
 
   // Fill it in from the settings, then check again.
   await expect(part).toContainText("acme/servers");
@@ -1273,7 +1286,7 @@ test("blueprints: save a server as one and follow it", async ({ page }) => {
   await save.getByRole("button", { name: "Save", exact: true }).click();
 
   const done = page.getByRole("dialog", { name: "Saved as a blueprint" });
-  await expect(done).toContainText("1 jar copied as it is");
+  await expect(done).toContainText("1 jar left out");
   await expect(done).toContainText("LUCKPERMS_PASSWORD");
   await done.getByRole("button", { name: "Done" }).click();
   // It follows the new blueprint now.
@@ -1291,6 +1304,7 @@ async function linkAndSync(page: Page, id: string) {
   await link.getByLabel("Branch").fill("main");
   await link.getByRole("button", { name: "Find servers" }).click();
   await link.getByLabel("Which server is this?").selectOption("game");
+  await link.getByRole("checkbox", { name: "I trust this blueprint" }).check();
   await link.getByRole("button", { name: "Link", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Changes from the blueprint" })
@@ -1399,7 +1413,9 @@ test("blueprints: make servers from one, then start and stop the network", async
   const dialog = page.getByRole("dialog", { name: "New servers from a blueprint" });
   await dialog.getByLabel("Blueprint").fill("acme/servers");
   await dialog.getByRole("button", { name: "Find servers" }).click();
-  await expect(dialog.getByText("Make servers only from blueprints you trust")).toBeVisible();
+  // What it brings, and where it runs: in containers, unless it's trusted.
+  await expect(dialog).toContainText("It brings 2 plugins");
+  await expect(dialog).toContainText("Its servers run in containers");
 
   // Both are picked; the EULA comes first.
   const make = dialog.getByRole("button", { name: "Make 2 servers" });
@@ -1472,6 +1488,7 @@ test("blueprints: a server keeps its own database when its blueprint has one", a
   await link.getByLabel("Blueprint").fill("acme/network");
   await link.getByRole("button", { name: "Find servers" }).click();
   await link.getByLabel("Which server is this?").selectOption("game");
+  await link.getByRole("checkbox", { name: "I trust this blueprint" }).check();
   await link.getByRole("button", { name: "Link", exact: true }).click();
 
   // The preview lists it with the other changes.
