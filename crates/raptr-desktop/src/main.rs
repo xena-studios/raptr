@@ -231,27 +231,47 @@ pub fn mark_quitting() {
     QUITTING.store(true, Ordering::SeqCst);
 }
 
-/// Quits, asking first when servers run; they're stopped so they can save.
+/// Quits, asking first when servers run (they're stopped so they can save) or are in
+/// the middle of a job such as a restore.
 pub fn quit(app: &AppHandle) {
-    let running = app.state::<Engine>().core.running_count();
-    if running == 0 {
+    let core = &app.state::<Engine>().core;
+    let running = core.running_count();
+    let busy: Vec<String> = core
+        .servers()
+        .into_iter()
+        .filter_map(|s| Some(format!("{} ({})", s.config.name, s.busy?)))
+        .collect();
+    if running == 0 && busy.is_empty() {
         finish(app);
         return;
     }
     let app = app.clone();
-    let servers = if running == 1 {
-        "1 server is".to_string()
-    } else {
-        format!("{running} servers are")
+    let mut message = match running {
+        0 => String::new(),
+        1 => "1 server is running. Quitting stops it first, so it can save.".to_string(),
+        n => format!("{n} servers are running. Quitting stops them first, so they can save."),
     };
+    if !busy.is_empty() {
+        if !message.is_empty() {
+            message.push_str("\n\n");
+        }
+        message.push_str(&format!(
+            "Still busy: {}. Quitting waits up to 30 seconds for that, then stops it, \
+             which can leave it half done.",
+            busy.join(", ")
+        ));
+    }
     app.dialog()
-        .message(format!(
-            "{servers} running. Quitting stops them first, so they can save."
-        ))
+        .message(message)
         .title("Quit Raptr?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Stop and quit".into(),
+            if busy.is_empty() {
+                "Stop and quit"
+            } else {
+                "Quit anyway"
+            }
+            .into(),
             "Cancel".into(),
         ))
         .show(move |stop| {

@@ -71,6 +71,39 @@ fn only_one_install_at_a_time_and_it_can_be_cancelled() {
 }
 
 #[test]
+fn a_leftover_process_must_be_ended_before_restore_delete_or_reinstall() {
+    let (_dir, core) = core_with_server();
+    core.inner.set_state("s", ServerState::Crashed, None);
+    core.inner.mark_leftover("s");
+    for err in [
+        core.inner
+            .claim_stopped("s", "Restoring a backup…", "stop first")
+            .unwrap_err(),
+        core.inner.begin_install("s").unwrap_err(),
+        core.inner.check_no_leftover("s").unwrap_err(),
+    ] {
+        assert!(err.to_string().contains("End it first"), "{err}");
+    }
+    assert!(core.server("s").unwrap().busy.is_none());
+}
+
+#[test]
+fn a_backup_cant_be_deleted_while_a_restore_reads_it() {
+    let (_dir, core) = core_with_server();
+    core.inner
+        .set_busy("s", Some("Restoring a backup…".into()))
+        .unwrap();
+    for err in [
+        core.block_on(core.delete_backup("s", "2026-12-06_21-30-05"))
+            .unwrap_err(),
+        core.block_on(core.delete_backup_from("s", "2026-12-06_21-30-05", None))
+            .unwrap_err(),
+    ] {
+        assert!(err.to_string().contains("Wait until it's done"), "{err}");
+    }
+}
+
+#[test]
 fn deleting_claims_the_server_so_it_cant_start() {
     let (_dir, core) = core_with_server();
     core.inner
@@ -81,7 +114,7 @@ fn deleting_claims_the_server_so_it_cant_start() {
 }
 
 #[test]
-fn a_full_queue_drops_console_lines_but_never_state_changes() {
+fn a_full_queue_drops_console_lines_first_and_stays_bounded() {
     let (_dir, core) = core_with_server();
     for _ in 0..MAX_QUEUED_LOSSY + 100 {
         core.inner.say("s", "line".into());
@@ -102,6 +135,12 @@ fn a_full_queue_drops_console_lines_but_never_state_changes() {
         );
     }
     assert!(crashed);
+
+    // Nobody reading at all: the queue stops growing.
+    for _ in 0..MAX_QUEUED + 100 {
+        core.inner.emit(Event::ServersChanged);
+    }
+    assert_eq!(core.events().len(), MAX_QUEUED);
 }
 
 #[test]
@@ -201,6 +240,45 @@ fn restart_waits_while_a_job_holds_the_server() {
 }
 
 #[test]
+fn only_one_core_holds_the_data_folder_lock() {
+    let (dir, owner) = core_with_server();
+    let guest = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+    let lock = owner.lock_data_folder().expect("the first one gets it");
+    assert!(guest.lock_data_folder().is_none());
+    drop(lock);
+    assert!(guest.lock_data_folder().is_some());
+}
+
+#[test]
+fn a_server_whose_settings_cant_be_read_shows_as_broken_and_isnt_saved_over() {
+    let (dir, core) = core_with_server();
+    drop(core);
+    let paths = Paths::at(dir.path().to_path_buf());
+    let file = paths.config("s");
+    // Cut short, as a power cut could leave it.
+    std::fs::write(&file, "name = \"S\"\nrecipe = \"pap").unwrap();
+    let core = Core::new(paths.clone()).unwrap();
+    let info = core.server("s").expect("still listed");
+    assert_eq!(info.state, ServerState::InstallFailed);
+    assert!(
+        info.last_error
+            .unwrap()
+            .contains("raptr.toml) can't be read"),
+        "{:?}",
+        core.server("s")
+    );
+    assert!(core.inner.modify_config("s", |_| Ok(())).is_err());
+    assert!(core.start("s").is_err());
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "name = \"S\"\nrecipe = \"pap"
+    );
+    // It can still be deleted.
+    core.block_on(core.delete("s")).unwrap();
+    assert!(core.server("s").is_none());
+}
+
+#[test]
 fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
@@ -210,6 +288,8 @@ fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
         "import-4294967294-1",
         "import-4294967294",
         "world-upload-4294967294-1",
+        "backup-4294967294-smp-1a2b",
+        "backup-smp-1a2b",
         "extract-x",
         "java-21-extract",
         "unrelated",
@@ -219,7 +299,11 @@ fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
     std::fs::write(temp.join("OpenJDK21.tar.gz.part"), "half").unwrap();
     let own = format!("import-{}-1", std::process::id());
     std::fs::create_dir_all(temp.join(&own)).unwrap();
-    let _core = Core::new(paths).unwrap();
+    let core = Core::new(paths).unwrap();
+    // Only the data folder's owner clears it: a CLI command's core must not delete the
+    // app's downloads in progress.
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 10);
+    core.start_owner_jobs();
     let mut left: Vec<String> = std::fs::read_dir(&temp)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

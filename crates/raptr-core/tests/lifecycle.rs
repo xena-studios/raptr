@@ -145,6 +145,25 @@ fn nonzero_exit_is_a_crash() {
     wait_for(&core, ServerState::Offline, &mut console);
 }
 
+/// Typing the stop command gets the Stop button's deadline: a server that doesn't exit
+/// in time is killed.
+#[test]
+fn a_typed_stop_that_hangs_is_killed_after_the_timeout() {
+    let (_dir, core, id) = setup_with_egg(|egg| {
+        egg.replace("    stop: stop\n", "    stop: hang\n    stop_timeout: 1\n")
+    });
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, ServerState::Running, &mut console);
+    core.send_command(&id, "hang").unwrap();
+    assert_eq!(core.server(&id).unwrap().state, ServerState::Stopping);
+    wait_for(&core, ServerState::Offline, &mut console);
+    assert!(
+        console.iter().any(|l| l.contains("so it was killed")),
+        "{console:#?}"
+    );
+}
+
 #[test]
 fn kill_ends_a_hung_server() {
     let (_dir, core, id) = setup();

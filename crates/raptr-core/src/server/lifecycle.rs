@@ -246,9 +246,7 @@ impl Inner {
                 return Err(Error::InvalidState(format!("Wait until it's done: {busy}")));
             }
             if entry.leftover {
-                return Err(Error::InvalidState(
-                    "An earlier run of this server may still be running. End it first.".into(),
-                ));
+                return Err(Error::InvalidState(super::state::LEFTOVER.into()));
             }
             if !entry.state.can_start() {
                 return Err(Error::InvalidState(format!(
@@ -259,6 +257,12 @@ impl Inner {
             entry.state = ServerState::Starting;
             entry.last_error = None;
         }
+        // Started as it is: a restore cut short isn't mentioned again.
+        let _ = std::fs::remove_file(
+            self.paths
+                .server(id)
+                .join(crate::storage::backup::RESTORING),
+        );
         self.note_power(id, None);
         self.clear_diagnosis(id);
         self.emit(Event::StateChanged {
@@ -374,6 +378,16 @@ impl Inner {
         } else {
             let _ = process.stdin.send(stop_command);
         }
+        self.kill_if_still_running(id, process, timeout);
+    }
+
+    /// Kills the server if this process hasn't exited after `timeout`.
+    fn kill_if_still_running(
+        self: &Arc<Self>,
+        id: &str,
+        process: ProcessHandle,
+        timeout: Duration,
+    ) {
         let inner = self.clone();
         let id = id.to_string();
         self.rt.spawn(async move {
@@ -451,6 +465,12 @@ impl Inner {
         process
             .stdin
             .send(command.to_string())
-            .map_err(|_| Error::InvalidState("The server isn't running.".into()))
+            .map_err(|_| Error::InvalidState("The server isn't running.".into()))?;
+        // Typed (or a schedule's) stop gets the same deadline as the Stop button.
+        if stopping && let Some(me) = self.me.upgrade() {
+            let (_, timeout) = self.stop_of(id);
+            me.kill_if_still_running(id, process, timeout);
+        }
+        Ok(())
     }
 }

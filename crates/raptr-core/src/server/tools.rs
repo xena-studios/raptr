@@ -233,6 +233,7 @@ impl crate::Core {
                 return Err(Error::InvalidState("Stop the server first.".into()));
             }
             inner.check_not_busy(&id)?;
+            inner.check_no_leftover(&id)?;
             let config = inner.config(&id)?;
             let current = inner.recipe(&config.recipe).ok_or_else(|| {
                 Error::InvalidState("This server's recipe isn't installed.".into())

@@ -470,6 +470,7 @@ impl Core {
         let inner = self.inner.clone();
         let (id, name) = (id.to_string(), name.to_string());
         self.spawn(async move {
+            inner.check_not_restoring(&id)?;
             let (paths, id2, name2) = (inner.paths.clone(), id.clone(), name.clone());
             blocking(move || backup::delete(&paths, &id2, &name2)).await?;
             inner.log(

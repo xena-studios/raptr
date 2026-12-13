@@ -93,22 +93,91 @@ pub(super) fn tick_at(inner: &Arc<Inner>, now: NaiveDateTime) {
         Some(*m + chrono::Duration::minutes(1)).filter(|m| *m <= now)
     })
     .collect();
+    // Raptr just opened, or the computer slept: runs may have been missed meanwhile.
+    let woke = previous.is_none_or(|p| now - p > chrono::Duration::minutes(10));
 
     for id in inner.server_ids() {
         let Ok(config) = inner.config(&id) else {
             continue;
         };
         for schedule in &config.schedules {
-            let Some(minute) = minutes.iter().find(|m| schedule.is_due_at(**m)) else {
-                continue;
-            };
             let running = inner.state(&id).is_ok_and(|s| s == ServerState::Running);
             if schedule.only_when_running && !running && !schedule.starts_server() {
                 continue;
             }
+            if woke
+                && let Some(missed) = missed_run(schedule, previous, first)
+                && catch_up(inner, &id, schedule, missed, now)
+            {
+                continue;
+            }
+            let Some(minute) = minutes.iter().find(|m| schedule.is_due_at(**m)) else {
+                continue;
+            };
             start_run(inner, &id, schedule, to_local(*minute));
         }
     }
+}
+
+/// The first timed run, within the last week, that fell after the schedule's last run
+/// and the last tick but before `first` (the first minute this tick checks): one missed
+/// while Raptr was closed or the computer slept. None for one that never ran yet.
+pub(super) fn missed_run(
+    schedule: &Schedule,
+    previous: Option<NaiveDateTime>,
+    first: NaiveDateTime,
+) -> Option<NaiveDateTime> {
+    if !schedule.enabled || schedule.problem().is_some() {
+        return None;
+    }
+    let after_last = minute_of(schedule.last_run?.naive_local()) + chrono::Duration::minutes(1);
+    let from = [
+        Some(after_last),
+        previous.map(|p| minute_of(p) + chrono::Duration::minutes(1)),
+        Some(first - chrono::Duration::days(7)),
+    ]
+    .into_iter()
+    .flatten()
+    .max()?;
+    schedule.when.next_at_or_after(from).filter(|t| *t < first)
+}
+
+/// A missed run: a backup runs now (one, however many were missed); anything else (a
+/// restart, a stop) would surprise people now, so the activity log says it was missed.
+/// Returns whether it ran.
+fn catch_up(
+    inner: &Arc<Inner>,
+    id: &str,
+    schedule: &Schedule,
+    missed: NaiveDateTime,
+    now: NaiveDateTime,
+) -> bool {
+    let name = &schedule.name;
+    let at = missed.format("%b %-d, %-I:%M %p");
+    if schedule.is_backup() {
+        inner.say(
+            id,
+            format!(
+                "Schedule \"{name}\" missed its run at {at} (Raptr was closed or the computer \
+                 was asleep), so it runs now."
+            ),
+        );
+        start_run(inner, id, schedule, to_local(minute_of(now)));
+        return true;
+    }
+    inner.log(
+        id,
+        crate::storage::activity::Event::new(
+            crate::storage::activity::Kind::Schedule,
+            format!(
+                "Schedule \"{name}\" didn't run at {at}: Raptr was closed or the computer was \
+                 asleep"
+            ),
+        )
+        .event("schedule_missed")
+        .subject(name.as_str()),
+    );
+    false
 }
 
 /// Starts a timed or event run: skipped (and said in the console) while one of the

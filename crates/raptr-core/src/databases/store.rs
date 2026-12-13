@@ -127,13 +127,27 @@ fn file(paths: &Paths) -> PathBuf {
 }
 
 impl Dbs {
-    /// Reads the saved state (empty when there's none yet).
+    /// Reads the saved state (empty when there's none yet). A file that can't be read is
+    /// kept as `state.json.bak` and Raptr starts with none, rather than not starting.
     pub fn load(paths: &Paths) -> Result<Self> {
-        let mut state: DbState = match std::fs::read(file(paths)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| Error::Other(format!("databases/state.json can't be read: {e}")))?,
+        let path = file(paths);
+        let mut state: DbState = match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(state) => state,
+                Err(e) => {
+                    let backup = path.with_extension("json.bak");
+                    tracing::warn!(
+                        "databases/state.json couldn't be read ({e}); keeping it as {} and \
+                         starting with no database hosts (their containers and volumes are \
+                         untouched)",
+                        backup.display()
+                    );
+                    let _ = std::fs::rename(&path, &backup);
+                    DbState::default()
+                }
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => DbState::default(),
-            Err(e) => return Err(Error::io("read", file(paths))(e)),
+            Err(e) => return Err(Error::io("read", path)(e)),
         };
         // Hosts saved before their image was recorded run the one pinned then.
         for h in state.hosts.iter_mut().filter(|h| h.image.is_empty()) {
@@ -229,6 +243,19 @@ mod tests {
             super::super::engines::spec(super::super::DbEngine::Mariadb).image
         );
         assert_eq!((h.volume, h.previous), (None, None));
+    }
+
+    #[test]
+    fn an_unreadable_state_is_kept_aside_and_raptr_starts_anyway() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        std::fs::create_dir_all(super::dir(&paths)).unwrap();
+        std::fs::write(file(&paths), r#"{"hosts":[{"id":"mar"#).unwrap();
+        let dbs = Dbs::load(&paths).unwrap();
+        assert_eq!(dbs.snapshot(), DbState::default());
+        let kept = std::fs::read_to_string(super::dir(&paths).join("state.json.bak")).unwrap();
+        assert_eq!(kept, r#"{"hosts":[{"id":"mar"#);
+        assert!(!file(&paths).exists());
     }
 
     #[test]

@@ -106,11 +106,13 @@ async fn create_inner(
         .and_then(|r| r.backup.clone())
         .filter(|_| process.is_some());
 
-    // The linked databases first (each consistent by itself), then the files.
-    let dumps_dir = inner
-        .paths
-        .temp()
-        .join(format!("backup-{id}-{}", random_suffix()));
+    // The linked databases first (each consistent by itself), then the files. The
+    // folder is named with this process, so a later launch can clear one left behind.
+    let dumps_dir = inner.paths.temp().join(format!(
+        "backup-{}-{id}-{}",
+        std::process::id(),
+        random_suffix()
+    ));
     let dumps = if config.backups.include_databases {
         crate::databases::dumps::dump_for_server(inner, id, &dumps_dir).await
     } else {
