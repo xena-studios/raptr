@@ -72,7 +72,12 @@ impl Pin {
 
 impl Lock {
     pub fn parse(text: &str) -> std::result::Result<Lock, String> {
-        toml::from_str(text).map_err(|e| format!("{LOCK_FILE} isn't readable: {e}"))
+        toml::from_str(text).map_err(|e| {
+            format!(
+                "{LOCK_FILE} isn't readable: {}",
+                super::format::toml_error(text, &e)
+            )
+        })
     }
 
     pub fn to_text(&self) -> String {

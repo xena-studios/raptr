@@ -167,7 +167,7 @@ describe("CloudSession", () => {
   it("connects on first use, sealed, and calls go through", async () => {
     const { session, states, sockets } = await setup();
     const servers = (await session.call("list_servers", {})) as { id: string }[];
-    expect(servers.map((s) => s.id)).toEqual(["friends"]);
+    expect(servers.map((s) => s.id)).toEqual(["friends", "crew"]);
     expect(sockets[0]).toMatch(/\/v1\/machines\/mch_fakefriendsbox\/session\?ticket=tkt_/);
     await until(() => session.state.state === "connected");
     expect(states).not.toContain("offline");
@@ -227,6 +227,19 @@ describe("CloudSession", () => {
     session.subscribe({ servers: null, console: false, stats: false }, () => {});
     await until(() => session.state.state === "offline");
     expect((session.state as { reason: string }).reason).toMatch(/Sign in to Raptr Cloud again/);
+  });
+
+  it("reconnects with a fresh token when the user's access changes (4014)", async () => {
+    const { session, cloud, sockets } = await setup();
+    session.subscribe({ servers: null, console: false, stats: false }, () => {});
+    await until(() => session.state.state === "connected");
+    const before = sockets.length;
+    // A new role closes the session as the relay does (4014, access_changed).
+    cloud.actAs("viewer");
+    await until(() => sockets.length > before && session.state.state === "connected", 5000);
+    const hello = (await session.call("hello", {})) as { caller: { role: string | null } };
+    expect(hello.caller.role).toBe("viewer");
+    session.close();
   });
 
   it("stops for good when the machine's hello isn't signed by its key", async () => {

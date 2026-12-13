@@ -1,10 +1,10 @@
 // The per-machine relay, end to end through the Worker: a fake engine and a fake app over
 // real WebSockets, with E2E, revocation, unlinking, limits and timeouts.
-import { runDurableObjectAlarm } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { engineAuthMessage, importPublicKey, importSeed, signText } from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
-import { MAX_SESSIONS } from "../src/relay.ts";
+import { MAX_SESSIONS, REVOCATION_TTL } from "../src/relay.ts";
 import { Api, mustOpen, nowSec, openSocket, pair, signUp } from "./helpers/api.ts";
 import {
   connectEngine,
@@ -444,7 +444,10 @@ describe("revocation and unlinking", () => {
     });
     expect((await api2.del(`/v1/devices/${ada.deviceId}`)).status).toBe(200);
     expect((await client.waitClose()).code).toBe(4003);
-    expect(await engine.next("revoke")).toEqual({ t: "revoke", device: ada.deviceId });
+    // With Cloud's time, so the engine compares token ages against Cloud's clock.
+    const frame = await engine.next("revoke");
+    expect(frame).toEqual({ t: "revoke", device: ada.deviceId, at: expect.any(Number) });
+    expect(Math.abs(frame.at - nowSec())).toBeLessThanOrEqual(5);
     // The revoked browser can't mint tokens or open sessions any more.
     expect((await ada.api.post(`/v1/machines/${machine.id}/token`)).status).toBe(401);
     expect(
@@ -462,7 +465,37 @@ describe("revocation and unlinking", () => {
     const { client } = await openE2ESession(ada, machine, engine, await cloudKey());
     await ada.api.post("/v1/auth/logout");
     expect((await client.waitClose()).code).toBe(4003);
-    expect(await engine.next("revoke")).toEqual({ t: "revoke", device: ada.deviceId });
+    expect(await engine.next("revoke")).toEqual({
+      t: "revoke",
+      device: ada.deviceId,
+      at: expect.any(Number),
+    });
+  });
+
+  it("replays recent revocations to an engine that was offline, and forgets old ones", async () => {
+    const { ada, machine, engine } = await setup();
+    engine.close();
+    await engine.waitClose();
+    const relay = env.MACHINE.get(env.MACHINE.idFromName(machine.id));
+    // One from before the window: never replayed, and dropped.
+    await runInDurableObject(relay, async (_, state) => {
+      await state.storage.put("revoke:u:usr_long_ago", nowSec() - REVOCATION_TTL - 1);
+    });
+    const t = nowSec();
+    await ada.api.post("/v1/auth/logout");
+
+    const back = await connectEngine(machine);
+    const frame = await back.next("revoke");
+    expect(frame).toEqual({ t: "revoke", device: ada.deviceId, at: expect.any(Number) });
+    expect(frame.at).toBeGreaterThanOrEqual(t);
+    // Nothing else is replayed (the stale entry is gone).
+    back.send({ t: "ping" });
+    await back.next("pong");
+    expect(back.frames.filter((f) => f.t === "revoke")).toEqual([]);
+    const kept = await runInDurableObject(relay, (_, state) =>
+      state.storage.list({ prefix: "revoke:" }),
+    );
+    expect([...kept.keys()]).toEqual([`revoke:d:${ada.deviceId}`]);
   });
 
   it("unlinking tells the engine (now, or when it next connects) to forget its link", async () => {

@@ -44,6 +44,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { dayLabel, type Retention, retentionWords, timeOf, untilWords } from "@/lib/backups";
+import { useMayGuarded, usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { ago, bytes, canStart, dateTime } from "@/lib/format";
 import { useMachine } from "@/lib/machine";
@@ -554,6 +555,9 @@ function Timeline({
   const { prompt } = useConfirm();
   const [filter, setFilter] = useState<"all" | "manual" | "noted">("all");
   const [restoring, setRestoring] = useState<Backup | null>(null);
+  const may = usePerm();
+  const mayGuarded = useMayGuarded();
+  const mayRestore = may("backups.restore", id) && mayGuarded(server);
   const label = useAction({
     run: (v: { name: string; label: string }) => raptr.call("backup_label", { id, ...v }),
     done: (r) => r.message,
@@ -653,20 +657,22 @@ function Timeline({
                     <Button variant="ghost" size="sm" onClick={() => onBrowse(b)}>
                       <FolderSearch data-icon="inline-start" /> Files
                     </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!stopped}
-                      title={stopped ? undefined : "Stop the server to restore"}
-                      onClick={() => setRestoring(b)}
-                    >
-                      {local ? (
-                        <RotateCcw data-icon="inline-start" />
-                      ) : (
-                        <CloudDownload data-icon="inline-start" />
-                      )}
-                      Restore
-                    </Button>
+                    {mayRestore && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!stopped}
+                        title={stopped ? undefined : "Stop the server to restore"}
+                        onClick={() => setRestoring(b)}
+                      >
+                        {local ? (
+                          <RotateCcw data-icon="inline-start" />
+                        ) : (
+                          <CloudDownload data-icon="inline-start" />
+                        )}
+                        Restore
+                      </Button>
+                    )}
                     <DropdownMenu>
                       <DropdownMenuTrigger
                         render={

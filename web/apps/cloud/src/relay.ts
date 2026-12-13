@@ -20,6 +20,9 @@ const OPEN_TIMEOUT = 30_000;
  *  someone holding sockets without the key can't keep it out. */
 export const MAX_PENDING_ENGINES = 8;
 export const MAX_PENDING_PER_IP = 3;
+/** How long the relay remembers a revocation, to replay it to an engine that was away
+ *  (seconds). Link tokens live 10 minutes, so an older revocation has nothing left to stop. */
+export const REVOCATION_TTL = 600;
 
 /** WebSocket close codes on Link sockets. */
 export const Close = {
@@ -34,6 +37,8 @@ export const Close = {
   refused: 4011,
   timeout: 4012,
   replaced: 4013,
+  /** The user's access changed (removed, new role or grants): reconnect with a fresh token. */
+  accessChanged: 4014,
 } as const;
 
 interface EngineAttachment {
@@ -78,6 +83,11 @@ function send(ws: WebSocket, frame: Record<string, unknown>): void {
   }
 }
 
+/** Cloud's time of a revocation: the one the Worker sent, else now. */
+function revocationTime(at: unknown): number {
+  return typeof at === "number" && Number.isSafeInteger(at) && at > 0 ? at : now();
+}
+
 function close(ws: WebSocket, code: number, reason: string): void {
   try {
     ws.close(code, reason);
@@ -101,8 +111,13 @@ export class MachineRelay extends DurableObject<Env> {
       case "/client":
         return this.acceptClient(request);
       case "/revoke": {
-        const { device } = (await request.json()) as { device: string };
-        this.revoke(device);
+        const { device, at } = (await request.json()) as { device: string; at?: number };
+        await this.revoke(device, revocationTime(at));
+        return Response.json({ ok: true });
+      }
+      case "/revoke-user": {
+        const { users, at } = (await request.json()) as { users: string[]; at?: number };
+        await this.revokeUsers(users, revocationTime(at));
         return Response.json({ ok: true });
       }
       case "/unlink":
@@ -354,6 +369,7 @@ export class MachineRelay extends DurableObject<Env> {
     }
     ws.serializeAttachment({ ...att, authed: true } satisfies EngineAttachment);
     send(ws, { t: "ready" });
+    await this.replayRevocations(ws);
     const version = typeof f.version === "string" ? f.version.slice(0, 32) : null;
     await this.env.DB.prepare(
       "UPDATE machines SET online = 1, last_seen = ?, version = COALESCE(?, version) WHERE id = ?",
@@ -452,12 +468,56 @@ export class MachineRelay extends DurableObject<Env> {
       .run();
   }
 
-  private revoke(device: string): void {
+  private async revoke(device: string, at: number): Promise<void> {
     for (const ws of this.ctx.getWebSockets(`d:${device}`)) {
       this.endClient(ws, Close.revoked, "device revoked", false);
     }
+    await this.remember([[`revoke:d:${device}`, at]]);
     const engine = this.engine();
-    if (engine) send(engine, { t: "revoke", device });
+    if (engine) send(engine, { t: "revoke", device, at });
+  }
+
+  /** A member was removed or their role, grants or org changed: their sessions end now,
+   *  and the engine refuses their tokens made at or before `at`. */
+  private async revokeUsers(users: string[], at: number): Promise<void> {
+    const set = new Set(users);
+    for (const ws of this.ctx.getWebSockets("client")) {
+      const att = ws.deserializeAttachment() as ClientAttachment;
+      if (set.has(att.user)) this.endClient(ws, Close.accessChanged, "access_changed", false);
+    }
+    await this.remember([...set].map((user): [string, number] => [`revoke:u:${user}`, at]));
+    const engine = this.engine();
+    if (engine) for (const user of set) send(engine, { t: "revoke", user, at });
+  }
+
+  /** Keeps revocations for REVOCATION_TTL, so an engine that was away hears them when it
+   *  connects again (it forgets its own list when it restarts). */
+  private async remember(entries: [string, number][]): Promise<void> {
+    const old = await this.revocations();
+    // Storage takes at most 128 keys per call.
+    for (let i = 0; i < entries.length; i += 128) {
+      const put: Record<string, number> = {};
+      for (const [key, at] of entries.slice(i, i + 128)) put[key] = Math.max(at, old.get(key) ?? 0);
+      await this.ctx.storage.put(put);
+    }
+  }
+
+  /** The fresh revocations, after deleting the stale ones. */
+  private async revocations(): Promise<Map<string, number>> {
+    const all = await this.ctx.storage.list<number>({ prefix: "revoke:" });
+    const cutoff = now() - REVOCATION_TTL;
+    const stale = [...all].filter(([, at]) => at < cutoff).map(([k]) => k);
+    for (let i = 0; i < stale.length; i += 128)
+      await this.ctx.storage.delete(stale.slice(i, i + 128));
+    return new Map([...all].filter(([, at]) => at >= cutoff));
+  }
+
+  private async replayRevocations(engine: WebSocket): Promise<void> {
+    for (const [key, at] of await this.revocations()) {
+      const [, kind, id] = /^revoke:([du]):(.*)$/s.exec(key) ?? [];
+      if (kind === "d") send(engine, { t: "revoke", device: id, at });
+      else if (kind === "u") send(engine, { t: "revoke", user: id, at });
+    }
   }
 
   /** The engine unlinked itself (`raptr unlink`): the machine leaves its org's list. */
@@ -468,7 +528,7 @@ export class MachineRelay extends DurableObject<Env> {
       .bind(now(), now(), att.machineId)
       .run();
     await this.env.DB.prepare(
-      "INSERT INTO audit (at, org_id, user_id, device_id, action, target, ip) SELECT ?, org_id, NULL, NULL, 'machine_unlinked', id, NULL FROM machines WHERE id = ?",
+      "INSERT INTO audit (at, org_id, machine_id, action) SELECT ?, org_id, id, 'machine_unlinked' FROM machines WHERE id = ?",
     )
       .bind(now(), att.machineId)
       .run();

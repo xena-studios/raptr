@@ -239,7 +239,8 @@ describe("machines", () => {
       org: m.orgId,
       dev: ada.deviceId,
       dk: { kid: device?.key_id, pub: device?.public_key },
-      perms: ["*"],
+      perms: { machine: ["*"], protected: true },
+      role: "owner",
       name: "Ada",
       dn: "Ada's browser",
     });

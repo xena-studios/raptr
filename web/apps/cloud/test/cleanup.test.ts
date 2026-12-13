@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { cleanup } from "../src/index.ts";
 
-it("drops expired codes, challenges, sessions and old rate-limit windows", async () => {
+it("drops expired codes, challenges, sessions, invites, old rate-limit windows and old audit rows", async () => {
   const t = Math.floor(Date.now() / 1000);
   const db = env.DB;
   await db.batch([
@@ -22,6 +22,19 @@ it("drops expired codes, challenges, sessions and old rate-limit windows", async
         "INSERT INTO rate_limits (key, window, count) VALUES ('auth:old', ?, 1), ('auth:new', ?, 1)",
       )
       .bind(t - 10_000, t),
+    db.prepare(
+      "INSERT INTO orgs (id, name, personal, created_at) VALUES ('org_cleanup', 'x', 0, 0)",
+    ),
+    db
+      .prepare(
+        "INSERT INTO invites (id, org_id, token_hash, role, created_at, expires_at) VALUES ('inv_old', 'org_cleanup', 'h1', 'viewer', 0, ?), ('inv_new', 'org_cleanup', 'h2', 'viewer', 0, ?)",
+      )
+      .bind(t - 1, t + 600),
+    db
+      .prepare(
+        "INSERT INTO audit (at, org_id, action) VALUES (?, 'org_cleanup', 'old'), (?, 'org_cleanup', 'new')",
+      )
+      .bind(t - 91 * 86400, t - 89 * 86400),
   ]);
   await cleanup(env);
   const ids = async (sql: string) =>
@@ -33,4 +46,6 @@ it("drops expired codes, challenges, sessions and old rate-limit windows", async
       "SELECT key FROM rate_limits WHERE key LIKE 'auth:%' AND key IN ('auth:old', 'auth:new')",
     ),
   ).toEqual(["auth:new"]);
+  expect(await ids("SELECT id FROM invites WHERE org_id = 'org_cleanup'")).toEqual(["inv_new"]);
+  expect(await ids("SELECT action FROM audit WHERE org_id = 'org_cleanup'")).toEqual(["new"]);
 });

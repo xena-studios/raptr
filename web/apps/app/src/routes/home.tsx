@@ -14,6 +14,7 @@ import { StateLabel } from "@/components/state";
 import { Tip } from "@/components/tip";
 import { buttonVariants } from "@/components/ui/button";
 import { usePower } from "@/lib/actions";
+import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { canStart, isUp, playerCount } from "@/lib/format";
 import { useMachine } from "@/lib/machine";
@@ -107,8 +108,9 @@ export function Home() {
 function ServerCard({ server: s, groups }: { server: ServerSummary; groups: string[] }) {
   const power = usePower(s.id);
   const ask = useAskIfPlaying(s.players?.online);
-  const startable = canStart(s.state);
-  const canStop = s.state === "running";
+  const mayPower = usePerm()("power", s.id);
+  const startable = canStart(s.state) && mayPower;
+  const canStop = s.state === "running" && mayPower;
   return (
     <li>
       <ServerContextMenu server={s} groups={groups}>

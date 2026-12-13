@@ -37,6 +37,8 @@ jobs:
         run: pnpm --filter @raptr/app exec playwright install --with-deps webkit chromium
       - name: App flows and accessibility (Playwright and axe, on the fake engine)
         run: pnpm e2e
+      - name: Frame budget under a console flood (on its own, one test at a time)
+        run: pnpm e2e:perf
       - name: Build
         run: pnpm build
         env:

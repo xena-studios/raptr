@@ -196,29 +196,43 @@ export async function rateLimit(env: Env, limit: Limit, who: string): Promise<vo
 
 // --- Audit ----------------------------------------------------------------------------------
 
-export async function audit(
-  c: Context<AppEnv>,
-  entry: {
-    action: string;
-    userId?: string | null;
-    orgId?: string | null;
-    deviceId?: string | null;
-    target?: string | null;
-  },
-): Promise<void> {
-  await c.env.DB.prepare(
-    "INSERT INTO audit (at, org_id, user_id, device_id, action, target, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  )
-    .bind(
-      now(),
-      entry.orgId ?? null,
-      entry.userId ?? null,
-      entry.deviceId ?? null,
-      entry.action,
-      entry.target ?? null,
-      clientIp(c),
-    )
-    .run();
+/** The address the audit log keeps: IPv4 by its /24, IPv6 by its /64, never a whole one. */
+export function ipPrefix(ip: string): string | null {
+  if (ip.includes(":")) return ipBucket(ip);
+  const parts = ip.split(".");
+  if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p))) return null;
+  return `${parts.slice(0, 3).join(".")}.0/24`;
+}
+
+export interface AuditEntry {
+  action: string;
+  userId?: string | null;
+  orgId?: string | null;
+  deviceId?: string | null;
+  machineId?: string | null;
+  target?: string | null;
+  detail?: string | null;
+}
+
+/** One audit row, as a statement (to batch with the change it records). */
+export function auditStatement(c: Context<AppEnv>, entry: AuditEntry): D1PreparedStatement {
+  return c.env.DB.prepare(
+    "INSERT INTO audit (at, org_id, user_id, device_id, machine_id, action, target, detail, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).bind(
+    now(),
+    entry.orgId ?? null,
+    entry.userId ?? null,
+    entry.deviceId ?? null,
+    entry.machineId ?? null,
+    entry.action,
+    entry.target ?? null,
+    entry.detail?.slice(0, 500) ?? null,
+    ipPrefix(clientIp(c)),
+  );
+}
+
+export async function audit(c: Context<AppEnv>, entry: AuditEntry): Promise<void> {
+  await auditStatement(c, entry).run();
 }
 
 // --- The signing key, loaded once per isolate ------------------------------------------------

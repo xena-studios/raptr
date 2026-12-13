@@ -12,10 +12,13 @@
 //!   [`Caller::Link`](crate::integrations::control::Caller::Link) with the token's
 //!   permissions.
 //! - **Unlinking** deletes link.toml; Cloud is told when it's connected.
+//! - **The other end** ([`session`]): a client's session with a machine through Cloud,
+//!   signed in with an API token, for `raptr mcp --cloud`.
 
 mod client;
 pub mod e2e;
 pub mod file;
+pub mod session;
 pub mod token;
 
 pub use client::tls;

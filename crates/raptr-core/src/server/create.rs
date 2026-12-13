@@ -480,6 +480,7 @@ impl Core {
             blueprint: None,
             java: None,
             ask_before_start: false,
+            protected: false,
         };
         store::save(&self.inner.paths, &config)?;
         let _ = crate::integrations::agent_guide::write_guide(&self.inner.paths, &config, &recipe);

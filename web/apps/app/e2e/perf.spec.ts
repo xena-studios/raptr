@@ -2,7 +2,7 @@
 // drawing and answering. Budgets from docs/decisions/0007-stack.md.
 import { expect, test } from "@playwright/test";
 
-test("a console flood keeps the window responsive", async ({ page }, info) => {
+test("a console flood keeps the window responsive", async ({ page, browserName }, info) => {
   await page.goto("/#/servers/smp/console");
   await page.locator(".xterm").waitFor();
   await page.waitForTimeout(1000);
@@ -40,7 +40,7 @@ test("a console flood keeps the window responsive", async ({ page }, info) => {
   // or take a little timer jitter), which headless Chromium lands on now and then.
   // WebKit on Linux CI draws without a GPU (p95 around 68 ms there, 33 ms on a Mac);
   // the app's WebKit on a Mac has one, so CI gets more room.
-  const budget = info.project.name === "webkit" && process.env.CI ? 80 : 51;
+  const budget = browserName === "webkit" && process.env.CI ? 80 : 51;
   expect(p95).toBeLessThan(budget);
   expect(worst).toBeLessThan(500);
   // And it still answers: switching tabs works right after.

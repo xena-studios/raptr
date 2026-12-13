@@ -17,6 +17,7 @@ import type { Cursor, EditorHandle } from "@/components/monaco";
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
+import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { bytes } from "@/lib/format";
@@ -141,7 +142,8 @@ function TextFile({
   // after that is refused as a conflict instead of undoing the other change.
   const [base, setBase] = useState<{ content: string; modified: string | null } | null>(null);
   const saved = base?.content;
-  const readOnly = isLog(path);
+  const mayWrite = usePerm()("files.write", id);
+  const readOnly = isLog(path) || !mayWrite;
   const editor = useRef<EditorHandle>(null);
   const [initial, setInitial] = useState<string | null>(null);
   const [text, setText] = useState<string | null>(null);

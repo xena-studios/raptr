@@ -6,6 +6,7 @@ use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use serde_json::{Map, Value};
 
 use super::b64d;
+use crate::integrations::control::Perms;
 
 /// The longest a token may live (`exp - iat`), in seconds.
 pub const MAX_LIFETIME: i64 = 600;
@@ -68,8 +69,9 @@ pub struct Claims {
     /// The device's P-256 key: its RFC 7638 thumbprint and raw point (base64url).
     pub dk_kid: String,
     pub dk_pub: String,
-    /// Permission names, or `["*"]` for the owner.
-    pub perms: Vec<String>,
+    /// What it may do: the array form (`["*"]` for the owner) or the object form with
+    /// per-server and per-group grants.
+    pub perms: Perms,
     pub iat: i64,
     pub exp: i64,
     pub jti: String,
@@ -77,6 +79,8 @@ pub struct Claims {
     pub name: String,
     /// The device's name, for the activity log.
     pub dn: String,
+    /// The team role, for the activity log (optional).
+    pub role: Option<String>,
 }
 
 /// What a token is checked against.
@@ -228,12 +232,11 @@ fn claims(c: &Map<String, Value>) -> Option<Claims> {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };
-    let perms = c
-        .get("perms")?
-        .as_array()?
-        .iter()
-        .map(|p| p.as_str().filter(|s| !s.is_empty()).map(str::to_string))
-        .collect::<Option<Vec<_>>>()?;
+    let perms = Perms::from_claim(c.get("perms")?)?;
+    let role = match c.get("role") {
+        None | Some(Value::Null) => None,
+        Some(role) => Some(role.as_str()?.to_string()).filter(|r| !r.trim().is_empty()),
+    };
     Some(Claims {
         iss: id("iss")?,
         aud: id("aud")?,
@@ -248,5 +251,6 @@ fn claims(c: &Map<String, Value>) -> Option<Claims> {
         jti: id("jti")?,
         name: text("name")?,
         dn: text("dn")?,
+        role,
     })
 }

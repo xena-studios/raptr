@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpCircle } from "lucide-react";
 import { useAskIfPlaying } from "@/components/power";
 import { Button } from "@/components/ui/button";
+import { useMayGuarded, useNativeLocked, usePerm } from "@/lib/caller";
 import { useMachine } from "@/lib/machine";
 import { serverLine } from "@/lib/servers";
 import type { ServerDetails } from "@/lib/types";
@@ -11,6 +12,7 @@ import { useAction } from "@/lib/use-action";
  *  rolled back if it doesn't run). Asks first when people are playing. */
 export function UpdateBanner({ server }: { server: ServerDetails }) {
   const { raptr, q } = useMachine();
+  const mayGuarded = useMayGuarded();
   const settled = server.state === "running" || server.state === "stopped";
   const ask = useAskIfPlaying(server.state === "running" ? server.players?.online : 0);
   const check = useQuery({
@@ -24,8 +26,10 @@ export function UpdateBanner({ server }: { server: ServerDetails }) {
     failed: "Couldn't update it",
     refresh: [["update-check", server.id]],
   });
+  const locked = useNativeLocked()(server.id);
+  const may = usePerm()("settings", server.id) && mayGuarded(server) && !locked;
   const next = check.data?.new_build;
-  if (!next || server.busy) return null;
+  if (!next || server.busy || !may) return null;
   return (
     <div className="flex shrink-0 items-center gap-3 border-b bg-sunken/60 px-6 py-1.5 text-sm">
       <ArrowUpCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

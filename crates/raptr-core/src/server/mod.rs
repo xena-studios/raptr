@@ -125,6 +125,17 @@ pub(crate) struct Inner {
     owner: std::sync::atomic::AtomicBool,
 }
 
+/// What the control API's permission checks need to know about a server.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Access {
+    /// Its sidebar group (group grants follow it).
+    pub group: Option<String>,
+    /// Kill, delete, restores, version changes and the like are for `protected` callers.
+    pub protected: bool,
+    /// It runs on the computer itself, not in a container.
+    pub native: bool,
+}
+
 /// The data folder's lock, held by its owner (see [`Core::lock_data_folder`]).
 pub(crate) struct FolderLock(#[allow(dead_code)] Option<std::fs::File>);
 
@@ -462,6 +473,15 @@ impl Core {
         let mut list: Vec<ServerInfo> = servers.values().map(Entry::info).collect();
         list.sort_by_key(|s| s.config.name.to_lowercase());
         list
+    }
+
+    /// What permission checks need to know about a server, without copying the rest.
+    pub(crate) fn access_of(&self, id: &str) -> Option<Access> {
+        lock(&self.inner.servers).get(id).map(|e| Access {
+            group: e.config.group.clone(),
+            protected: e.config.protected,
+            native: e.config.backend == crate::model::BackendKind::Native,
+        })
     }
 
     pub fn server(&self, id: &str) -> Option<ServerInfo> {

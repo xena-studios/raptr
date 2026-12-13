@@ -199,6 +199,7 @@ impl Cloud {
             "GET" => reqwest::Method::GET,
             "POST" => reqwest::Method::POST,
             "PATCH" => reqwest::Method::PATCH,
+            "PUT" => reqwest::Method::PUT,
             "DELETE" => reqwest::Method::DELETE,
             _ => return Err(CloudFailure::new(400, "bad_request", "Not an HTTP method.")),
         };
@@ -306,6 +307,7 @@ fn failure_ending(e: CloudFailure) -> Ending {
     match (e.status, e.code.as_str()) {
         (401, _) => Ending::Stop("Sign in to Raptr Cloud again to reach this machine.".into()),
         (404, _) => Ending::Stop("This machine isn't in your Raptr Cloud account any more.".into()),
+        (403, _) => Ending::Stop("Your account isn't allowed to use this machine.".into()),
         (_, "device_key_missing") => Ending::Stop(
             "This computer has no encryption key with Raptr Cloud yet. Sign in again.".into(),
         ),

@@ -6,18 +6,21 @@ use serde_json::{Value, json};
 
 // Tools --------------------------------------------------------------------------
 
-/// The control methods offered as tools (for another machine, not those that need
-/// this computer).
-fn offered() -> impl Iterator<Item = &'static protocol::Method> {
+/// The control methods offered as tools: for another machine, not those that need this
+/// computer; for a `caller` through Raptr Cloud, only what it may call (`admin` ones with
+/// `admin` machine-wide, the rest when it holds the permission on some server).
+fn offered(
+    caller: Option<&protocol::CallerInfo>,
+) -> impl Iterator<Item = &'static protocol::Method> + '_ {
     let remote = super::REMOTE.load(std::sync::atomic::Ordering::Relaxed);
-    protocol::METHODS
-        .iter()
-        .filter(move |m| m.tool && !(remote && m.local_only))
+    protocol::METHODS.iter().filter(move |m| {
+        m.tool && !(remote && m.local_only) && caller.is_none_or(|c| c.may_call(m))
+    })
 }
 
-/// Whether `name` is a tool.
-pub(super) fn is_tool(name: &str) -> bool {
-    offered().any(|m| m.name == name)
+/// Whether `name` is a tool (for `caller`).
+pub(super) fn is_tool(name: &str, caller: Option<&protocol::CallerInfo>) -> bool {
+    offered(caller).any(|m| m.name == name)
 }
 
 /// Tools that change nothing, so calling one twice is harmless.
@@ -27,8 +30,8 @@ pub(super) fn read_only(name: &str) -> bool {
 
 /// The tool list: each method's description, and its parameters' JSON Schema (their
 /// docs are what the model reads).
-pub(super) fn tools() -> Vec<Value> {
-    offered()
+pub(super) fn tools(caller: Option<&protocol::CallerInfo>) -> Vec<Value> {
+    offered(caller)
         .map(|m| {
             json!({
                 "name": m.name,

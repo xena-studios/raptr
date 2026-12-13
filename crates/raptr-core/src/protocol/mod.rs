@@ -180,7 +180,17 @@ impl Method {
 /// files_export), or decides what code a blueprint may bring in (blueprint_dev,
 /// blueprint_trust), is `admin`.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, JsonSchema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+    JsonSchema,
 )]
 pub enum Permission {
     #[serde(rename = "status")]
@@ -328,17 +338,17 @@ pub static METHODS: &[Method] = &[
     )
     .asks_sometimes()
     .needs(Permission::Power),
-    method::<ServerId, ServerSummary>(
+    method::<PowerParams, ServerSummary>(
         "stop",
         "Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it).",
     )
     .needs(Permission::Power),
-    method::<ServerId, ServerSummary>(
+    method::<PowerParams, ServerSummary>(
         "restart",
         "Stop a server gracefully, then start it again.",
     )
     .needs(Permission::Power),
-    method::<ServerId, ServerSummary>(
+    method::<PowerParams, ServerSummary>(
         "kill",
         "End a server's process right away. Unsaved changes are lost; use stop unless it's stuck.",
     )
@@ -1106,6 +1116,12 @@ pub static METHODS: &[Method] = &[
     )
     .read_only()
     .needs(Permission::Status),
+    method::<ActivityExport, ActivityExported>(
+        "activity_export",
+        "Export activity as JSON or CSV (newest first, up to 600 KiB): one server's, or every server's, optionally only since a time. Each entry says when, which server, what happened and who did it.",
+    )
+    .read_only()
+    .needs(Permission::Status),
     method::<ServerId, Done>(
         "apply_fix",
         "Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). Start the server afterwards.",
@@ -1136,7 +1152,7 @@ pub static METHODS: &[Method] = &[
         "The router's internet address (via UPnP), and whether the provider shares it (CGNAT), which stops port forwarding.",
     )
     .read_only()
-    .needs(Permission::Status),
+    .needs(Permission::Admin),
     method::<ShareServer, Done>(
         "playit_share",
         "Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account. Ask the user first and pass confirm.",
@@ -1162,7 +1178,7 @@ pub static METHODS: &[Method] = &[
         "The port forwards the router has (via UPnP): which go to this computer and which Raptr server each is for.",
     )
     .read_only()
-    .needs(Permission::Status),
+    .needs(Permission::Admin),
     method::<ShareServer, Done>(
         "upnp_forward",
         "Forward a running server's ports on the router now (via UPnP), without restarting it. This opens it to the internet: ask the user first and pass confirm.",
@@ -1246,7 +1262,7 @@ pub static METHODS: &[Method] = &[
         "Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes.",
     )
     .read_only()
-    .needs(Permission::Status),
+    .needs(Permission::Admin),
     method::<NoParams, Option<CrashReport>>(
         "crash_report",
         "Raptr's newest crash report, if it has one (unseen means Raptr closed unexpectedly last time). Nothing is sent anywhere.",

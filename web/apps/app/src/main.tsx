@@ -16,8 +16,11 @@ import { router } from "@/router";
 import "./styles.css";
 
 // The web app's links from outside (`app.raptr.dev/pair?code=…`, `/device?code=…`,
-// `/signin`) go into the hash, where the router reads its address.
-if (!location.hash && /^\/(pair|device|signin)\/?$/.test(location.pathname)) {
+// `/signin`, `/invite/<token>`) go into the hash, where the router reads its address.
+if (
+  !location.hash &&
+  /^\/(pair|device|signin|invite\/[A-Za-z0-9_-]+)\/?$/.test(location.pathname)
+) {
   const page = location.pathname.replace(/\/$/, "");
   history.replaceState(null, "", `/#${page}${location.search}`);
 }

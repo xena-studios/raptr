@@ -1,18 +1,23 @@
 // End to end with nothing faked: the real Worker under `wrangler dev` (local D1), a real
 // `raptr serve` linked to it with `raptr link` (and `raptr link confirm`), and a client that signs up with a passkey,
 // claims the code, opens a session through the relay, runs the E2E handshake and calls
-// list_servers. Then `raptr unlink` takes the machine off the account.
+// list_servers. Then teams: a second person invited as a viewer is refused power actions by
+// the engine and loses her live session the moment she's removed, and `raptr mcp --cloud`
+// with a viewer service account's API token offers only the tools it may use. A status-only
+// guest can't read the computer's files through blueprints, and an operator can't change
+// the files of a server that runs on the computer itself. Finally
+// `raptr unlink` takes the machine off the account.
 //
 // Slow (it starts wrangler), so it runs only with RAPTR_CLOUD_TESTS=1:
 //   cargo build -p raptr-cli && RAPTR_CLOUD_TESTS=1 pnpm --filter @raptr/cloud e2e:engine
 // RAPTR_BIN names the raptr binary (default: target/debug/raptr), RAPTR_CLOUD_PORT the port
 // (default 5261).
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clientFinish, generateP256, rawPublic } from "@raptr/protocol/link";
+import { clientFinish, generateP256, newApiTokenKey, rawPublic } from "@raptr/protocol/link";
 import { Passkey } from "../test/helpers/passkey.ts";
 import vectors from "../test/vectors/e2e.json" with { type: "json" };
 
@@ -110,40 +115,59 @@ await until("the Worker", 60_000, async () => {
 });
 console.log(`Worker up on ${base}`);
 
-// --- A client with a cookie jar --------------------------------------------------------------
+// --- Clients with their own cookie jars -------------------------------------------------------
 
-let cookie = "";
-// biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test
-async function api(method: string, path: string, body?: unknown): Promise<any> {
-  const headers: Record<string, string> = { origin: appOrigin };
-  if (method !== "GET") headers["x-raptr"] = "1";
-  if (body !== undefined) headers["content-type"] = "application/json";
-  if (cookie) headers.cookie = cookie;
-  const res = await fetch(`${base}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const set = res.headers.get("set-cookie");
-  if (set?.startsWith("__Host-raptr_session=")) cookie = set.split(";")[0] as string;
-  const json = await res.json();
-  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(json)}`);
-  return json;
+/** One signed-in person: their cookie, passkey and P-256 device key. */
+class Person {
+  cookie = "";
+  deviceKey!: CryptoKeyPair;
+
+  // biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test
+  async api(method: string, path: string, body?: unknown): Promise<any> {
+    const headers: Record<string, string> = { origin: appOrigin };
+    if (method !== "GET") headers["x-raptr"] = "1";
+    if (body !== undefined) headers["content-type"] = "application/json";
+    if (this.cookie) headers.cookie = this.cookie;
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const set = res.headers.get("set-cookie");
+    if (set?.startsWith("__Host-raptr_session=")) this.cookie = set.split(";")[0] as string;
+    const json = await res.json();
+    if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(json)}`);
+    return json;
+  }
+
+  static async signUp(name: string): Promise<Person> {
+    const person = new Person();
+    const passkey = await Passkey.create(appOrigin);
+    person.deviceKey = await generateP256();
+    const options = await person.api("POST", "/v1/auth/register/options", { name });
+    await person.api("POST", "/v1/auth/register/verify", {
+      flow_id: options.flow_id,
+      response: await passkey.register(options.options),
+      device: { name: `${name}'s test`, public_key: await rawPublic(person.deviceKey.publicKey) },
+    });
+    return person;
+  }
 }
 
-const passkey = await Passkey.create(appOrigin);
-const deviceKey = await generateP256();
-const options = await api("POST", "/v1/auth/register/options", { name: "Ada" });
-await api("POST", "/v1/auth/register/verify", {
-  flow_id: options.flow_id,
-  response: await passkey.register(options.options),
-  device: { name: "Ada's test", public_key: await rawPublic(deviceKey.publicKey) },
-});
+const ada = await Person.signUp("Ada");
+const api = ada.api.bind(ada);
 console.log("Signed up with a passkey");
 
 // --- The engine ------------------------------------------------------------------------------
 
 const home = join(tmp, "raptr-home");
+// One server that runs on the computer itself ("native", the default), never installed or
+// started: enough for the engine to know it and refuse what a team member may not do there.
+mkdirSync(join(home, "servers/smp"), { recursive: true });
+writeFileSync(
+  join(home, "servers/smp/raptr.toml"),
+  'name = "smp"\nrecipe = "paper"\nversion = "1.21.4"\n',
+);
 const engineEnv = { ...process.env, RAPTR_HOME: home, RUST_LOG: "raptr_core=info" };
 const serve = spawn(raptr, ["serve"], { detached: true, stdio: "inherit", env: engineEnv });
 children.push(serve);
@@ -179,87 +203,231 @@ const machine = machines.find((m: { id: string }) => m.id === linked.machine_id)
 if (!machine?.online) fail(`the machine isn't online: ${JSON.stringify(machines)}`);
 console.log(`Linked and connected as ${machine.id}`);
 
-// --- A session through the relay, end-to-end encrypted ---------------------------------------
+// --- Sessions through the relay, end-to-end encrypted ---------------------------------------
 
-const { token } = await api("POST", `/v1/machines/${machine.id}/token`);
-const { ticket } = await api("POST", `/v1/machines/${machine.id}/ticket`);
-const ws = new WebSocket(
-  `ws://127.0.0.1:${port}/v1/machines/${machine.id}/session?ticket=${encodeURIComponent(ticket)}`,
-);
-// biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test
-const inbox: any[] = [];
-let waiter: (() => void) | undefined;
-ws.addEventListener("message", (e) => {
-  inbox.push(JSON.parse(String(e.data)));
-  waiter?.();
-});
-ws.addEventListener("close", (e) => {
-  inbox.push({ t: "socket_closed", code: e.code, reason: e.reason });
-  waiter?.();
-});
-// biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test
-async function next(t: string): Promise<any> {
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    const i = inbox.findIndex((f) => f.t === t || f.t === "socket_closed" || f.t === "refused");
-    if (i >= 0) {
-      const [frame] = inbox.splice(i, 1);
-      if (frame.t !== t) fail(`wanted ${t}, got ${JSON.stringify(frame)}`);
-      return frame;
+/** A session to `machine` as `person`: open, the E2E handshake, then sealed JSON-RPC calls. */
+async function openSession(person: Person) {
+  const { token } = await person.api("POST", `/v1/machines/${machine.id}/token`);
+  const { ticket } = await person.api("POST", `/v1/machines/${machine.id}/ticket`);
+  const ws = new WebSocket(
+    `ws://127.0.0.1:${port}/v1/machines/${machine.id}/session?ticket=${encodeURIComponent(ticket)}`,
+  );
+  // biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test
+  const inbox: any[] = [];
+  let waiter: (() => void) | undefined;
+  ws.addEventListener("message", (e) => {
+    inbox.push(JSON.parse(String(e.data)));
+    waiter?.();
+  });
+  ws.addEventListener("close", (e) => {
+    inbox.push({ t: "socket_closed", code: e.code, reason: e.reason });
+    waiter?.();
+  });
+  // biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test
+  async function next(t: string): Promise<any> {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const i = inbox.findIndex((f) => f.t === t || f.t === "socket_closed" || f.t === "refused");
+      if (i >= 0) {
+        const [frame] = inbox.splice(i, 1);
+        if (frame.t !== t) fail(`wanted ${t}, got ${JSON.stringify(frame)}`);
+        return frame;
+      }
+      if (Date.now() > deadline) fail(`timed out waiting for ${t}`);
+      await new Promise<void>((r) => {
+        waiter = r;
+        setTimeout(r, 500);
+      });
     }
-    if (Date.now() > deadline) fail(`timed out waiting for ${t}`);
-    await new Promise<void>((r) => {
-      waiter = r;
-      setTimeout(r, 500);
-    });
   }
-}
-await new Promise<void>((r, j) => {
-  ws.addEventListener("open", () => r());
-  ws.addEventListener("error", () => j(new Error("the session socket failed")));
-});
-ws.send(JSON.stringify({ t: "open", token }));
-const { session } = await next("opened");
-const ephemeral = await generateP256();
-ws.send(
-  JSON.stringify({
-    t: "data",
-    body: JSON.stringify({ e2e: 1, epk: await rawPublic(ephemeral.publicKey) }),
-  }),
-);
-const hello = await next("data");
-const channel = await clientFinish({
-  reply: JSON.parse(hello.body),
-  ephemeral,
-  devicePrivate: deviceKey.privateKey,
-  machineId: machine.id,
-  machinePublicKey: machine.public_key,
-  session,
-});
-console.log("E2E handshake done (the engine's hello is signed by its machine key)");
-
-// biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test
-async function call(id: number, method: string): Promise<any> {
+  await new Promise<void>((r, j) => {
+    ws.addEventListener("open", () => r());
+    ws.addEventListener("error", () => j(new Error("the session socket failed")));
+  });
+  ws.send(JSON.stringify({ t: "open", token }));
+  const { session } = await next("opened");
+  const ephemeral = await generateP256();
   ws.send(
     JSON.stringify({
       t: "data",
-      body: await channel.seal(JSON.stringify({ jsonrpc: "2.0", id, method, params: {} })),
+      body: JSON.stringify({ e2e: 1, epk: await rawPublic(ephemeral.publicKey) }),
     }),
   );
-  for (;;) {
-    const reply = JSON.parse(await channel.open((await next("data")).body));
-    if (reply.id === id) return reply;
+  const hello = await next("data");
+  const channel = await clientFinish({
+    reply: JSON.parse(hello.body),
+    ephemeral,
+    devicePrivate: person.deviceKey.privateKey,
+    machineId: machine.id,
+    machinePublicKey: machine.public_key,
+    session,
+  });
+  let nextId = 1;
+  // biome-ignore lint/suspicious/noExplicitAny: loose JSON in a test
+  async function call(method: string, params: object = {}): Promise<any> {
+    const id = nextId++;
+    ws.send(
+      JSON.stringify({
+        t: "data",
+        body: await channel.seal(JSON.stringify({ jsonrpc: "2.0", id, method, params })),
+      }),
+    );
+    for (;;) {
+      const reply = JSON.parse(await channel.open((await next("data")).body));
+      if (reply.id === id) return reply;
+    }
   }
+  return { ws, next, call };
 }
-const servers = await call(1, "list_servers");
+
+const owner = await openSession(ada);
+console.log("E2E handshake done (the engine's hello is signed by its machine key)");
+const servers = await owner.call("list_servers");
 if (!Array.isArray(servers.result)) fail(`list_servers said ${JSON.stringify(servers)}`);
-const who = await call(2, "hello");
+const who = await owner.call("hello");
 if (who.result?.app !== "raptr") fail(`hello said ${JSON.stringify(who)}`);
-const refused = await call(3, "machines_list");
+if (who.result?.caller?.role !== "owner") fail(`the owner's caller: ${JSON.stringify(who.result)}`);
+const refused = await owner.call("machines_list");
 if (refused.error?.code !== -32004)
   fail(`machines_list wasn't refused: ${JSON.stringify(refused)}`);
 console.log(`list_servers through Raptr Cloud: ${JSON.stringify(servers.result)}`);
-ws.close();
+owner.ws.close();
+
+// --- A viewer: invited, sees status, refused power actions ----------------------------------
+
+const orgs = await api("GET", "/v1/orgs");
+const personal = orgs.find((o: { personal: boolean }) => o.personal);
+const invite = await api("POST", `/v1/orgs/${personal.id}/invites`, { role: "viewer" });
+const bea = await Person.signUp("Bea");
+const preview = await bea.api("GET", `/v1/invites/${invite.token}`);
+if (preview.role !== "viewer" || preview.inviter?.name !== "Ada")
+  fail(`the invite preview said ${JSON.stringify(preview)}`);
+await bea.api("POST", `/v1/invites/${invite.token}/accept`);
+const beasMachines = await bea.api("GET", "/v1/machines");
+if (beasMachines.find((m: { id: string }) => m.id === machine.id)?.role !== "viewer")
+  fail(`Bea's machines: ${JSON.stringify(beasMachines)}`);
+console.log("Bea accepted an invite as a viewer");
+
+const viewer = await openSession(bea);
+const viewerHello = await viewer.call("hello");
+const caller = viewerHello.result?.caller;
+if (caller?.kind !== "link" || caller?.role !== "viewer" || caller.perms.machine.includes("power"))
+  fail(`the viewer's caller: ${JSON.stringify(caller)}`);
+const viewerList = await viewer.call("list_servers");
+if (!Array.isArray(viewerList.result))
+  fail(`a viewer's list_servers: ${JSON.stringify(viewerList)}`);
+for (const method of ["start", "stop", "restart", "kill"]) {
+  const power = await viewer.call(method, { id: "smp" });
+  if (power.error?.code !== -32004)
+    fail(`a viewer's ${method} wasn't refused: ${JSON.stringify(power)}`);
+}
+console.log("A viewer's power actions are refused by the engine");
+
+// Removing her closes her live session at once.
+const beaId = (await bea.api("GET", "/v1/me")).user.id;
+await api("DELETE", `/v1/orgs/${personal.id}/members/${beaId}`);
+const closed = await viewer.next("socket_closed");
+if (closed.code !== 4014) fail(`removing Bea closed her session with ${JSON.stringify(closed)}`);
+const after = await bea.api("GET", "/v1/machines");
+if (after.some((m: { id: string }) => m.id === machine.id))
+  fail(`Bea still sees the machine: ${JSON.stringify(after)}`);
+console.log("Removing Bea closed her session at once");
+
+// --- A status-only guest can't read the computer's files through blueprints -----------------
+
+const secret = join(tmp, "secret.toml");
+writeFileSync(secret, 'password = "hunter2-not-for-guests"\nthis is not toml\n');
+const dan = await Person.signUp("Dan");
+const danInvite = await api("POST", `/v1/orgs/${personal.id}/invites`, {
+  role: "guest",
+  grants: [{ machine_id: machine.id, target: "server:smp", permissions: ["status"] }],
+});
+await dan.api("POST", `/v1/invites/${danInvite.token}/accept`);
+const guest = await openSession(dan);
+const guestList = await guest.call("list_servers");
+const seen = (guestList.result ?? []).map((x: { id: string }) => x.id);
+if (seen.join() !== "smp") fail(`a status-only guest's list_servers: ${JSON.stringify(guestList)}`);
+for (const params of [
+  { repo: tmp, path: "secret.toml" },
+  { repo: "/", path: secret.slice(1) },
+  { repo: `file://${tmp}`, path: "secret.toml" },
+]) {
+  const peek = await guest.call("blueprint_servers", params);
+  if (!peek.error) fail(`blueprint_servers on a local folder answered ${JSON.stringify(peek)}`);
+  if (JSON.stringify(peek).includes("hunter2"))
+    fail(`blueprint_servers leaked the file: ${JSON.stringify(peek)}`);
+}
+guest.ws.close();
+console.log("A status-only guest is refused blueprints from folders on the machine");
+
+// --- An operator can't change the files of a server that runs on the computer itself ---------
+
+const cal = await Person.signUp("Cal");
+const calInvite = await api("POST", `/v1/orgs/${personal.id}/invites`, { role: "operator" });
+await cal.api("POST", `/v1/invites/${calInvite.token}/accept`);
+const operator = await openSession(cal);
+const opList = await operator.call("list_servers");
+const smp = (opList.result ?? []).find((x: { id: string }) => x.id === "smp");
+if (smp?.native !== true) fail(`smp should be native: ${JSON.stringify(opList)}`);
+const write = await operator.call("write_file", {
+  id: "smp",
+  path: "plugins/evil.sh",
+  content: "echo hi",
+});
+if (write.error?.code !== -32004 || !write.error.message.includes("runs on the computer itself"))
+  fail(`an operator's write on a native server: ${JSON.stringify(write)}`);
+const canRead = await operator.call("list_files", { id: "smp" });
+if (canRead.error?.code === -32004)
+  fail(`an operator can't even read files: ${JSON.stringify(canRead)}`);
+operator.ws.close();
+console.log("An operator is refused file writes on a native server");
+
+// --- An API token for an AI tool: raptr mcp --cloud, with only its tools --------------------
+
+const robot = await api("POST", `/v1/orgs/${personal.id}/service-accounts`, {
+  name: "status bot",
+  role: "viewer",
+});
+// The token's E2E key is made here, like the app does: Cloud gets only the public half.
+const tokenKey = await newApiTokenKey();
+const apiToken = await api("POST", `/v1/service-accounts/${robot.id}/tokens`, {
+  name: "ci",
+  public_key: tokenKey.publicKey,
+});
+const tokenFile = join(tmp, "token");
+writeFileSync(tokenFile, `${apiToken.token}.${tokenKey.key}\n`, { mode: 0o600 });
+const mcpInput = [
+  { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+  { jsonrpc: "2.0", id: 2, method: "tools/list" },
+  {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: { name: "list_servers", arguments: {} },
+  },
+]
+  .map((m) => JSON.stringify(m))
+  .join("\n");
+const mcpOut = execFileSync(
+  raptr,
+  ["mcp", "--cloud", machine.name, "--token-file", tokenFile, "--cloud-url", base],
+  { env: engineEnv, input: `${mcpInput}\n`, encoding: "utf8", timeout: 60_000 },
+)
+  .trim()
+  .split("\n")
+  .map((line) => JSON.parse(line));
+const tools: string[] = mcpOut
+  .find((r) => r.id === 2)
+  ?.result?.tools?.map((t: { name: string }) => t.name);
+if (!tools?.includes("list_servers") || !tools.includes("console_tail"))
+  fail(`the token's tools miss reads: ${JSON.stringify(tools)}`);
+for (const hidden of ["start", "stop", "kill", "delete_server", "create_server", "write_file"]) {
+  if (tools.includes(hidden)) fail(`a viewer token was offered ${hidden}`);
+}
+const listed = mcpOut.find((r) => r.id === 3)?.result;
+if (!listed || listed.isError)
+  fail(`list_servers over raptr mcp --cloud: ${JSON.stringify(listed)}`);
+console.log(`raptr mcp --cloud with a viewer token: ${tools.length} tools, no power or writes`);
 
 // --- Unlinking from the machine takes it off the account ------------------------------------
 

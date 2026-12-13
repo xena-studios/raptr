@@ -13,10 +13,13 @@ import {
   type LucideIcon,
   MessageSquareText,
   Server,
+  ShieldCheck,
   Tag,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
+import { NativeNotice } from "@/components/native-notice";
+import { useMayGuarded, useNativeLocked, usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
@@ -25,6 +28,7 @@ import { BlueprintPart } from "./blueprint";
 import { Danger, Storage } from "./danger";
 import { GameSettings } from "./game";
 import { Identity } from "./identity";
+import { Protection } from "./protection";
 import { JavaAndList, VersionPart } from "./version";
 
 export type Part = { id: string; label: string; icon: LucideIcon };
@@ -32,6 +36,11 @@ export type Part = { id: string; label: string; icon: LucideIcon };
 export default function SettingsTab({ server }: { server: ServerDetails }) {
   const { q } = useMachine();
   const settings = useQuery(q.serverSettings(server.id));
+  // Protecting a server is an owner's or admin's call.
+  const admin = usePerm()("admin");
+  const mayGuarded = useMayGuarded()(server);
+  // On a server on the computer itself, what changes what runs is for admins.
+  const locked = useNativeLocked()(server.id);
   if (settings.isPending)
     return (
       <div className="p-6">
@@ -50,16 +59,16 @@ export default function SettingsTab({ server }: { server: ServerDetails }) {
 
   const parts: Part[] = [
     { id: "server", label: "Server", icon: Server },
-    ...(s.values.length ? [{ id: "game", label: "Game settings", icon: Cog }] : []),
+    ...(s.values.length && !locked ? [{ id: "game", label: "Game settings", icon: Cog }] : []),
     { id: "automation", label: "Automation", icon: Gauge },
     { id: "blueprint", label: "Blueprint", icon: Layers },
-    ...(s.java_choices?.length || s.motd != null
+    ...((s.java_choices?.length && !locked) || s.motd != null
       ? [
           {
             id: "java",
             label:
               s.motd != null
-                ? s.java_choices?.length
+                ? s.java_choices?.length && !locked
                   ? "Java & server list"
                   : "Server list"
                 : "Java",
@@ -67,9 +76,10 @@ export default function SettingsTab({ server }: { server: ServerDetails }) {
           },
         ]
       : []),
-    ...(s.has_versions && s.runtime === "native"
+    ...(s.has_versions && s.runtime === "native" && mayGuarded && !locked
       ? [{ id: "version", label: "Version", icon: Tag }]
       : []),
+    ...(admin ? [{ id: "protection", label: "Protection", icon: ShieldCheck }] : []),
     { id: "storage", label: "Storage", icon: HardDrive },
     { id: "danger", label: "Danger zone", icon: AlertTriangle },
   ];
@@ -79,13 +89,17 @@ export default function SettingsTab({ server }: { server: ServerDetails }) {
       <Nav parts={parts} />
       <div className="flex min-w-0 flex-1 flex-col gap-10">
         <Identity server={server} s={s} />
-        {s.values.length > 0 && <GameSettings server={server} s={s} stopped={stopped} />}
+        {locked && <NativeNotice />}
+        {s.values.length > 0 && !locked && <GameSettings server={server} s={s} stopped={stopped} />}
         <Automation server={server} s={s} />
         <BlueprintPart server={server} />
-        {(s.java_choices?.length || s.motd != null) && <JavaAndList server={server} s={s} />}
-        {s.has_versions && s.runtime === "native" && (
+        {((s.java_choices?.length && !locked) || s.motd != null) && (
+          <JavaAndList server={server} s={s} java={!locked} />
+        )}
+        {s.has_versions && s.runtime === "native" && mayGuarded && !locked && (
           <VersionPart server={server} s={s} stopped={stopped} />
         )}
+        {admin && <Protection server={server} s={s} />}
         <Storage server={server} />
         <Danger server={server} stopped={stopped} />
       </div>

@@ -366,6 +366,23 @@ pub struct Secret {
     pub optional: bool,
 }
 
+/// A TOML error as "line 3, column 7: <what's wrong>", without the line itself: the file
+/// may not be a blueprint at all, and its lines aren't for showing.
+pub fn toml_error(text: &str, e: &toml::de::Error) -> String {
+    let message = e.message().trim();
+    let Some(span) = e.span() else {
+        return message.to_string();
+    };
+    let before = &text.as_bytes()[..span.start.min(text.len())];
+    let line = before.iter().filter(|b| **b == b'\n').count() + 1;
+    let start = before
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .map_or(0, |i| i + 1);
+    let column = String::from_utf8_lossy(&before[start..]).chars().count() + 1;
+    format!("line {line}, column {column}: {message}")
+}
+
 /// Something wrong in a blueprint, at a place in it (`servers.survival.plugins`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
@@ -389,7 +406,7 @@ impl Blueprint {
     pub fn parse(text: &str) -> Result<Blueprint, Problem> {
         toml::from_str(text).map_err(|e| Problem {
             at: String::new(),
-            message: e.to_string().trim().to_string(),
+            message: toml_error(text, &e),
         })
     }
 

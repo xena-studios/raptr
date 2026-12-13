@@ -22,6 +22,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { usePerm } from "@/lib/caller";
 import { useCan, useMachine } from "@/lib/machine";
 import { openWith, useFileManagerName } from "@/lib/open";
 import { canPick } from "@/lib/pick";
@@ -45,6 +46,7 @@ export function EntryMenu({
 }) {
   const machine = useMachine();
   const local = useCan()("open_path");
+  const write = usePerm()("files.write", id);
   const fileManager = useFileManagerName();
   return (
     <>
@@ -68,33 +70,41 @@ export function EntryMenu({
               <SquareTerminal /> Open a terminal here
             </DropdownMenuItem>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => void actions.create(entry.path, false)}>
-            <FilePlus /> New file inside
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => void actions.create(entry.path, true)}>
-            <FolderPlus /> New folder inside
-          </DropdownMenuItem>
+          {write && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => void actions.create(entry.path, false)}>
+                <FilePlus /> New file inside
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void actions.create(entry.path, true)}>
+                <FolderPlus /> New folder inside
+              </DropdownMenuItem>
+            </>
+          )}
         </>
       )}
-      <DropdownMenuSeparator />
-      <DropdownMenuItem onClick={() => void actions.rename(entry)}>
-        <Pencil /> Rename…
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => void actions.duplicate(entry)}>
-        <Copy /> Make a copy
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => actions.moveTo([entry])}>
-        <FolderInput /> Move to…
-      </DropdownMenuItem>
-      {isArchive(entry.name) ? (
-        <DropdownMenuItem onClick={() => void actions.extract(entry)}>
-          <PackageOpen /> Extract here
-        </DropdownMenuItem>
-      ) : (
-        <DropdownMenuItem onClick={() => actions.compress(parentOf(entry.path), [entry])}>
-          <Archive /> Compress…
-        </DropdownMenuItem>
+      {write && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => void actions.rename(entry)}>
+            <Pencil /> Rename…
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void actions.duplicate(entry)}>
+            <Copy /> Make a copy
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => actions.moveTo([entry])}>
+            <FolderInput /> Move to…
+          </DropdownMenuItem>
+          {isArchive(entry.name) ? (
+            <DropdownMenuItem onClick={() => void actions.extract(entry)}>
+              <PackageOpen /> Extract here
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onClick={() => actions.compress(parentOf(entry.path), [entry])}>
+              <Archive /> Compress…
+            </DropdownMenuItem>
+          )}
+        </>
       )}
       {machine.remote
         ? !entry.is_dir && (
@@ -110,10 +120,14 @@ export function EntryMenu({
       <DropdownMenuItem onClick={() => actions.copyPath(entry.path)}>
         <ClipboardCopy /> Copy path
       </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem variant="destructive" onClick={() => void actions.remove([entry])}>
-        <Trash2 /> Move to trash
-      </DropdownMenuItem>
+      {write && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={() => void actions.remove([entry])}>
+            <Trash2 /> Move to trash
+          </DropdownMenuItem>
+        </>
+      )}
     </>
   );
 }
@@ -130,15 +144,20 @@ export function SelectionMenu({
   actions: Actions;
 }) {
   const machine = useMachine();
+  const write = usePerm()("files.write", id);
   return (
     <>
       <DropdownMenuLabel>{items.length} items</DropdownMenuLabel>
-      <DropdownMenuItem onClick={() => actions.moveTo(items)}>
-        <FolderInput /> Move to…
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => actions.compress(dir, items)}>
-        <Archive /> Compress…
-      </DropdownMenuItem>
+      {write && (
+        <>
+          <DropdownMenuItem onClick={() => actions.moveTo(items)}>
+            <FolderInput /> Move to…
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => actions.compress(dir, items)}>
+            <Archive /> Compress…
+          </DropdownMenuItem>
+        </>
+      )}
       {canPick && !machine.remote && (
         <DropdownMenuItem
           onClick={() =>
@@ -152,10 +171,14 @@ export function SelectionMenu({
           <Download /> Save copies…
         </DropdownMenuItem>
       )}
-      <DropdownMenuSeparator />
-      <DropdownMenuItem variant="destructive" onClick={() => void actions.remove(items)}>
-        <Trash2 /> Move to trash
-      </DropdownMenuItem>
+      {write && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={() => void actions.remove(items)}>
+            <Trash2 /> Move to trash
+          </DropdownMenuItem>
+        </>
+      )}
     </>
   );
 }
@@ -173,21 +196,26 @@ export function FolderMenu({
 }) {
   const machine = useMachine();
   const can = useCan();
+  const write = usePerm()("files.write", id);
   const fileManager = useFileManagerName();
   return (
     <>
-      <DropdownMenuItem onClick={() => void actions.create(dir, false)}>
-        <FilePlus /> New file
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => void actions.create(dir, true)}>
-        <FolderPlus /> New folder
-      </DropdownMenuItem>
-      {(canPick || machine.remote) && (
-        <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
-          <Upload /> {machine.remote ? "Upload files…" : "Add files from this computer…"}
-        </DropdownMenuItem>
+      {write && (
+        <>
+          <DropdownMenuItem onClick={() => void actions.create(dir, false)}>
+            <FilePlus /> New file
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void actions.create(dir, true)}>
+            <FolderPlus /> New folder
+          </DropdownMenuItem>
+          {(canPick || machine.remote) && (
+            <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
+              <Upload /> {machine.remote ? "Upload files…" : "Add files from this computer…"}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+        </>
       )}
-      <DropdownMenuSeparator />
       {can("open_path") && (
         <DropdownMenuItem onClick={() => void openWith(machine, id, dir, "reveal")}>
           <Folder /> Show in {fileManager}

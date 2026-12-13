@@ -3,6 +3,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const port = 5199;
+const perf = /perf\.spec\.ts$/;
+const webkit = { ...devices["Desktop Safari"], viewport: { width: 1180, height: 760 } };
+const chromium = { ...devices["Desktop Chrome"], viewport: { width: 1180, height: 760 } };
 
 export default defineConfig({
   testDir: "e2e",
@@ -20,11 +23,30 @@ export default defineConfig({
   projects: [
     {
       name: "webkit",
-      use: { ...devices["Desktop Safari"], viewport: { width: 1180, height: 760 } },
+      use: webkit,
+      testIgnore: perf,
     },
     {
       name: "chromium",
-      use: { ...devices["Desktop Chrome"], viewport: { width: 1180, height: 760 } },
+      use: chromium,
+      testIgnore: perf,
+    },
+    // The frame-time check measures the machine as much as the app, so it runs on its
+    // own: after everything else, one test at a time (`pnpm e2e:perf`, its own CI step).
+    // Even a bare `playwright test` keeps it apart, through the dependencies.
+    {
+      name: "perf-webkit",
+      use: webkit,
+      testMatch: perf,
+      workers: 1,
+      dependencies: ["webkit", "chromium"],
+    },
+    {
+      name: "perf-chromium",
+      use: chromium,
+      testMatch: perf,
+      workers: 1,
+      dependencies: ["perf-webkit"],
     },
   ],
   webServer: {

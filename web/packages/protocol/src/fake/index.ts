@@ -3,7 +3,21 @@
 // and screenshotted without Rust. `new FakeEngine({ speed: 0 })` makes every delay
 // immediate (tests).
 
-import type { Event, MethodName, Methods, SubscribeParams } from "../gen/protocol";
+import {
+  type Event,
+  type MethodName,
+  type Methods,
+  PERMISSIONS,
+  type SubscribeParams,
+} from "../gen/protocol";
+import {
+  allowed,
+  type Caller,
+  changesWhatRuns,
+  NATIVE_REFUSAL,
+  nativeLocked,
+  OWNER_CALLER,
+} from "../perms";
 import { ErrorCode, RpcError, type Transport, type Unsubscribe } from "../transport";
 import { FakeAddons } from "./addons";
 import { CATALOG } from "./catalog";
@@ -31,6 +45,19 @@ type Handler<M extends MethodName> = (
   params: Methods[M]["params"],
 ) => Result<M> | Promise<Result<M>>;
 type State = Result<"list_servers">[number]["state"];
+
+/** On a protected server, these need `protected` in the caller's perms (owners, admins). */
+const GUARDED = new Set([
+  "kill",
+  "delete_server",
+  "backup_restore",
+  "backup_restore_files",
+  "change_version",
+  "update_server",
+  "reinstall",
+]);
+/** Power actions: on a protected server, a caller through Raptr Cloud says why. */
+const POWER = new Set(["start", "start_without_databases", "stop", "restart", "kill"]);
 type Line = Result<"console_tail">["lines"][number];
 
 interface FakeServer {
@@ -448,7 +475,7 @@ const CHAT = [
   "[Server thread/INFO]: Alex has made the advancement [Stone Age]",
 ];
 
-export { FAKE_CLOUD_CODES, FakeCloud, type FakeCloudOptions } from "./cloud";
+export { FAKE_CLOUD_CODES, FAKE_TEAM, FakeCloud, type FakeCloudOptions } from "./cloud";
 export { FAKE_SSH_HOSTS, FakeMachines, type FakeMachinesOptions } from "./machines";
 
 export interface FakeOptions {
@@ -517,6 +544,9 @@ export class FakeEngine implements Transport {
         25565,
       );
       this.boot("friends");
+      // One in a container too, so a team member's files and add-ons are theirs to change
+      // there (not on Friends SMP, which runs on the computer itself).
+      this.add("crew", "Crew Valheim", "steam/valheim", "Valheim", "", 2456, "container");
       return;
     }
     this.add("smp", "Survival SMP", "minecraft/paper", "Minecraft: Java Edition", "1.21.4", 25565);
@@ -700,6 +730,7 @@ export class FakeEngine implements Transport {
       diagnosis: null,
       busy: null,
       settings: {
+        protected: false,
         values: [
           {
             key: "MEMORY",
@@ -1420,7 +1451,115 @@ export class FakeEngine implements Transport {
       port: s.port,
       players: s.state === "running" ? { online: s.online.length, max: 20 } : null,
       group: s.settings.group ?? null,
+      protected: s.settings.protected,
+      native: s.runtime === "native",
     };
+  }
+
+  // Callers through Raptr Cloud (the fake relay hands their token's perms) ---------------
+
+  /** Calls a method as `caller`, checked as the engine checks it: their permissions, a
+   *  protected server's guarded actions, and the reason its power actions need. */
+  async callAs(caller: Caller, method: string, params: object): Promise<unknown> {
+    if (caller.kind === "owner") return this.call(method, params);
+    const p = params as { id?: unknown; reason?: unknown };
+    const perm = PERMISSIONS[method as MethodName];
+    if (!perm) throw new RpcError(ErrorCode.NoMethod, `no method "${method}"`);
+    const id = typeof p.id === "string" && p.id ? p.id : null;
+    const server = id && perm !== "admin" ? this.servers.get(id) : undefined;
+    const ref = server ? { id: server.id, group: server.settings.group } : id ? { id } : null;
+    const ok =
+      perm === "admin"
+        ? allowed(caller.perms, "admin")
+        : allowed(caller.perms, perm, id ? ref : null);
+    if (!ok)
+      throw new RpcError(
+        ErrorCode.Forbidden,
+        "You don't have permission to do that here. Ask an owner or admin of this machine's organisation.",
+      );
+    // On a server that runs on the computer itself, changing what runs is for admins.
+    if (
+      server &&
+      nativeLocked(caller, { native: server.runtime === "native" }) &&
+      changesWhatRuns(method, params)
+    )
+      throw new RpcError(ErrorCode.Forbidden, NATIVE_REFUSAL);
+    if (
+      method === "server_settings_set" &&
+      "protected" in params &&
+      !allowed(caller.perms, "admin")
+    )
+      throw new RpcError(ErrorCode.Forbidden, "Only an owner or admin can protect a server.");
+    if (server?.settings.protected) {
+      if (GUARDED.has(method) && !caller.perms.protected)
+        throw new RpcError(
+          ErrorCode.Forbidden,
+          "This server is protected: only an owner or admin can do that.",
+        );
+      if (POWER.has(method)) {
+        const reason = typeof p.reason === "string" ? p.reason.trim() : "";
+        if (!reason || reason.length > 200)
+          throw new RpcError(
+            ErrorCode.ReasonRequired,
+            "This server is protected: say why you're doing this.",
+          );
+      }
+    }
+    if (method === "list_servers") {
+      const all = (await this.call(method, params)) as Result<"list_servers">;
+      return all.filter((s) => this.visible(caller, s.id));
+    }
+    const result = await this.call(method, params);
+    if (method === "hello") return { ...(result as object), caller };
+    if (server && POWER.has(method)) {
+      const reason = typeof p.reason === "string" ? p.reason.trim() : "";
+      const done: Record<string, string> = {
+        start: "Started",
+        start_without_databases: "Started",
+        stop: "Stopped",
+        restart: "Restarted",
+        kill: "Force stopped",
+      };
+      const credit = {
+        actor: "cloud",
+        by: `${caller.name ?? "Someone"}${caller.role ? ` (${caller.role})` : ""} via Raptr Cloud`,
+        detail: reason ? `Reason: ${reason}` : null,
+      };
+      // The entry the action just wrote gets the credit; else one of its own.
+      const last = server.activity[0];
+      if (
+        last?.kind === "power" &&
+        last.actor === "you" &&
+        Date.now() - Date.parse(last.time) < 2000
+      ) {
+        Object.assign(last, credit);
+        this.emit({ type: "activity", id: server.id });
+      } else
+        this.recordFull(server.id, {
+          kind: "power",
+          text: done[method] ?? method,
+          event: method === "start_without_databases" ? "start" : method,
+          ...credit,
+        });
+    }
+    return result;
+  }
+
+  /** Whether `caller` sees this server (status on it). */
+  visible(caller: Caller, id: string): boolean {
+    const s = this.servers.get(id);
+    return allowed(caller.perms, "status", { id, group: s?.settings.group });
+  }
+
+  /** Whether `caller` hears this event: a server's needs status or console.read on it. */
+  hears(caller: Caller, event: Event): boolean {
+    if (caller.kind === "owner") return true;
+    const id = "id" in event && !event.type.startsWith("db_") ? event.id : null;
+    if (!id) return allowed(caller.perms, "status");
+    const s = this.servers.get(id);
+    const ref = { id, group: s?.settings.group };
+    if (event.type === "console") return allowed(caller.perms, "console.read", ref);
+    return allowed(caller.perms, "status", ref);
   }
 
   // Methods --------------------------------------------------------------------------
@@ -1440,6 +1579,7 @@ export class FakeEngine implements Transport {
         arch: "aarch64",
       },
       link_machine_id: this.linkMachineId,
+      caller: OWNER_CALLER,
     }),
     show_window: () => ({ shown: true }),
     list_servers: () => [...this.servers.values()].map((s) => this.summary(s)),
@@ -2418,6 +2558,49 @@ export class FakeEngine implements Transport {
 
     // Activity, fixes and Ask AI
     activity_list: ({ id, ...q }) => filterActivity(this.server(id).activity, q),
+    activity_export: ({ id, since, format }) => {
+      const list = id ? [this.server(id)] : [...this.servers.values()];
+      const rows = list
+        .flatMap((s) => s.activity.map((e) => ({ ...e, server: s.id })))
+        .filter((e) => !since || e.time >= since)
+        .sort((a, b) => (a.time < b.time ? 1 : -1));
+      const stamp = new Date().toISOString().slice(0, 10);
+      const name = `${id ?? "raptr"}-activity-${stamp}.${format}`;
+      if (format === "json")
+        return {
+          format,
+          filename: name,
+          content: JSON.stringify(rows, null, 2),
+          count: rows.length,
+          truncated: false,
+        };
+      const cols = [
+        "time",
+        "server",
+        "kind",
+        "event",
+        "text",
+        "actor",
+        "by",
+        "detail",
+        "subject",
+      ] as const;
+      const cell = (v: unknown) => {
+        const t = v == null ? "" : String(v);
+        return /[",\n\r]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t;
+      };
+      const content = [
+        cols.join(","),
+        ...rows.map((r) => cols.map((c) => cell((r as Record<string, unknown>)[c])).join(",")),
+      ].join("\n");
+      return {
+        format,
+        filename: name,
+        content: `${content}\n`,
+        count: rows.length,
+        truncated: false,
+      };
+    },
     activity_summary: ({ id, days }) => {
       const s = this.server(id);
       return summarize(s.activity, s.state === "running", Math.min(days ?? 7, 90), (date) =>

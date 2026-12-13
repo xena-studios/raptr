@@ -85,7 +85,15 @@ fn failed(message: impl Into<String>) -> RpcError {
     RpcError::new(RpcError::FAILED, message)
 }
 
-pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
+pub(super) async fn dispatch(
+    core: &Core,
+    caller: &super::Caller,
+    method: &str,
+    params: &Value,
+) -> RpcResult {
+    // Only public addresses for Raptr Cloud callers, as files_pull: the computer's own
+    // network isn't theirs to reach.
+    let public_only = !caller.is_local();
     match method {
         // Settings ---------------------------------------------------------------------
         "server_settings" => {
@@ -245,7 +253,9 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         }
         "sftp_host_key" => {
             let q: p::SftpHostKey = parse(params)?;
-            let key = core.sftp_host_key(&q.host, q.port.unwrap_or(22)).await?;
+            let key = core
+                .sftp_host_key(&q.host, q.port.unwrap_or(22), public_only)
+                .await?;
             reply(p::HostKey {
                 algorithm: key.algorithm,
                 fingerprint: key.fingerprint,
@@ -261,6 +271,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 password: q.password,
                 private_key: q.private_key,
                 passphrase: q.passphrase,
+                public_only,
             };
             reply(p::JobStarted {
                 job: core.start_sftp_import(
@@ -617,6 +628,7 @@ pub(super) fn server_settings(core: &Core, s: &ServerInfo) -> p::ServerSettings 
         backup_every_hours: c.backups.every_hours,
         backups_keep: c.backups.keep.last,
         group: c.group.clone(),
+        protected: c.protected,
         runtime: c.backend.into(),
         runtimes: recipe
             .as_ref()
@@ -713,6 +725,9 @@ fn set_server_settings(
     if let Some(domain) = &q.domain {
         core.set_domain(id, domain)?;
     }
+    if let Some(on) = q.protected {
+        core.set_protected(id, on)?;
+    }
     // The switches above don't write to the activity log themselves: one entry for all.
     if let Some(after) = core.server(id) {
         let changes = switch_changes(&s.config, &after.config);
@@ -747,6 +762,7 @@ fn switch_changes(before: &crate::ServerConfig, after: &crate::ServerConfig) -> 
         after.auto_restart,
     );
     flag("Port forwarding (UPnP)", before.upnp, after.upnp);
+    flag("Protected", before.protected, after.protected);
     if before.stop_when_empty_minutes != after.stop_when_empty_minutes {
         out.push(change_line(
             "Stop when empty",
@@ -989,6 +1005,25 @@ fn when_of(w: p::ScheduleWhen) -> When {
     }
 }
 
+/// A schedule's steps as the protocol has them.
+pub(super) fn steps_of(steps: &[p::ScheduleStep]) -> Vec<Step> {
+    steps
+        .iter()
+        .map(|step| match step.clone() {
+            p::ScheduleStep::Command { text } => Step::Command { text },
+            p::ScheduleStep::Say { text } => Step::Say { text },
+            p::ScheduleStep::Wait { seconds } => Step::Wait { seconds },
+            p::ScheduleStep::Warn { minutes, about } => Step::Warn { minutes, about },
+            p::ScheduleStep::WaitForEmpty { max_minutes } => Step::WaitForEmpty { max_minutes },
+            p::ScheduleStep::Backup => Step::Backup,
+            p::ScheduleStep::Restart => Step::Restart,
+            p::ScheduleStep::Stop => Step::Stop,
+            p::ScheduleStep::Start => Step::Start,
+            p::ScheduleStep::UpdateServer => Step::UpdateServer,
+        })
+        .collect()
+}
+
 fn schedule_of(spec: p::ScheduleSpec) -> Result<Schedule, RpcError> {
     Ok(Schedule {
         id: spec.id.unwrap_or_default(),
@@ -1001,22 +1036,7 @@ fn schedule_of(spec: p::ScheduleSpec) -> Result<Schedule, RpcError> {
             p::PlayersCondition::Some => PlayersCondition::Some,
         },
         when: when_of(spec.when),
-        steps: spec
-            .steps
-            .into_iter()
-            .map(|step| match step {
-                p::ScheduleStep::Command { text } => Step::Command { text },
-                p::ScheduleStep::Say { text } => Step::Say { text },
-                p::ScheduleStep::Wait { seconds } => Step::Wait { seconds },
-                p::ScheduleStep::Warn { minutes, about } => Step::Warn { minutes, about },
-                p::ScheduleStep::WaitForEmpty { max_minutes } => Step::WaitForEmpty { max_minutes },
-                p::ScheduleStep::Backup => Step::Backup,
-                p::ScheduleStep::Restart => Step::Restart,
-                p::ScheduleStep::Stop => Step::Stop,
-                p::ScheduleStep::Start => Step::Start,
-                p::ScheduleStep::UpdateServer => Step::UpdateServer,
-            })
-            .collect(),
+        steps: steps_of(&spec.steps),
         last_run: None,
         last_ok: None,
         last_message: None,
@@ -1132,5 +1152,128 @@ fn network_info(core: &Core, s: &ServerInfo) -> p::NetworkInfo {
             .recipe(&c.recipe)
             .is_some_and(|r| crate::server::tools::is_minecraft(&r)),
         bedrock_port: core.bedrock_port(&c.id),
+    }
+}
+
+// Activity export ---------------------------------------------------------------------------
+
+/// The most an export may be: it fits in one Raptr Cloud message.
+pub(super) const EXPORT_MAX: usize = 600 * 1024;
+
+/// `activity_export`: one server's activity, or every server `visible` allows, newest
+/// first, as JSON or CSV, cut to [`EXPORT_MAX`] (the newest kept).
+pub(super) fn activity_export(
+    core: &Core,
+    q: p::ActivityExport,
+    visible: impl Fn(&str) -> bool,
+) -> RpcResult {
+    let since = q
+        .since
+        .as_deref()
+        .map(chrono::DateTime::parse_from_rfc3339)
+        .transpose()
+        .map_err(|e| RpcError::params(format!("\"since\": not an RFC 3339 time ({e})")))?;
+    let ids: Vec<String> = match &q.id {
+        Some(id) => vec![id.clone()],
+        None => core
+            .servers()
+            .into_iter()
+            .map(|s| s.config.id)
+            .filter(|id| visible(id))
+            .collect(),
+    };
+    let mut rows: Vec<(String, activity::Entry)> = Vec::new();
+    for id in ids {
+        rows.extend(
+            activity::list(core.paths(), &id, usize::MAX)
+                .into_iter()
+                .take_while(|e| since.is_none_or(|since| e.time >= since))
+                .map(|e| (id.clone(), e)),
+        );
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.1.time));
+    let (mut content, end) = match q.format {
+        p::ExportFormat::Json => ("[".to_string(), "]"),
+        p::ExportFormat::Csv => (
+            "time,server,kind,event,text,actor,by,detail,subject\n".to_string(),
+            "",
+        ),
+    };
+    let mut count = 0;
+    for (server, e) in &rows {
+        let row = match q.format {
+            p::ExportFormat::Json => {
+                let row = serde_json::json!({
+                    "time": e.time.to_rfc3339(),
+                    "server": server,
+                    "kind": e.kind.word(),
+                    "event": e.event,
+                    "text": e.text,
+                    "actor": e.actor,
+                    "by": e.by,
+                    "detail": e.detail,
+                    "subject": e.subject,
+                })
+                .to_string();
+                if count == 0 { row } else { format!(",{row}") }
+            }
+            p::ExportFormat::Csv => {
+                let fields = [
+                    e.time.to_rfc3339(),
+                    server.clone(),
+                    e.kind.word().to_string(),
+                    e.event.clone().unwrap_or_default(),
+                    e.text.clone(),
+                    e.actor.clone().unwrap_or_default(),
+                    e.by.clone().unwrap_or_default(),
+                    e.detail.clone().unwrap_or_default(),
+                    e.subject.clone().unwrap_or_default(),
+                ];
+                let mut line = fields
+                    .iter()
+                    .map(|f| csv_field(f))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                line.push('\n');
+                line
+            }
+        };
+        if content.len() + row.len() + end.len() > EXPORT_MAX {
+            break;
+        }
+        content.push_str(&row);
+        count += 1;
+    }
+    content.push_str(end);
+    let ext = match q.format {
+        p::ExportFormat::Json => "json",
+        p::ExportFormat::Csv => "csv",
+    };
+    reply(p::ActivityExported {
+        format: q.format,
+        filename: format!(
+            "raptr-activity-{}-{}.{ext}",
+            q.id.as_deref().unwrap_or("all"),
+            chrono::Local::now().format("%Y-%m-%d")
+        ),
+        content,
+        count,
+        truncated: count < rows.len(),
+    })
+}
+
+/// One CSV field (RFC 4180): quoted when it holds a comma, quote or line break, with
+/// quotes doubled. One that a spreadsheet would run as a formula (`=`, `+`, `-`, `@`)
+/// gets a `'` first: activity holds player names and console text.
+pub(super) fn csv_field(text: &str) -> String {
+    let text = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{text}")
+    } else {
+        text.to_string()
+    };
+    if text.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text
     }
 }

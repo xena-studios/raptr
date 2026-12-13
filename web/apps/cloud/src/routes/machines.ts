@@ -1,8 +1,9 @@
-// Pairing machines, the machine list, link tokens, and the two WebSockets (engine, client).
+// Pairing machines, the machine list, link tokens, transfers, and the two WebSockets
+// (engine, client).
 
 import { fromB64url, pairConfirmMessage, pairPollMessage, verifyText } from "@raptr/protocol/link";
 import { type Context, Hono } from "hono";
-import { requireAuth, resolvePrincipal } from "../auth.ts";
+import { requireAuth, requireAuthOrToken, resolvePrincipal, ticketPrincipal } from "../auth.ts";
 import type { AppEnv, Principal } from "../env.ts";
 import {
   LINK_TYP,
@@ -12,10 +13,12 @@ import {
   TICKET_TYP,
   verifyTicket,
 } from "../link/token.ts";
+import { canManage, computePerms, type GrantRow, membersOf, revokeUser } from "../teams.ts";
 import {
   ApiError,
   appOrigins,
   audit,
+  auditStatement,
   checkLimit,
   clientIp,
   formatCode,
@@ -50,6 +53,7 @@ interface MachineRow {
   last_seen: number | null;
   created_at: number;
   role: string;
+  org_name: string;
 }
 
 function machineJson(m: MachineRow) {
@@ -65,33 +69,34 @@ function machineJson(m: MachineRow) {
     last_seen: m.last_seen,
     created_at: m.created_at,
     role: m.role,
+    org_name: m.org_name,
   };
 }
 
-const MACHINE_COLUMNS =
-  "m.id, m.org_id, m.name, m.os, m.arch, m.version, m.public_key, m.online, m.last_seen, m.created_at, om.role";
+/** Linked machines in the principal's orgs, with their role and the org's name. */
+function machinesQuery(p: Principal, where: string): string {
+  return `SELECT m.id, m.org_id, m.name, m.os, m.arch, m.version, m.public_key, m.online,
+            m.last_seen, m.created_at, om.role, o.name AS org_name
+     FROM machines m JOIN ${membersOf(p)} om ON om.org_id = m.org_id JOIN orgs o ON o.id = m.org_id
+     WHERE om.user_id = ? AND m.unlinked_at IS NULL AND ${where}`;
+}
 
-/** A linked machine the user can reach, with their role in its org; 404 otherwise. */
+/** A guest lists only the machines they hold a grant on. */
+const GUEST_FILTER = `(om.role != 'guest' OR EXISTS (SELECT 1 FROM grants g
+  WHERE g.org_id = m.org_id AND g.user_id = om.user_id AND g.machine_id = m.id))`;
+
+/** A linked machine in one of the principal's orgs, with their role there; 404 otherwise.
+ *  (A guest without grants on it gets 403 when asking for a token.) */
 async function machineFor(
   c: Context<AppEnv>,
   machineId: string,
-  userId: string,
+  p: Principal,
 ): Promise<MachineRow> {
-  const m = await c.env.DB.prepare(
-    `SELECT ${MACHINE_COLUMNS} FROM machines m JOIN org_members om ON om.org_id = m.org_id
-     WHERE m.id = ? AND om.user_id = ? AND m.unlinked_at IS NULL`,
-  )
-    .bind(machineId, userId)
+  const m = await c.env.DB.prepare(machinesQuery(p, "m.id = ?"))
+    .bind(p.userId, machineId)
     .first<MachineRow>();
   if (!m) throw new ApiError(404, "not_found", "No such machine.");
   return m;
-}
-
-const canManage = (role: string) => role === "owner" || role === "admin";
-
-/** The permissions a role carries on a machine. Personal use is always the owner. */
-function permsFor(role: string): string[] {
-  return canManage(role) ? ["*"] : [];
 }
 
 function isEd25519Public(x: string): boolean {
@@ -185,11 +190,11 @@ machineRoutes.post("/pair/claim", requireAuth, async (c) => {
   const wanted = str(body, "org_id", { max: 64, optional: true });
   const org = await c.env.DB.prepare(
     wanted
-      ? "SELECT o.id, om.role FROM orgs o JOIN org_members om ON om.org_id = o.id WHERE om.user_id = ? AND o.id = ?"
-      : "SELECT o.id, om.role FROM orgs o JOIN org_members om ON om.org_id = o.id WHERE om.user_id = ? AND o.personal = 1",
+      ? "SELECT o.id, o.name, om.role FROM orgs o JOIN org_members om ON om.org_id = o.id WHERE om.user_id = ? AND o.id = ?"
+      : "SELECT o.id, o.name, om.role FROM orgs o JOIN org_members om ON om.org_id = o.id WHERE om.user_id = ? AND o.personal = 1",
   )
     .bind(...(wanted ? [p.userId, wanted] : [p.userId]))
-    .first<{ id: string; role: string }>();
+    .first<{ id: string; name: string; role: string }>();
   if (!org || !canManage(org.role))
     throw new ApiError(403, "forbidden", "You can't add machines to that organisation.");
 
@@ -224,7 +229,7 @@ machineRoutes.post("/pair/claim", requireAuth, async (c) => {
     userId: p.userId,
     orgId: org.id,
     deviceId: p.deviceId,
-    target: machineId,
+    machineId,
   });
   return c.json(
     machineJson({
@@ -239,6 +244,7 @@ machineRoutes.post("/pair/claim", requireAuth, async (c) => {
       last_seen: null,
       created_at: t,
       role: org.role,
+      org_name: org.name,
     }),
   );
 });
@@ -349,19 +355,16 @@ machineRoutes.post("/pair/confirm", async (c) => {
     action: accept ? "machine_confirmed" : "machine_declined",
     userId: pair.user_id,
     orgId: machine?.org_id ?? null,
-    target: pair.machine_id,
+    machineId: pair.machine_id,
   });
   return c.json({ ok: true, accepted: accept });
 });
 
 // --- Machines --------------------------------------------------------------------------------
 
-machineRoutes.get("/machines", requireAuth, async (c) => {
+machineRoutes.get("/machines", requireAuthOrToken, async (c) => {
   const p = c.get("principal");
-  const rows = await c.env.DB.prepare(
-    `SELECT ${MACHINE_COLUMNS} FROM machines m JOIN org_members om ON om.org_id = m.org_id
-     WHERE om.user_id = ? AND m.unlinked_at IS NULL ORDER BY m.created_at`,
-  )
+  const rows = await c.env.DB.prepare(`${machinesQuery(p, GUEST_FILTER)} ORDER BY m.created_at`)
     .bind(p.userId)
     .all<MachineRow>();
   return c.json(rows.results.map(machineJson));
@@ -369,7 +372,7 @@ machineRoutes.get("/machines", requireAuth, async (c) => {
 
 machineRoutes.patch("/machines/:id", requireAuth, async (c) => {
   const p = c.get("principal");
-  const m = await machineFor(c, c.req.param("id"), p.userId);
+  const m = await machineFor(c, c.req.param("id"), p);
   if (!canManage(m.role)) throw new ApiError(403, "forbidden", "You can't rename this machine.");
   const body = await readBody(c);
   const name = reqStr(body, "name", 100).trim();
@@ -380,7 +383,7 @@ machineRoutes.patch("/machines/:id", requireAuth, async (c) => {
 
 machineRoutes.delete("/machines/:id", requireAuth, async (c) => {
   const p = c.get("principal");
-  const m = await machineFor(c, c.req.param("id"), p.userId);
+  const m = await machineFor(c, c.req.param("id"), p);
   if (!canManage(m.role)) throw new ApiError(403, "forbidden", "You can't unlink this machine.");
   await c.env.DB.prepare("UPDATE machines SET unlinked_at = ?, online = 0 WHERE id = ?")
     .bind(now(), m.id)
@@ -391,16 +394,19 @@ machineRoutes.delete("/machines/:id", requireAuth, async (c) => {
     userId: p.userId,
     orgId: m.org_id,
     deviceId: p.deviceId,
-    target: m.id,
+    machineId: m.id,
   });
   return c.json({ ok: true });
 });
 
-machineRoutes.post("/machines/:id/token", requireAuth, async (c) => {
+machineRoutes.post("/machines/:id/token", requireAuthOrToken, async (c) => {
   const p = c.get("principal");
-  const m = await machineFor(c, c.req.param("id"), p.userId);
+  const m = await machineFor(c, c.req.param("id"), p);
+  // An API token is its own device: the token's name and key, the service account's name.
   const row = await c.env.DB.prepare(
-    "SELECT d.name AS dn, d.public_key, d.key_id, u.name FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?",
+    p.service
+      ? "SELECT t.name AS dn, t.public_key, t.key_id, s.name FROM api_tokens t JOIN service_accounts s ON s.id = t.service_account_id WHERE t.id = ?"
+      : "SELECT d.name AS dn, d.public_key, d.key_id, u.name FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?",
   )
     .bind(p.deviceId)
     .first<{ dn: string; public_key: string | null; key_id: string | null; name: string }>();
@@ -411,6 +417,14 @@ machineRoutes.post("/machines/:id/token", requireAuth, async (c) => {
       "This device has no encryption key yet; register one first.",
     );
   }
+  const grants = await c.env.DB.prepare(
+    "SELECT target, permissions FROM grants WHERE org_id = ? AND user_id = ? AND machine_id = ?",
+  )
+    .bind(m.org_id, p.userId, m.id)
+    .all<GrantRow>();
+  const perms = computePerms(m.role, grants.results);
+  if (!perms)
+    throw new ApiError(403, "forbidden", "You don't have any access to this machine yet.");
   const key = await signingKey(c.env);
   const iat = now();
   const claims: LinkClaims = {
@@ -420,12 +434,13 @@ machineRoutes.post("/machines/:id/token", requireAuth, async (c) => {
     org: m.org_id,
     dev: p.deviceId,
     dk: { kid: row.key_id, pub: row.public_key },
-    perms: permsFor(m.role),
+    perms,
     iat,
     exp: iat + MAX_LIFETIME,
     jti: newId("tok"),
     name: row.name,
     dn: row.dn,
+    role: m.role,
   };
   return c.json({
     token: await signJws(key.privateKey, LINK_TYP, claims),
@@ -434,9 +449,9 @@ machineRoutes.post("/machines/:id/token", requireAuth, async (c) => {
   });
 });
 
-machineRoutes.post("/machines/:id/ticket", requireAuth, async (c) => {
+machineRoutes.post("/machines/:id/ticket", requireAuthOrToken, async (c) => {
   const p = c.get("principal");
-  const m = await machineFor(c, c.req.param("id"), p.userId);
+  const m = await machineFor(c, c.req.param("id"), p);
   const key = await signingKey(c.env);
   const iat = now();
   const ticket = await signJws(key.privateKey, TICKET_TYP, {
@@ -449,6 +464,56 @@ machineRoutes.post("/machines/:id/ticket", requireAuth, async (c) => {
     jti: newId("tkt"),
   });
   return c.json({ ticket, expires_in: TICKET_TTL });
+});
+
+/** Moves a machine to another org. Owners of both only. Its grants go (they named the old
+ *  org's people), and everyone of the old org loses their sessions on it at once. */
+machineRoutes.post("/machines/:id/transfer", requireAuth, async (c) => {
+  const p = c.get("principal");
+  const m = await machineFor(c, c.req.param("id"), p);
+  const body = await readBody(c);
+  const to = reqStr(body, "org", 64);
+  const toRole = await c.env.DB.prepare(
+    "SELECT o.name, om.role FROM orgs o JOIN org_members om ON om.org_id = o.id WHERE o.id = ? AND om.user_id = ?",
+  )
+    .bind(to, p.userId)
+    .first<{ name: string; role: string }>();
+  if (!toRole) throw new ApiError(404, "not_found", "No such organisation.");
+  if (m.role !== "owner" || toRole.role !== "owner")
+    throw new ApiError(
+      403,
+      "forbidden",
+      "Only someone who owns both organisations can move a machine between them.",
+    );
+  if (to === m.org_id) return c.json(machineJson(m));
+  const [members, services] = await Promise.all([
+    c.env.DB.prepare("SELECT user_id FROM org_members WHERE org_id = ?")
+      .bind(m.org_id)
+      .all<{ user_id: string }>(),
+    c.env.DB.prepare("SELECT id FROM service_accounts WHERE org_id = ?")
+      .bind(m.org_id)
+      .all<{ id: string }>(),
+  ]);
+  const db = c.env.DB;
+  const entry = {
+    action: "machine_transferred",
+    userId: p.userId,
+    deviceId: p.deviceId,
+    machineId: m.id,
+  };
+  await db.batch([
+    db.prepare("UPDATE machines SET org_id = ? WHERE id = ?").bind(to, m.id),
+    db.prepare("DELETE FROM grants WHERE machine_id = ?").bind(m.id),
+    // Both orgs' logs show it.
+    auditStatement(c, { ...entry, orgId: m.org_id, detail: `To ${toRole.name} (${to})` }),
+    auditStatement(c, { ...entry, orgId: to, detail: `From ${m.org_name} (${m.org_id})` }),
+  ]);
+  await revokeUser(
+    c,
+    [m.id],
+    [...members.results.map((r) => r.user_id), ...services.results.map((r) => r.id)],
+  );
+  return c.json(machineJson({ ...m, org_id: to, org_name: toRole.name, role: toRole.role }));
 });
 
 function requireUpgrade(c: Context<AppEnv>): void {
@@ -474,13 +539,8 @@ machineRoutes.get("/machines/:id/session", async (c) => {
       now: now(),
     });
     if (!v.ok) throw new ApiError(401, "unauthorized", "That ticket isn't valid any more.");
-    const dev = await c.env.DB.prepare(
-      "SELECT id FROM devices WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
-    )
-      .bind(v.claims.dev, v.claims.sub)
-      .first();
-    if (!dev) throw new ApiError(401, "unauthorized", "That device was signed out.");
-    principal = { userId: v.claims.sub, deviceId: v.claims.dev, via: "ticket" };
+    principal = await ticketPrincipal(c, v.claims.sub, v.claims.dev);
+    if (!principal) throw new ApiError(401, "unauthorized", "That device was signed out.");
     ticketJti = v.claims.jti;
     ticketExp = v.claims.exp;
   } else {
@@ -491,7 +551,7 @@ machineRoutes.get("/machines/:id/session", async (c) => {
     }
   }
   if (!principal) throw new ApiError(401, "unauthorized", "Sign in to Raptr Cloud first.");
-  await machineFor(c, machineId, principal.userId);
+  const m = await machineFor(c, machineId, principal);
   const headers = new Headers({
     Upgrade: "websocket",
     "x-raptr-machine": machineId,
@@ -502,7 +562,17 @@ machineRoutes.get("/machines/:id/session", async (c) => {
     headers.set("x-raptr-ticket", ticketJti);
     headers.set("x-raptr-ticket-exp", String(ticketExp));
   }
-  return relay(c, machineId).fetch("https://relay/client", { headers });
+  const res = await relay(c, machineId).fetch("https://relay/client", { headers });
+  if (res.status === 101) {
+    await audit(c, {
+      action: "session_opened",
+      userId: principal.userId,
+      orgId: m.org_id,
+      deviceId: principal.deviceId,
+      machineId,
+    });
+  }
+  return res;
 });
 
 /** The engine's WebSocket. It authenticates inside the socket (nonce, then a signed auth frame). */

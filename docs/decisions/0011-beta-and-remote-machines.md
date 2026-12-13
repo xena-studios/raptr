@@ -1,6 +1,6 @@
 # 0011: Raptr 0.1, a beta with your servers on any machine and teams
 
-Status: accepted (2026-12-12); step 1 built; step 2's Cloud service and engine built
+Status: accepted (2026-12-12); steps 1, 2 and 3 built
 
 ## Context
 The roadmap shipped the desktop app as 1.0, remote servers as release 2 and our own relay
@@ -231,6 +231,119 @@ while building it; the wire is [the Link protocol](../link-protocol.md):
 - protected servers;
 - the audit log (who, what, when, from which device and tool);
 - service accounts and API tokens for AI agents and CI, scoped like people.
+
+**Step 3 as built** (Cloud, engine, app). Choices made while building it; the wire is
+[the Link protocol](../link-protocol.md), and people's guide is the site's "Teams" page:
+- **Five roles, not four.** Owner, Admin, Operator and Viewer as in 0005, plus **Guest**:
+  no access of its own, only what grants give (Pterodactyl's subusers). Roles are
+  org-wide; grants add permissions on top, per machine, per server (`server:<id>`), per
+  sidebar group (`group:<name>`) or for the whole machine. Grants never give `admin`.
+  Owners and admins differ only in Cloud: only owners delete the org, move machines to
+  another org, and make, demote or remove owners. An org always keeps an owner.
+- **The engine knows nothing about orgs.** Cloud turns role plus grants into the token's
+  `perms` object (`machine`, `servers`, `groups`, `protected`) when it mints it. Group
+  grants go into the token as they are and the engine decides which servers are in a
+  group, since only it knows (no group sync to Cloud). The array form (`["*"]`) is still
+  read.
+- **How the engine checks.** `admin` methods need `admin` machine-wide. Every other
+  method with a server `id` is checked against that server (machine, the server, or its
+  group); the few without one (lists, the catalog, `subscribe`) need the permission
+  somewhere. A test checks that every method is one or the other, so a new method can't
+  slip past. Lists and events show only servers the caller has `status` on.
+  `create_server` stays `admin`: choosing an egg, ports and disk is running code on the
+  machine, so operators don't add servers. Moving a server to another sidebar group needs
+  `admin` too, since group grants follow the group.
+- **Protected servers.** A server setting, off by default, that only `admin` changes. On
+  one, kill, delete, restoring a backup, changing the version, updating and reinstalling
+  (and more since the review, below) need `protected` in the token (owners and admins have it; the machine's own user
+  always does), and a Cloud caller's power actions need a short reason (error -32005
+  until one is given), which the activity log keeps. The app asks for it.
+- **Changes apply at once, not just within 10 minutes.** Removing a member, changing a
+  role or grants, and moving a machine close the person's live sessions through the relay
+  (close code 4014) and send the engine `{"t":"revoke","user"}`, which also refuses that
+  user's tokens minted before it (`access_changed`). Unlike a revoked device (4003), the
+  app and the desktop reconnect with a fresh token and the new rights; a removed member
+  stops at Cloud's 404. Revoking an API token is a device revoke.
+- **Service accounts and API tokens** (`rat_<id>.<secret>.<key>`, shown once): the
+  third part is the token's P-256 key, made by Cloud at creation and never stored there
+  (only its public half, as the token's device key), so API-token sessions are end-to-end
+  encrypted like a person's. Clients send only the first two parts. An API token can list
+  its org's machines and open sessions, nothing else.
+- **`raptr mcp --cloud <machine> --token-file <path>`** (or `RAPTR_CLOUD_TOKEN`) speaks
+  MCP over a Cloud session with the Rust Link client in raptr-core, and offers only the
+  tools the token's perms allow. It takes the machine's key from Cloud's machine list
+  each time (it keeps no pins between runs).
+- **Two logs.** Cloud's audit log (sign-ins, invites, members and roles, grants,
+  pairings, transfers, tokens, session opens; who, device, machine, when, an IP prefix)
+  keeps 90 days and exports as JSON or CSV. The engine's activity log says what was done
+  on the machine, credits "Bea (operator) via Raptr Cloud (Bea's phone)", and exports
+  with `activity_export`.
+- **Personal orgs stay simple.** Friends can be invited into one, but it has exactly one
+  owner and can't be deleted. Sign-ins are recorded but never shown in an org's audit log,
+  so a member's addresses don't reach every org they join. Audit and activity CSVs escape
+  cells that a spreadsheet would run as a formula.
+- **No team UI for a personal user.** Settings shows a single "Working with others?"
+  line until they create an org or invite someone. Invites work into the personal org
+  too, so sharing an SMP with friends needs no second org.
+
+- **Run a server you share in a container** (from the step 3 security review). A server
+  that runs on the computer itself runs as the computer's user, so changing its files,
+  add-ons or what it runs is running programs as them, and they could reach the control
+  socket. For Raptr Cloud callers without `admin` on the whole machine, such a server
+  (`ServerSummary.native`) refuses (FORBIDDEN, "This server runs on the computer itself.
+  Team members who can change its files could run programs as you. Run it in a container
+  to share it safely."): every `files.write` method (deleting and renaming too: a rename
+  can make a plugin), every `addons` method, `server_settings_set` with `values` or
+  `java`, `change_version`, `update_server`, `reinstall`, `blueprint_link`,
+  `blueprint_sync`, a network sync, `apply_fix` (it can change Java or add an add-on) and
+  a schedule's update step. Power, the console, reading files, backups and switching
+  worlds stay as they are: a console command runs in the game, not on the computer. In a
+  container the usual permissions decide. The app shows the same words in place of the
+  hidden controls.
+- **Protected servers keep more.** Added to kill, delete, restores, version changes,
+  updates and reinstalls: a world reset, deleting a world (`game_world_delete`) and
+  deleting a backup (they can't be undone), `server_settings_set` with `values`, `java`
+  or `auto_update` (a version or build change by another name), and `blueprint_link`,
+  `blueprint_sync`, `blueprint_pin`, `blueprint_promote` and `blueprint_settings` (each
+  changes which commit gets synced, and a link or "sync before start" would sync at the
+  next start). Deleting files, emptying or purging the trash keep `files.write`: deleted
+  files sit in the trash for 7 days, and the trash itself is ordinary files.
+- **Schedules check every step.** A schedule runs later as the server's own job, so
+  saving it, running it now, or turning it on needs each step's own permission:
+  `console.send` for commands, messages and warnings, `power` for start, stop and
+  restart, `backups`, and `settings` for an update. On a protected server, scheduled
+  power and update steps need `protected` (owners and admins): a schedule has nobody to
+  give a reason when it runs, so it's the admin who saved it that answers for it. A
+  schedule saved by someone with the rights keeps running as a schedule after they leave
+  or lose them; turning it off needs only `settings`. Applying a diagnosis' fix that
+  restores a backup needs what `backup_restore` needs.
+- **Blueprints through Raptr Cloud come from Git.** `blueprint_servers`,
+  `blueprint_link` and `blueprint_create` refuse anything but a Git address (`https://`,
+  `ssh://`, `git://`, `user@host:path`, `owner/repo`) for Cloud callers, admins too: a
+  folder or a `file://` address would read the computer's files. `blueprint_link` turns
+  `trusted` off for callers without machine-wide `admin` (`blueprint_trust` stays
+  `admin`). Blueprint and lock parse errors say "line 3, column 7: what's wrong" and never
+  quote the line.
+- **What's about the whole computer stays with admins.** `doctor`, `router_info` and
+  `upnp_mappings` need `admin`; `hello.data_dir` is empty for Cloud callers;
+  `server_deleted` reaches only callers with `status` machine-wide or on that server by
+  its id (a deleted server's group is unknown). SFTP imports (`sftp_host_key`,
+  `files_sftp_import`) from Cloud callers reach only public addresses, with the address
+  checked and then connected to, as `files_pull` does.
+- **Revocations carry Cloud's time.** The relay's `revoke` frames have `at` (Cloud's
+  unix seconds); the engine refuses that device's or user's tokens with `iat <= at`
+  (Cloud's clock against Cloud's clock) and closes live sessions whose token is that old,
+  remembering each for 11 minutes by its own clock only to forget it. Without `at` (an
+  older relay) it uses its own time. The relay replays recent revocations after the
+  engine reconnects; replays change nothing, and an older `at` never moves one back.
+  Renewing a session's token checks the device too.
+
+**Left out of 0.1** (later releases, when someone needs them):
+- maintenance windows (0005's "optional maintenance windows");
+- approvals (one person asks, another approves a protected action);
+- email invites: links work now; email waits for the owner's email sender;
+- billing, and so the owner-only billing rights;
+- pinning machine keys in `raptr mcp --cloud` between runs.
 
 Then 0.2 and on as the next big releases, and **1.0** once real Windows and Linux runs
 are behind it and the formats freeze. Our own relay and `name.raptr.games` come after

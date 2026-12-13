@@ -72,6 +72,7 @@ native:
         blueprint: None,
         java: None,
         ask_before_start: false,
+        protected: false,
     };
     store::save(&paths, &config).unwrap();
     std::fs::write(

@@ -16,7 +16,48 @@
 //!   credits that connection's changes to an AI tool, and everything else to the person.
 //! - **Who may.** Every method needs a permission ([`proto::Permission`], in the
 //!   protocol's method table); [`authorize`] checks the connection's [`Caller`] before
-//!   anything runs. Today every caller is the machine's owner, who may do everything.
+//!   anything runs. The machine's owner (this socket, SSH, the app's window) may do
+//!   everything. A Raptr Cloud caller has its link token's [`Perms`]: permissions on
+//!   every server (`machine`), on single servers, and on the servers in a sidebar group,
+//!   as this engine files them (the server's `group`), so moving a server between groups
+//!   changes who may touch it, and changing a server's group needs `admin`. Then:
+//!   - `admin` methods need `admin` machine-wide. That includes `create_server`: it
+//!     picks an egg, ports and disk, which is code on the machine, so operators don't
+//!     add servers.
+//!   - every other method that names a server (its `id`) needs the permission on that
+//!     server; the rest (listing, searching eggs, uploads' later chunks) need it on some
+//!     server, and what they return is limited to servers the caller has `status` on
+//!     (`list_servers`, events, `activity_export`, `blueprint_network`). What's about the
+//!     whole computer is `admin`'s: `doctor`, `router_info`, `upnp_mappings`; `hello`
+//!     leaves the data folder out for Raptr Cloud callers, and `server_deleted` reaches
+//!     only callers with `status` machine-wide or on that server by its id.
+//!   - a **protected** server (its `protected` setting, which needs `admin` to change)
+//!     keeps [`PROTECTED_ONLY`] for tokens whose perms say `protected` (owners and
+//!     admins): kill, delete, restores, a world reset, deleting a world or a backup,
+//!     version changes, updates, reinstalls, blueprint links, pins, settings and syncs,
+//!     and settings values, Java and automatic updates in `server_settings_set`. Deleting
+//!     files keeps its usual permission (they go to the trash). A Raptr Cloud caller's
+//!     power actions there need a `reason` ([`RpcError::REASON_REQUIRED`] otherwise),
+//!     which the activity log records.
+//!   - a server that runs **on the computer itself** (`native`, not in a container):
+//!     changing its files or add-ons, or what it runs, is running programs as the
+//!     computer's owner, so Raptr Cloud callers need `admin` machine-wide for it
+//!     ([`NATIVE_REFUSED`] otherwise). That's every `files.write` and `addons` method,
+//!     `server_settings_set` with `values` or `java`, `change_version`, `update_server`,
+//!     `reinstall`, `blueprint_link`, `blueprint_sync`, `apply_fix`, a network sync
+//!     (`blueprint_network_power`) and a schedule's update step. Power, the console,
+//!     reading files, backups and switching worlds stay as they are.
+//!   - **schedules** run their steps later as the server's own job, so saving, running or
+//!     turning one on needs each step's permission now (`console.send` for commands and
+//!     messages, `power`, `backups`, `settings` for an update) and, on a protected
+//!     server, `protected` for power and update steps: nobody is there to give a reason
+//!     when it runs. A schedule saved by someone with the rights keeps running.
+//!   - **blueprints** through Raptr Cloud come from Git addresses only, never a folder
+//!     or a `file://` address on the computer, and only callers with `admin` link a
+//!     trusted one (`trusted` is turned off for the rest). Parse errors never quote the
+//!     file's lines.
+//!   - SFTP imports (`sftp_host_key`, `files_sftp_import`) reach only public addresses
+//!     for Raptr Cloud callers, as `files_pull` does for everyone.
 //! - **Safety.** Destructive methods (`delete_server`, `backup_restore`, `delete_file`)
 //!   need `"confirm": true`. Files are confined to the server's folder by
 //!   [`crate::storage::files`].
@@ -39,6 +80,7 @@ mod manage;
 mod methods;
 mod transfer;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -90,6 +132,9 @@ pub enum ControlError {
     Remote { code: i64, message: String },
     /// Another machine couldn't be reached over SSH, or isn't running Raptr.
     Machine(crate::integrations::machines::MachineError),
+    /// A machine couldn't be reached through Raptr Cloud (a bad or revoked API token, an
+    /// unknown machine, one that's offline), in words.
+    Cloud(String),
 }
 
 impl std::fmt::Display for ControlError {
@@ -104,6 +149,7 @@ impl std::fmt::Display for ControlError {
             }
             ControlError::Remote { message, .. } => f.write_str(message),
             ControlError::Machine(e) => e.fmt(f),
+            ControlError::Cloud(message) => f.write_str(message),
         }
     }
 }
@@ -152,6 +198,8 @@ impl RpcError {
     pub const CONFLICT: i64 = -32003;
     /// The caller isn't allowed to do this.
     pub const FORBIDDEN: i64 = -32004;
+    /// A power action on a protected server through Raptr Cloud, without a reason.
+    pub const REASON_REQUIRED: i64 = -32005;
 
     fn new(code: i64, message: impl Into<String>) -> Self {
         Self {
@@ -179,8 +227,7 @@ type RpcResult = Result<Value, RpcError>;
 
 // Callers ------------------------------------------------------------------------
 
-/// Who a connection's requests come from. Step 3 of decision 0011 adds callers with a
-/// team role; the check below stays the same.
+/// Who a connection's requests come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
     /// The machine's own user: the local socket (owner-only), `raptr proxy` over SSH
@@ -189,9 +236,9 @@ pub enum Caller {
     /// Someone through Raptr Cloud, with a link token the engine checked: what its
     /// `perms` allow, and never a `local_only` method.
     Link(LinkCaller),
-    /// Only these permissions (for testing the check).
+    /// Someone at this computer with only these permissions (for testing the check).
     #[cfg(test)]
-    Granted(Vec<proto::Permission>),
+    Granted(Perms),
 }
 
 /// A Raptr Cloud caller, from its link token's claims.
@@ -200,58 +247,272 @@ pub struct LinkCaller {
     pub user: String,
     pub org: String,
     pub device: String,
+    /// Their display name (the token's `name`).
+    pub name: String,
+    /// Their team role (the token's `role`), for show only.
+    pub role: Option<String>,
     pub perms: Perms,
 }
 
-/// What a link token's `perms` grant.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Perms {
-    /// `["*"]`: the machine's owner (everything but `local_only` methods).
-    All,
-    /// These permissions only (names this engine doesn't know are left out).
-    Only(Vec<proto::Permission>),
+/// What a link token's `perms` grant: permissions on every server (`machine`), on single
+/// servers by id, and on the servers in a sidebar group (as this engine files them), plus
+/// whether protected servers' kill, delete, restore and version changes are allowed.
+/// `admin` is only ever machine-wide: grants can't give it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Perms {
+    pub machine: BTreeSet<proto::Permission>,
+    pub servers: BTreeMap<String, BTreeSet<proto::Permission>>,
+    pub groups: BTreeMap<String, BTreeSet<proto::Permission>>,
+    pub protected: bool,
 }
 
 impl Perms {
-    /// From a token's permission names.
-    pub fn from_names(names: &[String]) -> Perms {
-        if names.iter().any(|n| n == "*") {
-            return Perms::All;
+    /// Everything, protected servers included: the machine's owner.
+    pub fn all() -> Perms {
+        Perms {
+            machine: proto::Permission::ALL.into_iter().collect(),
+            protected: true,
+            ..Perms::default()
         }
-        Perms::Only(
+    }
+
+    /// Only these, machine-wide.
+    pub fn machine(permissions: &[proto::Permission]) -> Perms {
+        Perms {
+            machine: permissions.iter().copied().collect(),
+            ..Perms::default()
+        }
+    }
+
+    /// From a token's `perms` claim: the array form (`["*"]` is the owner: everything,
+    /// protected too; other names are machine-wide permissions) or the object form
+    /// `{ machine, servers, groups, protected }`. Names this engine doesn't know are left
+    /// out (and `admin` from servers and groups). `None` when it isn't either shape.
+    pub fn from_claim(claim: &Value) -> Option<Perms> {
+        fn names(list: &Value) -> Option<Vec<&str>> {
+            list.as_array()?
+                .iter()
+                .map(|n| n.as_str().filter(|s| !s.is_empty()))
+                .collect()
+        }
+        fn known(names: &[&str], admin: bool) -> BTreeSet<proto::Permission> {
             proto::Permission::ALL
                 .into_iter()
-                .filter(|p| names.iter().any(|n| n == p.name()))
-                .collect(),
-        )
+                .filter(|p| admin || *p != proto::Permission::Admin)
+                .filter(|p| names.contains(&p.name()))
+                .collect()
+        }
+        fn scoped(map: Option<&Value>) -> Option<BTreeMap<String, BTreeSet<proto::Permission>>> {
+            let Some(map) = map.filter(|m| !m.is_null()) else {
+                return Some(BTreeMap::new());
+            };
+            let mut out = BTreeMap::new();
+            for (key, list) in map.as_object()? {
+                let set = known(&names(list)?, false);
+                if !key.is_empty() && !set.is_empty() {
+                    out.insert(key.clone(), set);
+                }
+            }
+            Some(out)
+        }
+        if claim.is_array() {
+            let names = names(claim)?;
+            if names.contains(&"*") {
+                return Some(Perms::all());
+            }
+            return Some(Perms {
+                machine: known(&names, true),
+                ..Perms::default()
+            });
+        }
+        let object = claim.as_object()?;
+        let machine = match object.get("machine").filter(|m| !m.is_null()) {
+            Some(list) => {
+                let names = names(list)?;
+                if names.contains(&"*") {
+                    proto::Permission::ALL.into_iter().collect()
+                } else {
+                    known(&names, true)
+                }
+            }
+            None => BTreeSet::new(),
+        };
+        let protected = match object.get("protected").filter(|p| !p.is_null()) {
+            Some(p) => p.as_bool()?,
+            None => false,
+        };
+        Some(Perms {
+            machine,
+            servers: scoped(object.get("servers"))?,
+            groups: scoped(object.get("groups"))?,
+            protected,
+        })
     }
 
+    /// Grants nothing anywhere (such a token is refused).
     pub fn is_empty(&self) -> bool {
-        matches!(self, Perms::Only(p) if p.is_empty())
+        self.machine.is_empty() && self.servers.is_empty() && self.groups.is_empty()
     }
 
-    fn allows(&self, permission: proto::Permission) -> bool {
-        match self {
-            Perms::All => true,
-            Perms::Only(granted) => granted.contains(&permission),
+    /// Whether `permission` is held on server `id`, which is in `group`.
+    pub fn allows_on(&self, permission: proto::Permission, id: &str, group: Option<&str>) -> bool {
+        self.machine.contains(&permission)
+            || (permission != proto::Permission::Admin
+                && (self
+                    .servers
+                    .get(id)
+                    .is_some_and(|p| p.contains(&permission))
+                    || group
+                        .and_then(|g| self.groups.get(g))
+                        .is_some_and(|p| p.contains(&permission))))
+    }
+
+    /// Whether `permission` is held anywhere (`admin` only counts machine-wide).
+    pub fn anywhere(&self, permission: proto::Permission) -> bool {
+        self.machine.contains(&permission)
+            || (permission != proto::Permission::Admin
+                && self
+                    .servers
+                    .values()
+                    .chain(self.groups.values())
+                    .any(|p| p.contains(&permission)))
+    }
+
+    /// As `hello` shows it.
+    pub fn view(&self) -> proto::CallerPerms {
+        let list = |set: &BTreeSet<proto::Permission>| set.iter().copied().collect();
+        proto::CallerPerms {
+            machine: list(&self.machine),
+            servers: self
+                .servers
+                .iter()
+                .map(|(k, v)| (k.clone(), list(v)))
+                .collect(),
+            groups: self
+                .groups
+                .iter()
+                .map(|(k, v)| (k.clone(), list(v)))
+                .collect(),
+            protected: self.protected,
         }
     }
 }
 
+pub(crate) use crate::server::Access;
+
+/// Looks up what checks need to know about a server (`None`: no such server).
+pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> Option<Access>;
+
+/// What protected servers keep for callers whose perms say `protected` (owners and
+/// admins): what can't be undone (kill, delete, restores, a world reset, deleting a
+/// world or a backup) and what changes the version that runs (version changes, updates,
+/// reinstalls, blueprint links, pins and syncs). `server_settings_set` joins them when it
+/// changes settings values, Java or automatic updates ([`changes_what_runs`]).
+const PROTECTED_ONLY: &[&str] = &[
+    "kill",
+    "delete_server",
+    "backup_restore",
+    "backup_restore_files",
+    "backup_delete",
+    "world_reset",
+    "game_world_delete",
+    "change_version",
+    "update_server",
+    "reinstall",
+    "blueprint_link",
+    "blueprint_sync",
+    "blueprint_pin",
+    "blueprint_promote",
+    "blueprint_settings",
+];
+
+/// What a Raptr Cloud caller without machine-wide `admin` can't do on a server that runs
+/// on the computer itself (see [`changes_what_runs`]).
+pub(crate) const NATIVE_REFUSED: &str = "This server runs on the computer itself. Team members \
+     who can change its files could run programs as you. Run it in a container to share it \
+     safely.";
+
+/// Methods that change what a server runs beyond its files and add-ons (which are every
+/// `files.write` and `addons` method): a new version or build, a reinstall, a blueprint's
+/// files and plugins, a diagnosis' fix (Java, an add-on).
+const CHANGES_WHAT_RUNS: &[&str] = &[
+    "change_version",
+    "update_server",
+    "reinstall",
+    "blueprint_link",
+    "blueprint_sync",
+    "apply_fix",
+];
+
+/// Whether `method` with `params` changes the code a server runs: its files, add-ons,
+/// settings values (start command, flags), Java, version, build or blueprint. On a server
+/// that runs on the computer itself that's running programs as its owner, so Raptr Cloud
+/// callers need machine-wide `admin` for it there.
+fn changes_what_runs(method: &str, needed: proto::Permission, params: &Value) -> bool {
+    matches!(
+        needed,
+        proto::Permission::FilesWrite | proto::Permission::Addons
+    ) || CHANGES_WHAT_RUNS.contains(&method)
+        || (method == "server_settings_set" && given(params, &["values", "java"]))
+}
+
+/// Whether any of `fields` is in `params` (and not null).
+fn given(params: &Value, fields: &[&str]) -> bool {
+    fields
+        .iter()
+        .any(|f| params.get(f).is_some_and(|v| !v.is_null()))
+}
+
+/// Power actions that need a reason on a protected server through Raptr Cloud.
+const NEEDS_REASON: &[&str] = &[
+    "start",
+    "start_without_databases",
+    "stop",
+    "restart",
+    "kill",
+];
+
+/// The longest reason, in characters.
+const MAX_REASON: usize = 200;
+
 impl Caller {
-    /// Whether this caller may do what `permission` covers.
-    pub fn allows(&self, permission: proto::Permission) -> bool {
+    /// What it may do; `None` for the owner, who may do everything.
+    pub fn perms(&self) -> Option<&Perms> {
         match self {
-            Caller::Owner => true,
-            Caller::Link(link) => link.perms.allows(permission),
+            Caller::Owner => None,
+            Caller::Link(link) => Some(&link.perms),
             #[cfg(test)]
-            Caller::Granted(granted) => granted.contains(&permission),
+            Caller::Granted(perms) => Some(perms),
+        }
+    }
+
+    /// Whether this caller holds `permission` on server `id` (its group as `core` files
+    /// it).
+    pub fn allows_on(&self, core: &Core, permission: proto::Permission, id: &str) -> bool {
+        let lookup = |id: &str| core.access_of(id);
+        self.allows_with(permission, id, &lookup)
+    }
+
+    fn allows_with(&self, permission: proto::Permission, id: &str, lookup: Lookup) -> bool {
+        match self.perms() {
+            None => true,
+            Some(perms) => {
+                perms.machine.contains(&permission)
+                    || perms.allows_on(permission, id, lookup(id).and_then(|t| t.group).as_deref())
+            }
         }
     }
 
     /// The machine's own user, who may also pass any path on it.
     pub fn is_owner(&self) -> bool {
         matches!(self, Caller::Owner)
+    }
+
+    /// The owner, or a caller with `admin` machine-wide: trusted with what runs on the
+    /// computer itself.
+    pub fn is_machine_admin(&self) -> bool {
+        self.perms()
+            .is_none_or(|p| p.machine.contains(&proto::Permission::Admin))
     }
 
     /// At this computer (or signed in to it as its user), so `local_only` methods make
@@ -266,39 +527,115 @@ impl Caller {
             Caller::Owner => "owner".into(),
             Caller::Link(link) => format!("link:{}:{}", link.user, link.device),
             #[cfg(test)]
-            Caller::Granted(granted) => format!("granted:{granted:?}"),
+            Caller::Granted(perms) => format!("granted:{perms:?}"),
         }
     }
 
-    /// Whether this caller may be sent `event`, so callers see only what they may.
-    /// Console lines need `console.read`, everything else `status`. The Owner sees all;
+    /// Who this is and what it may do, for `hello`.
+    pub fn info(&self) -> proto::CallerInfo {
+        match self {
+            Caller::Owner => proto::CallerInfo {
+                kind: proto::CallerKind::Owner,
+                perms: Perms::all().view(),
+                role: None,
+                name: None,
+            },
+            Caller::Link(link) => proto::CallerInfo {
+                kind: proto::CallerKind::Link,
+                perms: link.perms.view(),
+                role: link.role.clone(),
+                name: Some(link.name.clone()),
+            },
+            #[cfg(test)]
+            Caller::Granted(perms) => proto::CallerInfo {
+                kind: proto::CallerKind::Link,
+                perms: perms.view(),
+                role: None,
+                name: None,
+            },
+        }
+    }
+
+    /// Whether this caller may be sent `event`, so callers see only what they may. A
+    /// server's events need `status` on it (console lines `console.read`); events about
+    /// no server need `status` somewhere, and the databases' `admin`. The Owner sees all;
     /// Raptr Cloud callers never see this computer's own business (its SSH machines, its
     /// Cloud link).
-    pub fn may_see(&self, event: &proto::Event) -> bool {
-        if self.is_owner() {
+    pub fn may_see(&self, event: &proto::Event, lookup: Lookup) -> bool {
+        use proto::Event as E;
+        use proto::Permission as P;
+        let Some(perms) = self.perms() else {
             return true;
-        }
+        };
         if !self.is_local()
             && matches!(
                 event,
-                proto::Event::MachinesChanged
-                    | proto::Event::MachineOutput { .. }
-                    | proto::Event::LinkChanged
+                E::MachinesChanged | E::MachineOutput { .. } | E::LinkChanged
             )
         {
             return false;
         }
         match event {
-            proto::Event::Console { .. } => self.allows(proto::Permission::ConsoleRead),
-            _ => self.allows(proto::Permission::Status),
+            E::Lagged { .. } => true,
+            E::DatabasesChanged
+            | E::DbHostState { .. }
+            | E::DbHostStats { .. }
+            | E::DatabaseJob { .. }
+            | E::DbAlert { .. } => perms.machine.contains(&P::Admin),
+            // The server is gone, and its group with it: only callers who could see it
+            // by its id (or every server) hear of it.
+            E::ServerDeleted { id } => {
+                perms.machine.contains(&P::Status)
+                    || perms
+                        .servers
+                        .get(id)
+                        .is_some_and(|p| p.contains(&P::Status))
+            }
+            E::Console { id, .. } => self.allows_with(P::ConsoleRead, id, lookup),
+            _ => match event.server() {
+                Some(id) => self.allows_with(P::Status, id, lookup),
+                None => perms.anywhere(P::Status),
+            },
         }
     }
 }
 
-/// Refuses `method` unless `caller` holds the permission it needs. A method not in
-/// the table is refused too: nothing runs without a permission check. `local_only`
-/// methods are refused to callers who aren't at this computer.
-fn authorize(caller: &Caller, method: &str) -> Result<(), RpcError> {
+/// The server a method acts on: its non-empty string `id` (every method that needs less
+/// than `admin` and names a server calls it `id`; a test keeps it so).
+fn server_param(params: &Value) -> Option<&str> {
+    params
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+}
+
+/// A trimmed reason, if one was given, or why it's refused (too long).
+fn reason_of(reason: Option<&str>) -> Result<Option<String>, RpcError> {
+    let Some(reason) = reason.map(str::trim).filter(|r| !r.is_empty()) else {
+        return Ok(None);
+    };
+    if reason.chars().count() > MAX_REASON {
+        return Err(RpcError::params(format!(
+            "keep the reason under {MAX_REASON} characters"
+        )));
+    }
+    Ok(Some(reason.to_string()))
+}
+
+/// Refuses `method` unless `caller` may call it with `params`. A method not in the table
+/// is refused too: nothing runs without a permission check. `local_only` methods are
+/// refused to callers who aren't at this computer. Then (see the module docs, "Who
+/// may"): `admin` needs it machine-wide; a method on a server (`id`) needs the
+/// permission on that server; others need it anywhere. On a protected server, what
+/// [`PROTECTED_ONLY`] lists needs `protected`, and a Raptr Cloud caller's power actions
+/// need a reason. On a server that runs on the computer itself, changing what it runs
+/// needs machine-wide `admin` ([`changes_what_runs`]).
+fn authorize(
+    caller: &Caller,
+    method: &str,
+    params: &Value,
+    lookup: Lookup,
+) -> Result<(), RpcError> {
     let Some(m) = proto::method_named(method) else {
         return Err(RpcError::new(
             RpcError::NO_METHOD,
@@ -314,18 +651,64 @@ fn authorize(caller: &Caller, method: &str) -> Result<(), RpcError> {
             format!("{method} works only at the computer itself, not through Raptr Cloud"),
         ));
     }
+    let Some(perms) = caller.perms() else {
+        return Ok(());
+    };
     let needed = m.needs_permission();
-    if caller.allows(needed) {
-        Ok(())
-    } else {
-        Err(RpcError::new(
+    let refused = || {
+        RpcError::new(
             RpcError::FORBIDDEN,
             format!(
                 "you aren't allowed to do that ({method} needs the {} permission)",
                 needed.name()
             ),
-        ))
+        )
+    };
+    if needed == proto::Permission::Admin {
+        return if perms.machine.contains(&needed) {
+            Ok(())
+        } else {
+            Err(refused())
+        };
     }
+    let Some(id) = server_param(params) else {
+        return if perms.anywhere(needed) {
+            Ok(())
+        } else {
+            Err(refused())
+        };
+    };
+    let target = lookup(id).unwrap_or_default();
+    if !perms.allows_on(needed, id, target.group.as_deref()) {
+        return Err(refused());
+    }
+    if target.native
+        && !perms.machine.contains(&proto::Permission::Admin)
+        && changes_what_runs(method, needed, params)
+    {
+        return Err(RpcError::new(RpcError::FORBIDDEN, NATIVE_REFUSED));
+    }
+    if target.protected {
+        let protected_only = PROTECTED_ONLY.contains(&method)
+            || (method == "server_settings_set"
+                && given(params, &["values", "java", "auto_update"]));
+        if protected_only && !perms.protected {
+            return Err(RpcError::new(
+                RpcError::FORBIDDEN,
+                "This server is protected: only owners and admins can do that.",
+            ));
+        }
+        if NEEDS_REASON.contains(&method)
+            && !caller.is_local()
+            && reason_of(params.get("reason").and_then(Value::as_str))?.is_none()
+        {
+            return Err(RpcError::new(
+                RpcError::REASON_REQUIRED,
+                "This server is protected: say why you're doing this.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Runs a method for whoever the connection is for. Paths in errors are shown from the
@@ -337,7 +720,7 @@ async fn call_as(
     method: &str,
     params: &Value,
 ) -> RpcResult {
-    authorize(caller, method)?;
+    authorize(caller, method, params, &|id| ctx.core.access_of(id))?;
     let result =
         crate::storage::activity::acting_as(actor, dispatch(ctx, caller, method, params)).await;
     result.map_err(|mut e| {
@@ -788,15 +1171,17 @@ async fn forward(
     mut events: broadcast::Receiver<proto::Event>,
     filter: proto::Subscribe,
     caller: Caller,
+    core: Core,
     out: mpsc::Sender<Vec<u8>>,
 ) {
+    let lookup = |id: &str| core.access_of(id);
     loop {
         let event = match events.recv().await {
             Ok(event) => event,
             Err(broadcast::error::RecvError::Lagged(missed)) => proto::Event::Lagged { missed },
             Err(broadcast::error::RecvError::Closed) => return,
         };
-        if !filter.wants(&event) || !caller.may_see(&event) {
+        if !filter.wants(&event) || !caller.may_see(&event, &lookup) {
             continue;
         }
         let chatty = event.is_chatty();
@@ -899,7 +1284,7 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
     if let Some(fields) = params.as_object_mut() {
         fields.remove("token");
     }
-    if let Err(e) = authorize(&conn.caller, method) {
+    if let Err(e) = authorize(&conn.caller, method, &params, &|id| ctx.core.access_of(id)) {
         return reply(id, Err(e));
     }
     if method == "subscribe" {
@@ -941,6 +1326,7 @@ fn subscribe(ctx: &Ctx, conn: &mut Conn, filter: proto::Subscribe) {
         ctx.events.subscribe(),
         filter,
         conn.caller.clone(),
+        ctx.core.clone(),
         conn.out.clone(),
     )));
 }
@@ -1043,5 +1429,7 @@ impl Drop for RemoteSession {
 
 // The client ---------------------------------------------------------------------
 
+#[cfg(test)]
+mod perms_tests;
 #[cfg(test)]
 mod tests;

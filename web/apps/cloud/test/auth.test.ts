@@ -19,7 +19,7 @@ describe("sign-up and sign-in", () => {
     const audit = await env.DB.prepare("SELECT action FROM audit WHERE user_id = ?")
       .bind(ada.userId)
       .all();
-    expect(audit.results.map((r) => r.action)).toContain("sign_up");
+    expect(audit.results.map((r) => r.action)).toContain("signed_up");
   });
 
   it("sets a Secure, HttpOnly, SameSite=Lax cookie", async () => {

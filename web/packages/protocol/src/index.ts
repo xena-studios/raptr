@@ -10,10 +10,21 @@
 export { RaptrClient } from "./client";
 export {
   type CloudApi,
+  type CloudApiToken,
+  type CloudApiTokenCreated,
+  type CloudAuditEntry,
   type CloudDevice,
   CloudError,
+  type CloudGrant,
+  type CloudInvite,
+  type CloudInviteCreated,
+  type CloudInvitePreview,
   type CloudMachine,
   type CloudMe,
+  type CloudMember,
+  type CloudOrg,
+  type CloudRole,
+  type CloudServiceAccount,
   type CloudToken,
   DEFAULT_CLOUD_URL,
   type DeviceCode,
@@ -36,6 +47,30 @@ export {
   MachineStates,
   type Machines,
 } from "./machines";
+export {
+  ALL_PERMISSIONS,
+  allowed,
+  type Caller,
+  type CallerPerms,
+  changesWhatRuns,
+  FINE_PERMISSIONS,
+  type FinePermission,
+  grantsNothing,
+  NATIVE_LOCKED,
+  NATIVE_LOCKED_SETTINGS,
+  NATIVE_REFUSAL,
+  nativeLocked,
+  OWNER_CALLER,
+  readPerms,
+  type ServerRef,
+} from "./perms";
+export {
+  type CloudInviteGrant,
+  type GrantTarget,
+  ORG_ROLES,
+  type OrgRole,
+  ROLE_PERMS,
+} from "./teams";
 export { ErrorCode, RpcError, type Transport, toRpcError, type Unsubscribe } from "./transport";
 export {
   CloseCode,

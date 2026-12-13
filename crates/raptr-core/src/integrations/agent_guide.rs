@@ -274,6 +274,7 @@ mod tests {
             blueprint: None,
             java: None,
             ask_before_start: false,
+            protected: false,
         };
         let paper = library::recipe("minecraft/paper").unwrap();
         let text = guide(&paths, &config(&paper), &paper, CLAUDE_FILE);

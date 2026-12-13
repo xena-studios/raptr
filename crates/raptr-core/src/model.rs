@@ -73,6 +73,10 @@ pub struct ServerConfig {
     /// says yes once before its first start, since that runs its programs as them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ask_before_start: bool,
+    /// Protected (a production server): kill, delete, restore and version changes only
+    /// for owners and admins, and power actions through Raptr Cloud need a reason.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protected: bool,
 }
 
 /// Java's heap and extra flags for a server.

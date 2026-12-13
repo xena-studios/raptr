@@ -7,7 +7,10 @@ import { requireAuth } from "./auth.ts";
 import type { AppEnv, Env } from "./env.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { deviceRoutes } from "./routes/devices.ts";
+import { inviteRoutes } from "./routes/invites.ts";
 import { machineRoutes } from "./routes/machines.ts";
+import { AUDIT_DAYS, orgRoutes } from "./routes/orgs.ts";
+import { tokenRoutes } from "./routes/tokens.ts";
 import { ApiError, appOrigins, now, signingKey } from "./util.ts";
 
 export { MachineRelay } from "./relay.ts";
@@ -18,7 +21,7 @@ app.use("/v1/*", async (c, next) => {
   const handler = cors({
     origin: (origin) => (appOrigins(c.env).includes(origin) ? origin : null),
     credentials: true,
-    allowMethods: ["GET", "POST", "PATCH", "DELETE"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     allowHeaders: ["Content-Type", "Authorization", "X-Raptr"],
     maxAge: 600,
   });
@@ -75,6 +78,9 @@ app.get("/v1/me", requireAuth, async (c) => {
 app.route("/v1/auth", authRoutes);
 app.route("/v1", deviceRoutes);
 app.route("/v1", machineRoutes);
+app.route("/v1", orgRoutes);
+app.route("/v1", inviteRoutes);
+app.route("/v1", tokenRoutes);
 
 app.notFound((c) => c.json({ error: "not_found", message: "No such endpoint." }, 404));
 
@@ -88,7 +94,8 @@ app.onError((err, c) => {
   return c.json({ error: "internal", message: "Something went wrong on our side." }, 500);
 });
 
-/** Hourly: drop expired codes, challenges, sessions and rate-limit windows. */
+/** Hourly: drop expired codes, challenges, sessions, invites and rate-limit windows, and
+ *  audit rows past 90 days. */
 export async function cleanup(env: Env): Promise<void> {
   const t = now();
   const db = env.DB;
@@ -103,6 +110,8 @@ export async function cleanup(env: Env): Promise<void> {
     db.prepare("DELETE FROM device_codes WHERE expires_at < ?").bind(t),
     db.prepare("DELETE FROM challenges WHERE expires_at < ?").bind(t),
     db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(t),
+    db.prepare("DELETE FROM invites WHERE expires_at < ?").bind(t),
+    db.prepare("DELETE FROM audit WHERE at < ?").bind(t - AUDIT_DAYS * 86400),
     // The longest rate-limit window is an hour.
     db.prepare("DELETE FROM rate_limits WHERE window < ?").bind(t - 7200),
   ]);

@@ -38,6 +38,7 @@ import { queryClient } from "@/lib/queries";
 import { webBuild } from "@/lib/raptr";
 import { type Prefer, setPrefer, usePrefer } from "@/lib/twins";
 import { LinkThisComputer } from "./link-computer";
+import { Organisations } from "./orgs";
 
 /** How this app signs in: passkeys in a browser, the system browser from the desktop. */
 function useBackendKind() {
@@ -74,6 +75,7 @@ export function CloudSettings() {
           <SignIn />
         )}
       </Section>
+      {me.data && <Organisations />}
       {me.data && !webBuild && <LinkThisComputer />}
       {me.data && <Devices />}
       {me.data && !webBuild && <PreferSetting />}
@@ -162,7 +164,7 @@ function PasskeySignIn({ className }: { className?: string }) {
         <Field
           label="Your name"
           htmlFor="cloud-name"
-          help="Shown to you, and to your team later. A passkey is made on this device."
+          help="Shown to you, and to people you work with. A passkey is made on this device."
         >
           <Input
             id="cloud-name"

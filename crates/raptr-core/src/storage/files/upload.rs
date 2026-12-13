@@ -663,8 +663,11 @@ mod tests {
             .unwrap_err();
         assert!(refused.to_string().contains("too big"), "{refused}");
         // More than the disk has free.
-        if let Some(free) = crate::server::tools::free_space(&paths.temp()) {
-            let size = free.saturating_sub(FREE_MARGIN / 2).min(MAX_SIZE);
+        // (Only when the disk, not the size cap, is the limit.)
+        if let Some(free) = crate::server::tools::free_space(&paths.temp())
+            && free.saturating_sub(FREE_MARGIN / 2) <= MAX_SIZE
+        {
+            let size = free.saturating_sub(FREE_MARGIN / 2);
             assert!(
                 uploads
                     .begin(&paths, ME, "smp", "big.bin", size, false)

@@ -257,6 +257,14 @@ impl Core {
         settings::save(&self.inner.paths, &settings)
     }
 
+    /// Protect this server (see [`crate::ServerConfig::protected`]).
+    pub fn set_protected(&self, id: &str, on: bool) -> Result<()> {
+        self.inner.modify_config(id, |config| {
+            config.protected = on;
+            Ok(())
+        })
+    }
+
     /// Start this server whenever Raptr opens.
     pub fn set_autostart(&self, id: &str, on: bool) -> Result<()> {
         self.inner.modify_config(id, |config| {
