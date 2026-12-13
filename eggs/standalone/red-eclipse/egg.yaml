@@ -53,5 +53,9 @@ raptr:
   port:
     default: 28801
     protocol: udp
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/red-eclipse
+  license: MIT
   credits:
   - Written for Raptr.

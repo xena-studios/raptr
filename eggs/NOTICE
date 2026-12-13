@@ -19,6 +19,16 @@ Based on eggs from:
   pelican-eggs/software           https://github.com/pelican-eggs/software
   pelican-eggs/chatbots           https://github.com/pelican-eggs/chatbots
 
+Their copyright notices:
+
+  pterodactyl/game-eggs, pterodactyl/application-eggs:
+    Copyright (c) 2024 Pterodactyl team and contributors
+  pterodactyl/generic-eggs, pelican-eggs/minecraft, pelican-eggs/generic,
+  pelican-eggs/voice, pelican-eggs/software, pelican-eggs/chatbots:
+    Copyright (c) 2018 Michael Parker <parker@parkervcp.com> and Contributors
+  pelican-eggs/games-steamcmd, pelican-eggs/games-standalone:
+    Copyright (c) 2024 Michael Parker <parker@parkervcp.com> and Contributors
+
 Their licence:
 
   MIT License
