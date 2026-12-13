@@ -62,8 +62,23 @@ pub(crate) fn install_tls_provider() {
 }
 
 /// Never backed up or restored: the server's own settings and PID file (and Raptr
-/// Desktop's names for them, in servers imported from it).
-pub(crate) const SKIP: &[&str] = &["raptr.toml", "raptr.pid"];
+/// Desktop's names for them, in servers imported from it), and the restore marker.
+pub(crate) const SKIP: &[&str] = &["raptr.toml", "raptr.pid", RESTORING];
+
+/// In the server's folder while a whole backup is put back, holding which one ("Dec 6,
+/// 9:30 PM"): one left at launch means Raptr closed part way through.
+pub(crate) const RESTORING: &str = ".raptr-restoring";
+
+/// What to say about a server whose restore was cut short, if one was.
+pub(crate) fn restore_cut_short(paths: &Paths, id: &str) -> Option<String> {
+    let when = std::fs::read_to_string(paths.server(id).join(RESTORING)).ok()?;
+    let when = when.trim();
+    Some(format!(
+        "Raptr closed while restoring the backup of {when}, so some files may not be back. \
+         Restore it again, or restore \"Before restoring the backup of {when}\", from the \
+         Backups tab."
+    ))
+}
 
 /// Where a server's backup keeps its databases' dumps: `.raptr-databases/<host>/<name>.sql`
 /// (plain SQL, so unchanged parts are stored once across backups). Never one of the

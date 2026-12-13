@@ -257,6 +257,10 @@ impl Core {
                          (PID {pid}) may still be running. End it before starting the server again."
                     )),
                 )
+            } else if let Some(message) =
+                crate::storage::backup::restore_cut_short(&paths, &config.id)
+            {
+                (ServerState::Crashed, Some(message))
             } else {
                 (ServerState::Offline, None)
             };

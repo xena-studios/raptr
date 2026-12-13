@@ -693,24 +693,31 @@ async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()>
     .await?;
 
     inner.say(id, format!("Restoring the backup of {when}…"));
+    let marker = inner.paths.server(id).join(super::RESTORING);
     let result = {
         let (paths, id, name) = (inner.paths.clone(), id.to_string(), name.clone());
         let folder = inner.paths.server(&id);
         let skip = inner.backup_skip(&id);
-        tokio::task::spawn_blocking(move || restore_all(&paths, &id, &name, &folder, &skip))
-            .await
-            .map_err(|e| Error::Other(format!("restore task failed: {e}")))
-            .and_then(|r| r)
-            .map_err(|e| {
-                Error::Other(format!(
-                    "{}. If files are missing now, restore the backup \"Before restoring \
+        let (marker, label) = (marker.clone(), when.clone());
+        tokio::task::spawn_blocking(move || {
+            // Kept if Raptr closes (or the restore fails) part way, to say so at launch.
+            crate::storage::store::write_atomic(&marker, label.as_bytes())?;
+            restore_all(&paths, &id, &name, &folder, &skip)
+        })
+        .await
+        .map_err(|e| Error::Other(format!("restore task failed: {e}")))
+        .and_then(|r| r)
+        .map_err(|e| {
+            Error::Other(format!(
+                "{}. If files are missing now, restore the backup \"Before restoring \
                      the backup of {when}\" from the Backups tab.",
-                    e.to_string().trim_end_matches('.')
-                ))
-            })
+                e.to_string().trim_end_matches('.')
+            ))
+        })
     };
     match &result {
         Ok(()) => {
+            let _ = std::fs::remove_file(&marker);
             inner.say(id, "Restored.".into());
             inner.log(
                 id,

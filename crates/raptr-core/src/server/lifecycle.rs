@@ -257,6 +257,12 @@ impl Inner {
             entry.state = ServerState::Starting;
             entry.last_error = None;
         }
+        // Started as it is: a restore cut short isn't mentioned again.
+        let _ = std::fs::remove_file(
+            self.paths
+                .server(id)
+                .join(crate::storage::backup::RESTORING),
+        );
         self.note_power(id, None);
         self.clear_diagnosis(id);
         self.emit(Event::StateChanged {
