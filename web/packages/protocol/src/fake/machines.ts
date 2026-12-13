@@ -198,9 +198,9 @@ export class FakeMachines implements Machines {
           await this.wait(250);
           this.local.emitEvent({
             type: "machine_output",
-            id: machine.id,
+            machine: machine.id,
             line,
-          } as unknown as Event);
+          });
         }
         host.installed = true;
         host.running = true;
@@ -223,9 +223,9 @@ export class FakeMachines implements Machines {
           await this.wait(250);
           this.local.emitEvent({
             type: "machine_output",
-            id: machine.id,
+            machine: machine.id,
             line,
-          } as unknown as Event);
+          });
         }
         if (engine) engine.version = this.local.version;
         this.connect(machine.id);
@@ -313,7 +313,7 @@ export class FakeMachines implements Machines {
   }
 
   private changed(): void {
-    this.local.emitEvent({ type: "machines_changed" } as unknown as Event);
+    this.local.emitEvent({ type: "machines_changed" });
   }
 
   private wait(ms: number): Promise<void> {

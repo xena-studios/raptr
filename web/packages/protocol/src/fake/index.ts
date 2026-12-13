@@ -1407,7 +1407,11 @@ export class FakeEngine implements Transport {
       pid: 0,
       data_dir: "/fake",
       methods: Object.keys(this.handlers),
-      machine: { name: "fake-mac", os: "macos", arch: "aarch64" },
+      machine: {
+        name: this.hostname,
+        os: this.hostname === "studio" ? "macos" : "linux",
+        arch: "aarch64",
+      },
     }),
     show_window: () => ({ shown: true }),
     list_servers: () => [...this.servers.values()].map((s) => this.summary(s)),
@@ -2933,8 +2937,12 @@ export class FakeEngine implements Transport {
       ...this.databases.doctor(),
     ],
     // Chunked files: uploads land in the fake server's files as text.
-    file_upload_begin: ({ id, path, size }) => {
-      this.server(id);
+    file_upload_begin: ({ id, path, size, overwrite }) => {
+      if (this.server(id).files.has(path) && !overwrite)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "There's already a file there. Upload again to replace it.",
+        );
       const upload = `up-${++this.uploadSeq}`;
       this.uploads.set(upload, { id, path, size, data: "" });
       return { upload, chunk_size: 1024 * 1024, path };
@@ -2947,6 +2955,8 @@ export class FakeEngine implements Transport {
     },
     file_upload_chunk: ({ upload, offset, data }) => {
       const up = this.upload(upload);
+      // An empty chunk only asks how much has arrived (to resume).
+      if (!data) return { received: up.data.length };
       const bytes = atob(data);
       if (offset > up.data.length)
         throw new RpcError(ErrorCode.Failed, `only ${up.data.length} bytes have arrived`);
