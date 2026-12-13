@@ -524,4 +524,112 @@ fn a_patch_update_cut_short_is_finished_or_rolled_back() {
     )
     .unwrap();
     assert_eq!(values(&out), ["one"]);
+    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+        .unwrap();
+    drop(core);
+
+    // Going back that fails (its checks fail even with the backup in): starts are
+    // refused, but the backup it names can be restored, and then it starts.
+    let failing_going_back = |paths: &Paths| {
+        edit_state(paths, cut_short(true));
+        let core = Core::new(paths.clone()).unwrap();
+        updates::fail_next_check(paths);
+        updates::fail_next_check(paths);
+        let e = core
+            .block_on(core.db_host_power("mariadb", HostAction::Start))
+            .unwrap_err();
+        assert!(e.to_string().contains("Before update to 11.4.14"), "{e}");
+        let p = core.db_host_updates("mariadb").unwrap().progress.unwrap();
+        assert_eq!(p.state, UpdateState::Failed, "{p:?}");
+        core
+    };
+    let core = failing_going_back(&paths);
+    core.block_on(core.restore_db_host("mariadb", &backup.name))
+        .unwrap();
+    let state = std::fs::read_to_string(paths.root().join("databases/state.json")).unwrap();
+    assert!(!state.contains("\"patches\""), "{state}");
+    core.block_on(core.db_host_power("mariadb", HostAction::Restart))
+        .unwrap();
+    let out = run(&core, &db.id, "SELECT v FROM t", Default::default()).unwrap();
+    assert_eq!(values(&out), ["one"]);
+    core.block_on(core.db_host_power("mariadb", HostAction::Stop))
+        .unwrap();
+    drop(core);
+
+    // Or the host deleted, its update with it.
+    let core = failing_going_back(&paths);
+    core.block_on(core.delete_db_host("mariadb")).unwrap();
+    let state = std::fs::read_to_string(paths.root().join("databases/state.json")).unwrap();
+    assert!(!state.contains("\"patches\""), "{state}");
+}
+
+/// A Valkey host started before its users could reload their file restarts to remove a
+/// read-only user, which needs its servers stopped: refused while one runs, the user
+/// stays (for Valkey and for Raptr, password and all), and goes once it's stopped.
+#[test]
+fn a_valkey_reader_stays_until_its_host_can_let_it_go() {
+    if !enabled() {
+        return;
+    }
+    let (dir, core, server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let db = core
+        .block_on(core.create_database_with(
+            Some(DbEngine::Valkey),
+            None,
+            "cache",
+            Some(server.clone()),
+        ))
+        .unwrap();
+    let id = db.id.as_str();
+    let name = host::docker_name(&paths, &db.host);
+    let r = core.block_on(core.add_database_reader(id)).unwrap();
+    let cli = |user: &str, password: &str, args: &[&str]| {
+        let mut all = vec![
+            "exec",
+            "-e",
+            "REDISCLI_AUTH",
+            name.as_str(),
+            "valkey-cli",
+            "--no-auth-warning",
+            "--user",
+            user,
+        ];
+        all.extend_from_slice(args);
+        let out = Command::new("docker")
+            .env("REDISCLI_AUTH", password)
+            .args(&all)
+            .output()
+            .unwrap();
+        text(&out)
+    };
+    // Its users as a host from before have them: without ACL LOAD.
+    let c = core.database_connection(id, None).unwrap();
+    let edited = docker(&[
+        "exec",
+        &name,
+        "sed",
+        "-i",
+        "s/ +acl|load//",
+        "/etc/raptr-users.acl",
+    ]);
+    assert!(edited.status.success(), "{}", text(&edited));
+    assert_eq!(cli(&c.user, &c.password, &["ACL", "LOAD"]), "OK");
+    assert!(cli(&c.user, &c.password, &["ACL", "LOAD"]).contains("NOPERM"));
+
+    let mut console = Vec::new();
+    core.start(&server).unwrap();
+    common::wait_for(&core, raptr_core::ServerState::Running, &mut console);
+    let e = core.block_on(core.remove_database_reader(id)).unwrap_err();
+    assert!(e.to_string().contains("Stop"), "{e}");
+    assert!(core.database_reader(id).unwrap().is_some());
+    let pw = core.database_reader_password(id).unwrap();
+    assert!(!cli(&r.user, &pw, &["GET", "x"]).contains("WRONGPASS"));
+
+    core.stop(&server).unwrap();
+    common::wait_for(&core, raptr_core::ServerState::Offline, &mut console);
+    core.block_on(core.remove_database_reader(id)).unwrap();
+    assert!(core.database_reader(id).unwrap().is_none());
+    assert!(cli(&r.user, &pw, &["GET", "x"]).contains("WRONGPASS"));
 }
