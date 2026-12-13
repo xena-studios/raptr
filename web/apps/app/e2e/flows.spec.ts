@@ -893,7 +893,9 @@ test("databases: a Valkey database's keys", async ({ page }) => {
   await expect(exporting).toContainText("saved as a .rdb snapshot");
   await exporting.getByLabel("Folder or file", { exact: true }).fill("/tmp/exports");
   await exporting.getByRole("button", { name: "Export", exact: true }).click();
-  await expect(page.getByText(/\/tmp\/exports\/smp_cache-.*\.rdb/)).toBeVisible();
+  // In the list of jobs (the toast when it's done names the file too).
+  const jobs = page.getByRole("list", { name: "Imports and exports" });
+  await expect(jobs.getByText(/\/tmp\/exports\/smp_cache-.*\.rdb/)).toBeVisible();
   await expect(page.getByText("Exported smp_cache")).toBeVisible({ timeout: 10_000 });
 
   await page.getByRole("button", { name: "Browse smp_cache" }).click();
