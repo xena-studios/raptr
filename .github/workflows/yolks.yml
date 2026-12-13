@@ -131,3 +131,20 @@ jobs:
             docker buildx imagetools create -t "$image:$tag" "${refs[@]}"
             echo "$image:$tag: $(docker buildx imagetools inspect "$image:$tag" --format '{{json .Manifest.Digest}}')" >> "$GITHUB_STEP_SUMMARY"
           done
+      # A package first pushed while the repository was private stays private, and then
+      # nobody's Raptr can pull it. Check each one as a stranger would.
+      - name: Anyone can pull them
+        env:
+          TAGS: ${{ needs.matrix.outputs.tags }}
+        run: |
+          set -euo pipefail
+          docker logout ghcr.io
+          private=()
+          for image in $(echo "$TAGS" | jq -r '.[].image' | sort -u); do
+            tag="$(echo "$TAGS" | jq -r --arg i "$image" 'map(select(.image == $i))[0].tag')"
+            docker buildx imagetools inspect "$REGISTRY/$image:$tag" >/dev/null 2>&1 || private+=("$image")
+          done
+          if [ "${#private[@]}" -gt 0 ]; then
+            echo "::error::Not public: ${private[*]}. In the organisation's Packages, open each, Package settings → Change visibility → Public."
+            exit 1
+          fi
