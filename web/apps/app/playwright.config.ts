@@ -13,6 +13,9 @@ export default defineConfig({
     baseURL: `http://localhost:${port}`,
     viewport: { width: 1180, height: 760 },
     colorScheme: "dark",
+    // No transitions or animations (the app honours reduced motion): a check or a click
+    // never lands on something half faded in or still moving.
+    reducedMotion: "reduce",
   },
   projects: [
     {
