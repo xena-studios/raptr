@@ -3,7 +3,6 @@
 // repeats folded together, a search, and older entries as you scroll.
 import type { ActivityListResult, ActivitySummaryResult } from "@raptr/protocol";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   Activity as ActivityIcon,
   Archive,
@@ -34,8 +33,8 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { dateTime } from "@/lib/format";
 import { useDebounced } from "@/lib/hooks";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { askAi } from "./diagnosis";
 
@@ -267,6 +266,7 @@ function groupText(entries: Entry[]): string {
 // The page -------------------------------------------------------------------------------
 
 export default function ActivityTab({ server }: { server: ServerDetails }) {
+  const { raptr, q } = useMachine();
   const id = server.id;
   const [only, setOnly] = useState<Kind | null>(null);
   const [search, setSearch] = useState("");
@@ -450,6 +450,7 @@ function Actor({ actor }: { actor: string | null }) {
 }
 
 function Row({ server, entry: e }: { server: ServerDetails; entry: Entry }) {
+  const machine = useMachine();
   const crash = e.kind === "crash";
   const [open, setOpen] = useState(crash);
   const tab = e.tab && TAB_LABEL[e.tab] ? e.tab : null;
@@ -504,9 +505,9 @@ function Row({ server, entry: e }: { server: ServerDetails; entry: Entry }) {
           >
             {e.detail}
           </pre>
-          {crash && (
+          {crash && !machine.remote && (
             <div className="flex gap-1.5">
-              <Button size="xs" variant="outline" onClick={() => void askAi(server.id)}>
+              <Button size="xs" variant="outline" onClick={() => void askAi(machine, server.id)}>
                 <Sparkles data-icon="inline-start" /> Ask AI about it
               </Button>
             </div>

@@ -8,9 +8,8 @@ import { Select } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
+import { useMachine } from "@/lib/machine";
 import { MOTD_COLORS, parseMotd } from "@/lib/motd";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { Part, Row, type Settings, useChange } from "./shared";
@@ -234,6 +233,7 @@ export function VersionPart({
   s: Settings;
   stopped: boolean;
 }) {
+  const { raptr, q } = useMachine();
   const id = server.id;
   const { confirm } = useConfirm();
   const [unstable, setUnstable] = useState(false);

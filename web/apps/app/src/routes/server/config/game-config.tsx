@@ -2,12 +2,12 @@
 // keys Raptr writes into them before each start (a hand edit to one of those is
 // replaced, so it's changed under Settings instead).
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { FileCog, SlidersHorizontal } from "lucide-react";
 import { Section } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { q } from "@/lib/queries";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 
 type ConfigFile = ServerDetails["config_files"][number];
@@ -41,6 +41,7 @@ export default function GameConfig({ server }: { server: ServerDetails }) {
 }
 
 function FileRow({ server, file }: { server: ServerDetails; file: ConfigFile }) {
+  const { q } = useMachine();
   // Whether it's there yet: most games write theirs at the first start.
   const folder = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
   const list = useQuery({ ...q.files(server.id, folder), retry: false });

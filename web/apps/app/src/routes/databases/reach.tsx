@@ -16,8 +16,9 @@ import { toast } from "@/components/ui/toast";
 import { message } from "@/lib/errors";
 import { ago, dateTime } from "@/lib/format";
 import { copyText } from "@/lib/hooks";
+import { type Machine, useMachine } from "@/lib/machine";
 import { canPick, pickPath } from "@/lib/pick";
-import { raptr } from "@/lib/raptr";
+import { saveText } from "@/lib/save";
 import { useAction } from "@/lib/use-action";
 import type { DbHost } from "./shared";
 
@@ -27,10 +28,10 @@ type Entry = Reach["allow"][number];
 
 /** Under ["db-hosts"], so databases_changed refreshes it; and now and then for the count
  *  of refused connections. */
-const reachQuery = (host: string) =>
+const reachQuery = (machine: Machine, host: string) =>
   queryOptions({
     queryKey: ["db-hosts", host, "reach"],
-    queryFn: () => raptr.call("db_host_reach", { id: host }),
+    queryFn: () => machine.raptr.call("db_host_reach", { id: host }),
     refetchInterval: 15_000,
   });
 
@@ -97,7 +98,8 @@ interface Draft {
 }
 
 export function Access({ host: h }: { host: DbHost }) {
-  const reach = useQuery(reachQuery(h.id));
+  const machine = useMachine();
+  const reach = useQuery(reachQuery(machine, h.id));
   const [draft, setDraft] = useState<Draft | null>(null);
   return (
     <Section
@@ -142,6 +144,7 @@ function Status({
   reach: Reach;
   edit: (mode: Mode) => void;
 }) {
+  const { raptr } = useMachine();
   const close = useAction({
     run: () => raptr.call("db_host_reach_set", { id: h.id, mode: "off" }),
     done: (res) => res.message,
@@ -219,9 +222,11 @@ function Status({
 /** How a client on another computer connects: the address, the CA certificate and, per
  *  database, a URL and the engine's own client. */
 function Connect({ host: h, reach: r }: { host: DbHost; reach: Reach }) {
+  const { raptr, remote } = useMachine();
   const ca = useAction({
     run: async () => {
-      if (canPick) {
+      // On another machine, save_to would be a path there: fetch it and save it here.
+      if (canPick && !remote) {
         const [folder] = await pickPath({ folder: true, title: "Save the CA certificate in…" });
         if (!folder) return null;
         const sep = folder.includes("\\") && !folder.includes("/") ? "\\" : "/";
@@ -231,12 +236,9 @@ function Connect({ host: h, reach: r }: { host: DbHost; reach: Reach }) {
         });
       }
       const got = await raptr.call("db_host_ca", { id: h.id });
-      const url = URL.createObjectURL(new Blob([got.pem], { type: "application/x-pem-file" }));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = got.file_name;
-      a.click();
-      URL.revokeObjectURL(url);
+      const where = await saveText(got.file_name, got.pem);
+      if (where === false) return null;
+      if (where) return { ...got, saved_to: where };
       return got;
     },
     done: (got) => (got?.saved_to ? `Saved ${got.saved_to}` : got ? "Downloaded" : undefined),
@@ -345,6 +347,7 @@ function Edit({
   draft: Draft;
   setDraft: (d: Draft | null) => void;
 }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const [address, setAddress] = useState("");
   const [note, setNote] = useState("");

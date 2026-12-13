@@ -35,8 +35,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
-import { q, queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { type Machine, useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 
@@ -48,6 +47,7 @@ type DbChange = Preview["databases"][number];
 /** A server's link and, when linked, what a sync would change (fetched at most every
  *  five minutes, since it fetches the repo). A finished sync refreshes the preview. */
 export function useBlueprint(id: string) {
+  const { q, queryClient } = useMachine();
   const status = useQuery(q.blueprint(id));
   const linked = status.data?.linked ?? false;
   const preview = useQuery(q.blueprintPreview(id, linked));
@@ -61,7 +61,7 @@ export function useBlueprint(id: string) {
       void queryClient.invalidateQueries({ queryKey: ["blueprint", id, "releases"] });
     }
     seen.current = synced;
-  }, [id, synced]);
+  }, [id, synced, queryClient.invalidateQueries]);
   return { status, linked, preview };
 }
 
@@ -99,12 +99,13 @@ export function hasNews(b: BlueprintStatusResult | undefined): boolean {
 }
 
 /** Opens the sync preview fresh: the blueprint is looked at again. */
-export function lookAgain(id: string) {
-  void queryClient.invalidateQueries({ queryKey: ["blueprint", id, "preview"] });
+export function lookAgain(machine: Machine, id: string) {
+  void machine.queryClient.invalidateQueries({ queryKey: ["blueprint", id, "preview"] });
 }
 
 /** In the server's header: a quiet button when the blueprint has changes to sync. */
 export function BlueprintChanges({ server }: { server: ServerDetails }) {
+  const machine = useMachine();
   const { status, linked, preview } = useBlueprint(server.id);
   const [open, setOpen] = useState(false);
   const news = hasNews(status.data);
@@ -116,7 +117,7 @@ export function BlueprintChanges({ server }: { server: ServerDetails }) {
         size="sm"
         onClick={() => {
           // The preview may be older than the news.
-          if (news && !hasChanges(preview.data)) lookAgain(server.id);
+          if (news && !hasChanges(preview.data)) lookAgain(machine, server.id);
           setOpen(true);
         }}
         title="The blueprint has changes this server doesn't have yet"
@@ -188,6 +189,7 @@ export function SyncDialog({
   open: boolean;
   onClose: () => void;
 }) {
+  const { raptr, q, queryClient } = useMachine();
   const id = server.id;
   const preview = useQuery({ ...q.blueprintPreview(id, true), enabled: open });
   const [take, setTake] = useState<string[]>([]);
@@ -524,6 +526,7 @@ function ChangeLine({ c, children }: { c: Change; children: ReactNode }) {
 
 /** A secret's value: typed in, saved, never shown again. */
 export function SecretInput({ id, secret }: { id: string; secret: Secret }) {
+  const { raptr, queryClient } = useMachine();
   const [value, setValue] = useState("");
   const field = useId();
   const save = useAction({

@@ -30,6 +30,23 @@ export interface HelloResult {
   pid: number;
   data_dir: string;
   methods: string[];
+  /**
+   * The computer this engine runs on.
+   */
+  machine: {
+    /**
+     * Its host name.
+     */
+    name: string;
+    /**
+     * `macos`, `linux` or `windows`.
+     */
+    os: string;
+    /**
+     * `aarch64` or `x86_64`.
+     */
+    arch: string;
+  };
 }
 
 /** Bring the Raptr window forward. */
@@ -8627,6 +8644,443 @@ export interface BlueprintTrustResult {
   }[];
 }
 
+/** Start uploading a file into a server's folder in chunks (for a machine that can't read a path on yours). Send it with file_upload_chunk, then finish with file_upload_end. An upload with no chunk for 10 minutes is dropped. */
+export interface FileUploadBeginParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Where the file goes, relative to the server's folder (its folders are made).
+   */
+  path: string;
+  /**
+   * The file's size in bytes.
+   */
+  size: number;
+  /**
+   * Replace a file already there (otherwise the upload is refused).
+   */
+  overwrite?: boolean;
+}
+
+export interface FileUploadBeginResult {
+  /**
+   * The upload's id, for file_upload_chunk, file_upload_end and file_upload_abort.
+   */
+  upload: string;
+  /**
+   * The most bytes a chunk may carry.
+   */
+  chunk_size: number;
+  /**
+   * Where the file will be once it's finished: relative to the server's folder, or
+   * for a staging upload, the absolute path on the engine's machine to pass to
+   * import_server or egg_import.
+   */
+  path: string;
+}
+
+/** Start uploading a file (a server's .zip, an egg) to the engine's own staging folder, to pass its path to import_server or egg_import once it's finished. Send it like file_upload_begin's. Staged files are removed after a day. */
+export interface StagingUploadBeginParams {
+  /**
+   * The file's name, e.g. `smp.zip` (no folders).
+   */
+  name: string;
+  /**
+   * The file's size in bytes.
+   */
+  size: number;
+}
+
+export interface StagingUploadBeginResult {
+  /**
+   * The upload's id, for file_upload_chunk, file_upload_end and file_upload_abort.
+   */
+  upload: string;
+  /**
+   * The most bytes a chunk may carry.
+   */
+  chunk_size: number;
+  /**
+   * Where the file will be once it's finished: relative to the server's folder, or
+   * for a staging upload, the absolute path on the engine's machine to pass to
+   * import_server or egg_import.
+   */
+  path: string;
+}
+
+/** Send the next part of an upload (at most chunk_size bytes, base64). Returns how much has arrived; to resume after a broken connection, send an empty chunk at offset 0 to learn where to carry on. */
+export interface FileUploadChunkParams {
+  /**
+   * The upload's id, from file_upload_begin.
+   */
+  upload: string;
+  /**
+   * Where these bytes start in the file. Sending bytes already received again is
+   * harmless; an empty chunk at offset 0 just asks how much has arrived (to resume).
+   */
+  offset: number;
+  /**
+   * The bytes, base64 (at most chunk_size of them).
+   */
+  data: string;
+}
+
+export interface FileUploadChunkResult {
+  /**
+   * How many bytes have arrived: the offset to send next.
+   */
+  received: number;
+}
+
+/** Finish an upload: checks its size and SHA-256, then puts the file in place. */
+export interface FileUploadEndParams {
+  /**
+   * The upload's id, from file_upload_begin.
+   */
+  upload: string;
+  /**
+   * The whole file's SHA-256, in hex: it's checked before the file is put in place.
+   */
+  sha256: string;
+}
+
+export interface FileUploadEndResult {
+  /**
+   * Where the file is now (as in file_upload_begin's result).
+   */
+  path: string;
+}
+
+/** Stop an upload and throw away what had arrived. */
+export interface FileUploadAbortParams {
+  /**
+   * The upload's id, from file_upload_begin.
+   */
+  upload: string;
+}
+
+export interface FileUploadAbortResult {
+  /**
+   * False if there was no such upload (it had finished, or expired).
+   */
+  aborted: boolean;
+}
+
+/** Read part of a file in a server's folder (up to 1 MiB, base64), to download it in chunks. */
+export interface FileDownloadParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The file, relative to the server's folder.
+   */
+  path: string;
+  /**
+   * Where to start reading, in bytes (default 0).
+   */
+  offset?: number;
+  /**
+   * How many bytes to read (default and most: 1 MiB).
+   */
+  length?: number | null;
+}
+
+export interface FileDownloadResult {
+  /**
+   * The bytes read, base64.
+   */
+  data: string;
+  /**
+   * The whole file's size in bytes.
+   */
+  size: number;
+  /**
+   * Whether this chunk reaches the end of the file.
+   */
+  eof: boolean;
+}
+
+/** This computer and the machines added to Raptr (reached over SSH), with how each is reached. */
+/**
+ * No parameters.
+ */
+export interface MachinesListParams {}
+
+export type MachinesListResult = {
+  /**
+   * Its id: `local` for this computer.
+   */
+  id: string;
+  /**
+   * Its name, to show.
+   */
+  name: string;
+  /**
+   * This computer (the engine answering).
+   */
+  local: boolean;
+  /**
+   * How it's reached; none for this computer.
+   */
+  ssh: {
+    /**
+     * A host name, an address, or a `Host` from ~/.ssh/config.
+     */
+    host: string;
+    /**
+     * The user to sign in as (default: ssh's, from ~/.ssh/config or your own name).
+     */
+    user?: string | null;
+    /**
+     * The SSH port (default: ssh's, usually 22).
+     */
+    port?: number | null;
+    /**
+     * A private key file to sign in with (default: your SSH agent and usual keys).
+     */
+    identity?: string | null;
+  } | null;
+}[];
+
+/** Add a machine reached over SSH. Its connection is tested first: SSH must sign in without a password prompt (keys or agent). It's added when SSH works, saying whether Raptr is ready there, not installed (machine_install) or not running (machine_start). */
+export interface MachineAddParams {
+  /**
+   * A host name, an address, or a `Host` from ~/.ssh/config. `user@host` works too.
+   */
+  host: string;
+  /**
+   * The user to sign in as (default: ssh's).
+   */
+  user?: string | null;
+  /**
+   * The SSH port (default: ssh's).
+   */
+  port?: number | null;
+  /**
+   * A private key file to sign in with (default: your SSH agent and usual keys).
+   */
+  identity?: string | null;
+  /**
+   * A name to show (default: the host).
+   */
+  name?: string | null;
+}
+
+export interface MachineAddResult {
+  machine: {
+    /**
+     * Its id: `local` for this computer.
+     */
+    id: string;
+    /**
+     * Its name, to show.
+     */
+    name: string;
+    /**
+     * This computer (the engine answering).
+     */
+    local: boolean;
+    /**
+     * How it's reached; none for this computer.
+     */
+    ssh: {
+      /**
+       * A host name, an address, or a `Host` from ~/.ssh/config.
+       */
+      host: string;
+      /**
+       * The user to sign in as (default: ssh's, from ~/.ssh/config or your own name).
+       */
+      user?: string | null;
+      /**
+       * The SSH port (default: ssh's, usually 22).
+       */
+      port?: number | null;
+      /**
+       * A private key file to sign in with (default: your SSH agent and usual keys).
+       */
+      identity?: string | null;
+    } | null;
+  };
+  /**
+   * What a machine said when it was checked.
+   */
+  status: "ready" | "not_installed" | "not_running";
+  /**
+   * The engine's Raptr version, when it answered.
+   */
+  version: string | null;
+  /**
+   * The engine's computer, when it answered.
+   */
+  info: {
+    /**
+     * Its host name.
+     */
+    name: string;
+    /**
+     * `macos`, `linux` or `windows`.
+     */
+    os: string;
+    /**
+     * `aarch64` or `x86_64`.
+     */
+    arch: string;
+  } | null;
+  /**
+   * Whether this app and that engine work together (`ok`, `update_engine` or
+   * `update_app`), when it answered.
+   */
+  compat: ("ok" | "update_engine" | "update_app") | null;
+}
+
+/** Rename a machine. */
+export interface MachineRenameParams {
+  /**
+   * The machine's id, from machines_list.
+   */
+  id: string;
+  /**
+   * Its new name.
+   */
+  name: string;
+}
+
+export interface MachineRenameResult {
+  /**
+   * Its id: `local` for this computer.
+   */
+  id: string;
+  /**
+   * Its name, to show.
+   */
+  name: string;
+  /**
+   * This computer (the engine answering).
+   */
+  local: boolean;
+  /**
+   * How it's reached; none for this computer.
+   */
+  ssh: {
+    /**
+     * A host name, an address, or a `Host` from ~/.ssh/config.
+     */
+    host: string;
+    /**
+     * The user to sign in as (default: ssh's, from ~/.ssh/config or your own name).
+     */
+    user?: string | null;
+    /**
+     * The SSH port (default: ssh's, usually 22).
+     */
+    port?: number | null;
+    /**
+     * A private key file to sign in with (default: your SSH agent and usual keys).
+     */
+    identity?: string | null;
+  } | null;
+}
+
+/** Forget a machine. Nothing on it changes: its servers keep running there. */
+export interface MachineRemoveParams {
+  /**
+   * The machine's id, from machines_list.
+   */
+  id: string;
+}
+
+export interface MachineRemoveResult {
+  removed: boolean;
+}
+
+/** Install Raptr on a machine over SSH (raptr.dev/install.sh with --service, so it starts with the machine), its output arriving as machine_output events. */
+export interface MachineInstallParams {
+  /**
+   * The machine's id, from machines_list.
+   */
+  id: string;
+}
+
+/**
+ * How a command run on a machine over SSH went (its lines also came as
+ * `machine_output` events while it ran).
+ */
+export interface MachineInstallResult {
+  ok: boolean;
+  /**
+   * Its exit code, when it exited.
+   */
+  code: number | null;
+  /**
+   * What went wrong, in plain words, when it failed.
+   */
+  error: string | null;
+  /**
+   * Its last lines of output.
+   */
+  output: string[];
+}
+
+/** Start Raptr on a machine over SSH (its service if it has one, or raptr serve in the background). */
+export interface MachineStartParams {
+  /**
+   * The machine's id, from machines_list.
+   */
+  id: string;
+}
+
+/**
+ * How a command run on a machine over SSH went (its lines also came as
+ * `machine_output` events while it ran).
+ */
+export interface MachineStartResult {
+  ok: boolean;
+  /**
+   * Its exit code, when it exited.
+   */
+  code: number | null;
+  /**
+   * What went wrong, in plain words, when it failed.
+   */
+  error: string | null;
+  /**
+   * Its last lines of output.
+   */
+  output: string[];
+}
+
+/** Update Raptr on a machine over SSH (raptr update, which restarts its service), its output arriving as machine_output events. */
+export interface MachineUpdateParams {
+  /**
+   * The machine's id, from machines_list.
+   */
+  id: string;
+}
+
+/**
+ * How a command run on a machine over SSH went (its lines also came as
+ * `machine_output` events while it ran).
+ */
+export interface MachineUpdateResult {
+  ok: boolean;
+  /**
+   * Its exit code, when it exited.
+   */
+  code: number | null;
+  /**
+   * What went wrong, in plain words, when it failed.
+   */
+  error: string | null;
+  /**
+   * Its last lines of output.
+   */
+  output: string[];
+}
+
 /** Something that happened in the engine, pushed to subscribers. */
 /**
  * Something that happened in the engine, pushed to subscribers.
@@ -8884,208 +9338,245 @@ export type Event =
       ok: boolean;
     }
   | {
+      type: "machines_changed";
+    }
+  | {
+      type: "machine_output";
+      machine: string;
+      line: string;
+    }
+  | {
       type: "lagged";
       missed: number;
     };
 
 /** Every method: its parameters and result. */
 export interface Methods {
-  hello: { params: HelloParams; result: HelloResult; readOnly: true; destructive: false };
-  show_window: { params: ShowWindowParams; result: ShowWindowResult; readOnly: false; destructive: false };
-  list_servers: { params: ListServersParams; result: ListServersResult; readOnly: true; destructive: false };
-  server_status: { params: ServerStatusParams; result: ServerStatusResult; readOnly: true; destructive: false };
-  eggs_search: { params: EggsSearchParams; result: EggsSearchResult; readOnly: true; destructive: false };
-  versions: { params: VersionsParams; result: VersionsResult; readOnly: true; destructive: false };
-  create_server: { params: CreateServerParams; result: CreateServerResult; readOnly: false; destructive: false };
-  import_server: { params: ImportServerParams; result: ImportServerResult; readOnly: false; destructive: false };
-  egg_import: { params: EggImportParams; result: EggImportResult; readOnly: false; destructive: false };
-  egg_export: { params: EggExportParams; result: EggExportResult; readOnly: true; destructive: false };
-  delete_server: { params: DeleteServerParams; result: DeleteServerResult; readOnly: false; destructive: true };
-  start: { params: StartParams; result: StartResult; readOnly: false; destructive: false };
-  start_without_databases: { params: StartWithoutDatabasesParams; result: StartWithoutDatabasesResult; readOnly: false; destructive: false };
-  stop: { params: StopParams; result: StopResult; readOnly: false; destructive: false };
-  restart: { params: RestartParams; result: RestartResult; readOnly: false; destructive: false };
-  kill: { params: KillParams; result: KillResult; readOnly: false; destructive: false };
-  send_command: { params: SendCommandParams; result: SendCommandResult; readOnly: false; destructive: false };
-  console_tail: { params: ConsoleTailParams; result: ConsoleTailResult; readOnly: true; destructive: false };
-  list_files: { params: ListFilesParams; result: ListFilesResult; readOnly: true; destructive: false };
-  read_file: { params: ReadFileParams; result: ReadFileResult; readOnly: true; destructive: false };
-  write_file: { params: WriteFileParams; result: WriteFileResult; readOnly: false; destructive: false };
-  delete_file: { params: DeleteFileParams; result: DeleteFileResult; readOnly: false; destructive: true };
-  addons_search: { params: AddonsSearchParams; result: AddonsSearchResult; readOnly: true; destructive: false };
-  addon_project: { params: AddonProjectParams; result: AddonProjectResult; readOnly: true; destructive: false };
-  addon_categories: { params: AddonCategoriesParams; result: AddonCategoriesResult; readOnly: true; destructive: false };
-  addons_install: { params: AddonsInstallParams; result: AddonsInstallResult; readOnly: false; destructive: false };
-  addons_list: { params: AddonsListParams; result: AddonsListResult; readOnly: true; destructive: false };
-  game_mods_search: { params: GameModsSearchParams; result: GameModsSearchResult; readOnly: true; destructive: false };
-  game_mods_list: { params: GameModsListParams; result: GameModsListResult; readOnly: true; destructive: false };
-  game_mods_install: { params: GameModsInstallParams; result: GameModsInstallResult; readOnly: false; destructive: false };
-  game_mods_remove: { params: GameModsRemoveParams; result: GameModsRemoveResult; readOnly: false; destructive: true };
-  game_worlds_list: { params: GameWorldsListParams; result: GameWorldsListResult; readOnly: true; destructive: false };
-  game_world_switch: { params: GameWorldSwitchParams; result: GameWorldSwitchResult; readOnly: false; destructive: false };
-  game_world_delete: { params: GameWorldDeleteParams; result: GameWorldDeleteResult; readOnly: false; destructive: true };
-  workshop_list: { params: WorkshopListParams; result: WorkshopListResult; readOnly: true; destructive: false };
-  workshop_set: { params: WorkshopSetParams; result: WorkshopSetResult; readOnly: false; destructive: false };
-  db_hosts_list: { params: DbHostsListParams; result: DbHostsListResult; readOnly: true; destructive: false };
-  db_host_create: { params: DbHostCreateParams; result: DbHostCreateResult; readOnly: false; destructive: false };
-  db_host_power: { params: DbHostPowerParams; result: DbHostPowerResult; readOnly: false; destructive: false };
-  db_host_settings: { params: DbHostSettingsParams; result: DbHostSettingsResult; readOnly: false; destructive: false };
-  db_host_delete: { params: DbHostDeleteParams; result: DbHostDeleteResult; readOnly: false; destructive: true };
-  db_host_logs: { params: DbHostLogsParams; result: DbHostLogsResult; readOnly: true; destructive: false };
-  db_host_keep_data: { params: DbHostKeepDataParams; result: DbHostKeepDataResult; readOnly: false; destructive: false };
-  db_host_reach: { params: DbHostReachParams; result: DbHostReachResult; readOnly: true; destructive: false };
-  db_host_reach_set: { params: DbHostReachSetParams; result: DbHostReachSetResult; readOnly: false; destructive: false };
-  db_host_ca: { params: DbHostCaParams; result: DbHostCaResult; readOnly: false; destructive: false };
-  db_host_backups: { params: DbHostBackupsParams; result: DbHostBackupsResult; readOnly: true; destructive: false };
-  db_host_backup: { params: DbHostBackupParams; result: DbHostBackupResult; readOnly: false; destructive: false };
-  db_host_restore: { params: DbHostRestoreParams; result: DbHostRestoreResult; readOnly: false; destructive: true };
-  db_host_updates: { params: DbHostUpdatesParams; result: DbHostUpdatesResult; readOnly: true; destructive: false };
-  db_host_update: { params: DbHostUpdateParams; result: DbHostUpdateResult; readOnly: false; destructive: false };
-  db_host_go_back: { params: DbHostGoBackParams; result: DbHostGoBackResult; readOnly: false; destructive: true };
-  databases_list: { params: DatabasesListParams; result: DatabasesListResult; readOnly: true; destructive: false };
-  database_create: { params: DatabaseCreateParams; result: DatabaseCreateResult; readOnly: false; destructive: false };
-  database_delete: { params: DatabaseDeleteParams; result: DatabaseDeleteResult; readOnly: false; destructive: true };
-  database_link: { params: DatabaseLinkParams; result: DatabaseLinkResult; readOnly: false; destructive: false };
-  database_unlink: { params: DatabaseUnlinkParams; result: DatabaseUnlinkResult; readOnly: false; destructive: false };
-  database_connection: { params: DatabaseConnectionParams; result: DatabaseConnectionResult; readOnly: true; destructive: false };
-  database_password: { params: DatabasePasswordParams; result: DatabasePasswordResult; readOnly: false; destructive: false };
-  database_password_rotate: { params: DatabasePasswordRotateParams; result: DatabasePasswordRotateResult; readOnly: false; destructive: false };
-  database_plugins: { params: DatabasePluginsParams; result: DatabasePluginsResult; readOnly: true; destructive: false };
-  database_use_plugin: { params: DatabaseUsePluginParams; result: DatabaseUsePluginResult; readOnly: false; destructive: false };
-  database_backups: { params: DatabaseBackupsParams; result: DatabaseBackupsResult; readOnly: true; destructive: false };
-  database_restore: { params: DatabaseRestoreParams; result: DatabaseRestoreResult; readOnly: false; destructive: true };
-  database_import: { params: DatabaseImportParams; result: DatabaseImportResult; readOnly: false; destructive: true };
-  database_export: { params: DatabaseExportParams; result: DatabaseExportResult; readOnly: false; destructive: false };
-  database_jobs: { params: DatabaseJobsParams; result: DatabaseJobsResult; readOnly: true; destructive: false };
-  database_job_cancel: { params: DatabaseJobCancelParams; result: DatabaseJobCancelResult; readOnly: false; destructive: false };
-  db_host_metrics: { params: DbHostMetricsParams; result: DbHostMetricsResult; readOnly: true; destructive: false };
-  db_host_activity: { params: DbHostActivityParams; result: DbHostActivityResult; readOnly: true; destructive: false };
-  database_tables: { params: DatabaseTablesParams; result: DatabaseTablesResult; readOnly: true; destructive: false };
-  database_table: { params: DatabaseTableParams; result: DatabaseTableResult; readOnly: true; destructive: false };
-  database_rows: { params: DatabaseRowsParams; result: DatabaseRowsResult; readOnly: true; destructive: false };
-  database_row_save: { params: DatabaseRowSaveParams; result: DatabaseRowSaveResult; readOnly: false; destructive: false };
-  database_row_delete: { params: DatabaseRowDeleteParams; result: DatabaseRowDeleteResult; readOnly: false; destructive: true };
-  database_query: { params: DatabaseQueryParams; result: DatabaseQueryResult; readOnly: false; destructive: false };
-  database_queries: { params: DatabaseQueriesParams; result: DatabaseQueriesResult; readOnly: true; destructive: false };
-  database_query_kill: { params: DatabaseQueryKillParams; result: DatabaseQueryKillResult; readOnly: false; destructive: false };
-  database_keys: { params: DatabaseKeysParams; result: DatabaseKeysResult; readOnly: true; destructive: false };
-  database_key: { params: DatabaseKeyParams; result: DatabaseKeyResult; readOnly: true; destructive: false };
-  database_key_set: { params: DatabaseKeySetParams; result: DatabaseKeySetResult; readOnly: false; destructive: false };
-  database_key_delete: { params: DatabaseKeyDeleteParams; result: DatabaseKeyDeleteResult; readOnly: false; destructive: true };
-  database_documents: { params: DatabaseDocumentsParams; result: DatabaseDocumentsResult; readOnly: true; destructive: false };
-  database_document_save: { params: DatabaseDocumentSaveParams; result: DatabaseDocumentSaveResult; readOnly: false; destructive: false };
-  database_document_delete: { params: DatabaseDocumentDeleteParams; result: DatabaseDocumentDeleteResult; readOnly: false; destructive: true };
-  database_find: { params: DatabaseFindParams; result: DatabaseFindResult; readOnly: true; destructive: false };
-  database_reader: { params: DatabaseReaderParams; result: DatabaseReaderResult; readOnly: true; destructive: false };
-  database_reader_add: { params: DatabaseReaderAddParams; result: DatabaseReaderAddResult; readOnly: false; destructive: false };
-  database_reader_password: { params: DatabaseReaderPasswordParams; result: DatabaseReaderPasswordResult; readOnly: false; destructive: false };
-  database_reader_rotate: { params: DatabaseReaderRotateParams; result: DatabaseReaderRotateResult; readOnly: false; destructive: false };
-  database_reader_remove: { params: DatabaseReaderRemoveParams; result: DatabaseReaderRemoveResult; readOnly: false; destructive: true };
-  backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false };
-  backup_create: { params: BackupCreateParams; result: BackupCreateResult; readOnly: false; destructive: false };
-  backup_restore: { params: BackupRestoreParams; result: BackupRestoreResult; readOnly: false; destructive: true };
-  backup_files: { params: BackupFilesParams; result: BackupFilesResult; readOnly: true; destructive: false };
-  backup_restore_files: { params: BackupRestoreFilesParams; result: BackupRestoreFilesResult; readOnly: false; destructive: true };
-  backups_overview: { params: BackupsOverviewParams; result: BackupsOverviewResult; readOnly: true; destructive: false };
-  backup_settings_set: { params: BackupSettingsSetParams; result: BackupSettingsSetResult; readOnly: false; destructive: false };
-  backup_copy: { params: BackupCopyParams; result: BackupCopyResult; readOnly: false; destructive: false };
-  backup_label: { params: BackupLabelParams; result: BackupLabelResult; readOnly: false; destructive: false };
-  backup_destinations_list: { params: BackupDestinationsListParams; result: BackupDestinationsListResult; readOnly: true; destructive: false };
-  backup_destination_test: { params: BackupDestinationTestParams; result: BackupDestinationTestResult; readOnly: false; destructive: false };
-  backup_destination_save: { params: BackupDestinationSaveParams; result: BackupDestinationSaveResult; readOnly: false; destructive: false };
-  backup_destination_delete: { params: BackupDestinationDeleteParams; result: BackupDestinationDeleteResult; readOnly: false; destructive: true };
-  update_check: { params: UpdateCheckParams; result: UpdateCheckResult; readOnly: true; destructive: false };
-  update_server: { params: UpdateServerParams; result: UpdateServerResult; readOnly: false; destructive: false };
-  settings_get: { params: SettingsGetParams; result: SettingsGetResult; readOnly: true; destructive: false };
-  players_list: { params: PlayersListParams; result: PlayersListResult; readOnly: true; destructive: false };
-  player_action: { params: PlayerActionParams; result: PlayerActionResult; readOnly: false; destructive: false };
-  worlds_list: { params: WorldsListParams; result: WorldsListResult; readOnly: true; destructive: false };
-  world_switch: { params: WorldSwitchParams; result: WorldSwitchResult; readOnly: false; destructive: false };
-  world_reset: { params: WorldResetParams; result: WorldResetResult; readOnly: false; destructive: true };
-  subscribe: { params: SubscribeParams; result: SubscribeResult; readOnly: true; destructive: false };
-  unsubscribe: { params: UnsubscribeParams; result: UnsubscribeResult; readOnly: true; destructive: false };
-  world_seed: { params: WorldSeedParams; result: WorldSeedResult; readOnly: false; destructive: false };
-  server_settings: { params: ServerSettingsParams; result: ServerSettingsResult; readOnly: true; destructive: false };
-  server_settings_set: { params: ServerSettingsSetParams; result: ServerSettingsSetResult; readOnly: false; destructive: false };
-  change_version: { params: ChangeVersionParams; result: ChangeVersionResult; readOnly: false; destructive: false };
-  reinstall: { params: ReinstallParams; result: ReinstallResult; readOnly: false; destructive: false };
-  disk_usage: { params: DiskUsageParams; result: DiskUsageResult; readOnly: true; destructive: false };
-  file_create: { params: FileCreateParams; result: FileCreateResult; readOnly: false; destructive: false };
-  file_rename: { params: FileRenameParams; result: FileRenameResult; readOnly: false; destructive: false };
-  files_move: { params: FilesMoveParams; result: FilesMoveResult; readOnly: false; destructive: false };
-  file_duplicate: { params: FileDuplicateParams; result: FileDuplicateResult; readOnly: false; destructive: false };
-  files_compress: { params: FilesCompressParams; result: FilesCompressResult; readOnly: false; destructive: false };
-  file_extract: { params: FileExtractParams; result: FileExtractResult; readOnly: false; destructive: false };
-  files_import: { params: FilesImportParams; result: FilesImportResult; readOnly: false; destructive: false };
-  files_export: { params: FilesExportParams; result: FilesExportResult; readOnly: false; destructive: false };
-  files_pull: { params: FilesPullParams; result: FilesPullResult; readOnly: false; destructive: false };
-  transfers_list: { params: TransfersListParams; result: TransfersListResult; readOnly: true; destructive: false };
-  transfer_cancel: { params: TransferCancelParams; result: TransferCancelResult; readOnly: false; destructive: false };
-  sftp_host_key: { params: SftpHostKeyParams; result: SftpHostKeyResult; readOnly: true; destructive: false };
-  files_sftp_import: { params: FilesSftpImportParams; result: FilesSftpImportResult; readOnly: false; destructive: false };
-  trash_list: { params: TrashListParams; result: TrashListResult; readOnly: true; destructive: false };
-  trash_restore: { params: TrashRestoreParams; result: TrashRestoreResult; readOnly: false; destructive: false };
-  trash_purge: { params: TrashPurgeParams; result: TrashPurgeResult; readOnly: false; destructive: true };
-  trash_empty: { params: TrashEmptyParams; result: TrashEmptyResult; readOnly: false; destructive: true };
-  open_path: { params: OpenPathParams; result: OpenPathResult; readOnly: false; destructive: false };
-  backup_delete: { params: BackupDeleteParams; result: BackupDeleteResult; readOnly: false; destructive: true };
-  addon_update: { params: AddonUpdateParams; result: AddonUpdateResult; readOnly: false; destructive: false };
-  addon_set_enabled: { params: AddonSetEnabledParams; result: AddonSetEnabledResult; readOnly: false; destructive: false };
-  addon_remove: { params: AddonRemoveParams; result: AddonRemoveResult; readOnly: false; destructive: true };
-  schedules_list: { params: SchedulesListParams; result: SchedulesListResult; readOnly: true; destructive: false };
-  schedule_templates: { params: ScheduleTemplatesParams; result: ScheduleTemplatesResult; readOnly: true; destructive: false };
-  schedule_preview: { params: SchedulePreviewParams; result: SchedulePreviewResult; readOnly: true; destructive: false };
-  schedule_save: { params: ScheduleSaveParams; result: ScheduleSaveResult; readOnly: false; destructive: false };
-  schedule_set_enabled: { params: ScheduleSetEnabledParams; result: ScheduleSetEnabledResult; readOnly: false; destructive: false };
-  schedule_delete: { params: ScheduleDeleteParams; result: ScheduleDeleteResult; readOnly: false; destructive: true };
-  schedule_run: { params: ScheduleRunParams; result: ScheduleRunResult; readOnly: false; destructive: false };
-  activity_list: { params: ActivityListParams; result: ActivityListResult; readOnly: true; destructive: false };
-  apply_fix: { params: ApplyFixParams; result: ApplyFixResult; readOnly: false; destructive: false };
-  ask_ai: { params: AskAiParams; result: AskAiResult; readOnly: false; destructive: false };
-  network_info: { params: NetworkInfoParams; result: NetworkInfoResult; readOnly: true; destructive: false };
-  connection_test: { params: ConnectionTestParams; result: ConnectionTestResult; readOnly: true; destructive: false };
-  router_info: { params: RouterInfoParams; result: RouterInfoResult; readOnly: true; destructive: false };
-  playit_share: { params: PlayitShareParams; result: PlayitShareResult; readOnly: false; destructive: false };
-  playit_unshare: { params: PlayitUnshareParams; result: PlayitUnshareResult; readOnly: false; destructive: false };
-  network_check: { params: NetworkCheckParams; result: NetworkCheckResult; readOnly: true; destructive: false };
-  port_check: { params: PortCheckParams; result: PortCheckResult; readOnly: true; destructive: false };
-  upnp_mappings: { params: UpnpMappingsParams; result: UpnpMappingsResult; readOnly: true; destructive: false };
-  upnp_forward: { params: UpnpForwardParams; result: UpnpForwardResult; readOnly: false; destructive: false };
-  upnp_unforward: { params: UpnpUnforwardParams; result: UpnpUnforwardResult; readOnly: false; destructive: false };
-  domain_check: { params: DomainCheckParams; result: DomainCheckResult; readOnly: true; destructive: false };
-  server_list_ping: { params: ServerListPingParams; result: ServerListPingResult; readOnly: true; destructive: false };
-  activity_summary: { params: ActivitySummaryParams; result: ActivitySummaryResult; readOnly: true; destructive: false };
-  playit_account: { params: PlayitAccountParams; result: PlayitAccountResult; readOnly: true; destructive: false };
-  playit_link: { params: PlayitLinkParams; result: PlayitLinkResult; readOnly: false; destructive: false };
-  playit_cancel_link: { params: PlayitCancelLinkParams; result: PlayitCancelLinkResult; readOnly: false; destructive: false };
-  playit_unlink: { params: PlayitUnlinkParams; result: PlayitUnlinkResult; readOnly: false; destructive: false };
-  settings_set: { params: SettingsSetParams; result: SettingsSetResult; readOnly: false; destructive: false };
-  tools_list: { params: ToolsListParams; result: ToolsListResult; readOnly: true; destructive: false };
-  ai_tools_list: { params: AiToolsListParams; result: AiToolsListResult; readOnly: true; destructive: false };
-  ai_tool_setup: { params: AiToolSetupParams; result: AiToolSetupResult; readOnly: false; destructive: false };
-  container_engines: { params: ContainerEnginesParams; result: ContainerEnginesResult; readOnly: true; destructive: false };
-  doctor: { params: DoctorParams; result: DoctorResult; readOnly: true; destructive: false };
-  crash_report: { params: CrashReportParams; result: CrashReportResult; readOnly: true; destructive: false };
-  crash_dismiss: { params: CrashDismissParams; result: CrashDismissResult; readOnly: false; destructive: false };
-  blueprint_servers: { params: BlueprintServersParams; result: BlueprintServersResult; readOnly: true; destructive: false };
-  blueprint_link: { params: BlueprintLinkParams; result: BlueprintLinkResult; readOnly: false; destructive: false };
-  blueprint_unlink: { params: BlueprintUnlinkParams; result: BlueprintUnlinkResult; readOnly: false; destructive: false };
-  blueprint_status: { params: BlueprintStatusParams; result: BlueprintStatusResult; readOnly: true; destructive: false };
-  blueprint_preview: { params: BlueprintPreviewParams; result: BlueprintPreviewResult; readOnly: true; destructive: false };
-  blueprint_sync: { params: BlueprintSyncParams; result: BlueprintSyncResult; readOnly: false; destructive: false };
-  blueprint_secret_set: { params: BlueprintSecretSetParams; result: BlueprintSecretSetResult; readOnly: false; destructive: false };
-  blueprint_save: { params: BlueprintSaveParams; result: BlueprintSaveResult; readOnly: false; destructive: false };
-  blueprint_releases: { params: BlueprintReleasesParams; result: BlueprintReleasesResult; readOnly: true; destructive: false };
-  blueprint_pin: { params: BlueprintPinParams; result: BlueprintPinResult; readOnly: false; destructive: false };
-  blueprint_promote: { params: BlueprintPromoteParams; result: BlueprintPromoteResult; readOnly: false; destructive: false };
-  blueprint_create: { params: BlueprintCreateParams; result: BlueprintCreateResult; readOnly: false; destructive: false };
-  blueprint_network: { params: BlueprintNetworkParams; result: BlueprintNetworkResult; readOnly: true; destructive: false };
-  blueprint_network_power: { params: BlueprintNetworkPowerParams; result: BlueprintNetworkPowerResult; readOnly: false; destructive: false };
-  blueprint_dev: { params: BlueprintDevParams; result: BlueprintDevResult; readOnly: false; destructive: false };
-  blueprint_settings: { params: BlueprintSettingsParams; result: BlueprintSettingsResult; readOnly: false; destructive: false };
-  blueprint_trust: { params: BlueprintTrustParams; result: BlueprintTrustResult; readOnly: false; destructive: false };
+  hello: { params: HelloParams; result: HelloResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  show_window: { params: ShowWindowParams; result: ShowWindowResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  list_servers: { params: ListServersParams; result: ListServersResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  server_status: { params: ServerStatusParams; result: ServerStatusResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  eggs_search: { params: EggsSearchParams; result: EggsSearchResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  versions: { params: VersionsParams; result: VersionsResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  create_server: { params: CreateServerParams; result: CreateServerResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  import_server: { params: ImportServerParams; result: ImportServerResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  egg_import: { params: EggImportParams; result: EggImportResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  egg_export: { params: EggExportParams; result: EggExportResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  delete_server: { params: DeleteServerParams; result: DeleteServerResult; readOnly: false; destructive: true; permission: "delete"; localOnly: false };
+  start: { params: StartParams; result: StartResult; readOnly: false; destructive: false; permission: "power"; localOnly: false };
+  start_without_databases: { params: StartWithoutDatabasesParams; result: StartWithoutDatabasesResult; readOnly: false; destructive: false; permission: "power"; localOnly: false };
+  stop: { params: StopParams; result: StopResult; readOnly: false; destructive: false; permission: "power"; localOnly: false };
+  restart: { params: RestartParams; result: RestartResult; readOnly: false; destructive: false; permission: "power"; localOnly: false };
+  kill: { params: KillParams; result: KillResult; readOnly: false; destructive: false; permission: "kill"; localOnly: false };
+  send_command: { params: SendCommandParams; result: SendCommandResult; readOnly: false; destructive: false; permission: "console.send"; localOnly: false };
+  console_tail: { params: ConsoleTailParams; result: ConsoleTailResult; readOnly: true; destructive: false; permission: "console.read"; localOnly: false };
+  list_files: { params: ListFilesParams; result: ListFilesResult; readOnly: true; destructive: false; permission: "files.read"; localOnly: false };
+  read_file: { params: ReadFileParams; result: ReadFileResult; readOnly: true; destructive: false; permission: "files.read"; localOnly: false };
+  write_file: { params: WriteFileParams; result: WriteFileResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  delete_file: { params: DeleteFileParams; result: DeleteFileResult; readOnly: false; destructive: true; permission: "files.write"; localOnly: false };
+  addons_search: { params: AddonsSearchParams; result: AddonsSearchResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  addon_project: { params: AddonProjectParams; result: AddonProjectResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  addon_categories: { params: AddonCategoriesParams; result: AddonCategoriesResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  addons_install: { params: AddonsInstallParams; result: AddonsInstallResult; readOnly: false; destructive: false; permission: "addons"; localOnly: false };
+  addons_list: { params: AddonsListParams; result: AddonsListResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  game_mods_search: { params: GameModsSearchParams; result: GameModsSearchResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  game_mods_list: { params: GameModsListParams; result: GameModsListResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  game_mods_install: { params: GameModsInstallParams; result: GameModsInstallResult; readOnly: false; destructive: false; permission: "addons"; localOnly: false };
+  game_mods_remove: { params: GameModsRemoveParams; result: GameModsRemoveResult; readOnly: false; destructive: true; permission: "addons"; localOnly: false };
+  game_worlds_list: { params: GameWorldsListParams; result: GameWorldsListResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  game_world_switch: { params: GameWorldSwitchParams; result: GameWorldSwitchResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  game_world_delete: { params: GameWorldDeleteParams; result: GameWorldDeleteResult; readOnly: false; destructive: true; permission: "files.write"; localOnly: false };
+  workshop_list: { params: WorkshopListParams; result: WorkshopListResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  workshop_set: { params: WorkshopSetParams; result: WorkshopSetResult; readOnly: false; destructive: false; permission: "addons"; localOnly: false };
+  db_hosts_list: { params: DbHostsListParams; result: DbHostsListResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  db_host_create: { params: DbHostCreateParams; result: DbHostCreateResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  db_host_power: { params: DbHostPowerParams; result: DbHostPowerResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  db_host_settings: { params: DbHostSettingsParams; result: DbHostSettingsResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  db_host_delete: { params: DbHostDeleteParams; result: DbHostDeleteResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  db_host_logs: { params: DbHostLogsParams; result: DbHostLogsResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  db_host_keep_data: { params: DbHostKeepDataParams; result: DbHostKeepDataResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  db_host_reach: { params: DbHostReachParams; result: DbHostReachResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  db_host_reach_set: { params: DbHostReachSetParams; result: DbHostReachSetResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  db_host_ca: { params: DbHostCaParams; result: DbHostCaResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  db_host_backups: { params: DbHostBackupsParams; result: DbHostBackupsResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  db_host_backup: { params: DbHostBackupParams; result: DbHostBackupResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  db_host_restore: { params: DbHostRestoreParams; result: DbHostRestoreResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  db_host_updates: { params: DbHostUpdatesParams; result: DbHostUpdatesResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  db_host_update: { params: DbHostUpdateParams; result: DbHostUpdateResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  db_host_go_back: { params: DbHostGoBackParams; result: DbHostGoBackResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  databases_list: { params: DatabasesListParams; result: DatabasesListResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_create: { params: DatabaseCreateParams; result: DatabaseCreateResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_delete: { params: DatabaseDeleteParams; result: DatabaseDeleteResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  database_link: { params: DatabaseLinkParams; result: DatabaseLinkResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_unlink: { params: DatabaseUnlinkParams; result: DatabaseUnlinkResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_connection: { params: DatabaseConnectionParams; result: DatabaseConnectionResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_password: { params: DatabasePasswordParams; result: DatabasePasswordResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_password_rotate: { params: DatabasePasswordRotateParams; result: DatabasePasswordRotateResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_plugins: { params: DatabasePluginsParams; result: DatabasePluginsResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_use_plugin: { params: DatabaseUsePluginParams; result: DatabaseUsePluginResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_backups: { params: DatabaseBackupsParams; result: DatabaseBackupsResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_restore: { params: DatabaseRestoreParams; result: DatabaseRestoreResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  database_import: { params: DatabaseImportParams; result: DatabaseImportResult; readOnly: false; destructive: true; permission: "admin"; localOnly: true };
+  database_export: { params: DatabaseExportParams; result: DatabaseExportResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  database_jobs: { params: DatabaseJobsParams; result: DatabaseJobsResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_job_cancel: { params: DatabaseJobCancelParams; result: DatabaseJobCancelResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  db_host_metrics: { params: DbHostMetricsParams; result: DbHostMetricsResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  db_host_activity: { params: DbHostActivityParams; result: DbHostActivityResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_tables: { params: DatabaseTablesParams; result: DatabaseTablesResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_table: { params: DatabaseTableParams; result: DatabaseTableResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_rows: { params: DatabaseRowsParams; result: DatabaseRowsResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_row_save: { params: DatabaseRowSaveParams; result: DatabaseRowSaveResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_row_delete: { params: DatabaseRowDeleteParams; result: DatabaseRowDeleteResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  database_query: { params: DatabaseQueryParams; result: DatabaseQueryResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_queries: { params: DatabaseQueriesParams; result: DatabaseQueriesResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_query_kill: { params: DatabaseQueryKillParams; result: DatabaseQueryKillResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_keys: { params: DatabaseKeysParams; result: DatabaseKeysResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_key: { params: DatabaseKeyParams; result: DatabaseKeyResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_key_set: { params: DatabaseKeySetParams; result: DatabaseKeySetResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_key_delete: { params: DatabaseKeyDeleteParams; result: DatabaseKeyDeleteResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  database_documents: { params: DatabaseDocumentsParams; result: DatabaseDocumentsResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_document_save: { params: DatabaseDocumentSaveParams; result: DatabaseDocumentSaveResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_document_delete: { params: DatabaseDocumentDeleteParams; result: DatabaseDocumentDeleteResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  database_find: { params: DatabaseFindParams; result: DatabaseFindResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_reader: { params: DatabaseReaderParams; result: DatabaseReaderResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  database_reader_add: { params: DatabaseReaderAddParams; result: DatabaseReaderAddResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_reader_password: { params: DatabaseReaderPasswordParams; result: DatabaseReaderPasswordResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_reader_rotate: { params: DatabaseReaderRotateParams; result: DatabaseReaderRotateResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  database_reader_remove: { params: DatabaseReaderRemoveParams; result: DatabaseReaderRemoveResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  backups_list: { params: BackupsListParams; result: BackupsListResult; readOnly: true; destructive: false; permission: "backups"; localOnly: false };
+  backup_create: { params: BackupCreateParams; result: BackupCreateResult; readOnly: false; destructive: false; permission: "backups"; localOnly: false };
+  backup_restore: { params: BackupRestoreParams; result: BackupRestoreResult; readOnly: false; destructive: true; permission: "backups.restore"; localOnly: false };
+  backup_files: { params: BackupFilesParams; result: BackupFilesResult; readOnly: true; destructive: false; permission: "backups"; localOnly: false };
+  backup_restore_files: { params: BackupRestoreFilesParams; result: BackupRestoreFilesResult; readOnly: false; destructive: true; permission: "backups.restore"; localOnly: false };
+  backups_overview: { params: BackupsOverviewParams; result: BackupsOverviewResult; readOnly: true; destructive: false; permission: "backups"; localOnly: false };
+  backup_settings_set: { params: BackupSettingsSetParams; result: BackupSettingsSetResult; readOnly: false; destructive: false; permission: "backups"; localOnly: false };
+  backup_copy: { params: BackupCopyParams; result: BackupCopyResult; readOnly: false; destructive: false; permission: "backups"; localOnly: false };
+  backup_label: { params: BackupLabelParams; result: BackupLabelResult; readOnly: false; destructive: false; permission: "backups"; localOnly: false };
+  backup_destinations_list: { params: BackupDestinationsListParams; result: BackupDestinationsListResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  backup_destination_test: { params: BackupDestinationTestParams; result: BackupDestinationTestResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  backup_destination_save: { params: BackupDestinationSaveParams; result: BackupDestinationSaveResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  backup_destination_delete: { params: BackupDestinationDeleteParams; result: BackupDestinationDeleteResult; readOnly: false; destructive: true; permission: "admin"; localOnly: false };
+  update_check: { params: UpdateCheckParams; result: UpdateCheckResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  update_server: { params: UpdateServerParams; result: UpdateServerResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  settings_get: { params: SettingsGetParams; result: SettingsGetResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  players_list: { params: PlayersListParams; result: PlayersListResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  player_action: { params: PlayerActionParams; result: PlayerActionResult; readOnly: false; destructive: false; permission: "console.send"; localOnly: false };
+  worlds_list: { params: WorldsListParams; result: WorldsListResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  world_switch: { params: WorldSwitchParams; result: WorldSwitchResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  world_reset: { params: WorldResetParams; result: WorldResetResult; readOnly: false; destructive: true; permission: "files.write"; localOnly: false };
+  subscribe: { params: SubscribeParams; result: SubscribeResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  unsubscribe: { params: UnsubscribeParams; result: UnsubscribeResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  world_seed: { params: WorldSeedParams; result: WorldSeedResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  server_settings: { params: ServerSettingsParams; result: ServerSettingsResult; readOnly: true; destructive: false; permission: "settings"; localOnly: false };
+  server_settings_set: { params: ServerSettingsSetParams; result: ServerSettingsSetResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  change_version: { params: ChangeVersionParams; result: ChangeVersionResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  reinstall: { params: ReinstallParams; result: ReinstallResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  disk_usage: { params: DiskUsageParams; result: DiskUsageResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  file_create: { params: FileCreateParams; result: FileCreateResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  file_rename: { params: FileRenameParams; result: FileRenameResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  files_move: { params: FilesMoveParams; result: FilesMoveResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  file_duplicate: { params: FileDuplicateParams; result: FileDuplicateResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  files_compress: { params: FilesCompressParams; result: FilesCompressResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  file_extract: { params: FileExtractParams; result: FileExtractResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  files_import: { params: FilesImportParams; result: FilesImportResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  files_export: { params: FilesExportParams; result: FilesExportResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  files_pull: { params: FilesPullParams; result: FilesPullResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  transfers_list: { params: TransfersListParams; result: TransfersListResult; readOnly: true; destructive: false; permission: "files.read"; localOnly: false };
+  transfer_cancel: { params: TransferCancelParams; result: TransferCancelResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  sftp_host_key: { params: SftpHostKeyParams; result: SftpHostKeyResult; readOnly: true; destructive: false; permission: "files.write"; localOnly: false };
+  files_sftp_import: { params: FilesSftpImportParams; result: FilesSftpImportResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  trash_list: { params: TrashListParams; result: TrashListResult; readOnly: true; destructive: false; permission: "files.read"; localOnly: false };
+  trash_restore: { params: TrashRestoreParams; result: TrashRestoreResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  trash_purge: { params: TrashPurgeParams; result: TrashPurgeResult; readOnly: false; destructive: true; permission: "files.write"; localOnly: false };
+  trash_empty: { params: TrashEmptyParams; result: TrashEmptyResult; readOnly: false; destructive: true; permission: "files.write"; localOnly: false };
+  open_path: { params: OpenPathParams; result: OpenPathResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  backup_delete: { params: BackupDeleteParams; result: BackupDeleteResult; readOnly: false; destructive: true; permission: "backups"; localOnly: false };
+  addon_update: { params: AddonUpdateParams; result: AddonUpdateResult; readOnly: false; destructive: false; permission: "addons"; localOnly: false };
+  addon_set_enabled: { params: AddonSetEnabledParams; result: AddonSetEnabledResult; readOnly: false; destructive: false; permission: "addons"; localOnly: false };
+  addon_remove: { params: AddonRemoveParams; result: AddonRemoveResult; readOnly: false; destructive: true; permission: "addons"; localOnly: false };
+  schedules_list: { params: SchedulesListParams; result: SchedulesListResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  schedule_templates: { params: ScheduleTemplatesParams; result: ScheduleTemplatesResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  schedule_preview: { params: SchedulePreviewParams; result: SchedulePreviewResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  schedule_save: { params: ScheduleSaveParams; result: ScheduleSaveResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  schedule_set_enabled: { params: ScheduleSetEnabledParams; result: ScheduleSetEnabledResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  schedule_delete: { params: ScheduleDeleteParams; result: ScheduleDeleteResult; readOnly: false; destructive: true; permission: "settings"; localOnly: false };
+  schedule_run: { params: ScheduleRunParams; result: ScheduleRunResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  activity_list: { params: ActivityListParams; result: ActivityListResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  apply_fix: { params: ApplyFixParams; result: ApplyFixResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  ask_ai: { params: AskAiParams; result: AskAiResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  network_info: { params: NetworkInfoParams; result: NetworkInfoResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  connection_test: { params: ConnectionTestParams; result: ConnectionTestResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  router_info: { params: RouterInfoParams; result: RouterInfoResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  playit_share: { params: PlayitShareParams; result: PlayitShareResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  playit_unshare: { params: PlayitUnshareParams; result: PlayitUnshareResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  network_check: { params: NetworkCheckParams; result: NetworkCheckResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  port_check: { params: PortCheckParams; result: PortCheckResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  upnp_mappings: { params: UpnpMappingsParams; result: UpnpMappingsResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  upnp_forward: { params: UpnpForwardParams; result: UpnpForwardResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  upnp_unforward: { params: UpnpUnforwardParams; result: UpnpUnforwardResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  domain_check: { params: DomainCheckParams; result: DomainCheckResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  server_list_ping: { params: ServerListPingParams; result: ServerListPingResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  activity_summary: { params: ActivitySummaryParams; result: ActivitySummaryResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  playit_account: { params: PlayitAccountParams; result: PlayitAccountResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  playit_link: { params: PlayitLinkParams; result: PlayitLinkResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  playit_cancel_link: { params: PlayitCancelLinkParams; result: PlayitCancelLinkResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  playit_unlink: { params: PlayitUnlinkParams; result: PlayitUnlinkResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  settings_set: { params: SettingsSetParams; result: SettingsSetResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  tools_list: { params: ToolsListParams; result: ToolsListResult; readOnly: true; destructive: false; permission: "admin"; localOnly: true };
+  ai_tools_list: { params: AiToolsListParams; result: AiToolsListResult; readOnly: true; destructive: false; permission: "admin"; localOnly: true };
+  ai_tool_setup: { params: AiToolSetupParams; result: AiToolSetupResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  container_engines: { params: ContainerEnginesParams; result: ContainerEnginesResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  doctor: { params: DoctorParams; result: DoctorResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  crash_report: { params: CrashReportParams; result: CrashReportResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  crash_dismiss: { params: CrashDismissParams; result: CrashDismissResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  blueprint_servers: { params: BlueprintServersParams; result: BlueprintServersResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  blueprint_link: { params: BlueprintLinkParams; result: BlueprintLinkResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  blueprint_unlink: { params: BlueprintUnlinkParams; result: BlueprintUnlinkResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  blueprint_status: { params: BlueprintStatusParams; result: BlueprintStatusResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  blueprint_preview: { params: BlueprintPreviewParams; result: BlueprintPreviewResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  blueprint_sync: { params: BlueprintSyncParams; result: BlueprintSyncResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  blueprint_secret_set: { params: BlueprintSecretSetParams; result: BlueprintSecretSetResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  blueprint_save: { params: BlueprintSaveParams; result: BlueprintSaveResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  blueprint_releases: { params: BlueprintReleasesParams; result: BlueprintReleasesResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  blueprint_pin: { params: BlueprintPinParams; result: BlueprintPinResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  blueprint_promote: { params: BlueprintPromoteParams; result: BlueprintPromoteResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  blueprint_create: { params: BlueprintCreateParams; result: BlueprintCreateResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  blueprint_network: { params: BlueprintNetworkParams; result: BlueprintNetworkResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  blueprint_network_power: { params: BlueprintNetworkPowerParams; result: BlueprintNetworkPowerResult; readOnly: false; destructive: false; permission: "power"; localOnly: false };
+  blueprint_dev: { params: BlueprintDevParams; result: BlueprintDevResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  blueprint_settings: { params: BlueprintSettingsParams; result: BlueprintSettingsResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
+  blueprint_trust: { params: BlueprintTrustParams; result: BlueprintTrustResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  file_upload_begin: { params: FileUploadBeginParams; result: FileUploadBeginResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  staging_upload_begin: { params: StagingUploadBeginParams; result: StagingUploadBeginResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  file_upload_chunk: { params: FileUploadChunkParams; result: FileUploadChunkResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  file_upload_end: { params: FileUploadEndParams; result: FileUploadEndResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  file_upload_abort: { params: FileUploadAbortParams; result: FileUploadAbortResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
+  file_download: { params: FileDownloadParams; result: FileDownloadResult; readOnly: true; destructive: false; permission: "files.read"; localOnly: false };
+  machines_list: { params: MachinesListParams; result: MachinesListResult; readOnly: true; destructive: false; permission: "admin"; localOnly: true };
+  machine_add: { params: MachineAddParams; result: MachineAddResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  machine_rename: { params: MachineRenameParams; result: MachineRenameResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  machine_remove: { params: MachineRemoveParams; result: MachineRemoveResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  machine_install: { params: MachineInstallParams; result: MachineInstallResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  machine_start: { params: MachineStartParams; result: MachineStartResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  machine_update: { params: MachineUpdateParams; result: MachineUpdateResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
 }
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_documents","database_document_save","database_document_delete","database_find","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","unsubscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings","blueprint_trust"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_documents","database_document_save","database_document_delete","database_find","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","unsubscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings","blueprint_trust","file_upload_begin","staging_upload_begin","file_upload_chunk","file_upload_end","file_upload_abort","file_download","machines_list","machine_add","machine_rename","machine_remove","machine_install","machine_start","machine_update"] as const satisfies readonly MethodName[];
+
+/** What a caller must be allowed to do to call a method (decision 0005's permissions). */
+export type Permission = "addons" | "admin" | "backups" | "backups.restore" | "console.read" | "console.send" | "delete" | "files.read" | "files.write" | "kill" | "power" | "settings" | "status";
+
+/** The permission each method needs. */
+export const PERMISSIONS: { readonly [M in MethodName]: Methods[M]["permission"] } = {"hello":"status","show_window":"admin","list_servers":"status","server_status":"status","eggs_search":"status","versions":"status","create_server":"admin","import_server":"admin","egg_import":"admin","egg_export":"status","delete_server":"delete","start":"power","start_without_databases":"power","stop":"power","restart":"power","kill":"kill","send_command":"console.send","console_tail":"console.read","list_files":"files.read","read_file":"files.read","write_file":"files.write","delete_file":"files.write","addons_search":"status","addon_project":"status","addon_categories":"status","addons_install":"addons","addons_list":"status","game_mods_search":"status","game_mods_list":"status","game_mods_install":"addons","game_mods_remove":"addons","game_worlds_list":"status","game_world_switch":"settings","game_world_delete":"files.write","workshop_list":"status","workshop_set":"addons","db_hosts_list":"admin","db_host_create":"admin","db_host_power":"admin","db_host_settings":"admin","db_host_delete":"admin","db_host_logs":"admin","db_host_keep_data":"admin","db_host_reach":"admin","db_host_reach_set":"admin","db_host_ca":"admin","db_host_backups":"admin","db_host_backup":"admin","db_host_restore":"admin","db_host_updates":"admin","db_host_update":"admin","db_host_go_back":"admin","databases_list":"admin","database_create":"admin","database_delete":"admin","database_link":"admin","database_unlink":"admin","database_connection":"admin","database_password":"admin","database_password_rotate":"admin","database_plugins":"admin","database_use_plugin":"admin","database_backups":"admin","database_restore":"admin","database_import":"admin","database_export":"admin","database_jobs":"admin","database_job_cancel":"admin","db_host_metrics":"admin","db_host_activity":"admin","database_tables":"admin","database_table":"admin","database_rows":"admin","database_row_save":"admin","database_row_delete":"admin","database_query":"admin","database_queries":"admin","database_query_kill":"admin","database_keys":"admin","database_key":"admin","database_key_set":"admin","database_key_delete":"admin","database_documents":"admin","database_document_save":"admin","database_document_delete":"admin","database_find":"admin","database_reader":"admin","database_reader_add":"admin","database_reader_password":"admin","database_reader_rotate":"admin","database_reader_remove":"admin","backups_list":"backups","backup_create":"backups","backup_restore":"backups.restore","backup_files":"backups","backup_restore_files":"backups.restore","backups_overview":"backups","backup_settings_set":"backups","backup_copy":"backups","backup_label":"backups","backup_destinations_list":"admin","backup_destination_test":"admin","backup_destination_save":"admin","backup_destination_delete":"admin","update_check":"status","update_server":"settings","settings_get":"admin","players_list":"status","player_action":"console.send","worlds_list":"status","world_switch":"settings","world_reset":"files.write","subscribe":"status","unsubscribe":"status","world_seed":"settings","server_settings":"settings","server_settings_set":"settings","change_version":"settings","reinstall":"settings","disk_usage":"status","file_create":"files.write","file_rename":"files.write","files_move":"files.write","file_duplicate":"files.write","files_compress":"files.write","file_extract":"files.write","files_import":"admin","files_export":"admin","files_pull":"files.write","transfers_list":"files.read","transfer_cancel":"files.write","sftp_host_key":"files.write","files_sftp_import":"files.write","trash_list":"files.read","trash_restore":"files.write","trash_purge":"files.write","trash_empty":"files.write","open_path":"admin","backup_delete":"backups","addon_update":"addons","addon_set_enabled":"addons","addon_remove":"addons","schedules_list":"status","schedule_templates":"status","schedule_preview":"status","schedule_save":"settings","schedule_set_enabled":"settings","schedule_delete":"settings","schedule_run":"settings","activity_list":"status","apply_fix":"settings","ask_ai":"admin","network_info":"status","connection_test":"status","router_info":"status","playit_share":"settings","playit_unshare":"settings","network_check":"status","port_check":"status","upnp_mappings":"status","upnp_forward":"settings","upnp_unforward":"settings","domain_check":"status","server_list_ping":"status","activity_summary":"status","playit_account":"admin","playit_link":"admin","playit_cancel_link":"admin","playit_unlink":"admin","settings_set":"admin","tools_list":"admin","ai_tools_list":"admin","ai_tool_setup":"admin","container_engines":"admin","doctor":"status","crash_report":"admin","crash_dismiss":"admin","blueprint_servers":"status","blueprint_link":"settings","blueprint_unlink":"settings","blueprint_status":"status","blueprint_preview":"status","blueprint_sync":"settings","blueprint_secret_set":"settings","blueprint_save":"admin","blueprint_releases":"status","blueprint_pin":"settings","blueprint_promote":"settings","blueprint_create":"admin","blueprint_network":"status","blueprint_network_power":"power","blueprint_dev":"admin","blueprint_settings":"settings","blueprint_trust":"admin","file_upload_begin":"files.write","staging_upload_begin":"admin","file_upload_chunk":"files.write","file_upload_end":"files.write","file_upload_abort":"files.write","file_download":"files.read","machines_list":"admin","machine_add":"admin","machine_rename":"admin","machine_remove":"admin","machine_install":"admin","machine_start":"admin","machine_update":"admin"};
+
+/** Methods that need the computer the person is sitting at (they open an app or a
+ * window there, or take a path on it): hidden for a machine reached over the network. */
+export const LOCAL_ONLY: ReadonlySet<MethodName> = new Set<MethodName>(["show_window","import_server","egg_import","database_import","database_export","files_import","files_export","open_path","ask_ai","tools_list","ai_tools_list","ai_tool_setup","blueprint_save","blueprint_dev","machines_list","machine_add","machine_rename","machine_remove","machine_install","machine_start","machine_update"]);
+
+/** How many minor versions an app and an engine may be apart (see `compatible`). */
+export const COMPAT_MINOR_SKEW = 1;
+
+/** The engine's worked examples of the version rule: [app, engine, result]. */
+export const COMPAT_EXAMPLES: readonly (readonly [string, string, "ok" | "update_engine" | "update_app"])[] = [["0.1.0","0.1.0","ok"],["0.1.3","0.1.0","ok"],["0.2.0","0.1.5","ok"],["0.1.0","0.2.0","ok"],["0.3.0","0.1.9","update_engine"],["0.1.0","0.3.0","update_app"],["1.0.0","0.9.0","update_engine"],["0.9.0","1.0.0","update_app"],["0.2.0-rc.1","0.1.0","ok"],["v0.4.0","0.2.0","update_engine"],["0.1.0","nonsense","update_engine"],["dev","0.1.0","ok"]];

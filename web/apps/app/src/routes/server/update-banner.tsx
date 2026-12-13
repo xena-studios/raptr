@@ -2,8 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpCircle } from "lucide-react";
 import { useAskIfPlaying } from "@/components/power";
 import { Button } from "@/components/ui/button";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { serverLine } from "@/lib/servers";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
@@ -11,6 +10,7 @@ import { useAction } from "@/lib/use-action";
 /** A newer build of the server's version is out: update it safely (backed up first,
  *  rolled back if it doesn't run). Asks first when people are playing. */
 export function UpdateBanner({ server }: { server: ServerDetails }) {
+  const { raptr, q } = useMachine();
   const settled = server.state === "running" || server.state === "stopped";
   const ask = useAskIfPlaying(server.state === "running" ? server.players?.online : 0);
   const check = useQuery({

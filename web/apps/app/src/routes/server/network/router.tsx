@@ -7,7 +7,7 @@ import { SwitchRow } from "@/components/form";
 import { Section } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { Address, copy } from "./shared";
@@ -29,6 +29,7 @@ export function RouterSection({
   router: UseQueryResult<RouterInfoResult>;
   mappings: UseQueryResult<UpnpMappingsResult>;
 }) {
+  const { raptr } = useMachine();
   const id = server.id;
   const running = server.state === "running";
   const cgnat = router.data?.behind_cgnat ?? false;

@@ -25,7 +25,13 @@ Usage:
   raptr serve                     Run the engine without a window: owns your servers (control
                                   socket, schedules, sharing) until Ctrl-C. Refuses if the app
                                   or another `raptr serve` already runs.
-  raptr mcp                       The MCP server for AI tools: Claude Code, Codex, … (stdio)
+  raptr mcp [--machine <id>]      The MCP server for AI tools: Claude Code, Codex, … (stdio)
+  raptr proxy [--start]           Join stdin and stdout to this machine's engine, for
+                                  `ssh <machine> raptr proxy` (--start starts it first)
+  raptr update [--check]          Update this `raptr` to the newest release and restart
+                                  its service (headless machines; the app updates itself)
+  raptr machines [add <host> | rename <id> <name> | remove <id>]
+                                  Machines this computer reaches over SSH
 
   raptr versions [egg]            List versions of an egg that runs on this computer
                                   (default: minecraft/paper)
@@ -97,6 +103,8 @@ These drive the running owner (the Raptr app, or `raptr serve`):
   raptr console <id> [--tail N] [--follow]
                                   Recent console lines; --follow keeps watching
 
+Add --machine <id|ssh host> to the commands above (and list, create, import, players,
+worlds and db) to drive the engine on another machine over SSH.
 Add --json to versions, list, doctor, tools, addons list/search/info, schedules list,
 players, worlds and the commands above for machine-readable output.
 Set RAPTR_HOME to use a different data folder.";
@@ -110,6 +118,7 @@ const DEFAULT_EGG: &str = "minecraft/paper";
 fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let json_out = take_flag(&mut args, "--json");
+    let machine = take_value(&mut args, "--machine")?;
     let command = args.first().cloned().unwrap_or_default();
     // `serve` logs what it does; everything else stays quiet unless RUST_LOG says.
     let default_filter = if command == "serve" { "info" } else { "warn" };
@@ -140,9 +149,26 @@ fn main() -> Result<()> {
     }
     let paths = Paths::default_location()?;
 
+    if let Some(machine) = &machine {
+        let target = raptr_core::integrations::machines::resolve(&paths, machine)?;
+        if command == "mcp" {
+            std::process::exit(mcp::run_remote(target));
+        }
+        if let Some(why) = local_only(&args) {
+            bail!(
+                "`raptr {why}` works on this computer only. Run it on the machine: ssh {} raptr {why}",
+                target.host
+            );
+        }
+        commands::remote::use_machine(target);
+    }
+
     match command.as_str() {
         "serve" => return serve(paths),
         "mcp" => std::process::exit(mcp::run(paths)),
+        "proxy" => std::process::exit(commands::proxy::proxy(&paths, &args[1..])),
+        "update" => return commands::update::update(&paths, &args[1..]),
+        "machines" => return commands::machines::machines(&paths, &args[1..], json_out),
         _ => {}
     }
 
@@ -273,6 +299,54 @@ fn main() -> Result<()> {
     }
 }
 
+/// With `--machine`, the command (and subcommand) that can't go to another machine:
+/// it reads or writes files here, or runs an engine of its own.
+fn local_only(args: &[String]) -> Option<String> {
+    let command = args.first().map(String::as_str).unwrap_or_default();
+    let sub = args.get(2).map(String::as_str).unwrap_or_default();
+    let ok = match command {
+        "status" | "start" | "stop" | "restart" | "kill" | "send" | "console" | "list"
+        | "create" | "import" | "players" => true,
+        "worlds" => !matches!(sub, "download" | "upload"),
+        "db" => matches!(
+            args.get(1).map(String::as_str),
+            None | Some(
+                "ls" | "list" | "create" | "query" | "find" | "update" | "go-back" | "reach"
+            )
+        ),
+        _ => false,
+    };
+    (!ok).then(|| {
+        let mut words = vec![command];
+        if command == "worlds" {
+            words.extend(
+                args.get(1..3)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str)
+                    .skip(1),
+            );
+        } else if command == "db" {
+            words.extend(args.get(1).map(String::as_str));
+        }
+        words.join(" ")
+    })
+}
+
+/// Removes `name` and the value after it from `args`.
+fn take_value(args: &mut Vec<String>, name: &str) -> Result<Option<String>> {
+    let Some(i) = args.iter().position(|a| a == name) else {
+        return Ok(None);
+    };
+    let value = args
+        .get(i + 1)
+        .filter(|v| !v.starts_with("--"))
+        .cloned()
+        .with_context(|| format!("{name} needs a value"))?;
+    args.drain(i..=i + 1);
+    Ok(Some(value))
+}
+
 /// Removes `name` from `args`, saying whether it was there.
 fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
     let before = args.len();
@@ -294,6 +368,43 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    fn args(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    /// `--machine` goes with control commands only; the rest say they're local.
+    #[test]
+    fn machine_works_with_control_commands_only() {
+        assert_eq!(super::local_only(&args("status smp")), None);
+        assert_eq!(super::local_only(&args("worlds smp list")), None);
+        assert_eq!(super::local_only(&args("db ls")), None);
+        assert_eq!(
+            super::local_only(&args("addons smp plugin")).as_deref(),
+            Some("addons")
+        );
+        assert_eq!(
+            super::local_only(&args("worlds smp upload w.zip")).as_deref(),
+            Some("worlds upload")
+        );
+        assert_eq!(
+            super::local_only(&args("db shell main")).as_deref(),
+            Some("db shell")
+        );
+        assert_eq!(super::local_only(&args("serve")).as_deref(), Some("serve"));
+    }
+
+    #[test]
+    fn values_are_taken_out_of_the_arguments() {
+        let mut a = args("list --machine box --json");
+        assert_eq!(
+            super::take_value(&mut a, "--machine").unwrap().as_deref(),
+            Some("box")
+        );
+        assert_eq!(a, args("list --json"));
+        assert!(super::take_value(&mut args("list --machine"), "--machine").is_err());
+        assert_eq!(super::take_value(&mut a, "--machine").unwrap(), None);
+    }
+
     /// `raptr help` names every `raptr blueprint` subcommand its own help has.
     #[test]
     fn help_lists_every_blueprint_subcommand() {

@@ -4,7 +4,6 @@
 // more than one. Most people never need this page: a server's Databases tab makes the first
 // host by itself.
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ChevronRight, Database as DatabaseIcon, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useConfirm } from "@/components/confirm";
@@ -22,8 +21,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { bytes, megabytes } from "@/lib/format";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import {
   type DbHost,
@@ -37,6 +36,7 @@ import {
 } from "./shared";
 
 export function DatabasesPage() {
+  const { q } = useMachine();
   const hosts = useQuery(q.dbHosts());
   const [adding, setAdding] = useState(false);
   const list = hosts.data ?? [];
@@ -132,6 +132,7 @@ function HostCard({ host: h }: { host: DbHost }) {
 
 /** Delete a host, after asking (and saying a final backup is kept). */
 export function useDeleteHost(h: DbHost, onDone?: () => void) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const del = useAction({
     run: () => raptr.call("db_host_delete", { id: h.id, confirm: true }),
@@ -162,6 +163,7 @@ export function useDeleteHost(h: DbHost, onDone?: () => void) {
 }
 
 function NewHostDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { raptr } = useMachine();
   const [name, setName] = useState("");
   const [engine, setEngine] = useState<Engine>("mariadb");
   const [memory, setMemory] = useState(512);

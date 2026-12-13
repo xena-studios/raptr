@@ -10,11 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ago, bytes } from "@/lib/format";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 
 export default function GameWorlds({ server }: { server: ServerDetails }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const [name, setName] = useState("");
   const stopped = server.state === "stopped" || server.state === "crashed";

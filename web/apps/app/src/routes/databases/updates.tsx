@@ -10,12 +10,12 @@ import { Section } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { dateTime } from "@/lib/format";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import { type DbHost, engineInfo } from "./shared";
 
 export function Version({ host: h }: { host: DbHost }) {
+  const { raptr, q } = useMachine();
   const { confirm } = useConfirm();
   const updates = useQuery(q.dbUpdates(h.id));
   const name = engineInfo(h.engine).name;

@@ -4,13 +4,13 @@ import { RpcError } from "@raptr/protocol";
 import { useMutation } from "@tanstack/react-query";
 import { useConfirmIfAny } from "@/components/confirm";
 import { toast } from "@/components/ui/toast";
+import { useMachine } from "@/lib/machine";
 import { message } from "./errors";
-import { queryClient } from "./queries";
-import { raptr } from "./raptr";
 
 export type Power = "start" | "stop" | "restart" | "kill";
 
 export function usePower(id: string) {
+  const { raptr, queryClient } = useMachine();
   const asker = useConfirmIfAny();
   return useMutation({
     mutationFn: async (action: Power) => {

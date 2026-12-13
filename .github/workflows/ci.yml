@@ -80,6 +80,15 @@ jobs:
         if: runner.os != 'Windows'
         run: cargo build -p raptr-cli --locked
 
+      # A machine over SSH: sshd and this raptr in an Ubuntu container, reached the way
+      # the app does (`ssh … raptr proxy`).
+      - name: SSH machine
+        if: runner.os == 'Linux'
+        env:
+          RAPTR_DOCKER_TESTS: "1"
+          RAPTR_LINUX_BIN: ${{ github.workspace }}/target/debug/raptr
+        run: cargo test -p raptr-core --locked --test machines_ssh -- --nocapture
+
       # The generated TypeScript client against the real engine.
       - name: Protocol contract
         if: runner.os != 'Windows'

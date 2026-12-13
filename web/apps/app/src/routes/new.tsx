@@ -3,7 +3,7 @@
 
 import type { EggsSearchResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate as useRouterNavigate, useSearch } from "@tanstack/react-router";
 import { FolderInput, Layers, Search, Sparkles } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { Empty, Failed, Loading } from "@/components/empty";
@@ -12,7 +12,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
-import { q } from "@/lib/queries";
+import { useNavigate } from "@/lib/link";
+import { LOCAL, MachineProvider, useMachine } from "@/lib/machine";
+import { thisComputer, useRemoteMachines } from "@/lib/machine-list";
 import { FromBlueprintDialog } from "./new/blueprint";
 import { Configure } from "./new/configure";
 import { ImportPanel } from "./new/import";
@@ -31,7 +33,54 @@ const CATEGORIES = [
 ] as const;
 
 export function NewServer() {
+  const { machine = LOCAL } = useSearch({ from: "/new" });
+  return (
+    <MachineProvider id={machine}>
+      <NewServerOn />
+    </MachineProvider>
+  );
+}
+
+/** Where it goes, when there are machines: this computer or one of them. */
+function MachinePicker() {
+  const remotes = useRemoteMachines();
+  const { id } = useMachine();
   const { mode } = useSearch({ from: "/new" });
+  const navigate = useRouterNavigate();
+  if (remotes.length === 0) return null;
+  const choices = [{ id: LOCAL, name: thisComputer() }, ...remotes];
+  return (
+    <fieldset className="flex flex-wrap items-center gap-1.5">
+      <legend className="sr-only">Machine</legend>
+      <span className="mr-1 text-sm text-muted-foreground">On</span>
+      {choices.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          aria-pressed={m.id === id}
+          onClick={() =>
+            void navigate({
+              to: "/new",
+              search: { ...(mode ? { mode } : {}), ...(m.id === LOCAL ? {} : { machine: m.id }) },
+            })
+          }
+          className={cn(
+            "rounded-full border px-3 py-1 text-sm transition-colors",
+            m.id === id
+              ? "border-brand bg-brand-wash text-foreground"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
+        >
+          {m.name}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+function NewServerOn() {
+  const { mode } = useSearch({ from: "/new" });
+  const { id: machine } = useMachine();
   const navigate = useNavigate();
   const [picked, setPicked] = useState<{ entry: Entry; preset?: Preset } | null>(null);
   const [fromBlueprint, setFromBlueprint] = useState(false);
@@ -49,7 +98,13 @@ export function NewServer() {
             <Button
               variant="outline"
               onClick={() =>
-                void navigate({ to: "/new", search: importing ? {} : { mode: "import" } })
+                void navigate({
+                  to: "/new",
+                  search: {
+                    ...(importing ? {} : { mode: "import" as const }),
+                    ...(machine === LOCAL ? {} : { machine }),
+                  },
+                })
               }
             >
               {importing ? (
@@ -81,6 +136,7 @@ export function NewServer() {
       {fromBlueprint && <FromBlueprintDialog onClose={() => setFromBlueprint(false)} />}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 pt-6 pb-12">
+          {!picked && <MachinePicker />}
           {picked ? (
             <Configure
               entry={picked.entry}
@@ -102,6 +158,7 @@ export function NewServer() {
 }
 
 function Picker({ onPick }: { onPick: (entry: Entry, preset?: Preset) => void }) {
+  const { q } = useMachine();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
   const deferred = useDeferredValue(query.trim());

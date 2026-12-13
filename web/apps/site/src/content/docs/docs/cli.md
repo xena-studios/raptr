@@ -143,6 +143,35 @@ raptr tools      # editors, terminals and AI tools found here
 raptr open smp --editor zed     # open a server's folder (or --terminal)
 ```
 
+## Other machines
+
+Your servers can live on another computer you reach over SSH (a spare PC, a rented box)
+running [`raptr serve`](/docs/headless/). Raptr uses your SSH keys, agent and
+`~/.ssh/config`, so `ssh box` must work in a terminal without a password prompt.
+
+```sh
+raptr machines                       # the machines added here
+raptr machines add box               # test the connection and add it (--name, --user, --port, --identity)
+raptr machines rename box "Big box"
+raptr machines remove box            # forget it; nothing on it changes
+```
+
+Then add `--machine <id>` (or any SSH host, even one you didn't add) to the server
+commands, `list`, `create`, `import`, `players`, `worlds` and `db`:
+
+```sh
+raptr list --machine box
+raptr start smp --machine box
+raptr import ./smp.zip --machine box   # the archive is uploaded to box first
+```
+
+Commands that work with files or programs on this computer (`addons`, `schedules`,
+`open`, `worlds upload`…) say so; run those on the machine itself (`ssh box raptr …`).
+
+On the machine, `raptr proxy` is what the SSH session runs: it connects to the engine
+there and exits with code 3 (and says so) when it isn't running. `raptr update` updates a
+machine's `raptr` and restarts its service.
+
 ## For scripts and AI tools
 
 Add `--json` to `versions`, `list`, `doctor`, `tools`, `addons list` and
@@ -158,7 +187,10 @@ raptr list --json
 - `raptr serve` runs Raptr without a window: the servers, schedules and sharing. See
   [Running headless](/docs/headless/).
 - `raptr mcp` is the MCP server for AI tools. You don't run it yourself; your AI tool
-  does. See [AI tools](/docs/ai-tools/).
+  does. See [AI tools](/docs/ai-tools/). `raptr mcp --machine box` serves another
+  machine's servers.
+- `raptr proxy` joins its input and output to this machine's engine, for
+  `ssh <machine> raptr proxy`.
 
 ## A different data folder
 

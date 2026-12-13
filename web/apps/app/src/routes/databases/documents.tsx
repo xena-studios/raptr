@@ -39,8 +39,7 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { bytes } from "@/lib/format";
-import { queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import { RunningQueries, TabRow } from "./browse";
 import type { Database } from "./shared";
@@ -63,6 +62,7 @@ function ErrorNote({ error }: { error: unknown }) {
 }
 
 function useCollections(db: Database, asReader: boolean) {
+  const { raptr } = useMachine();
   return useQuery({
     queryKey: ["db-browse", db.id, "tables", asReader],
     queryFn: () => raptr.call("database_tables", { id: db.id, as_reader: asReader }),
@@ -168,6 +168,7 @@ function CollectionView({
   collection: Collection;
   asReader: boolean;
 }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const [offset, setOffset] = useState(0);
   const [applied, setApplied] = useState({ filter: "", sort: "" });
@@ -414,6 +415,7 @@ function DocumentDialog({
   onClose: () => void;
   onSaved?: (collection: string) => void;
 }) {
+  const { raptr, queryClient } = useMachine();
   const [name, setName] = useState(collection ?? "");
   const [text, setText] = useState(doc?.canonical ?? "{\n  \n}");
   const save = useMutation({
@@ -497,6 +499,7 @@ function DocumentDialog({
 // Find -------------------------------------------------------------------------------
 
 function Find({ db, asReader }: { db: Database; asReader: boolean }) {
+  const { raptr } = useMachine();
   const list = useCollections(db, asReader);
   const [picked, setPicked] = useState("");
   const [pipeline, setPipeline] = useState(false);

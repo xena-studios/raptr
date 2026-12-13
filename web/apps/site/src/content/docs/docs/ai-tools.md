@@ -70,6 +70,19 @@ background.
 
 Nothing goes over the internet: your AI tool talks to Raptr on your computer.
 
+### Servers on another machine
+
+To let an AI tool work with the servers on a machine you reach over SSH, give it
+`raptr mcp --machine <id>` (a machine from `raptr machines`, or an SSH host):
+
+```sh
+claude mcp add --scope user raptr-box -- raptr mcp --machine box
+```
+
+It talks to that machine's Raptr through `ssh box raptr proxy`, and starts it there if
+it isn't running. Tools that open things on your computer (an editor, a terminal) or
+copy files from it aren't offered for another machine.
+
 ## Asking before anything destructive
 
 Some tools need an explicit confirmation. Raptr refuses the first request and tells the AI

@@ -6,9 +6,13 @@ use serde_json::{Value, json};
 
 // Tools --------------------------------------------------------------------------
 
-/// The control methods offered as tools.
+/// The control methods offered as tools (for another machine, not those that need
+/// this computer).
 fn offered() -> impl Iterator<Item = &'static protocol::Method> {
-    protocol::METHODS.iter().filter(|m| m.tool)
+    let remote = super::REMOTE.load(std::sync::atomic::Ordering::Relaxed);
+    protocol::METHODS
+        .iter()
+        .filter(move |m| m.tool && !(remote && m.local_only))
 }
 
 /// Whether `name` is a tool.

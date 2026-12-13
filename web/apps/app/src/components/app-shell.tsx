@@ -3,6 +3,7 @@ import { Outlet, useNavigate, useRouter } from "@tanstack/react-router";
 import { PanelLeft, PanelLeftClose } from "lucide-react";
 import { type CSSProperties, useEffect } from "react";
 import { CrashNotice } from "@/components/crash-notice";
+import { MachineDialogs } from "@/components/machines";
 import { SettingsModal } from "@/components/settings-modal";
 import { Sidebar } from "@/components/sidebar";
 import { Tip } from "@/components/tip";
@@ -58,6 +59,7 @@ export function AppShell() {
       </main>
       <SidebarToggle />
       <SettingsModal />
+      <MachineDialogs />
     </div>
   );
 }

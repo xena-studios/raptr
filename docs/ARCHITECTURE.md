@@ -65,10 +65,39 @@ The shell, the protocol and the screens are done ([roadmap](ROADMAP.md), phases 
 
 | Where | What lives there |
 |---|---|
-| `crates/raptr-desktop` | `main.rs` (startup, owning the data folder, quitting, logs), `engine.rs` (the `rpc`, `subscribe` and `unsubscribe` commands over `control::Server::call` and `events`), `window.rs` (made on demand, destroyed on close), `tray.rs`, `notify.rs`, `tauri.conf.json` and `capabilities/` (what the web view may call). No app logic. |
+| `crates/raptr-desktop` | `main.rs` (startup, owning the data folder, quitting, logs), `engine.rs` (the `rpc`, `subscribe` and `unsubscribe` commands, each for a machine: `local` goes to `control::Server::call` and `events`, another to `remote.rs`), `remote.rs` (one `ssh … raptr proxy` connection per other machine), `machine_cmds.rs` (connection states, `~/.ssh/config` hosts, a terminal on a machine, saving downloads), `window.rs` (made on demand, destroyed on close), `tray.rs`, `notify.rs`, `tauri.conf.json` and `capabilities/` (what the web view may call). No app logic. |
 | `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). |
 | `web/packages/protocol` | `protocol.json` (every method's JSON Schema, written by the engine's tests) and the TypeScript generated from it (never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine for UI work and tests), later `websocket`. |
 | `web/packages/tokens` | The design tokens, shared with the site. |
+
+#### Other machines in the app
+
+The app talks to more than one engine: this computer's (the machine `local`) and each
+machine added over SSH ([decision 0011](decisions/0011-beta-and-remote-machines.md)).
+
+- **One client, cache and event stream per machine.** `lib/machine.tsx` makes each
+  machine's `RaptrClient`, its own TanStack `QueryClient` (so the same server id on two
+  machines never shares a cache entry) and its `Live` (the event subscription that patches
+  that cache), and `<MachineProvider>` hands them to the screens. Screens use
+  `useMachine()`, never a module-level client; outside a provider it's this computer's, so
+  with no machines added the app behaves as it always did.
+- **Routes.** This computer's servers keep `/servers/$id/…`; another machine's are
+  `/m/$machine/servers/$id/…`, rendering the same components inside that machine's
+  provider. `lib/link.tsx` wraps the router's `Link`, `Navigate` and `useNavigate` so a
+  screen's links stay on its machine.
+- **Local-only methods.** The protocol marks methods that need the computer you're at
+  (`LOCAL_ONLY`, generated); `useCan()` hides them on other machines, and the files tab and
+  New server use the chunked upload and download methods instead of paths.
+- **The desktop's connections.** For a machine other than `local`, `remote.rs` opens
+  `ssh … raptr proxy` (through `integrations::machines`) the first time it's needed,
+  matches replies to requests by JSON-RPC id, sends the engine one subscription that
+  covers every subscriber and gives each the events its filter wants, reconnects with a
+  growing pause, and closes after five idle minutes with no subscribers. Its state
+  (`connecting`, `connected`, `reconnecting`, `offline`, `not_installed`, `not_running`,
+  `update_needed`) reaches the window as `machine-state` events. The web view never runs
+  `ssh` itself.
+- **The fake engine** has two made-up machines (`FakeMachines`: `box` with servers of its
+  own, `pi` without Raptr), so dev mode (`?machines`) and e2e cover all of this.
 
 ## The core handle, its runtime, and events
 
@@ -151,6 +180,23 @@ touches the owner's. The `hello` reply says `"window": true` for the app.
 - The other commands send `status`, `start`, `stop`, `send`, `console`… to the owner
   with `control::Client`; `list` and `create` go through the owner when one runs; the
   rest (`run`, `versions`, `addons`, …) start a `Core` of their own.
+- **Other machines** (decision 0011, step 1). `raptr proxy` joins stdin and stdout to
+  the machine's endpoint byte for byte (on Windows it says the token `hello` itself), so
+  `ssh box raptr proxy` is a full connection. `integrations/machines.rs` keeps the list
+  (`<data>/machines.toml`, 0600) and the transport: the system `ssh` (BatchMode, keys
+  and agent only, a new host key accepted once) as an async line stream for the desktop
+  app, `BlockingProxy` for `control::Client::connect_ssh` (the CLI's `--machine`,
+  `raptr mcp --machine`), `run` for installing, starting or updating Raptr there, and
+  `classify`, which turns ssh's stderr and exit code into plain-language errors.
+  Files reach a machine with the chunked methods (`file_upload_*`, `file_download`,
+  `staging_upload_begin` for an archive to import; `storage/files/upload.rs`).
+  `protocol::compatible` is the version rule (same major, one minor apart), mirrored in
+  `@raptr/protocol` and tested against the same examples.
+- **Who may call what.** Every method in `protocol::METHODS` names a `Permission`
+  (decision 0005's, plus `admin`) and says whether it's `local_only` (it needs the
+  computer you sit at). Each connection has a `control::Caller`; `authorize` checks it
+  before dispatch. Today every caller is the `Owner` (the socket, an SSH proxy, the
+  app's window); later callers only add a kind.
 - Settings → AI tools registers `"<the raptr next to the app>" mcp` under the name
   `raptr` (`integrations/ai_tools.rs`). From an AppImage that's a copy in the data
   folder's `bin/` (the mount goes away); a Mac app not yet in Applications is asked to
@@ -174,8 +220,9 @@ cache/icons/           add-on icons
 playit/                the playit.gg agent and its secret
 logs/                  the app's daily logs (7 kept)
 crashes/               Raptr's own crash reports
-tmp/                   downloads in progress
+tmp/                   downloads and uploads in progress, staged uploads (a day)
 settings.toml          app settings
+machines.toml          machines reached over SSH (0600)
 control.sock | control.json
 ```
 
@@ -192,7 +239,8 @@ control.sock | control.json
   the protocol lacks, add a method first (below), then use it.
 - **A protocol method** (for the app, the CLI and MCP). Its parameter and result types in
   `crates/raptr-core/src/protocol/types.rs` (field docs are what AI tools read), an entry
-  in `protocol::METHODS` (its description, read-only or destructive), and its handler in
+  in `protocol::METHODS` (its description, read-only or destructive, the permission it
+  needs, and `local_only` if it needs this computer), and its handler in
   `integrations/control/methods.rs` (or `eggs.rs`, `game.rs`). `raptr mcp` offers it as a
   tool by itself; add a line to `summarize` in `crates/raptr-cli/src/mcp/tools.rs` if the
   reply needs one. Then `RAPTR_WRITE_PROTOCOL=1 cargo test -p raptr-core protocol`

@@ -20,11 +20,11 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { copyText } from "@/lib/hooks";
+import { useMachine } from "@/lib/machine";
 import { pickPath } from "@/lib/pick";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
 import { eachOf, type FileEntry, nameOf, parentOf, refreshFiles, sortEntries } from "./model";
 import { setFileSettings, useFileSettings } from "./settings";
+import { useUploadPicker } from "./uploads";
 
 type Dialogs =
   | { kind: "compress"; dir: string; items: FileEntry[] }
@@ -32,8 +32,12 @@ type Dialogs =
   | null;
 
 export function useFileActions(id: string, onOpened?: (path: string) => void) {
+  const machine = useMachine();
+  const { raptr } = machine;
   const { confirm, prompt } = useConfirm();
   const [dialog, setDialog] = useState<Dialogs>(null);
+  // Another machine can't read a path here: its files are uploaded instead.
+  const picker = useUploadPicker(machine, id);
 
   async function run<T>(work: () => Promise<T>, done?: string | ((r: T) => string)) {
     try {
@@ -45,7 +49,7 @@ export function useFileActions(id: string, onOpened?: (path: string) => void) {
       return undefined;
     } finally {
       // Even after a failure: a move or delete may have done part of it.
-      refreshFiles(id);
+      refreshFiles(machine, id);
     }
   }
 
@@ -126,6 +130,7 @@ export function useFileActions(id: string, onOpened?: (path: string) => void) {
     copyPath: (path: string) =>
       void copyText(path || ".", "Path copied", path || "the server's folder"),
     async addFiles(dir: string) {
+      if (machine.remote) return picker.pick(dir);
       const sources = await pickPath({ multiple: true, title: "Pick files to copy in" });
       if (sources.length) await actions.importPaths(dir, sources);
     },
@@ -141,6 +146,7 @@ export function useFileActions(id: string, onOpened?: (path: string) => void) {
 
   const dialogs = (
     <>
+      {picker.element}
       <CompressDialog
         state={dialog?.kind === "compress" ? dialog : null}
         onClose={() => setDialog(null)}
@@ -280,6 +286,7 @@ function MoveDialog({
   onClose: () => void;
   onMove: (items: FileEntry[], to: string) => unknown;
 }) {
+  const { q } = useMachine();
   const [at, setAt] = useState("");
   // Each time it opens: in the folder the items are in.
   useEffect(() => {

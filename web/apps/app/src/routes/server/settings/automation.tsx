@@ -1,7 +1,6 @@
 // What the server does by itself: start with Raptr, come back after a crash, stop when
 // nobody's on, update overnight; and where the rest lives (schedules, backups, router).
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   Archive,
   ArrowRight,
@@ -15,11 +14,13 @@ import {
 import type { ReactNode } from "react";
 import { Select } from "@/components/form";
 import { Switch } from "@/components/ui/switch";
-import { q } from "@/lib/queries";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { Part, Row, type Settings, useChange } from "./shared";
 
 export function Automation({ server, s }: { server: ServerDetails; s: Settings }) {
+  const { q } = useMachine();
   const id = server.id;
   const change = useChange(id);
   const schedules = useQuery(q.schedules(id)).data ?? [];

@@ -14,6 +14,9 @@
 //! - **Who's asking.** `hello` may carry `"client"`: `"mcp"` for AI tools (`raptr mcp`).
 //!   Like the token, it belongs to the connection, not the method: the activity log
 //!   credits that connection's changes to an AI tool, and everything else to the person.
+//! - **Who may.** Every method needs a permission ([`proto::Permission`], in the
+//!   protocol's method table); [`authorize`] checks the connection's [`Caller`] before
+//!   anything runs. Today every caller is the machine's owner, who may do everything.
 //! - **Safety.** Destructive methods (`delete_server`, `backup_restore`, `delete_file`)
 //!   need `"confirm": true`. Files are confined to the server's folder by
 //!   [`crate::storage::files`].
@@ -30,8 +33,10 @@ mod databases;
 mod db_health;
 mod eggs;
 mod game;
+mod machines;
 mod manage;
 mod methods;
+mod transfer;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -50,7 +55,7 @@ use crate::storage::paths::Paths;
 use console::{Consoles, event_tap};
 use methods::dispatch;
 
-pub use client::{Client, Tail, TailLine};
+pub use client::{Client, RawStream, Tail, TailLine, open_raw};
 pub use databases::call as call_databases;
 pub use game::call as call_game;
 pub use methods::{details, method_names, server_json, state_word, summary};
@@ -82,6 +87,8 @@ pub enum ControlError {
     NotSent(String),
     /// The owner answered with an error (bad input, "Stop the server first", …).
     Remote { code: i64, message: String },
+    /// Another machine couldn't be reached over SSH, or isn't running Raptr.
+    Machine(crate::integrations::machines::MachineError),
 }
 
 impl std::fmt::Display for ControlError {
@@ -95,6 +102,7 @@ impl std::fmt::Display for ControlError {
                 write!(f, "couldn't talk to Raptr: {message}")
             }
             ControlError::Remote { message, .. } => f.write_str(message),
+            ControlError::Machine(e) => e.fmt(f),
         }
     }
 }
@@ -141,6 +149,8 @@ impl RpcError {
     const UNAUTHORIZED: i64 = -32002;
     /// It changed since the caller read it (`write_file` with `expected_modified`).
     pub const CONFLICT: i64 = -32003;
+    /// The caller isn't allowed to do this.
+    pub const FORBIDDEN: i64 = -32004;
 
     fn new(code: i64, message: impl Into<String>) -> Self {
         Self {
@@ -166,15 +176,99 @@ impl From<crate::Error> for RpcError {
 
 type RpcResult = Result<Value, RpcError>;
 
+// Callers ------------------------------------------------------------------------
+
+/// Who a connection's requests come from. Steps 2 and 3 of decision 0011 add callers
+/// with a device token or a team role; the check below stays the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// The machine's own user: the local socket (owner-only), `raptr proxy` over SSH
+    /// (signed in as that user), and the desktop app's window. May do everything.
+    Owner,
+    /// Only these permissions (for testing the check until real callers come).
+    #[cfg(test)]
+    Granted(Vec<proto::Permission>),
+}
+
+impl Caller {
+    /// Whether this caller may do what `permission` covers.
+    #[cfg_attr(not(test), allow(unused_variables))]
+    pub fn allows(&self, permission: proto::Permission) -> bool {
+        match self {
+            Caller::Owner => true,
+            #[cfg(test)]
+            Caller::Granted(granted) => granted.contains(&permission),
+        }
+    }
+
+    /// The machine's own user, who may also pass any path on it.
+    pub fn is_owner(&self) -> bool {
+        matches!(self, Caller::Owner)
+    }
+
+    /// Who this is, to tie what they start (an upload) to them.
+    pub fn key(&self) -> String {
+        match self {
+            Caller::Owner => "owner".into(),
+            #[cfg(test)]
+            Caller::Granted(granted) => format!("granted:{granted:?}"),
+        }
+    }
+
+    /// Whether this caller may be sent `event`: the hook later callers use to see only
+    /// the servers they may. Console lines need `console.read`, everything else
+    /// `status`. The Owner sees all.
+    #[cfg_attr(not(test), allow(unused_variables))]
+    pub fn may_see(&self, event: &proto::Event) -> bool {
+        match self {
+            Caller::Owner => true,
+            #[cfg(test)]
+            Caller::Granted(_) => match event {
+                proto::Event::Console { .. } => self.allows(proto::Permission::ConsoleRead),
+                _ => self.allows(proto::Permission::Status),
+            },
+        }
+    }
+}
+
+/// Refuses `method` unless `caller` holds the permission it needs. A method not in
+/// the table is refused too: nothing runs without a permission check.
+fn authorize(caller: &Caller, method: &str) -> Result<(), RpcError> {
+    let Some(m) = proto::method_named(method) else {
+        return Err(RpcError::new(
+            RpcError::NO_METHOD,
+            format!(
+                "no method {method:?}; methods: {}",
+                method_names().join(", ")
+            ),
+        ));
+    };
+    let needed = m.needs_permission();
+    if caller.allows(needed) {
+        Ok(())
+    } else {
+        Err(RpcError::new(
+            RpcError::FORBIDDEN,
+            format!(
+                "you aren't allowed to do that ({method} needs the {} permission)",
+                needed.name()
+            ),
+        ))
+    }
+}
+
 /// Runs a method for whoever the connection is for. Paths in errors are shown from the
 /// data folder ("servers/smp/world"), not the person's home folder.
 async fn call_as(
     ctx: &Ctx,
+    caller: &Caller,
     actor: crate::storage::activity::Actor,
     method: &str,
     params: &Value,
 ) -> RpcResult {
-    let result = crate::storage::activity::acting_as(actor, dispatch(ctx, method, params)).await;
+    authorize(caller, method)?;
+    let result =
+        crate::storage::activity::acting_as(actor, dispatch(ctx, caller, method, params)).await;
     result.map_err(|mut e| {
         let mut root = ctx.core.paths().root().display().to_string();
         root.push(std::path::MAIN_SEPARATOR);
@@ -220,6 +314,7 @@ impl Server {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, CallError> {
         call_as(
             &self.ctx,
+            &Caller::Owner,
             crate::storage::activity::Actor::You,
             method,
             &params,
@@ -275,9 +370,11 @@ impl Server {
             events: events.clone(),
             token: listener.token.clone(),
             on_show,
+            uploads: Arc::default(),
         });
         core.set_event_tap(Some(event_tap(&consoles, events)));
         drop(core.spawn(accept_loop(listener.inner, ctx.clone(), stop)));
+        drop(core.spawn(sweep_uploads(Arc::downgrade(&ctx))));
         // Refresh each server's CLAUDE.md, unless someone edited it.
         for server in core.servers() {
             if let Some(recipe) = core.recipe(&server.config.recipe) {
@@ -514,11 +611,26 @@ struct Ctx {
     events: broadcast::Sender<proto::Event>,
     token: Option<String>,
     on_show: Option<Hook>,
+    /// Chunked uploads in progress.
+    uploads: Arc<crate::storage::files::upload::Uploads>,
+}
+
+/// Drops idle uploads every minute, until the server is gone.
+async fn sweep_uploads(ctx: std::sync::Weak<Ctx>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let Some(ctx) = ctx.upgrade() else { return };
+        let (uploads, paths) = (ctx.uploads.clone(), ctx.core.paths().clone());
+        drop(ctx);
+        let _ = tokio::task::spawn_blocking(move || uploads.sweep(&paths)).await;
+    }
 }
 
 /// One connection's state.
 struct Conn {
     authed: bool,
+    /// Who's calling, which decides what they may do.
+    caller: Caller,
     /// Who the connection's requests are for, from `hello`'s `client`.
     actor: crate::storage::activity::Actor,
     /// Lines to write: replies, and events once it subscribed.
@@ -541,6 +653,7 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream: 
     let mut reader = tokio::io::BufReader::new(read);
     let mut conn = Conn {
         authed: ctx.token.is_none(),
+        caller: Caller::Owner,
         actor: crate::storage::activity::Actor::You,
         out,
         subscription: None,
@@ -595,6 +708,7 @@ fn line_of(value: &Value) -> Vec<u8> {
 async fn forward(
     mut events: broadcast::Receiver<proto::Event>,
     filter: proto::Subscribe,
+    caller: Caller,
     out: mpsc::Sender<Vec<u8>>,
 ) {
     loop {
@@ -603,7 +717,7 @@ async fn forward(
             Err(broadcast::error::RecvError::Lagged(missed)) => proto::Event::Lagged { missed },
             Err(broadcast::error::RecvError::Closed) => return,
         };
-        if !filter.wants(&event) {
+        if !filter.wants(&event) || !caller.may_see(&event) {
             continue;
         }
         let chatty = event.is_chatty();
@@ -677,7 +791,11 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
             .and_then(|fields| fields.remove("client"));
         conn.actor =
             crate::storage::activity::Actor::of_client(client.as_ref().and_then(Value::as_str));
-        if let Some(token) = &ctx.token {
+        // A connection that's already signed in may say hello again without the token
+        // (`raptr proxy` on Windows says the first hello for its client).
+        if let Some(token) = &ctx.token
+            && !conn.authed
+        {
             if params.get("token").and_then(Value::as_str) != Some(token.as_str()) {
                 return reply(
                     id,
@@ -699,6 +817,9 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
     if let Some(fields) = params.as_object_mut() {
         fields.remove("token");
     }
+    if let Err(e) = authorize(&conn.caller, method) {
+        return reply(id, Err(e));
+    }
     if method == "subscribe" {
         let result = methods::parse::<proto::Subscribe>(&params).map(|filter| {
             if let Some(old) = conn.subscription.take() {
@@ -707,6 +828,7 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
             conn.subscription = Some(tokio::spawn(forward(
                 ctx.events.subscribe(),
                 filter,
+                conn.caller.clone(),
                 conn.out.clone(),
             )));
             json!(proto::Subscribed {
@@ -728,7 +850,10 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
         });
         return reply(id, result);
     }
-    reply(id, call_as(ctx, conn.actor, method, &params).await)
+    reply(
+        id,
+        call_as(ctx, &conn.caller, conn.actor, method, &params).await,
+    )
 }
 
 // Params --------------------------------------------------------------------------

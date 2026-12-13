@@ -15,6 +15,7 @@ import {
   Monitor,
   Palette,
   Search,
+  Server,
   Sparkles,
   Stethoscope,
   Wrench,
@@ -27,6 +28,7 @@ import { type Destination, DestinationDialog } from "@/components/destination-di
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field, Rows, Select, SwitchRow } from "@/components/form";
 import { Logo } from "@/components/logo";
+import { MachinesSettings } from "@/components/machines";
 import { Section } from "@/components/page";
 import { Tip } from "@/components/tip";
 import { Badge } from "@/components/ui/badge";
@@ -55,6 +57,7 @@ const SECTIONS: {
   { id: "appearance", label: "Appearance", icon: Palette, group: null },
   { id: "alerts", label: "Alerts", icon: Bell, group: null },
   { id: "backups", label: "Backups", icon: Archive, group: null },
+  { id: "machines", label: "Machines", icon: Server, group: null },
   { id: "tools", label: "Editors & terminals", icon: Wrench, group: "Your tools" },
   { id: "ai", label: "AI tools", icon: Sparkles, group: "Your tools" },
   { id: "containers", label: "Containers", icon: Box, group: "Your tools" },
@@ -172,6 +175,8 @@ function Body({ section, s, dataDir }: { section: string; s: AppSettings; dataDi
       return <Alerts s={s} />;
     case "backups":
       return <Backups />;
+    case "machines":
+      return <MachinesSettings />;
     case "checks":
       return <Checks />;
     case "about":

@@ -7,7 +7,7 @@ import { type DragEvent, useState } from "react";
 import { Tip } from "@/components/tip";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { cn } from "@/lib/cn";
-import { q } from "@/lib/queries";
+import { useMachine } from "@/lib/machine";
 import type { useFileActions } from "./actions";
 import { FileIcon } from "./icons";
 import { EntryMenu, FolderMenu } from "./menus";
@@ -119,6 +119,7 @@ export function Tree(props: TreeProps) {
 function Row(
   props: TreeProps & { entry: FileEntry; depth: number; active: boolean; menuFor: string | null },
 ) {
+  const { q } = useMachine();
   const { id, entry, depth, expanded, toggle, dir, file, showHidden, trashOpen } = props;
   const root = depth === 0;
   // The server's folder itself is always open.

@@ -46,8 +46,7 @@ import { toast } from "@/components/ui/toast";
 import { dayLabel, type Retention, retentionWords, timeOf, untilWords } from "@/lib/backups";
 import { cn } from "@/lib/cn";
 import { ago, bytes, canStart, dateTime } from "@/lib/format";
-import { q, queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { BrowseDialog } from "./browse-dialog";
@@ -60,6 +59,7 @@ type Overview = BackupsOverviewResult;
 type CopyInfo = Overview["copies"][number];
 
 export default function BackupsTab({ server }: { server: ServerDetails }) {
+  const { raptr, q, queryClient } = useMachine();
   const id = server.id;
   const backups = useQuery(q.backups(id));
   const overview = useQuery(q.backupsOverview(id));
@@ -549,6 +549,7 @@ function Timeline({
   onBrowse: (b: Backup) => void;
   onDelete: (b: Backup) => void;
 }) {
+  const { raptr } = useMachine();
   const id = server.id;
   const { prompt } = useConfirm();
   const [filter, setFilter] = useState<"all" | "manual" | "noted">("all");

@@ -1,17 +1,18 @@
-import { Link } from "@tanstack/react-router";
 import { AlertTriangle, ChevronDown, Network, Sparkles, Wrench } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { message } from "@/lib/errors";
-import { queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { type Machine, useMachine } from "@/lib/machine";
 import type { Diagnosis } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 
 /** What went wrong, in words, with the fix Raptr can apply, Ask AI, and the lines
  *  that show it. */
 export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diagnosis }) {
+  const machine = useMachine();
+  const { raptr } = machine;
   const [open, setOpen] = useState(false);
   const fix = useAction({
     run: () => raptr.call("apply_fix", { id }),
@@ -51,9 +52,11 @@ export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diag
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <Button variant="outline" size="sm" onClick={() => void askAi(id)}>
-            <Sparkles data-icon="inline-start" /> Ask AI
-          </Button>
+          {!machine.remote && (
+            <Button variant="outline" size="sm" onClick={() => void askAi(machine, id)}>
+              <Sparkles data-icon="inline-start" /> Ask AI
+            </Button>
+          )}
           {/* A taken port Raptr can't fix by itself: the ports are on the Network tab. */}
           {!diagnosis.fix && /\bport\b/i.test(diagnosis.title) && (
             <Button
@@ -77,12 +80,12 @@ export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diag
 
 /** Opens the preferred AI assistant (Claude Code, Codex, Gemini CLI…) in the server's
  *  folder, asking about its problem or `question`. */
-export async function askAi(id: string, question?: string) {
+export async function askAi(machine: Machine, id: string, question?: string) {
   try {
-    const r = await raptr.call("ask_ai", { id, question: question ?? null });
+    const r = await machine.raptr.call("ask_ai", { id, question: question ?? null });
     toast.success(`Opened ${r.opened}`, "It's in a terminal, with the server's folder and log.");
   } catch (e) {
     toast.error("Couldn't open an AI assistant", message(e));
-    void queryClient.invalidateQueries({ queryKey: ["tools"] });
+    void machine.queryClient.invalidateQueries({ queryKey: ["tools"] });
   }
 }

@@ -1,12 +1,12 @@
 // The console tab: the console itself, and beside it (when there's room) CPU and memory
 // with their recent history and who's playing. Without the room, the figures ride in the
 // console's toolbar instead.
-import { Link } from "@tanstack/react-router";
 import { ArrowRight, Cpu, MemoryStick, Users } from "lucide-react";
 import Console from "@/components/console";
 import { Stat } from "@/components/stat";
 import { megabytes, playerCount } from "@/lib/format";
-import { useStats } from "@/lib/live";
+import { Link } from "@/lib/link";
+import { useStats } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { has } from "./tabs";
 

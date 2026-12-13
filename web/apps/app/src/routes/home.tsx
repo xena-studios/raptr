@@ -16,7 +16,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { canStart, isUp, playerCount } from "@/lib/format";
-import { q } from "@/lib/queries";
+import { useMachine } from "@/lib/machine";
 import { serverLine, sidebarOrder } from "@/lib/servers";
 import type { ServerSummary } from "@/lib/types";
 import { Welcome } from "./welcome";
@@ -24,6 +24,7 @@ import { Welcome } from "./welcome";
 const failed = (s: ServerSummary) => s.state === "crashed" || s.state === "install_failed";
 
 export function Home() {
+  const { q } = useMachine();
   const servers = useQuery(q.servers());
   if (servers.isPending)
     return (

@@ -2,7 +2,6 @@
 // or uMod plugins (Rust's Oxide and Carbon), and Steam Workshop items for the games
 // that take them. Minecraft's add-ons have their own tab (Modrinth).
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { Download, ExternalLink, Plus, Search, Trash2, TriangleAlert } from "lucide-react";
 import { type FormEvent, useDeferredValue, useState } from "react";
 import { useConfirm } from "@/components/confirm";
@@ -10,7 +9,8 @@ import { Failed, Loading } from "@/components/empty";
 import { Section } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { AddonIcon, compact } from "./addons/shared";
@@ -25,6 +25,7 @@ export default function ModsTab({ server }: { server: ServerDetails }) {
 }
 
 function ModsSection({ server }: { server: ServerDetails }) {
+  const { raptr } = useMachine();
   const mods = server.mods;
   const { confirm } = useConfirm();
   const [query, setQuery] = useState("");
@@ -173,6 +174,7 @@ function ModsSection({ server }: { server: ServerDetails }) {
 }
 
 function WorkshopSection({ server }: { server: ServerDetails }) {
+  const { raptr } = useMachine();
   const [adding, setAdding] = useState("");
   const list = useQuery({
     queryKey: ["workshop", server.id],

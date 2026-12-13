@@ -1,17 +1,17 @@
 // What the settings parts share: saving a change, and a titled part the side list can
 // go to.
-import type { ServerSettingsResult } from "@raptr/protocol";
+import type { Methods, ServerSettingsResult } from "@raptr/protocol";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { q, queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 
 export type Settings = ServerSettingsResult;
-export type Change = Omit<Parameters<typeof raptr.call<"server_settings_set">>[1], "id">;
+export type Change = Omit<Methods["server_settings_set"]["params"], "id">;
 
 /** Saves a change; the page shows the engine's answer straight away. */
 export function useChange(id: string, done?: string) {
+  const { raptr, q, queryClient } = useMachine();
   return useAction({
     run: (change: Change) => raptr.call("server_settings_set", { id, ...change }),
     done,

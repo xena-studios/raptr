@@ -151,6 +151,8 @@ pub struct Hello {
     pub pid: u32,
     pub data_dir: String,
     pub methods: Vec<String>,
+    /// The computer this engine runs on.
+    pub machine: super::MachineInfo,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1210,6 +1212,13 @@ pub enum Event {
         text: String,
         ok: bool,
     },
+    /// Machines were added, renamed or removed: re-read machines_list.
+    MachinesChanged,
+    /// A line from a command machine_install, machine_start or machine_update runs.
+    MachineOutput {
+        machine: String,
+        line: String,
+    },
     /// This subscriber fell behind and missed events: re-read what it shows.
     Lagged {
         missed: u64,
@@ -1226,6 +1235,8 @@ impl Event {
             | Event::DbHostStats { .. }
             | Event::DatabaseJob { .. }
             | Event::DbAlert { .. }
+            | Event::MachinesChanged
+            | Event::MachineOutput { .. }
             | Event::Lagged { .. } => None,
             Event::ServerDeleted { id }
             | Event::State { id, .. }

@@ -2,14 +2,14 @@
 // server.properties setting in plain words, and its other config files a click from
 // the editor.
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { FileCog, FolderCog, Gauge, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
 import { Section } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { q } from "@/lib/queries";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { has } from "../tabs";
 import { GROUPS, SETTINGS, type Setting, settingFor } from "./catalog";
@@ -230,6 +230,7 @@ const KNOWN: { path: string; what: string }[] = [
 ];
 
 function ConfigFiles({ server }: { server: ServerDetails }) {
+  const { q } = useMachine();
   const root = useQuery(q.files(server.id, ""));
   const config = useQuery({
     ...q.files(server.id, "config"),

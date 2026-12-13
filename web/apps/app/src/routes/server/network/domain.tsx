@@ -11,12 +11,12 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
-import { queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { Address, copy, StatusIcon } from "./shared";
 
 export function DomainSection({ server, net }: { server: ServerDetails; net: NetworkInfoResult }) {
+  const { raptr, queryClient } = useMachine();
   const id = server.id;
   const [domain, setDomain] = useState(net.domain ?? "");
   const [result, setResult] = useState<DomainCheckResult | null>(null);

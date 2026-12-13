@@ -21,14 +21,14 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { bytes } from "@/lib/format";
 import { languageOf } from "@/lib/languages";
+import { useMachine } from "@/lib/machine";
 import { openWith, useFileManagerName } from "@/lib/open";
-import { q, queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
 import { exportFiles } from "./export";
 import { FileIcon } from "./icons";
 import { isImage, isLog, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, nameOf, parentOf } from "./model";
 import { useFileSettings } from "./settings";
 import { ShortcutsDialog } from "./shortcuts";
+import { downloadFile } from "./uploads";
 
 const Monaco = lazy(() => import("@/components/monaco"));
 
@@ -82,6 +82,7 @@ export default function EditorPane({
   onDirty: (dirty: boolean) => void;
   onClose: () => void;
 }) {
+  const { q, queryClient } = useMachine();
   const fileManager = useFileManagerName();
   // What the folder's listing says about it, to skip reading what can't be shown.
   const entry = queryClient
@@ -132,6 +133,7 @@ function TextFile({
   onClose: () => void;
   fileManager: string;
 }) {
+  const { raptr, q, queryClient } = useMachine();
   const settings = useFileSettings();
   const file = useQuery(q.file(id, path));
   // The version the editor is based on: taken when the file opens and moved on only by
@@ -383,6 +385,7 @@ function Header({
   fileManager: string;
   children?: React.ReactNode;
 }) {
+  const machine = useMachine();
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
       <FileIcon name={path} dir={false} />
@@ -398,26 +401,41 @@ function Header({
         </span>
       )}
       <span className="flex-1" />
-      <Tip label={`Show in ${fileManager}`}>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={`Show in ${fileManager}`}
-          onClick={() => void openWith(id, path, "reveal")}
-        >
-          <FolderOpen />
-        </Button>
-      </Tip>
-      <Tip label="Open in your editor">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Open in your editor"
-          onClick={() => void openWith(id, path, "editor")}
-        >
-          <ExternalLink />
-        </Button>
-      </Tip>
+      {machine.remote ? (
+        <Tip label="Download">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Download"
+            onClick={() => void downloadFile(machine, id, path)}
+          >
+            <Download />
+          </Button>
+        </Tip>
+      ) : (
+        <>
+          <Tip label={`Show in ${fileManager}`}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Show in ${fileManager}`}
+              onClick={() => void openWith(machine, id, path, "reveal")}
+            >
+              <FolderOpen />
+            </Button>
+          </Tip>
+          <Tip label="Open in your editor">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Open in your editor"
+              onClick={() => void openWith(machine, id, path, "editor")}
+            >
+              <ExternalLink />
+            </Button>
+          </Tip>
+        </>
+      )}
       {children}
       <Tip label="Close">
         <Button size="icon-sm" variant="ghost" aria-label="Close the file" onClick={onClose}>
@@ -453,6 +471,7 @@ function NotHere({
   why: string;
   fileManager: string;
 }) {
+  const machine = useMachine();
   return (
     <div className="grid min-h-0 flex-1 place-items-center p-8">
       <div className="max-w-sm text-center">
@@ -460,12 +479,32 @@ function NotHere({
         <p className="mt-3 font-medium">{nameOf(path)}</p>
         <p className="mt-1 text-sm text-muted-foreground">{why}</p>
         <div className="mt-5 flex flex-wrap justify-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => void openWith(id, path, "reveal")}>
-            <FolderOpen data-icon="inline-start" /> Show in {fileManager}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => void exportFiles(id, [path])}>
-            <Download data-icon="inline-start" /> Save a copy…
-          </Button>
+          {machine.remote ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void downloadFile(machine, id, path)}
+            >
+              <Download data-icon="inline-start" /> Download
+            </Button>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void openWith(machine, id, path, "reveal")}
+              >
+                <FolderOpen data-icon="inline-start" /> Show in {fileManager}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void exportFiles(machine, id, [path])}
+              >
+                <Download data-icon="inline-start" /> Save a copy…
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -482,6 +521,7 @@ function ImagePreview({
   path: string;
   fileManager: string;
 }) {
+  const { raptr } = useMachine();
   const image = useQuery({
     queryKey: ["file-image", id, path],
     queryFn: () => raptr.call("read_file", { id, path, as_base64: true }),

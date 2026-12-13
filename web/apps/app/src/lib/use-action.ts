@@ -3,8 +3,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { useConfirm } from "@/components/confirm";
 import { toast } from "@/components/ui/toast";
+import { useMachine } from "@/lib/machine";
 import { message } from "./errors";
-import { queryClient } from "./queries";
 
 export interface ActionOptions<T, R> {
   run: (input: T) => Promise<R>;
@@ -18,6 +18,7 @@ export interface ActionOptions<T, R> {
 }
 
 export function useAction<T = void, R = unknown>(o: ActionOptions<T, R>) {
+  const { queryClient } = useMachine();
   return useMutation({
     mutationFn: o.run,
     onSuccess: (result, input) => {

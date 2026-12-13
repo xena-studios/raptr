@@ -7,7 +7,7 @@ import { SwitchRow } from "@/components/form";
 import { Section } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { Address } from "./shared";
@@ -21,6 +21,7 @@ export function PlayitSection({
   net: NetworkInfoResult;
   account: UseQueryResult<PlayitAccountResult>;
 }) {
+  const { raptr } = useMachine();
   const id = server.id;
   const a = account.data;
   const p = net.playit;

@@ -4,12 +4,12 @@ import { useConfirm } from "@/components/confirm";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Button } from "@/components/ui/button";
 import { ago, bytes } from "@/lib/format";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 
 /** A server's trash: deleted files, kept for 7 days. */
 export function TrashView({ id, onClose }: { id: string; onClose: () => void }) {
+  const { raptr, q } = useMachine();
   const trash = useQuery(q.trash(id));
   const { confirm } = useConfirm();
   const refresh = [

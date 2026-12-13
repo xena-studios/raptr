@@ -1,18 +1,18 @@
 // How much room the server takes on its disk, and the things that can't be undone
 // easily: reinstalling and deleting.
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { Trash2, Wrench } from "lucide-react";
 import { useConfirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import { bytes } from "@/lib/format";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useNavigate } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { Part, Row } from "./shared";
 
 export function Storage({ server }: { server: ServerDetails }) {
+  const { q } = useMachine();
   const disk = useQuery(q.diskUsage(server.id)).data;
   const total = disk ? disk.used + disk.free : 0;
   const share = disk && total ? disk.used / total : 0;
@@ -50,6 +50,7 @@ export function Storage({ server }: { server: ServerDetails }) {
 }
 
 export function Danger({ server, stopped }: { server: ServerDetails; stopped: boolean }) {
+  const { raptr } = useMachine();
   const id = server.id;
   const navigate = useNavigate();
   const { confirm } = useConfirm();

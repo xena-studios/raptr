@@ -9,9 +9,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+mod machine_cmds;
 #[cfg(target_os = "macos")]
 mod menu;
 mod notify;
+mod remote;
+mod ssh_config;
 mod tray;
 mod updater;
 mod window;
@@ -54,6 +57,7 @@ fn main() {
         return;
     }
 
+    let remotes = remote::Remotes::new(paths.clone());
     let core = match Core::new(paths) {
         Ok(core) => core,
         Err(e) => {
@@ -78,16 +82,26 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Engine::new(core))
+        .manage(remotes)
+        .manage(machine_cmds::Downloads::default())
         .invoke_handler(tauri::generate_handler![
             engine::rpc,
             engine::subscribe,
             engine::unsubscribe,
             engine::log_error,
+            machine_cmds::machine_state,
+            machine_cmds::machine_reconnect,
+            machine_cmds::machine_forget,
+            machine_cmds::ssh_hosts,
+            machine_cmds::machine_terminal,
+            machine_cmds::download_pick,
+            machine_cmds::download_write,
             updater::app_update_check,
             updater::app_update_install,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            handle.state::<remote::Remotes>().set_app(handle.clone());
             start_engine(&handle);
             if let Err(e) = tray::install(&handle) {
                 tracing::warn!("no tray icon: {e}");

@@ -6,7 +6,6 @@
 // folder, and unlinking.
 import type { BlueprintReleasesResult, BlueprintStatusResult } from "@raptr/protocol";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -44,8 +43,8 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { ago } from "@/lib/format";
-import { q, queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { useCan, useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { lookAgain, SecretInput, SyncDialog, shortCommit, useBlueprint } from "../blueprint";
@@ -81,6 +80,8 @@ export function isFolder(repo: string | null): boolean {
 }
 
 export function BlueprintPart({ server }: { server: ServerDetails }) {
+  const machine = useMachine();
+  const can = useCan();
   const id = server.id;
   const { status, preview } = useBlueprint(id);
   const [linking, setLinking] = useState(false);
@@ -88,7 +89,7 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
   const [saving, setSaving] = useState(false);
   const b = status.data;
   const openSync = () => {
-    lookAgain(id);
+    lookAgain(machine, id);
     setSyncing(true);
   };
 
@@ -119,9 +120,11 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
             this server in line with it, whenever you like.
           </p>
           <div className="flex gap-2">
-            <Button variant="ghost" onClick={() => setSaving(true)}>
-              Save as blueprint
-            </Button>
+            {can("blueprint_save") && (
+              <Button variant="ghost" onClick={() => setSaving(true)}>
+                Save as blueprint
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setLinking(true)}>
               Link a blueprint
             </Button>
@@ -167,6 +170,8 @@ function Linked({
   /** Opens the sync preview, looking at the blueprint again. */
   onSync: () => void;
 }) {
+  const { raptr, q, queryClient } = useMachine();
+  const can = useCan();
   const id = server.id;
   const { confirm } = useConfirm();
   const settings = useAction({
@@ -361,7 +366,7 @@ function Linked({
             aria-label="I trust this blueprint"
           />
         </Row>
-        {isFolder(b.repo) && (
+        {isFolder(b.repo) && can("blueprint_dev") && (
           <Row
             icon={<Code className="size-4" />}
             label="Dev mode"
@@ -482,6 +487,7 @@ const POWER: { action: Power; label: string; icon: ReactNode; busy: string }[] =
  *  restarting or syncing them together (one at a time). Shown when there's more than
  *  this one. States come from the live servers list when it has them. */
 function Network({ id }: { id: string }) {
+  const { raptr, q, queryClient } = useMachine();
   const { confirm } = useConfirm();
   const network = useQuery(q.blueprintNetwork(id, true));
   const servers = useQuery(q.servers());
@@ -620,6 +626,7 @@ function History({
   busy: boolean;
   onRollBack: (r: Release) => void;
 }) {
+  const { q } = useMachine();
   const releases = useQuery(q.blueprintReleases(id, true));
   const [all, setAll] = useState(false);
   const list = releases.data ?? [];
@@ -707,6 +714,7 @@ function History({
  *  what one of them runs (say, from a test server to the real one). Only the engine's
  *  notes about each link are read, never the repo. */
 function Promote({ id, b, onSync }: { id: string; b: BlueprintStatusResult; onSync: () => void }) {
+  const { raptr, q, queryClient } = useMachine();
   const { confirm } = useConfirm();
   const servers = useQuery(q.servers());
   const others = (servers.data ?? []).filter((s) => s.id !== id);
@@ -774,6 +782,7 @@ function LinkDialog({
   onClose: () => void;
   onLinked: () => void;
 }) {
+  const { raptr, q, queryClient } = useMachine();
   const [repo, setRepo] = useState("");
   const [ref, setRef] = useState("");
   const [path, setPath] = useState("");
@@ -935,6 +944,7 @@ function LinkDialog({
 
 /** Saves the server as a new blueprint in a folder, and shows what went in. */
 function SaveDialog({ server, onClose }: { server: ServerDetails; onClose: () => void }) {
+  const { raptr, queryClient } = useMachine();
   const id = server.id;
   const slug = server.name
     .toLowerCase()
