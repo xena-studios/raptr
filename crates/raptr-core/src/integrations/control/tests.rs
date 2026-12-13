@@ -149,10 +149,12 @@ fn ai_tools_read_files_with_database_passwords_hidden() {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        uploads: Default::default(),
     };
     let read = |actor| {
         core.block_on(call_as(
             &ctx,
+            &Caller::Owner,
             actor,
             "read_file",
             &json!({ "id": "s", "path": "config.yml" }),
@@ -166,6 +168,7 @@ fn ai_tools_read_files_with_database_passwords_hidden() {
     assert_eq!(read(Actor::You), "password: 'LpPass123'\n");
     core.block_on(call_as(
         &ctx,
+        &Caller::Owner,
         Actor::Ai,
         "write_file",
         &json!({ "id": "s", "path": "config.yml", "content": "# hi\npassword: '‹password hidden›'\n" }),
@@ -195,9 +198,17 @@ fn ai_tools_ask_before_opening_a_database_host() {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        uploads: Default::default(),
     };
-    let call =
-        |actor, params: Value| core.block_on(call_as(&ctx, actor, "db_host_reach_set", &params));
+    let call = |actor, params: Value| {
+        core.block_on(call_as(
+            &ctx,
+            &Caller::Owner,
+            actor,
+            "db_host_reach_set",
+            &params,
+        ))
+    };
     let lan = json!({ "id": "mariadb", "mode": "lan", "allow": [{ "address": "192.168.1.0/24" }] });
     let e = call(Actor::Ai, lan.clone()).unwrap_err();
     assert_eq!(e.code, RpcError::NEEDS_CONFIRM, "{}", e.message);
@@ -227,6 +238,7 @@ fn ai_tools_ask_before_opening_a_database_host() {
     let ca = core
         .block_on(call_as(
             &ctx,
+            &Caller::Owner,
             Actor::You,
             "db_host_ca",
             &json!({ "id": "mariadb" }),
@@ -242,6 +254,7 @@ fn ai_tools_ask_before_opening_a_database_host() {
     let view = core
         .block_on(call_as(
             &ctx,
+            &Caller::Owner,
             Actor::Ai,
             "db_host_reach",
             &json!({ "id": "mariadb" }),
@@ -281,10 +294,12 @@ fn ai_tools_ask_before_data_leaves_and_cant_pack_passwords() {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        uploads: Default::default(),
     };
     let pack = |actor| {
         core.block_on(call_as(
             &ctx,
+            &Caller::Owner,
             actor,
             "files_compress",
             &json!({ "id": "s", "dir": "", "names": ["config.yml"], "format": "zip" }),
@@ -298,6 +313,7 @@ fn ai_tools_ask_before_data_leaves_and_cant_pack_passwords() {
         let e = core
             .block_on(call_as(
                 &ctx,
+                &Caller::Owner,
                 actor,
                 "database_export",
                 &json!({ "id": "mariadb/nope", "to": "/tmp", "confirm": confirm }),
@@ -315,6 +331,7 @@ fn ai_tools_ask_before_data_leaves_and_cant_pack_passwords() {
         let e = core
             .block_on(call_as(
                 &ctx,
+                &Caller::Owner,
                 actor,
                 "database_reader_rotate",
                 &json!({ "id": "mariadb/nope", "confirm": confirm }),
@@ -363,4 +380,24 @@ fn long_data_folders_get_a_short_private_socket_folder() {
     // A short data folder keeps its socket inside.
     let short = Paths::at(dir.path().to_path_buf());
     assert_eq!(socket_path(&short), dir.path().join(SOCKET_FILE));
+}
+
+#[test]
+fn the_owner_may_call_everything_and_others_only_what_they_hold() {
+    for m in proto::METHODS {
+        assert!(authorize(&Caller::Owner, m.name).is_ok(), "{}", m.name);
+    }
+    let viewer = Caller::Granted(vec![
+        proto::Permission::Status,
+        proto::Permission::ConsoleRead,
+    ]);
+    assert!(authorize(&viewer, "list_servers").is_ok());
+    assert!(authorize(&viewer, "console_tail").is_ok());
+    let refused = authorize(&viewer, "delete_server").unwrap_err();
+    assert_eq!(refused.code, RpcError::FORBIDDEN);
+    assert!(refused.message.contains("delete"), "{}", refused.message);
+    assert!(authorize(&viewer, "file_upload_begin").is_err());
+    assert!(authorize(&viewer, "machine_add").is_err());
+    // Unknown methods are dispatch's to refuse.
+    assert!(authorize(&viewer, "no_such_method").is_ok());
 }

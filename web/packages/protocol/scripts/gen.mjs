@@ -41,7 +41,7 @@ for (const [name, method] of Object.entries(protocol.methods)) {
   const doc = `/** ${method.description.replaceAll("*/", "*\\/")} */\n`;
   blocks.push(doc + params.trim(), result.trim());
   entries.push(
-    `  ${name}: { params: ${type}Params; result: ${type}Result; readOnly: ${method.readOnly}; destructive: ${method.destructive} };`,
+    `  ${name}: { params: ${type}Params; result: ${type}Result; readOnly: ${method.readOnly}; destructive: ${method.destructive}; permission: ${JSON.stringify(method.permission)}; localOnly: ${method.localOnly} };`,
   );
 }
 const event = await compile({ ...protocol.event, title: "Event" }, "Event", options);
@@ -65,6 +65,29 @@ ${entries.join("\n")}
 export type MethodName = keyof Methods;
 
 export const METHOD_NAMES = ${JSON.stringify(Object.keys(protocol.methods))} as const satisfies readonly MethodName[];
+
+/** What a caller must be allowed to do to call a method (decision 0005's permissions). */
+export type Permission = ${[...new Set(Object.values(protocol.methods).map((m) => m.permission))]
+  .sort()
+  .map((p) => JSON.stringify(p))
+  .join(" | ")};
+
+/** The permission each method needs. */
+export const PERMISSIONS: { readonly [M in MethodName]: Methods[M]["permission"] } = ${JSON.stringify(Object.fromEntries(Object.entries(protocol.methods).map(([n, m]) => [n, m.permission])))};
+
+/** Methods that need the computer the person is sitting at (they open an app or a
+ * window there, or take a path on it): hidden for a machine reached over the network. */
+export const LOCAL_ONLY: ReadonlySet<MethodName> = new Set<MethodName>(${JSON.stringify(
+  Object.entries(protocol.methods)
+    .filter(([, m]) => m.localOnly)
+    .map(([n]) => n),
+)});
+
+/** How many minor versions an app and an engine may be apart (see \`compatible\`). */
+export const COMPAT_MINOR_SKEW = ${protocol.compat.minorSkew};
+
+/** The engine's worked examples of the version rule: [app, engine, result]. */
+export const COMPAT_EXAMPLES: readonly (readonly [string, string, "ok" | "update_engine" | "update_app"])[] = ${JSON.stringify(protocol.compat.examples)};
 `;
 
 if (process.argv.includes("--check")) {

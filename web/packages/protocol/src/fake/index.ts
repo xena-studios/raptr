@@ -1252,6 +1252,18 @@ export class FakeEngine implements Transport {
       ),
     };
   }
+  private uploadSeq = 0;
+  private readonly uploads = new Map<
+    string,
+    { id: string | null; path: string; size: number; data: string }
+  >();
+
+  private upload(upload: string) {
+    const up = this.uploads.get(upload);
+    if (!up) throw new RpcError(ErrorCode.Failed, "That upload isn't going on.");
+    return up;
+  }
+
   private server(id: string): FakeServer {
     const server = this.servers.get(id);
     if (!server)
@@ -1395,6 +1407,7 @@ export class FakeEngine implements Transport {
       pid: 0,
       data_dir: "/fake",
       methods: Object.keys(this.handlers),
+      machine: { name: "fake-mac", os: "macos", arch: "aarch64" },
     }),
     show_window: () => ({ shown: true }),
     list_servers: () => [...this.servers.values()].map((s) => this.summary(s)),
@@ -2919,6 +2932,62 @@ export class FakeEngine implements Transport {
       { title: "Disk space", status: "ok", detail: "182 GB free.", fix: null },
       ...this.databases.doctor(),
     ],
+    // Chunked files: uploads land in the fake server's files as text.
+    file_upload_begin: ({ id, path, size }) => {
+      this.server(id);
+      const upload = `up-${++this.uploadSeq}`;
+      this.uploads.set(upload, { id, path, size, data: "" });
+      return { upload, chunk_size: 1024 * 1024, path };
+    },
+    staging_upload_begin: ({ name, size }) => {
+      const upload = `up-${++this.uploadSeq}`;
+      const path = `/fake/tmp/staged-${upload}/${name}`;
+      this.uploads.set(upload, { id: null, path, size, data: "" });
+      return { upload, chunk_size: 1024 * 1024, path };
+    },
+    file_upload_chunk: ({ upload, offset, data }) => {
+      const up = this.upload(upload);
+      const bytes = atob(data);
+      if (offset > up.data.length)
+        throw new RpcError(ErrorCode.Failed, `only ${up.data.length} bytes have arrived`);
+      up.data = up.data.slice(0, offset) + bytes;
+      return { received: up.data.length };
+    },
+    file_upload_end: ({ upload }) => {
+      const up = this.upload(upload);
+      if (up.data.length !== up.size)
+        throw new RpcError(
+          ErrorCode.Failed,
+          `Only ${up.data.length} of ${up.size} bytes have arrived.`,
+        );
+      this.uploads.delete(upload);
+      if (up.id) {
+        const s = this.server(up.id);
+        s.files.set(up.path, up.data);
+        s.modified.set(up.path, new Date().toISOString());
+      }
+      return { path: up.path };
+    },
+    file_upload_abort: ({ upload }) => ({ aborted: this.uploads.delete(upload) }),
+    file_download: ({ id, path, offset, length }) => {
+      const text = this.server(id).files.get(path);
+      if (text === undefined) throw new RpcError(ErrorCode.Failed, "That file isn't there.");
+      const start = offset ?? 0;
+      const piece = text.slice(start, start + Math.min(length ?? 1024 * 1024, 1024 * 1024));
+      return { data: btoa(piece), size: text.length, eof: start + piece.length >= text.length };
+    },
+    // Machines: just this computer.
+    machines_list: () => [{ id: "local", name: "fake-mac", local: true, ssh: null }],
+    machine_add: () => {
+      throw new RpcError(ErrorCode.Failed, "The fake engine can't reach other machines.");
+    },
+    machine_rename: ({ id }) => {
+      throw new RpcError(ErrorCode.Failed, `no machine with id "${id}"`);
+    },
+    machine_remove: () => ({ removed: false }),
+    machine_install: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
+    machine_start: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
+    machine_update: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
   };
 }
 

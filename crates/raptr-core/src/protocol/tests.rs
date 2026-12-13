@@ -176,3 +176,50 @@ fn first_sentences_skip_abbreviations() {
     );
     assert_eq!(first_sentence("One | two"), "One \\| two");
 }
+
+/// Every method says what it needs (decision 0005) and whether it needs this computer,
+/// and both are published for the app.
+#[test]
+fn every_method_has_a_permission_and_says_if_its_local_only() {
+    let doc = document();
+    for m in METHODS {
+        assert!(m.permission.is_some(), "{} has no permission", m.name);
+        let published = &doc["methods"][m.name];
+        assert!(published["permission"].is_string(), "{}", m.name);
+        assert!(published["localOnly"].is_boolean(), "{}", m.name);
+    }
+    let local: Vec<&str> = METHODS
+        .iter()
+        .filter(|m| m.local_only)
+        .map(|m| m.name)
+        .collect();
+    for name in [
+        "open_path",
+        "ask_ai",
+        "ai_tool_setup",
+        "files_import",
+        "files_export",
+        "import_server",
+        "egg_import",
+        "machine_add",
+    ] {
+        assert!(local.contains(&name), "{name} should be local_only");
+    }
+    for name in [
+        "list_servers",
+        "start",
+        "file_upload_begin",
+        "file_download",
+    ] {
+        assert!(!local.contains(&name), "{name} works on any machine");
+    }
+    // Destructive methods never need less than their kind of change.
+    for m in METHODS.iter().filter(|m| m.destructive) {
+        assert_ne!(m.permission, Some(Permission::Status), "{}", m.name);
+    }
+    let names: Vec<&str> = Permission::ALL.iter().map(|p| p.name()).collect();
+    assert_eq!(
+        serde_json::to_value(Permission::ALL).unwrap(),
+        serde_json::json!(names)
+    );
+}

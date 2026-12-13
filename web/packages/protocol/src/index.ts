@@ -7,6 +7,7 @@
 // (`@raptr/protocol/fake`), WebSocket through Raptr Cloud later (`LineTransport`).
 
 export { RaptrClient } from "./client";
+export { type Compat, compatible, parseVersion } from "./compat";
 export * from "./gen/protocol";
 export { LineTransport } from "./jsonrpc";
 export {
