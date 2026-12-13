@@ -228,6 +228,7 @@ fn a_cancelled_install_still_cleans_up() {
                 names: vec!["raptr-install-one".into()],
                 scratch,
                 armed: true,
+                chown: None,
             };
             std::future::pending::<()>().await;
         });
