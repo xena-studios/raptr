@@ -197,7 +197,12 @@ fn an_egg_names_its_admin_ports() {
     assert!(var(&recipe, "QUERY_PORT").admin);
     let values = recipe.default_values();
     assert_eq!(recipe.admin_ports(&values), [27016]);
-    assert!(!recipe.public_ports(&values).iter().any(|(p, _)| *p == 27016));
+    assert!(
+        !recipe
+            .public_ports(&values)
+            .iter()
+            .any(|(p, _)| *p == 27016)
+    );
     // Without it, a player query port is public.
     let recipe = convert(PAPER_EGG).unwrap();
     assert!(recipe.admin_ports(&recipe.default_values()).is_empty());

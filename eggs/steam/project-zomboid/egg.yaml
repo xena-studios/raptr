@@ -108,7 +108,7 @@ native:
   startup:
     command:
       linux: '"{{server_dir}}/start-server.sh" -servername {{SERVER_NAME}} -adminpassword "{{ADMIN_PASSWORD}}" -port {{PORT}}'
-      windows: cmd /c "{{server_dir}}/StartServer64.bat" -servername {{SERVER_NAME}} -adminpassword "{{ADMIN_PASSWORD}}" -port {{PORT}}
+      windows: '"{{server_dir}}/StartServer64.bat" -servername {{SERVER_NAME}} -adminpassword "{{ADMIN_PASSWORD}}" -port {{PORT}}'
     done:
     - SERVER STARTED
     stop: quit
@@ -118,12 +118,16 @@ native:
     help: Letters and digits only; names the save and settings files.
     type: string
     default: raptr
+    max_len: 64
+    pattern: ^[A-Za-z0-9_-]+$
     advanced: true
   - key: ADMIN_PASSWORD
     label: Admin password
-    help: For the admin account; set before the first start.
+    help: For the admin account; set before the first start. No spaces or quotes.
     type: string
     default: changeme
+    max_len: 32
+    pattern: ^[^\s"]+$
   - key: PORT
     label: Port
     help: Players join on this port (UDP).

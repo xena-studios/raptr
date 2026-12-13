@@ -773,7 +773,10 @@ mod tests {
         let saved = crate::storage::store::load(&paths, "smp").unwrap();
         assert_eq!(saved.values["MOTD"], "§6Gold\\n§fsecond");
         let props = std::fs::read_to_string(paths.server("smp").join("server.properties")).unwrap();
-        assert!(props.contains("motd=\\u00A76Gold\\n\\u00A7fsecond"), "{props}");
+        assert!(
+            props.contains("motd=\\u00A76Gold\\n\\u00A7fsecond"),
+            "{props}"
+        );
 
         core.set_java_version("smp", 17).unwrap();
         let saved = crate::storage::store::load(&paths, "smp").unwrap();

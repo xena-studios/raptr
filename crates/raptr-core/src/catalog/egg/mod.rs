@@ -18,6 +18,7 @@
 //! runs.
 
 pub mod compile;
+pub mod lint;
 pub mod native;
 pub mod ptdl;
 
