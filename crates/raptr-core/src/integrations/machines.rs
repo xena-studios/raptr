@@ -149,22 +149,29 @@ pub fn parse_host(host: &str, user: Option<String>) -> SshTarget {
 /// Refuses what `ssh` could read as an option, or that has spaces or control
 /// characters in it.
 pub fn check(target: &SshTarget) -> Result<()> {
-    let word = |what: &str, value: &str| {
+    // Only plain names: OpenSSH before 9.6 hands %h and %r to a shell in ProxyCommand,
+    // so a host or user with shell characters in it could run a command here.
+    let word = |what: &str, value: &str, allowed: fn(char) -> bool| {
         if value.is_empty()
             || value.starts_with('-')
             || value.len() > 255
-            || value.chars().any(|c| c.is_whitespace() || c.is_control())
+            || !value.chars().all(allowed)
         {
             Err(Error::InvalidState(format!(
-                "That SSH {what} doesn't look right: {value:?}"
+                "That SSH {what} doesn't look right: {value:?}. Use letters, digits, dots and dashes \
+                 (or a Host from ~/.ssh/config)."
             )))
         } else {
             Ok(())
         }
     };
-    word("host", &target.host)?;
+    word("host", &target.host, |c| {
+        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '[' | ']' | '-')
+    })?;
     if let Some(user) = &target.user {
-        word("user", user)?;
+        word("user", user, |c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+        })?;
     }
     if target.port == Some(0) {
         return Err(Error::InvalidState("The SSH port can't be 0.".into()));
@@ -502,20 +509,59 @@ impl LineWriter {
     }
 }
 
+/// The longest line read from a machine, as the control socket allows (a bigger one
+/// ends the connection rather than fill memory).
+pub const MAX_LINE: u64 = 32 * 1024 * 1024;
+
 /// Reads lines from the remote end. It owns the `ssh` process: dropping it ends it.
 pub struct LineReader {
     host: String,
-    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    reader: BufReader<tokio::process::ChildStdout>,
+    buf: Vec<u8>,
     child: tokio::process::Child,
     stderr: Arc<Mutex<String>>,
+}
+
+/// One line of at most `max` bytes from `reader`, without its newline: `Ok(None)` at
+/// the end, an error for a longer line.
+async fn read_capped(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    buf: &mut Vec<u8>,
+    max: u64,
+) -> std::io::Result<Option<String>> {
+    buf.clear();
+    let n = reader.take(max).read_until(b'\n', buf).await?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.last() == Some(&b'\n') {
+        buf.pop();
+        if buf.last() == Some(&b'\r') {
+            buf.pop();
+        }
+    } else if n as u64 >= max {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "a line was too long",
+        ));
+    }
+    Ok(Some(String::from_utf8_lossy(buf).into_owned()))
 }
 
 impl LineReader {
     /// The next line, or once the connection has ended, why.
     pub async fn next_line(&mut self) -> Result<String, MachineError> {
-        match self.lines.next_line().await {
+        match read_capped(&mut self.reader, &mut self.buf, MAX_LINE).await {
             Ok(Some(line)) => Ok(line),
-            Ok(None) | Err(_) => Err(self.failure().await),
+            Ok(None) => Err(self.failure().await),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                let _ = self.child.start_kill();
+                Err(MachineError::Closed {
+                    host: self.host.clone(),
+                    why: format!("it sent a line over {} MiB", MAX_LINE / (1024 * 1024)),
+                })
+            }
+            Err(_) => Err(self.failure().await),
         }
     }
 
@@ -600,7 +646,8 @@ pub fn open(target: &SshTarget, start: bool) -> Result<Connection, MachineError>
         writer: LineWriter { stdin },
         reader: LineReader {
             host: target.host.clone(),
-            lines: BufReader::new(stdout).lines(),
+            reader: BufReader::new(stdout),
+            buf: Vec::new(),
             child,
             stderr,
         },
@@ -773,10 +820,21 @@ impl BlockingProxy {
         let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
         let (tx, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            use std::io::BufRead as _;
-            for line in std::io::BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if tx.send(line).is_err() {
+            use std::io::{BufRead as _, Read as _};
+            let mut reader = std::io::BufReader::new(stdout);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                // As the async reader: a line over MAX_LINE ends the connection.
+                match (&mut reader).take(MAX_LINE).read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) if n as u64 >= MAX_LINE && buf.last() != Some(&b'\n') => break,
+                    Ok(_) => {}
+                }
+                while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                    buf.pop();
+                }
+                if tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
                     break;
                 }
             }

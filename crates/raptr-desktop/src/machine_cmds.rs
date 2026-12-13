@@ -52,8 +52,10 @@ pub async fn machine_terminal(
         let known = remote::get(&paths, &machine)
             .map_err(|e| fail(e.to_string()))?
             .ok_or_else(|| fail(format!("no machine \"{machine}\"")))?;
-        let mut run = vec!["ssh".to_string()];
         let ssh = &known.ssh;
+        // The same checks as every connection: plain names only.
+        remote::check(ssh).map_err(|e| fail(e.to_string()))?;
+        let mut run = vec!["ssh".to_string()];
         if let Some(port) = ssh.port {
             run.extend(["-p".into(), port.to_string()]);
         }
@@ -63,7 +65,7 @@ pub async fn machine_terminal(
         if let Some(identity) = &ssh.identity {
             run.extend(["-i".into(), identity.clone()]);
         }
-        run.push(ssh.host.clone());
+        run.extend(["--".into(), ssh.host.clone()]);
         let home = std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)

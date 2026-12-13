@@ -273,3 +273,69 @@ mod plumbing {
         });
     }
 }
+
+#[test]
+fn hosts_and_users_are_plain_names() {
+    for host in [
+        "box",
+        "box.lan",
+        "10.0.0.5",
+        "[fe80::1]",
+        "fe80::1",
+        "my_box-2",
+    ] {
+        assert!(check(&target(host)).is_ok(), "{host}");
+    }
+    for host in [
+        "",
+        "-oProxyCommand=x",
+        "box;id",
+        "$(id)",
+        "a b",
+        "box`x`",
+        "%h",
+        "b'x",
+        "box\n",
+    ] {
+        assert!(check(&target(host)).is_err(), "{host:?}");
+    }
+    let with_user = |user: &str| SshTarget {
+        user: Some(user.into()),
+        ..target("box")
+    };
+    assert!(check(&with_user("me.you_2-x")).is_ok());
+    for user in ["me;id", "$(x)", "-l", "a b", "me@x"] {
+        assert!(check(&with_user(user)).is_err(), "{user:?}");
+    }
+}
+
+#[tokio::test]
+async fn lines_over_the_cap_end_the_connection() {
+    let mut buf = Vec::new();
+    let mut reader = tokio::io::BufReader::new(&b"one\r\ntwo\nthree"[..]);
+    assert_eq!(
+        read_capped(&mut reader, &mut buf, 64)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("one")
+    );
+    assert_eq!(
+        read_capped(&mut reader, &mut buf, 64)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("two")
+    );
+    assert_eq!(
+        read_capped(&mut reader, &mut buf, 64)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("three")
+    );
+    assert_eq!(read_capped(&mut reader, &mut buf, 64).await.unwrap(), None);
+    let long = [b'x'; 100];
+    let mut reader = tokio::io::BufReader::new(&long[..]);
+    assert!(read_capped(&mut reader, &mut buf, 64).await.is_err());
+}
