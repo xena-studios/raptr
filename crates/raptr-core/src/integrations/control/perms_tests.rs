@@ -42,26 +42,39 @@ fn link(claim: Value) -> Caller {
     })
 }
 
-/// The servers as the engine knows them: id → (group, protected).
-struct Servers(RefCell<HashMap<String, (Option<String>, bool)>>);
+/// The servers as the engine knows them: id → its access (group, protected, native).
+/// All run in containers but `home`, which runs on the computer itself.
+struct Servers(RefCell<HashMap<String, Access>>);
 
 impl Servers {
     fn new() -> Servers {
         let mut map = HashMap::new();
-        map.insert("smp".to_string(), (None, false));
-        map.insert("lobby".to_string(), (Some("prod".to_string()), false));
-        map.insert("survival".to_string(), (Some("prod".to_string()), true));
-        map.insert("vault".to_string(), (None, true));
+        let mut add = |id: &str, group: Option<&str>, protected: bool, native: bool| {
+            map.insert(
+                id.to_string(),
+                Access {
+                    group: group.map(str::to_string),
+                    protected,
+                    native,
+                },
+            );
+        };
+        add("smp", None, false, false);
+        add("lobby", Some("prod"), false, false);
+        add("survival", Some("prod"), true, false);
+        add("vault", None, true, false);
+        add("home", None, false, true);
+        add("home-vault", None, true, true);
         Servers(RefCell::new(map))
     }
 
-    fn lookup(&self, id: &str) -> Option<(Option<String>, bool)> {
+    fn lookup(&self, id: &str) -> Option<Access> {
         self.0.borrow().get(id).cloned()
     }
 
     fn set_group(&self, id: &str, group: Option<&str>) {
         if let Some(entry) = self.0.borrow_mut().get_mut(id) {
-            entry.0 = group.map(str::to_string);
+            entry.group = group.map(str::to_string);
         }
     }
 
@@ -91,9 +104,6 @@ const NO_SERVER: &[&str] = &[
     "subscribe",
     "unsubscribe",
     "sftp_host_key",
-    "router_info",
-    "upnp_mappings",
-    "doctor",
     "blueprint_servers",
     "file_upload_chunk",
     "file_upload_end",
@@ -251,7 +261,6 @@ fn grants_by_server() {
     let guest = link(json!({ "servers": { "smp": ["status", "power"] } }));
     // Methods without a server need the permission somewhere.
     assert!(servers.ok(&guest, "list_servers", json!({})));
-    assert!(servers.ok(&guest, "doctor", json!({})));
     assert!(servers.ok(&guest, "subscribe", json!({})));
     assert!(!servers.ok(&guest, "file_upload_chunk", json!({})));
     // Only on that server.
@@ -412,7 +421,14 @@ fn events_follow_the_same_scopes() {
     assert!(guest.may_see(&console("smp"), &lookup));
     assert!(!guest.may_see(&console("lobby"), &lookup));
     assert!(guest.may_see(&proto::Event::ServersChanged, &lookup));
-    assert!(guest.may_see(&proto::Event::ServerDeleted { id: "gone".into() }, &lookup));
+    // A deleted server's group is gone: only machine-wide status, or status on it by
+    // its id, hears of it.
+    let deleted = |id: &str| proto::Event::ServerDeleted { id: id.into() };
+    assert!(!guest.may_see(&deleted("lobby"), &lookup));
+    assert!(viewer.may_see(&deleted("gone"), &lookup));
+    let one = link(json!({ "servers": { "gone": ["status"], "other": ["status"] } }));
+    assert!(one.may_see(&deleted("gone"), &lookup));
+    assert!(!one.may_see(&deleted("elsewhere"), &lookup));
     assert!(guest.may_see(&proto::Event::Lagged { missed: 1 }, &lookup));
     servers.set_group("lobby", None);
     assert!(!guest.may_see(&state("lobby"), &lookup));
@@ -676,4 +692,452 @@ fn an_old_config_loads_unprotected() {
     assert!(!config.protected);
     let saved = crate::storage::store::to_text(&config).unwrap();
     assert!(!saved.contains("protected"), "{saved}");
+}
+
+/// Machine-wide reads (the doctor, the router, its port mappings) say things about the
+/// whole computer: they need admin.
+#[test]
+fn machine_wide_reads_need_admin() {
+    let servers = Servers::new();
+    let operator = link(role_claim("operator"));
+    let admin = link(role_claim("admin"));
+    for method in ["doctor", "router_info", "upnp_mappings"] {
+        let err = servers.check(&operator, method, json!({})).unwrap_err();
+        assert_eq!(err.code, RpcError::FORBIDDEN, "{method}");
+        assert!(servers.ok(&admin, method, json!({})), "{method}");
+        assert!(servers.ok(&Caller::Owner, method, json!({})), "{method}");
+    }
+}
+
+/// On a server that runs on the computer itself, changing its files, add-ons or what it
+/// runs is running programs as the owner: Raptr Cloud callers need machine-wide admin.
+/// In a container, the usual permissions decide.
+#[test]
+fn native_servers_keep_what_runs_for_admins() {
+    let servers = Servers::new();
+    let operator = link(role_claim("operator"));
+    let settings = link(json!({ "machine": ["status", "settings"] }));
+    let admin = link(role_claim("admin"));
+    // Every permission but admin, on that one server.
+    let granted = link(json!({ "servers": { "home": [
+        "status", "power", "files.read", "files.write", "addons", "settings", "backups"
+    ] } }));
+    let writes = [
+        "write_file",
+        "delete_file",
+        "file_create",
+        "file_rename",
+        "file_extract",
+        "files_pull",
+        "files_sftp_import",
+        "file_upload_begin",
+        "trash_restore",
+        "addons_install",
+        "addon_update",
+        "addon_set_enabled",
+        "addon_remove",
+        "game_mods_install",
+        "workshop_set",
+    ];
+    for method in writes {
+        for caller in [&operator, &granted] {
+            let err = servers
+                .check(caller, method, json!({ "id": "home" }))
+                .unwrap_err();
+            assert_eq!(err.code, RpcError::FORBIDDEN, "{method}");
+            assert_eq!(err.message, NATIVE_REFUSED, "{method}");
+        }
+        assert!(
+            servers.ok(&operator, method, json!({ "id": "smp" })),
+            "{method}"
+        );
+        assert!(
+            servers.ok(&admin, method, json!({ "id": "home" })),
+            "{method}"
+        );
+        assert!(
+            servers.ok(&Caller::Owner, method, json!({ "id": "home" })),
+            "{method}"
+        );
+    }
+    assert_eq!(
+        NATIVE_REFUSED,
+        "This server runs on the computer itself. Team members who can change its files \
+         could run programs as you. Run it in a container to share it safely."
+    );
+    for method in [
+        "change_version",
+        "reinstall",
+        "update_server",
+        "blueprint_link",
+        "blueprint_sync",
+        "apply_fix",
+    ] {
+        let err = servers
+            .check(&settings, method, json!({ "id": "home" }))
+            .unwrap_err();
+        assert_eq!(err.message, NATIVE_REFUSED, "{method}");
+        assert!(
+            servers.ok(&settings, method, json!({ "id": "smp" })),
+            "{method}"
+        );
+        assert!(
+            servers.ok(&admin, method, json!({ "id": "home" })),
+            "{method}"
+        );
+    }
+    // Settings values (the start command, flags) and Java change what runs; the rest
+    // doesn't.
+    for change in [
+        json!({ "id": "home", "values": { "MEMORY": "4096" } }),
+        json!({ "id": "home", "java": 21 }),
+    ] {
+        let err = servers
+            .check(&settings, "server_settings_set", change.clone())
+            .unwrap_err();
+        assert_eq!(err.message, NATIVE_REFUSED, "{change}");
+        assert!(servers.ok(&admin, "server_settings_set", change));
+    }
+    for fine in [
+        json!({ "id": "home", "autostart": true, "motd": "hi", "name": "Home" }),
+        json!({ "id": "home", "values": null }),
+        json!({ "id": "smp", "values": { "MEMORY": "4096" }, "java": 21 }),
+    ] {
+        assert!(
+            servers.ok(&settings, "server_settings_set", fine.clone()),
+            "{fine}"
+        );
+    }
+    // Reading, power, the console and backups stay as they are.
+    for (method, caller) in [
+        ("read_file", &operator),
+        ("list_files", &operator),
+        ("start", &operator),
+        ("send_command", &operator),
+        ("backup_create", &operator),
+        ("world_switch", &settings),
+    ] {
+        assert!(
+            servers.ok(caller, method, json!({ "id": "home" })),
+            "{method}"
+        );
+    }
+}
+
+/// The protected-only additions: values, Java and automatic updates, blueprint changes,
+/// and what can't be undone (a world reset, deleting a world or a backup). Files keep
+/// their usual permission: deleted files go to the trash.
+#[test]
+fn protected_servers_keep_the_new_destructive_actions() {
+    let servers = Servers::new();
+    let strong = link(json!({ "machine": ["*"] }));
+    let admin = link(role_claim("admin"));
+    for method in [
+        "world_reset",
+        "game_world_delete",
+        "backup_delete",
+        "blueprint_sync",
+        "blueprint_link",
+        "blueprint_pin",
+        "blueprint_settings",
+    ] {
+        let err = servers
+            .check(&strong, method, json!({ "id": "vault" }))
+            .unwrap_err();
+        assert!(
+            err.message.contains("protected"),
+            "{method}: {}",
+            err.message
+        );
+        assert!(
+            servers.ok(&admin, method, json!({ "id": "vault" })),
+            "{method}"
+        );
+    }
+    for change in [
+        json!({ "id": "vault", "values": { "VERSION": "1.20" } }),
+        json!({ "id": "vault", "java": 17 }),
+        json!({ "id": "vault", "auto_update": true }),
+    ] {
+        let err = servers
+            .check(&strong, "server_settings_set", change.clone())
+            .unwrap_err();
+        assert!(err.message.contains("protected"), "{change}");
+        assert!(servers.ok(&admin, "server_settings_set", change));
+    }
+    assert!(servers.ok(
+        &strong,
+        "server_settings_set",
+        json!({ "id": "vault", "autostart": true })
+    ));
+    for method in ["delete_file", "trash_empty", "trash_purge", "file_rename"] {
+        assert!(
+            servers.ok(&strong, method, json!({ "id": "vault" })),
+            "{method}"
+        );
+    }
+    // Both rules on a protected server on the computer itself: an admin may.
+    assert!(servers.ok(&admin, "update_server", json!({ "id": "home-vault" })));
+}
+
+#[test]
+fn trusting_a_linked_blueprint_needs_admin() {
+    let params = json!({ "id": "smp", "repo": "owner/repo", "server": "lobby", "trusted": true });
+    let settings = link(json!({ "machine": ["status", "settings"] }));
+    assert_eq!(
+        methods::untrusted_unless_admin(&settings, &params)["trusted"],
+        false
+    );
+    let without = json!({ "id": "smp", "repo": "owner/repo", "server": "lobby" });
+    assert_eq!(
+        methods::untrusted_unless_admin(&settings, &without)["trusted"],
+        false
+    );
+    for trusted in [link(role_claim("admin")), Caller::Owner] {
+        assert_eq!(
+            methods::untrusted_unless_admin(&trusted, &params)["trusted"],
+            true
+        );
+    }
+}
+
+#[test]
+fn only_git_addresses_are_remote_repos() {
+    use crate::server::blueprint::is_remote_repo;
+    let folder = tempfile::tempdir().unwrap();
+    for remote in [
+        "https://github.com/owner/repo",
+        "http://git.example.com/repo.git",
+        "ssh://git@example.com/repo.git",
+        "git://example.com/repo",
+        "git@github.com:owner/repo.git",
+        "owner/repo",
+        "github.com/owner/repo",
+    ] {
+        assert!(is_remote_repo(remote), "{remote}");
+    }
+    for local in [
+        "",
+        "/",
+        "/etc",
+        "~/",
+        ".",
+        "..",
+        folder.path().to_str().unwrap(),
+        "file:///etc",
+        "FILE:///etc",
+        "ext::sh -c touch% /tmp/x",
+        "C:\\Users",
+        "/no/such/folder",
+        "user@-oProxyCommand=x:repo",
+        "fd::17",
+    ] {
+        assert!(!is_remote_repo(local), "{local}");
+    }
+}
+
+/// A data folder with these servers (JSON configs with an `id`), and a control context
+/// for it.
+fn engine(configs: &[Value]) -> (tempfile::TempDir, Core, Ctx) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf());
+    for config in configs {
+        let mut fields = config.clone();
+        let id = fields["id"].as_str().unwrap().to_string();
+        fields.as_object_mut().unwrap().remove("id");
+        let mut config: crate::ServerConfig = serde_json::from_value(fields).unwrap();
+        config.id = id;
+        crate::storage::store::save(&paths, &config).unwrap();
+        std::fs::create_dir_all(paths.server(&config.id)).unwrap();
+    }
+    let core = Core::new(paths).unwrap();
+    let ctx = Ctx {
+        core: core.clone(),
+        consoles: Arc::new(console::Consoles::default()),
+        events: broadcast::channel(4).0,
+        token: None,
+        on_show: None,
+        uploads: Default::default(),
+        link: crate::integrations::link::Link::new(&core, Remote(std::sync::Weak::new())),
+    };
+    (dir, core, ctx)
+}
+
+fn call_on(ctx: &Ctx, caller: &Caller, method: &str, params: Value) -> Result<Value, RpcError> {
+    ctx.core.block_on(call_as(
+        ctx,
+        caller,
+        crate::storage::activity::Actor::cloud("Ada", "Mac", None),
+        method,
+        &params,
+    ))
+}
+
+/// Escalations through Raptr Cloud, end to end: a blueprint from a folder on the
+/// computer, files on a server that runs on the computer itself, scheduled steps the
+/// caller doesn't hold, and what hello says.
+#[test]
+fn escalations_through_cloud_are_refused() {
+    let (dir, core, ctx) = engine(&[
+        json!({ "id": "home", "name": "Home", "recipe": "nope" }),
+        json!({ "id": "box", "name": "Box", "recipe": "nope", "backend": "docker" }),
+        json!({ "id": "vault", "name": "Vault", "recipe": "nope", "backend": "docker",
+                "protected": true }),
+    ]);
+    let status = link(json!({ "machine": ["status"] }));
+    let settings = link(json!({ "machine": ["status", "settings"] }));
+    let operator = link(role_claim("operator"));
+    let admin = link(role_claim("admin"));
+
+    // A blueprint from a folder (or anything not a Git address) reads the computer's
+    // files: refused through Cloud, even for admins.
+    let secret = dir.path().join("secret");
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::write(secret.join("raptr.toml"), "password = \"hunter2\"\n").unwrap();
+    let folder = secret.display().to_string();
+    for (method, caller, params) in [
+        ("blueprint_servers", &status, json!({ "repo": folder })),
+        (
+            "blueprint_servers",
+            &status,
+            json!({ "repo": "/", "path": "etc/hosts" }),
+        ),
+        (
+            "blueprint_servers",
+            &admin,
+            json!({ "repo": "file:///etc" }),
+        ),
+        (
+            "blueprint_link",
+            &settings,
+            json!({ "id": "box", "repo": folder, "server": "x", "trusted": true }),
+        ),
+        (
+            "blueprint_create",
+            &admin,
+            json!({ "repo": folder, "servers": ["x"] }),
+        ),
+    ] {
+        let err = call_on(&ctx, caller, method, params.clone()).unwrap_err();
+        assert_eq!(
+            err.code,
+            RpcError::FORBIDDEN,
+            "{method} {params}: {}",
+            err.message
+        );
+        assert!(!err.message.contains("hunter2"), "{}", err.message);
+    }
+    // At the computer, a folder is fine (this one just isn't a good blueprint), and the
+    // error doesn't quote the file.
+    let err = call_on(
+        &ctx,
+        &Caller::Owner,
+        "blueprint_servers",
+        json!({ "repo": folder }),
+    )
+    .unwrap_err();
+    assert_ne!(err.code, RpcError::FORBIDDEN, "{}", err.message);
+    assert!(!err.message.contains("hunter2"), "{}", err.message);
+
+    // Files on a server that runs on the computer itself: admin only. In a container,
+    // an operator may.
+    let write = |id: &str| json!({ "id": id, "path": "server.properties", "content": "motd=hi\n" });
+    let err = call_on(&ctx, &operator, "write_file", write("home")).unwrap_err();
+    assert_eq!(err.code, RpcError::FORBIDDEN);
+    assert_eq!(err.message, NATIVE_REFUSED);
+    call_on(&ctx, &operator, "write_file", write("box")).unwrap();
+    call_on(&ctx, &admin, "write_file", write("home")).unwrap();
+    let err = call_on(
+        &ctx,
+        &settings,
+        "server_settings_set",
+        json!({ "id": "home", "values": { "MEMORY": "8192" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.message, NATIVE_REFUSED);
+    let listed = call_on(&ctx, &status, "list_servers", json!({})).unwrap();
+    let native: HashMap<String, bool> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["id"].as_str().unwrap().to_string(),
+                s["native"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert!(native["home"]);
+    assert!(!native["box"]);
+
+    // Schedules: each step needs its own permission, when saved and when run.
+    let schedule = |steps: Value| {
+        json!({ "id": "box", "schedule": {
+            "name": "Nightly", "steps": steps,
+            "when": { "type": "daily", "time": "04:00", "days": ["mon"] },
+        } })
+    };
+    for (steps, needs) in [
+        (
+            json!([{ "type": "command", "text": "op mallory" }]),
+            "console.send",
+        ),
+        (json!([{ "type": "restart" }]), "power"),
+        (json!([{ "type": "backup" }]), "backups"),
+    ] {
+        let err = call_on(&ctx, &settings, "schedule_save", schedule(steps)).unwrap_err();
+        assert_eq!(err.code, RpcError::FORBIDDEN, "{}", err.message);
+        assert!(err.message.contains(needs), "{}", err.message);
+    }
+    let wait = json!([{ "type": "wait", "seconds": 5 }]);
+    call_on(&ctx, &settings, "schedule_save", schedule(wait)).unwrap();
+    // An admin's schedule runs as a schedule; someone who lacks its steps can't run it
+    // or turn it on.
+    let saved = call_on(
+        &ctx,
+        &admin,
+        "schedule_save",
+        schedule(json!([{ "type": "command", "text": "say hi" }, { "type": "stop" }])),
+    )
+    .unwrap();
+    let sid = saved["id"].as_str().unwrap().to_string();
+    for (method, extra) in [
+        ("schedule_run", json!({})),
+        ("schedule_set_enabled", json!({ "enabled": true })),
+    ] {
+        let mut params = json!({ "id": "box", "schedule": sid });
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let err = call_on(&ctx, &settings, method, params).unwrap_err();
+        assert_eq!(err.code, RpcError::FORBIDDEN, "{method}: {}", err.message);
+    }
+    call_on(
+        &ctx,
+        &settings,
+        "schedule_set_enabled",
+        json!({ "id": "box", "schedule": sid, "enabled": false }),
+    )
+    .unwrap();
+    // On a protected server, scheduled power and update steps are for owners and
+    // admins: nobody gives a reason when it runs.
+    let strong = link(json!({ "machine": ["status", "settings", "power", "console.send"] }));
+    let mut protected = schedule(json!([{ "type": "restart" }]));
+    protected["id"] = json!("vault");
+    let err = call_on(&ctx, &strong, "schedule_save", protected.clone()).unwrap_err();
+    assert!(err.message.contains("protected"), "{}", err.message);
+    call_on(&ctx, &admin, "schedule_save", protected).unwrap();
+    // An update step on a server on the computer itself is admin's, as update_server.
+    let mut update = schedule(json!([{ "type": "update_server" }]));
+    update["id"] = json!("home");
+    let err = call_on(&ctx, &strong, "schedule_save", update).unwrap_err();
+    assert_eq!(err.message, NATIVE_REFUSED);
+
+    // hello doesn't tell Cloud callers where the data folder is.
+    let hello = call_on(&ctx, &status, "hello", json!({})).unwrap();
+    assert_eq!(hello["data_dir"], "");
+    let hello = call_on(&ctx, &Caller::Owner, "hello", json!({})).unwrap();
+    assert!(!hello["data_dir"].as_str().unwrap().is_empty());
+    drop(core);
 }

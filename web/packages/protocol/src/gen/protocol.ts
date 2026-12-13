@@ -222,6 +222,12 @@ export type ListServersResult = {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * It runs on the computer itself, not in a container. Raptr Cloud callers without
+   * `admin` can't change its files, add-ons or what it runs: that could run programs
+   * as the computer's owner.
+   */
+  native: boolean;
 }[];
 
 /** One server in detail: state, last error and (after a crash or failed install) a diagnosis in plain words with a suggested fix, players (with names), port and the address to join, memory and CPU, folder, and which add-on kinds it takes. */
@@ -272,6 +278,12 @@ export interface ServerStatusResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * It runs on the computer itself, not in a container. Raptr Cloud callers without
+   * `admin` can't change its files, add-ons or what it runs: that could run programs
+   * as the computer's owner.
+   */
+  native: boolean;
   /**
    * The server type's name: `Paper`, `Valheim`.
    */
@@ -795,6 +807,12 @@ export interface StartResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * It runs on the computer itself, not in a container. Raptr Cloud callers without
+   * `admin` can't change its files, add-ons or what it runs: that could run programs
+   * as the computer's owner.
+   */
+  native: boolean;
 }
 
 /** Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work. Needs confirm like start. */
@@ -855,6 +873,12 @@ export interface StartWithoutDatabasesResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * It runs on the computer itself, not in a container. Raptr Cloud callers without
+   * `admin` can't change its files, add-ons or what it runs: that could run programs
+   * as the computer's owner.
+   */
+  native: boolean;
 }
 
 /** Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it). */
@@ -913,6 +937,12 @@ export interface StopResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * It runs on the computer itself, not in a container. Raptr Cloud callers without
+   * `admin` can't change its files, add-ons or what it runs: that could run programs
+   * as the computer's owner.
+   */
+  native: boolean;
 }
 
 /** Stop a server gracefully, then start it again. */
@@ -971,6 +1001,12 @@ export interface RestartResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * It runs on the computer itself, not in a container. Raptr Cloud callers without
+   * `admin` can't change its files, add-ons or what it runs: that could run programs
+   * as the computer's owner.
+   */
+  native: boolean;
 }
 
 /** End a server's process right away. Unsaved changes are lost; use stop unless it's stuck. */
@@ -1029,6 +1065,12 @@ export interface KillResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * It runs on the computer itself, not in a container. Raptr Cloud callers without
+   * `admin` can't change its files, add-ons or what it runs: that could run programs
+   * as the computer's owner.
+   */
+  native: boolean;
 }
 
 /** Type a command into a running server's console, in the game's own words (Minecraft: "say hi", "op Steve"; ARK: "ServerChat hi"; Source games: "say hi"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since. Commands that hand out powers (op, deop, lp/luckperms, permission commands) need confirm: ask the user first. */
@@ -10114,12 +10156,12 @@ export interface Methods {
   ask_ai: { params: AskAiParams; result: AskAiResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
   network_info: { params: NetworkInfoParams; result: NetworkInfoResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
   connection_test: { params: ConnectionTestParams; result: ConnectionTestResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
-  router_info: { params: RouterInfoParams; result: RouterInfoResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  router_info: { params: RouterInfoParams; result: RouterInfoResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
   playit_share: { params: PlayitShareParams; result: PlayitShareResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
   playit_unshare: { params: PlayitUnshareParams; result: PlayitUnshareResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
   network_check: { params: NetworkCheckParams; result: NetworkCheckResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
   port_check: { params: PortCheckParams; result: PortCheckResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
-  upnp_mappings: { params: UpnpMappingsParams; result: UpnpMappingsResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  upnp_mappings: { params: UpnpMappingsParams; result: UpnpMappingsResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
   upnp_forward: { params: UpnpForwardParams; result: UpnpForwardResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
   upnp_unforward: { params: UpnpUnforwardParams; result: UpnpUnforwardResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
   domain_check: { params: DomainCheckParams; result: DomainCheckResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
@@ -10134,7 +10176,7 @@ export interface Methods {
   ai_tools_list: { params: AiToolsListParams; result: AiToolsListResult; readOnly: true; destructive: false; permission: "admin"; localOnly: true };
   ai_tool_setup: { params: AiToolSetupParams; result: AiToolSetupResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
   container_engines: { params: ContainerEnginesParams; result: ContainerEnginesResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
-  doctor: { params: DoctorParams; result: DoctorResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  doctor: { params: DoctorParams; result: DoctorResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
   crash_report: { params: CrashReportParams; result: CrashReportResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
   crash_dismiss: { params: CrashDismissParams; result: CrashDismissResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
   blueprint_servers: { params: BlueprintServersParams; result: BlueprintServersResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
@@ -10182,7 +10224,7 @@ export const METHOD_NAMES = ["hello","show_window","list_servers","server_status
 export type Permission = "addons" | "admin" | "backups" | "backups.restore" | "console.read" | "console.send" | "delete" | "files.read" | "files.write" | "kill" | "power" | "settings" | "status";
 
 /** The permission each method needs. */
-export const PERMISSIONS: { readonly [M in MethodName]: Methods[M]["permission"] } = {"hello":"status","show_window":"admin","list_servers":"status","server_status":"status","eggs_search":"status","versions":"status","create_server":"admin","import_server":"admin","egg_import":"admin","egg_export":"status","delete_server":"delete","start":"power","start_without_databases":"power","stop":"power","restart":"power","kill":"kill","send_command":"console.send","console_tail":"console.read","list_files":"files.read","read_file":"files.read","write_file":"files.write","delete_file":"files.write","addons_search":"status","addon_project":"status","addon_categories":"status","addons_install":"addons","addons_list":"status","game_mods_search":"status","game_mods_list":"status","game_mods_install":"addons","game_mods_remove":"addons","game_worlds_list":"status","game_world_switch":"settings","game_world_delete":"files.write","workshop_list":"status","workshop_set":"addons","db_hosts_list":"admin","db_host_create":"admin","db_host_power":"admin","db_host_settings":"admin","db_host_delete":"admin","db_host_logs":"admin","db_host_keep_data":"admin","db_host_reach":"admin","db_host_reach_set":"admin","db_host_ca":"admin","db_host_backups":"admin","db_host_backup":"admin","db_host_restore":"admin","db_host_updates":"admin","db_host_update":"admin","db_host_go_back":"admin","databases_list":"admin","database_create":"admin","database_delete":"admin","database_link":"admin","database_unlink":"admin","database_connection":"admin","database_password":"admin","database_password_rotate":"admin","database_plugins":"admin","database_use_plugin":"admin","database_backups":"admin","database_restore":"admin","database_import":"admin","database_export":"admin","database_jobs":"admin","database_job_cancel":"admin","db_host_metrics":"admin","db_host_activity":"admin","database_tables":"admin","database_table":"admin","database_rows":"admin","database_row_save":"admin","database_row_delete":"admin","database_query":"admin","database_queries":"admin","database_query_kill":"admin","database_keys":"admin","database_key":"admin","database_key_set":"admin","database_key_delete":"admin","database_documents":"admin","database_document_save":"admin","database_document_delete":"admin","database_find":"admin","database_reader":"admin","database_reader_add":"admin","database_reader_password":"admin","database_reader_rotate":"admin","database_reader_remove":"admin","backups_list":"backups","backup_create":"backups","backup_restore":"backups.restore","backup_files":"backups","backup_restore_files":"backups.restore","backups_overview":"backups","backup_settings_set":"backups","backup_copy":"backups","backup_label":"backups","backup_destinations_list":"admin","backup_destination_test":"admin","backup_destination_save":"admin","backup_destination_delete":"admin","update_check":"status","update_server":"settings","settings_get":"admin","players_list":"status","player_action":"console.send","worlds_list":"status","world_switch":"settings","world_reset":"files.write","subscribe":"status","unsubscribe":"status","world_seed":"settings","server_settings":"settings","server_settings_set":"settings","change_version":"settings","reinstall":"settings","disk_usage":"status","file_create":"files.write","file_rename":"files.write","files_move":"files.write","file_duplicate":"files.write","files_compress":"files.write","file_extract":"files.write","files_import":"admin","files_export":"admin","files_pull":"files.write","transfers_list":"files.read","transfer_cancel":"files.write","sftp_host_key":"files.write","files_sftp_import":"files.write","trash_list":"files.read","trash_restore":"files.write","trash_purge":"files.write","trash_empty":"files.write","open_path":"admin","backup_delete":"backups","addon_update":"addons","addon_set_enabled":"addons","addon_remove":"addons","schedules_list":"status","schedule_templates":"status","schedule_preview":"status","schedule_save":"settings","schedule_set_enabled":"settings","schedule_delete":"settings","schedule_run":"settings","activity_list":"status","activity_export":"status","apply_fix":"settings","ask_ai":"admin","network_info":"status","connection_test":"status","router_info":"status","playit_share":"settings","playit_unshare":"settings","network_check":"status","port_check":"status","upnp_mappings":"status","upnp_forward":"settings","upnp_unforward":"settings","domain_check":"status","server_list_ping":"status","activity_summary":"status","playit_account":"admin","playit_link":"admin","playit_cancel_link":"admin","playit_unlink":"admin","settings_set":"admin","tools_list":"admin","ai_tools_list":"admin","ai_tool_setup":"admin","container_engines":"admin","doctor":"status","crash_report":"admin","crash_dismiss":"admin","blueprint_servers":"status","blueprint_link":"settings","blueprint_unlink":"settings","blueprint_status":"status","blueprint_preview":"status","blueprint_sync":"settings","blueprint_secret_set":"settings","blueprint_save":"admin","blueprint_releases":"status","blueprint_pin":"settings","blueprint_promote":"settings","blueprint_create":"admin","blueprint_network":"status","blueprint_network_power":"power","blueprint_dev":"admin","blueprint_settings":"settings","blueprint_trust":"admin","file_upload_begin":"files.write","staging_upload_begin":"admin","file_upload_chunk":"files.write","file_upload_end":"files.write","file_upload_abort":"files.write","file_download":"files.read","machines_list":"admin","machine_add":"admin","machine_rename":"admin","machine_remove":"admin","machine_install":"admin","machine_start":"admin","machine_update":"admin","link_status":"admin","link_start":"admin","link_confirm":"admin","link_cancel":"admin","unlink":"admin"};
+export const PERMISSIONS: { readonly [M in MethodName]: Methods[M]["permission"] } = {"hello":"status","show_window":"admin","list_servers":"status","server_status":"status","eggs_search":"status","versions":"status","create_server":"admin","import_server":"admin","egg_import":"admin","egg_export":"status","delete_server":"delete","start":"power","start_without_databases":"power","stop":"power","restart":"power","kill":"kill","send_command":"console.send","console_tail":"console.read","list_files":"files.read","read_file":"files.read","write_file":"files.write","delete_file":"files.write","addons_search":"status","addon_project":"status","addon_categories":"status","addons_install":"addons","addons_list":"status","game_mods_search":"status","game_mods_list":"status","game_mods_install":"addons","game_mods_remove":"addons","game_worlds_list":"status","game_world_switch":"settings","game_world_delete":"files.write","workshop_list":"status","workshop_set":"addons","db_hosts_list":"admin","db_host_create":"admin","db_host_power":"admin","db_host_settings":"admin","db_host_delete":"admin","db_host_logs":"admin","db_host_keep_data":"admin","db_host_reach":"admin","db_host_reach_set":"admin","db_host_ca":"admin","db_host_backups":"admin","db_host_backup":"admin","db_host_restore":"admin","db_host_updates":"admin","db_host_update":"admin","db_host_go_back":"admin","databases_list":"admin","database_create":"admin","database_delete":"admin","database_link":"admin","database_unlink":"admin","database_connection":"admin","database_password":"admin","database_password_rotate":"admin","database_plugins":"admin","database_use_plugin":"admin","database_backups":"admin","database_restore":"admin","database_import":"admin","database_export":"admin","database_jobs":"admin","database_job_cancel":"admin","db_host_metrics":"admin","db_host_activity":"admin","database_tables":"admin","database_table":"admin","database_rows":"admin","database_row_save":"admin","database_row_delete":"admin","database_query":"admin","database_queries":"admin","database_query_kill":"admin","database_keys":"admin","database_key":"admin","database_key_set":"admin","database_key_delete":"admin","database_documents":"admin","database_document_save":"admin","database_document_delete":"admin","database_find":"admin","database_reader":"admin","database_reader_add":"admin","database_reader_password":"admin","database_reader_rotate":"admin","database_reader_remove":"admin","backups_list":"backups","backup_create":"backups","backup_restore":"backups.restore","backup_files":"backups","backup_restore_files":"backups.restore","backups_overview":"backups","backup_settings_set":"backups","backup_copy":"backups","backup_label":"backups","backup_destinations_list":"admin","backup_destination_test":"admin","backup_destination_save":"admin","backup_destination_delete":"admin","update_check":"status","update_server":"settings","settings_get":"admin","players_list":"status","player_action":"console.send","worlds_list":"status","world_switch":"settings","world_reset":"files.write","subscribe":"status","unsubscribe":"status","world_seed":"settings","server_settings":"settings","server_settings_set":"settings","change_version":"settings","reinstall":"settings","disk_usage":"status","file_create":"files.write","file_rename":"files.write","files_move":"files.write","file_duplicate":"files.write","files_compress":"files.write","file_extract":"files.write","files_import":"admin","files_export":"admin","files_pull":"files.write","transfers_list":"files.read","transfer_cancel":"files.write","sftp_host_key":"files.write","files_sftp_import":"files.write","trash_list":"files.read","trash_restore":"files.write","trash_purge":"files.write","trash_empty":"files.write","open_path":"admin","backup_delete":"backups","addon_update":"addons","addon_set_enabled":"addons","addon_remove":"addons","schedules_list":"status","schedule_templates":"status","schedule_preview":"status","schedule_save":"settings","schedule_set_enabled":"settings","schedule_delete":"settings","schedule_run":"settings","activity_list":"status","activity_export":"status","apply_fix":"settings","ask_ai":"admin","network_info":"status","connection_test":"status","router_info":"admin","playit_share":"settings","playit_unshare":"settings","network_check":"status","port_check":"status","upnp_mappings":"admin","upnp_forward":"settings","upnp_unforward":"settings","domain_check":"status","server_list_ping":"status","activity_summary":"status","playit_account":"admin","playit_link":"admin","playit_cancel_link":"admin","playit_unlink":"admin","settings_set":"admin","tools_list":"admin","ai_tools_list":"admin","ai_tool_setup":"admin","container_engines":"admin","doctor":"admin","crash_report":"admin","crash_dismiss":"admin","blueprint_servers":"status","blueprint_link":"settings","blueprint_unlink":"settings","blueprint_status":"status","blueprint_preview":"status","blueprint_sync":"settings","blueprint_secret_set":"settings","blueprint_save":"admin","blueprint_releases":"status","blueprint_pin":"settings","blueprint_promote":"settings","blueprint_create":"admin","blueprint_network":"status","blueprint_network_power":"power","blueprint_dev":"admin","blueprint_settings":"settings","blueprint_trust":"admin","file_upload_begin":"files.write","staging_upload_begin":"admin","file_upload_chunk":"files.write","file_upload_end":"files.write","file_upload_abort":"files.write","file_download":"files.read","machines_list":"admin","machine_add":"admin","machine_rename":"admin","machine_remove":"admin","machine_install":"admin","machine_start":"admin","machine_update":"admin","link_status":"admin","link_start":"admin","link_confirm":"admin","link_cancel":"admin","unlink":"admin"};
 
 /** Methods that need the computer the person is sitting at (they open an app or a
  * window there, or take a path on it): hidden for a machine reached over the network. */

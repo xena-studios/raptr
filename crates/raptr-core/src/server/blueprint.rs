@@ -168,6 +168,36 @@ fn shellexpand_home(path: &str) -> String {
     }
 }
 
+/// Whether a repo is a Git address on another computer (`https://`, `http://`, `ssh://`,
+/// `git://`, `user@host:path`, or `owner/repo` for GitHub): never a folder here, nor a
+/// `file://` or other local address, so fetching it can't read this computer's files.
+pub fn is_remote_repo(repo: &str) -> bool {
+    let repo = repo.trim();
+    if repo.is_empty() || local_folder(repo).is_some() {
+        return false;
+    }
+    let url = normalize_repo(repo);
+    let lower = url.to_ascii_lowercase();
+    if ["https://", "http://", "ssh://", "git://"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+    {
+        return true;
+    }
+    // `user@host:path`, as scp writes it.
+    match url.split_once(':') {
+        Some((login, path)) => login.split_once('@').is_some_and(|(user, host)| {
+            !user.is_empty()
+                && !host.is_empty()
+                && !host.starts_with('-')
+                && !login.contains('/')
+                && !path.is_empty()
+                && !path.starts_with(':')
+        }),
+        None => false,
+    }
+}
+
 /// `github.com/owner/repo` and `owner/repo` become full addresses.
 pub fn normalize_repo(repo: &str) -> String {
     let repo = repo.trim().trim_end_matches('/');

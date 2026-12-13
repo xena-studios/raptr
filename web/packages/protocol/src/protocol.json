@@ -352,6 +352,10 @@
             "protected": {
               "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
               "type": "boolean"
+            },
+            "native": {
+              "description": "It runs on the computer itself, not in a container. Raptr Cloud callers without\n`admin` can't change its files, add-ons or what it runs: that could run programs\nas the computer's owner.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -364,7 +368,8 @@
             "port",
             "players",
             "group",
-            "protected"
+            "protected",
+            "native"
           ]
         },
         "type": "array"
@@ -401,6 +406,7 @@
           "players",
           "group",
           "protected",
+          "native",
           "recipe_name",
           "runtime",
           "last_error",
@@ -515,6 +521,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "It runs on the computer itself, not in a container. Raptr Cloud callers without\n`admin` can't change its files, add-ons or what it runs: that could run programs\nas the computer's owner.",
             "type": "boolean"
           },
           "recipe_name": {
@@ -1699,7 +1709,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -1794,6 +1805,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "It runs on the computer itself, not in a container. Raptr Cloud callers without\n`admin` can't change its files, add-ons or what it runs: that could run programs\nas the computer's owner.",
             "type": "boolean"
           }
         },
@@ -1844,7 +1859,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -1939,6 +1955,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "It runs on the computer itself, not in a container. Raptr Cloud callers without\n`admin` can't change its files, add-ons or what it runs: that could run programs\nas the computer's owner.",
             "type": "boolean"
           }
         },
@@ -1985,7 +2005,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -2080,6 +2101,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "It runs on the computer itself, not in a container. Raptr Cloud callers without\n`admin` can't change its files, add-ons or what it runs: that could run programs\nas the computer's owner.",
             "type": "boolean"
           }
         },
@@ -2126,7 +2151,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -2222,6 +2248,10 @@
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
             "type": "boolean"
+          },
+          "native": {
+            "description": "It runs on the computer itself, not in a container. Raptr Cloud callers without\n`admin` can't change its files, add-ons or what it runs: that could run programs\nas the computer's owner.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -2267,7 +2297,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -2362,6 +2393,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "It runs on the computer itself, not in a container. Raptr Cloud callers without\n`admin` can't change its files, add-ons or what it runs: that could run programs\nas the computer's owner.",
             "type": "boolean"
           }
         },
@@ -16013,7 +16048,7 @@
       "description": "The router's internet address (via UPnP), and whether the provider shares it (CGNAT), which stops port forwarding.",
       "readOnly": true,
       "destructive": false,
-      "permission": "status",
+      "permission": "admin",
       "localOnly": false,
       "params": {
         "additionalProperties": false,
@@ -16268,7 +16303,7 @@
       "description": "The port forwards the router has (via UPnP): which go to this computer and which Raptr server each is for.",
       "readOnly": true,
       "destructive": false,
-      "permission": "status",
+      "permission": "admin",
       "localOnly": false,
       "params": {
         "additionalProperties": false,
@@ -17295,7 +17330,7 @@
       "description": "Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes.",
       "readOnly": true,
       "destructive": false,
-      "permission": "status",
+      "permission": "admin",
       "localOnly": false,
       "params": {
         "additionalProperties": false,

@@ -281,6 +281,10 @@ pub struct ServerSummary {
     /// Kill, delete, restore and version changes are for owners and admins only, and
     /// power actions through Raptr Cloud need a reason.
     pub protected: bool,
+    /// It runs on the computer itself, not in a container. Raptr Cloud callers without
+    /// `admin` can't change its files, add-ons or what it runs: that could run programs
+    /// as the computer's owner.
+    pub native: bool,
 }
 
 /// A crash or failed install, explained.

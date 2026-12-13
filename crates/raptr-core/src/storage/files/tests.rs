@@ -567,6 +567,7 @@ fn sftp_names_hosts_and_fingerprints() {
         password: Some("hunter2".into()),
         private_key: Some("-----BEGIN OPENSSH PRIVATE KEY-----".into()),
         passphrase: Some("secret".into()),
+        public_only: false,
     };
     let shown = format!("{login:?}");
     assert!(!shown.contains("hunter2") && !shown.contains("BEGIN") && !shown.contains("secret"));
@@ -578,6 +579,24 @@ fn sftp_names_hosts_and_fingerprints() {
         ..login
     };
     assert!(no_secret.check().is_err());
+}
+
+/// A Raptr Cloud caller's SFTP import reaches only public addresses, as files_pull does.
+#[tokio::test]
+async fn sftp_from_cloud_reaches_only_public_addresses() {
+    for host in [
+        "127.0.0.1",
+        "localhost",
+        "192.168.1.10",
+        "10.0.0.2",
+        "[::1]",
+    ] {
+        let err = sftp::host_key(host, 22, true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("private network"), "{host}: {err}");
+    }
 }
 
 #[test]

@@ -85,7 +85,15 @@ fn failed(message: impl Into<String>) -> RpcError {
     RpcError::new(RpcError::FAILED, message)
 }
 
-pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
+pub(super) async fn dispatch(
+    core: &Core,
+    caller: &super::Caller,
+    method: &str,
+    params: &Value,
+) -> RpcResult {
+    // Only public addresses for Raptr Cloud callers, as files_pull: the computer's own
+    // network isn't theirs to reach.
+    let public_only = !caller.is_local();
     match method {
         // Settings ---------------------------------------------------------------------
         "server_settings" => {
@@ -245,7 +253,9 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         }
         "sftp_host_key" => {
             let q: p::SftpHostKey = parse(params)?;
-            let key = core.sftp_host_key(&q.host, q.port.unwrap_or(22)).await?;
+            let key = core
+                .sftp_host_key(&q.host, q.port.unwrap_or(22), public_only)
+                .await?;
             reply(p::HostKey {
                 algorithm: key.algorithm,
                 fingerprint: key.fingerprint,
@@ -261,6 +271,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 password: q.password,
                 private_key: q.private_key,
                 passphrase: q.passphrase,
+                public_only,
             };
             reply(p::JobStarted {
                 job: core.start_sftp_import(
@@ -994,6 +1005,25 @@ fn when_of(w: p::ScheduleWhen) -> When {
     }
 }
 
+/// A schedule's steps as the protocol has them.
+pub(super) fn steps_of(steps: &[p::ScheduleStep]) -> Vec<Step> {
+    steps
+        .iter()
+        .map(|step| match step.clone() {
+            p::ScheduleStep::Command { text } => Step::Command { text },
+            p::ScheduleStep::Say { text } => Step::Say { text },
+            p::ScheduleStep::Wait { seconds } => Step::Wait { seconds },
+            p::ScheduleStep::Warn { minutes, about } => Step::Warn { minutes, about },
+            p::ScheduleStep::WaitForEmpty { max_minutes } => Step::WaitForEmpty { max_minutes },
+            p::ScheduleStep::Backup => Step::Backup,
+            p::ScheduleStep::Restart => Step::Restart,
+            p::ScheduleStep::Stop => Step::Stop,
+            p::ScheduleStep::Start => Step::Start,
+            p::ScheduleStep::UpdateServer => Step::UpdateServer,
+        })
+        .collect()
+}
+
 fn schedule_of(spec: p::ScheduleSpec) -> Result<Schedule, RpcError> {
     Ok(Schedule {
         id: spec.id.unwrap_or_default(),
@@ -1006,22 +1036,7 @@ fn schedule_of(spec: p::ScheduleSpec) -> Result<Schedule, RpcError> {
             p::PlayersCondition::Some => PlayersCondition::Some,
         },
         when: when_of(spec.when),
-        steps: spec
-            .steps
-            .into_iter()
-            .map(|step| match step {
-                p::ScheduleStep::Command { text } => Step::Command { text },
-                p::ScheduleStep::Say { text } => Step::Say { text },
-                p::ScheduleStep::Wait { seconds } => Step::Wait { seconds },
-                p::ScheduleStep::Warn { minutes, about } => Step::Warn { minutes, about },
-                p::ScheduleStep::WaitForEmpty { max_minutes } => Step::WaitForEmpty { max_minutes },
-                p::ScheduleStep::Backup => Step::Backup,
-                p::ScheduleStep::Restart => Step::Restart,
-                p::ScheduleStep::Stop => Step::Stop,
-                p::ScheduleStep::Start => Step::Start,
-                p::ScheduleStep::UpdateServer => Step::UpdateServer,
-            })
-            .collect(),
+        steps: steps_of(&spec.steps),
         last_run: None,
         last_ok: None,
         last_message: None,
