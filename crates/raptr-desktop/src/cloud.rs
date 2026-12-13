@@ -1115,10 +1115,10 @@ mod tests {
                 s.device_id = Some("dev_1".into());
             })
             .unwrap();
-        let file = dir.path().join(FILE);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
+            let file = dir.path().join(FILE);
             let mode = std::fs::metadata(&file).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
