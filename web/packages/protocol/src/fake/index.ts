@@ -448,9 +448,18 @@ const CHAT = [
   "[Server thread/INFO]: Alex has made the advancement [Stone Age]",
 ];
 
+export { FAKE_SSH_HOSTS, FakeMachines, type FakeMachinesOptions } from "./machines";
+
 export interface FakeOptions {
   /** Multiplies every delay; 0 makes them immediate. */
   speed?: number;
+  /** Which made-up servers it starts with: this computer's (the default), the machine
+   *  "box"'s, or none (a machine Raptr was just installed on). */
+  seed?: "local" | "box" | "empty";
+  /** The computer's name, in `hello`. */
+  hostname?: string;
+  /** Raptr's version, in `hello`. */
+  version?: string;
 }
 
 export class FakeEngine implements Transport {
@@ -482,8 +491,19 @@ export class FakeEngine implements Transport {
     info: (id) => this.databases.browseInfo(id),
   });
 
+  /** Raptr's version, in `hello` (a test can make a machine's older). */
+  version: string;
+  private readonly hostname: string;
+
   constructor(options: FakeOptions = {}) {
     this.speed = options.speed ?? 1;
+    this.version = options.version ?? "1.0.0";
+    this.hostname = options.hostname ?? "studio";
+    if (options.seed === "empty") return;
+    if (options.seed === "box") {
+      this.seedBox();
+      return;
+    }
     this.add("smp", "Survival SMP", "minecraft/paper", "Minecraft: Java Edition", "1.21.4", 25565);
     this.add("valheim", "Vikings", "steam/valheim", "Valheim", "", 2456, "container");
     this.add("kuma", "Uptime Kuma", "software/uptime-kuma", "Uptime Kuma", "", 3001, "container");
@@ -546,6 +566,28 @@ export class FakeEngine implements Transport {
     this.boot("smp");
   }
 
+  /** The machine "box": a Linux box in the cupboard with two servers of its own. */
+  private seedBox(): void {
+    this.add(
+      "lobby",
+      "Network Lobby",
+      "minecraft/paper",
+      "Minecraft: Java Edition",
+      "1.21.4",
+      25570,
+    );
+    const creative = this.add(
+      "creative",
+      "Creative World",
+      "minecraft/fabric",
+      "Minecraft: Java Edition",
+      "1.21.1",
+      25571,
+    );
+    creative.settings.motd = "Build anything";
+    this.boot("lobby");
+  }
+
   /** Prints `perSecond` console lines a second for `seconds` (performance tests). */
   flood(id: string, perSecond: number, seconds: number): void {
     const tick = 50;
@@ -571,7 +613,22 @@ export class FakeEngine implements Transport {
     this.timers.clear();
   }
 
+  /** The machines methods, when this is this computer's engine (FakeMachines). */
+  machines?: {
+    handles(method: string): boolean;
+    handle(method: string, params: Record<string, unknown>): Promise<unknown>;
+  };
+
+  /** Sends an event to subscribers (FakeMachines' install output). */
+  emitEvent(event: Event): void {
+    this.emit(event);
+  }
+
   async call(method: string, params: object): Promise<unknown> {
+    if (this.machines?.handles(method)) {
+      await this.wait(40);
+      return this.machines.handle(method, params as Record<string, unknown>);
+    }
     const handler = (this.handlers as Record<string, (p: object) => unknown>)[method];
     if (!handler) throw new RpcError(ErrorCode.NoMethod, `no method "${method}"`);
     await this.wait(40);
@@ -1332,7 +1389,7 @@ export class FakeEngine implements Transport {
   private readonly handlers: { [M in MethodName]: Handler<M> } = {
     hello: () => ({
       app: "raptr",
-      version: "1.0.0",
+      version: this.version,
       protocol: 1,
       window: true,
       pid: 0,

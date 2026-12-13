@@ -9,4 +9,12 @@
 export { RaptrClient } from "./client";
 export * from "./gen/protocol";
 export { LineTransport } from "./jsonrpc";
+export {
+  type ConnectionState,
+  type ConnectionStateName,
+  isUsable,
+  LOCAL,
+  MachineStates,
+  type Machines,
+} from "./machines";
 export { ErrorCode, RpcError, type Transport, toRpcError, type Unsubscribe } from "./transport";
