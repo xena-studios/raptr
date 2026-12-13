@@ -13,31 +13,38 @@ use serde_json::Value;
 use crate::Result;
 use crate::catalog::recipe::ConfigFormat;
 use crate::minecraft::properties;
-use crate::storage::files;
-
-/// Edits a file's text, or says why it can't.
-type Editor = fn(&str, &[(&str, String)]) -> std::result::Result<String, String>;
+use crate::storage::files::{self, TextFile};
 
 /// Sets `pairs` (key → value) in the file at `path`, inside the server folder `root`
-/// (never through a symlink that leads out of it).
+/// (never through a symlink that leads out of it). A leading byte-order mark is kept,
+/// and a file that isn't UTF-8 text is left as it is.
 pub fn write(
     format: ConfigFormat,
     root: &Path,
     path: &Path,
     pairs: &[(&str, String)],
 ) -> Result<()> {
-    let edit: Editor = match format {
-        ConfigFormat::Properties => return properties::set(root, path, pairs),
-        ConfigFormat::File => return properties::set_lines(root, path, pairs),
-        ConfigFormat::Ini => |text, pairs| Ok(edit_ini(text, pairs)),
-        ConfigFormat::Json => edit_json,
-        ConfigFormat::Yaml => edit_yaml,
-        ConfigFormat::Xml => edit_xml,
+    let (existing, bom) = match files::read_text_inside(root, path)? {
+        // Pterodactyl only edits `file` rules' files that exist.
+        TextFile::Missing if format == ConfigFormat::File => return Ok(()),
+        TextFile::Missing => (String::new(), false),
+        TextFile::Text { text, bom } => (text, bom),
+        TextFile::NotUtf8 => {
+            tracing::warn!("left {} as it is: it isn't UTF-8 text", path.display());
+            return Ok(());
+        }
     };
-    let existing = files::read_inside(root, path)?.unwrap_or_default();
-    match edit(&existing, pairs) {
+    let edited = match format {
+        ConfigFormat::Properties => Ok(properties::edit(&existing, pairs)),
+        ConfigFormat::File => Ok(properties::edit_lines(&existing, pairs)),
+        ConfigFormat::Ini => Ok(edit_ini(&existing, pairs)),
+        ConfigFormat::Json => edit_json(&existing, pairs),
+        ConfigFormat::Yaml => edit_yaml(&existing, pairs),
+        ConfigFormat::Xml => edit_xml(&existing, pairs),
+    };
+    match edited {
         Ok(text) if text == existing => Ok(()),
-        Ok(text) => files::write_inside(root, path, text.as_bytes()),
+        Ok(text) => files::write_inside(root, path, &TextFile::bytes(bom, &text)),
         Err(e) => {
             tracing::warn!("left {} as it is: {e}", path.display());
             Ok(())
@@ -213,19 +220,35 @@ fn path(key: &str) -> Vec<Seg> {
     out
 }
 
-/// A rule's text as JSON: whole numbers become numbers, `true`/`false` stay booleans
-/// where the file already had one, as in Pterodactyl.
+/// A rule's text as JSON, keeping the type the file already had: a number stays a
+/// number (a decimal one stays decimal, `1.0` set to `2` is `2.0`), `true`/`false`
+/// stay booleans, and text stays text even when it looks like a number (a password
+/// `1234`). A key that's new gets a number for a whole number, as in Pterodactyl.
 fn typed(text: &str, old: Option<&Value>) -> Value {
-    if let Ok(n) = text.parse::<i64>() {
-        return Value::from(n);
-    }
-    match (old, text) {
-        (Some(Value::Bool(_)), "true") => Value::Bool(true),
-        (Some(Value::Bool(_)), "false") => Value::Bool(false),
-        (Some(Value::Number(_)), _) if text.parse::<f64>().is_ok() => {
-            serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into()))
+    let text_value = || Value::String(text.into());
+    match old.filter(|v| !v.is_null()) {
+        None => text
+            .parse::<i64>()
+            .map(Value::from)
+            .unwrap_or_else(|_| text_value()),
+        Some(Value::Number(n)) => {
+            if n.is_f64() {
+                text.parse::<f64>()
+                    .ok()
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number)
+                    .unwrap_or_else(text_value)
+            } else if let Ok(i) = text.parse::<i64>() {
+                Value::from(i)
+            } else if text.parse::<f64>().is_ok() {
+                serde_json::from_str(text).unwrap_or_else(|_| text_value())
+            } else {
+                text_value()
+            }
         }
-        _ => Value::String(text.into()),
+        Some(Value::Bool(_)) if text == "true" => Value::Bool(true),
+        Some(Value::Bool(_)) if text == "false" => Value::Bool(false),
+        Some(_) => text_value(),
     }
 }
 
@@ -561,6 +584,103 @@ mod tests {
         assert!(out.starts_with("{\n    \"name\": \"new\",\n    \"open\": true"));
         assert_eq!(edit_json(&out, &pairs(&[("name", "new")])).unwrap(), out);
         assert!(edit_json("not json", &pairs(&[("a", "b")])).is_err());
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_kept_and_other_encodings_are_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let json = root.join("settings.json");
+        std::fs::write(&json, "\u{feff}{\"port\": 1}\n").unwrap();
+        write(ConfigFormat::Json, root, &json, &pairs(&[("port", "2")])).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&json).unwrap(),
+            "\u{feff}{\n  \"port\": 2\n}\n"
+        );
+        let ini = root.join("Game.ini");
+        std::fs::write(&ini, "\u{feff}[S]\nPort=1\n").unwrap();
+        write(ConfigFormat::Ini, root, &ini, &pairs(&[("S.Port", "2")])).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&ini).unwrap(),
+            "\u{feff}[S]\nPort=2\n"
+        );
+        let properties = root.join("server.properties");
+        std::fs::write(&properties, "\u{feff}motd=Hi\n").unwrap();
+        write(
+            ConfigFormat::Properties,
+            root,
+            &properties,
+            &pairs(&[("motd", "Yo")]),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&properties).unwrap(),
+            "\u{feff}motd=Yo\n"
+        );
+
+        // UTF-16 and Latin-1 files don't stop the server from starting.
+        let utf16 = root.join("utf16.xml");
+        let bytes: Vec<u8> = [0xFF, 0xFE, b'<', 0, b'a', 0, b'/', 0, b'>', 0].to_vec();
+        std::fs::write(&utf16, &bytes).unwrap();
+        write(ConfigFormat::Xml, root, &utf16, &pairs(&[("a", "1")])).unwrap();
+        assert_eq!(std::fs::read(&utf16).unwrap(), bytes);
+        let latin1 = root.join("latin1.properties");
+        std::fs::write(&latin1, b"motd=caf\xe9\n").unwrap();
+        write(
+            ConfigFormat::Properties,
+            root,
+            &latin1,
+            &pairs(&[("motd", "x")]),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&latin1).unwrap(), b"motd=caf\xe9\n");
+
+        // `file` rules only edit files that exist.
+        let missing = root.join("missing.cfg");
+        write(ConfigFormat::File, root, &missing, &pairs(&[("a", "a=1")])).unwrap();
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn values_keep_the_type_the_file_had() {
+        let text =
+            "{\"password\": \"x\", \"rate\": 1.0, \"port\": 1, \"open\": false, \"name\": 5}";
+        let out = edit_json(
+            text,
+            &pairs(&[
+                ("password", "1234"),
+                ("rate", "2"),
+                ("port", "abc"),
+                ("open", "1"),
+                ("name", "007"),
+                ("new", "42"),
+                ("other", "4.5"),
+            ]),
+        )
+        .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["password"], "1234", "text stays text");
+        assert_eq!(v["rate"], 2.0);
+        assert!(out.contains("\"rate\": 2.0"), "{out}");
+        assert_eq!(v["port"], "abc");
+        assert_eq!(v["open"], "1");
+        assert_eq!(v["name"], 7, "a number stays a number");
+        assert_eq!(v["new"], 42, "a new key gets a number for a whole number");
+        assert_eq!(v["other"], "4.5");
+        assert_eq!(
+            edit_json(&out, &pairs(&[("password", "1234"), ("rate", "2")])).unwrap(),
+            out
+        );
+
+        let yaml = edit_yaml(
+            "token: abc\nratio: 0.5\n",
+            &pairs(&[("token", "123"), ("ratio", "1")]),
+        )
+        .unwrap();
+        let v: Value = serde_norway::from_str(&yaml).unwrap();
+        assert_eq!(v["token"], "123");
+        assert_eq!(v["ratio"], 1.0);
+        assert!(yaml.contains("token: '123'"), "{yaml}");
     }
 
     #[test]

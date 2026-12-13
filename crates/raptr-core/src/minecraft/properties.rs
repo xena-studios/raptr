@@ -2,16 +2,43 @@
 
 use std::path::Path;
 
-use crate::Result;
-use crate::storage::files::{read_inside, write_inside};
+use crate::storage::files::{TextFile, read_text_inside, write_inside};
+use crate::{Error, Result};
 
 /// Sets `key=value` pairs in a `.properties` file in the server folder `root`,
 /// creating it if needed. Values are plain text, escaped as Java reads them
 /// ([`escape`]).
 pub fn set(root: &Path, path: &Path, pairs: &[(&str, String)]) -> Result<()> {
-    let existing = read_inside(root, path)?.unwrap_or_default();
+    let (existing, bom) = match read_text_inside(root, path)? {
+        TextFile::Missing => (String::new(), false),
+        TextFile::Text { text, bom } => (text, bom),
+        TextFile::NotUtf8 => {
+            return Err(Error::InvalidState(format!(
+                "{} isn't UTF-8 text, so Raptr left it as it is.",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            )));
+        }
+    };
+    write_inside(root, path, &TextFile::bytes(bom, &edit(&existing, pairs)))
+}
+
+/// [`set`] on a file's text.
+pub fn edit(existing: &str, pairs: &[(&str, String)]) -> String {
     let pairs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (*k, escape(v))).collect();
-    write_inside(root, path, apply(&existing, &pairs).as_bytes())
+    apply(existing, &pairs)
+}
+
+/// For egg "file" rules: a line starting with a key is replaced by that key's value.
+pub fn edit_lines(existing: &str, pairs: &[(&str, String)]) -> String {
+    let mut out = String::with_capacity(existing.len());
+    for line in existing.lines() {
+        match pairs.iter().find(|(k, _)| line.starts_with(k)) {
+            Some((_, value)) => out.push_str(value),
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// A value as a `.properties` file holds it: anything beyond ASCII as `\uXXXX`, line
@@ -93,24 +120,6 @@ pub fn unescape(value: &str) -> String {
     }
     out
 }
-
-/// For egg "file" rules: a line starting with a key is replaced by that key's value.
-pub fn set_lines(root: &Path, path: &Path, pairs: &[(&str, String)]) -> Result<()> {
-    // Pterodactyl only edits files that exist.
-    let Some(existing) = read_inside(root, path)? else {
-        return Ok(());
-    };
-    let mut out = String::with_capacity(existing.len());
-    for line in existing.lines() {
-        match pairs.iter().find(|(k, _)| line.starts_with(k)) {
-            Some((_, value)) => out.push_str(value),
-            None => out.push_str(line),
-        }
-        out.push('\n');
-    }
-    write_inside(root, path, out.as_bytes())
-}
-
 pub(crate) fn apply(existing: &str, pairs: &[(&str, String)]) -> String {
     let mut done = vec![false; pairs.len()];
     let mut out = String::with_capacity(existing.len() + 64);

@@ -122,6 +122,56 @@ pub(crate) fn read_inside(root: &Path, path: &Path) -> Result<Option<String>> {
     }
 }
 
+/// A text file as [`read_text_inside`] finds it.
+#[derive(Debug, PartialEq)]
+pub(crate) enum TextFile {
+    Missing,
+    /// Its text without a leading byte-order mark, and whether it had one (written
+    /// back with [`TextFile::bytes`]).
+    Text {
+        text: String,
+        bom: bool,
+    },
+    /// Not UTF-8 (Latin-1, UTF-16, …): left as it is.
+    NotUtf8,
+}
+
+const BOM: &str = "\u{feff}";
+
+impl TextFile {
+    /// `text` as the file's bytes, with the byte-order mark it had.
+    pub fn bytes(bom: bool, text: &str) -> Vec<u8> {
+        if bom {
+            format!("{BOM}{text}").into_bytes()
+        } else {
+            text.as_bytes().to_vec()
+        }
+    }
+}
+
+/// Reads a text file in the server folder `root` from Raptr's side, as
+/// [`read_inside`] does, but a leading byte-order mark is set aside and a file that
+/// isn't UTF-8 is [`TextFile::NotUtf8`] instead of an error.
+pub(crate) fn read_text_inside(root: &Path, path: &Path) -> Result<TextFile> {
+    let real_root = root.canonicalize().map_err(Error::io("open", root))?;
+    ensure_inside(&real_root, path)?;
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(TextFile::Missing),
+        Err(e) => return Err(Error::io("read", path)(e)),
+    };
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => match text.strip_prefix(BOM) {
+            Some(rest) => TextFile::Text {
+                text: rest.to_string(),
+                bom: true,
+            },
+            None => TextFile::Text { text, bom: false },
+        },
+        Err(_) => TextFile::NotUtf8,
+    })
+}
+
 /// A folder's contents: folders first, then files, each alphabetically.
 pub fn list(paths: &Paths, id: &str, rel: &str) -> Result<Vec<FileEntry>> {
     let dir = resolve(paths, id, rel)?;
