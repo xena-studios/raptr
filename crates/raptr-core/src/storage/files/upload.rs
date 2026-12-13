@@ -1,0 +1,515 @@
+//! Files sent in chunks, for a machine that can't read a path on the sender's computer:
+//! uploads into a server's folder or the engine's staging folder (an archive to import),
+//! and downloads read a piece at a time.
+//!
+//! An upload is written to `tmp/upload-<id>.part` in the data folder, in order. A chunk
+//! may repeat bytes already received (a retry after a broken connection), which are
+//! skipped. At the end its size and SHA-256 are checked and it's renamed into place,
+//! which swaps out (never writes through) a symlink there. An upload with no chunk for
+//! [`IDLE`] is dropped. Half-finished ones left by a crash (`*.part`) and staged files
+//! (`tmp/staged-<id>/`) are removed when Raptr starts, and staged files after a day.
+
+use std::collections::HashMap;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+
+use sha2::{Digest as _, Sha256};
+
+use crate::protocol::CHUNK_BYTES;
+use crate::storage::paths::Paths;
+use crate::{Error, Result};
+
+/// An upload with no chunk for this long is dropped.
+pub const IDLE: Duration = Duration::from_secs(10 * 60);
+/// At most this many uploads at once.
+pub const MAX_OPEN: usize = 16;
+/// Staged files are removed after this long.
+pub const STAGED_KEEP: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Where a finished upload goes.
+#[derive(Debug, Clone)]
+enum Target {
+    /// A file in a server's folder.
+    Server { id: String, rel: String },
+    /// The engine's staging folder.
+    Staged { path: PathBuf },
+}
+
+#[derive(Debug)]
+struct Upload {
+    target: Target,
+    temp: PathBuf,
+    size: u64,
+    received: u64,
+    overwrite: bool,
+    touched: Instant,
+}
+
+/// The uploads in progress.
+#[derive(Debug, Default)]
+pub struct Uploads {
+    open: Mutex<HashMap<String, Upload>>,
+}
+
+fn new_id() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the system has a random number source");
+    hex::encode(bytes)
+}
+
+fn gone() -> Error {
+    Error::InvalidState(
+        "That upload isn't going on (it finished, was stopped, or waited too long). Start it again."
+            .into(),
+    )
+}
+
+/// Refuses replacing a file unless asked to, and anything that isn't a plain file.
+fn check_dest(dest: &Path, overwrite: bool) -> Result<()> {
+    match std::fs::symlink_metadata(dest) {
+        Ok(meta) if meta.is_dir() => Err(Error::InvalidState("There's a folder there.".into())),
+        Ok(_) if !overwrite => Err(Error::InvalidState(
+            "There's already a file there. Upload again to replace it.".into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
+impl Uploads {
+    fn start(&self, paths: &Paths, target: Target, size: u64, overwrite: bool) -> Result<String> {
+        self.sweep(paths);
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        if open.len() >= MAX_OPEN {
+            return Err(Error::InvalidState(
+                "Too many uploads at once. Wait for one to finish.".into(),
+            ));
+        }
+        let id = new_id();
+        let temp = paths.temp().join(format!("upload-{id}.part"));
+        std::fs::create_dir_all(paths.temp()).map_err(Error::io("create folder", paths.temp()))?;
+        std::fs::File::create(&temp).map_err(Error::io("create", &temp))?;
+        open.insert(
+            id.clone(),
+            Upload {
+                target,
+                temp,
+                size,
+                received: 0,
+                overwrite,
+                touched: Instant::now(),
+            },
+        );
+        Ok(id)
+    }
+
+    /// Starts an upload of `size` bytes to `rel` in server `id`'s folder. Returns its id.
+    pub fn begin(
+        &self,
+        paths: &Paths,
+        id: &str,
+        rel: &str,
+        size: u64,
+        overwrite: bool,
+    ) -> Result<String> {
+        if rel.trim_matches(['/', '.', ' ']).is_empty() {
+            return Err(Error::InvalidState("Say where the file goes.".into()));
+        }
+        let dest = super::resolve(paths, id, rel)?;
+        super::not_settings(paths, id, &dest)?;
+        check_dest(&dest, overwrite)?;
+        let target = Target::Server {
+            id: id.to_string(),
+            rel: rel.to_string(),
+        };
+        self.start(paths, target, size, overwrite)
+    }
+
+    /// Starts an upload of a file called `name` to the staging folder. Returns its id
+    /// and the absolute path it will have.
+    pub fn begin_staged(&self, paths: &Paths, name: &str, size: u64) -> Result<(String, PathBuf)> {
+        let name = super::check_name(name)?;
+        let folder = paths.temp().join(format!("staged-{}", new_id()));
+        let path = folder.join(name);
+        let id = self.start(paths, Target::Staged { path: path.clone() }, size, false)?;
+        Ok((id, path))
+    }
+
+    /// Writes `bytes` at `offset`. Bytes before what's already arrived are skipped.
+    /// Returns how much has arrived.
+    pub fn chunk(&self, upload: &str, offset: u64, bytes: &[u8]) -> Result<u64> {
+        if bytes.len() as u64 > CHUNK_BYTES {
+            return Err(Error::InvalidState(format!(
+                "A chunk holds at most {CHUNK_BYTES} bytes."
+            )));
+        }
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        let up = open.get_mut(upload).ok_or_else(gone)?;
+        up.touched = Instant::now();
+        if offset > up.received {
+            return Err(Error::InvalidState(format!(
+                "That chunk starts at {offset}, but only {} bytes have arrived: send from there.",
+                up.received
+            )));
+        }
+        let skip = (up.received - offset).min(bytes.len() as u64) as usize;
+        let new = &bytes[skip..];
+        if new.is_empty() {
+            return Ok(up.received);
+        }
+        if up.received + new.len() as u64 > up.size {
+            return Err(Error::InvalidState(format!(
+                "That's more than the {} bytes this upload said it has.",
+                up.size
+            )));
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&up.temp)
+            .map_err(Error::io("open", &up.temp))?;
+        file.seek(SeekFrom::Start(up.received))
+            .and_then(|_| file.write_all(new))
+            .map_err(Error::io("write", &up.temp))?;
+        up.received += new.len() as u64;
+        Ok(up.received)
+    }
+
+    /// Finishes an upload: checks its size and SHA-256 and puts it in place. Returns
+    /// where it is: relative to the server's folder, or a staged file's absolute path.
+    pub fn end(&self, paths: &Paths, upload: &str, sha256: &str) -> Result<String> {
+        let up = {
+            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            let up = open.get(upload).ok_or_else(gone)?;
+            if up.received != up.size {
+                return Err(Error::InvalidState(format!(
+                    "Only {} of {} bytes have arrived.",
+                    up.received, up.size
+                )));
+            }
+            open.remove(upload).expect("it's there")
+        };
+        let result = finish(paths, &up, sha256);
+        let _ = std::fs::remove_file(&up.temp);
+        result
+    }
+
+    /// Stops an upload and throws away what arrived; false if there was none.
+    pub fn abort(&self, upload: &str) -> bool {
+        let up = self
+            .open
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(upload);
+        match up {
+            Some(up) => {
+                let _ = std::fs::remove_file(&up.temp);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Drops uploads idle longer than [`IDLE`], and staged files older than
+    /// [`STAGED_KEEP`].
+    pub fn sweep(&self, paths: &Paths) {
+        self.sweep_older(paths, IDLE, STAGED_KEEP);
+    }
+
+    fn sweep_older(&self, paths: &Paths, idle: Duration, staged: Duration) {
+        let stale: Vec<Upload> = {
+            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            let ids: Vec<String> = open
+                .iter()
+                .filter(|(_, u)| u.touched.elapsed() >= idle)
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter().filter_map(|id| open.remove(id)).collect()
+        };
+        for up in stale {
+            let _ = std::fs::remove_file(&up.temp);
+        }
+        let Ok(entries) = std::fs::read_dir(paths.temp()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| SystemTime::now().duration_since(t).ok())
+                .is_some_and(|age| age >= staged);
+            if old && entry.file_name().to_string_lossy().starts_with("staged-") {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn received(&self, upload: &str) -> Option<u64> {
+        let open = self.open.lock().unwrap();
+        open.get(upload).map(|u| u.received)
+    }
+}
+
+fn file_sha256(path: &Path) -> Result<String> {
+    let mut file = std::fs::File::open(path).map_err(Error::io("read", path))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(Error::io("read", path))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Renames `from` to `to`, copying when they're on different disks.
+fn move_file(from: &Path, to: &Path) -> Result<()> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    let tmp = to.with_file_name(format!(
+        ".{}.raptr-upload",
+        to.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    std::fs::copy(from, &tmp).map_err(Error::io("copy", &tmp))?;
+    std::fs::rename(&tmp, to).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        Error::io("move", to)(e)
+    })
+}
+
+fn finish(paths: &Paths, up: &Upload, sha256: &str) -> Result<String> {
+    let actual = file_sha256(&up.temp)?;
+    if !actual.eq_ignore_ascii_case(sha256.trim()) {
+        return Err(Error::Checksum(
+            "the upload (its SHA-256 doesn't match: send it again)".into(),
+        ));
+    }
+    match &up.target {
+        Target::Server { id, rel } => {
+            // Checked again: the folder may have changed while it uploaded.
+            let dest = super::resolve(paths, id, rel)?;
+            super::not_settings(paths, id, &dest)?;
+            check_dest(&dest, up.overwrite)?;
+            let root = paths.server(id);
+            let real_root = root.canonicalize().map_err(Error::io("open", &root))?;
+            super::make_dir_inside(&real_root, dest.parent().unwrap_or(&root))?;
+            move_file(&up.temp, &dest)?;
+            Ok(rel.clone())
+        }
+        Target::Staged { path } => {
+            let folder = path.parent().expect("staged files are in a folder");
+            std::fs::create_dir_all(folder).map_err(Error::io("create folder", folder))?;
+            move_file(&up.temp, path)?;
+            Ok(path.display().to_string())
+        }
+    }
+}
+
+/// What [`download`] read.
+#[derive(Debug)]
+pub struct Piece {
+    pub bytes: Vec<u8>,
+    /// The whole file's size.
+    pub size: u64,
+    pub eof: bool,
+}
+
+/// Reads up to `length` bytes (at most [`CHUNK_BYTES`]) of `rel` in server `id`'s
+/// folder, from `offset`.
+pub fn download(
+    paths: &Paths,
+    id: &str,
+    rel: &str,
+    offset: u64,
+    length: Option<u64>,
+) -> Result<Piece> {
+    let path = super::resolve(paths, id, rel)?;
+    // Checked before opening: opening a pipe (FIFO) would wait forever.
+    let kind = std::fs::metadata(&path).map_err(Error::io("read", &path))?;
+    if kind.is_dir() {
+        return Err(Error::InvalidState(
+            "That's a folder: compress it first, then download the archive.".into(),
+        ));
+    }
+    if !kind.is_file() {
+        return Err(Error::InvalidState(
+            "That isn't a file Raptr can download.".into(),
+        ));
+    }
+    let mut file = std::fs::File::open(&path).map_err(Error::io("read", &path))?;
+    let size = file.metadata().map_err(Error::io("read", &path))?.len();
+    let length = length.unwrap_or(CHUNK_BYTES).min(CHUNK_BYTES);
+    let mut bytes = Vec::with_capacity(length.min(size.saturating_sub(offset)) as usize);
+    file.seek(SeekFrom::Start(offset.min(size)))
+        .and_then(|_| (&mut file).take(length).read_to_end(&mut bytes))
+        .map_err(Error::io("read", &path))?;
+    let eof = offset + bytes.len() as u64 >= size;
+    Ok(Piece { bytes, size, eof })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() -> (tempfile::TempDir, Paths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        std::fs::create_dir_all(paths.server("smp")).unwrap();
+        (dir, paths)
+    }
+
+    fn sha(bytes: &[u8]) -> String {
+        hex::encode(Sha256::digest(bytes))
+    }
+
+    #[test]
+    fn an_upload_resumes_after_a_retry_and_lands_in_place() {
+        let (_dir, paths) = setup();
+        let uploads = Uploads::default();
+        let data = b"hello, world";
+        let up = uploads
+            .begin(&paths, "smp", "plugins/a.jar", data.len() as u64, false)
+            .unwrap();
+        assert_eq!(uploads.chunk(&up, 0, &data[..5]).unwrap(), 5);
+        // The connection broke: ask where to carry on, then resend overlapping bytes.
+        assert_eq!(uploads.chunk(&up, 0, b"").unwrap(), 5);
+        assert_eq!(uploads.chunk(&up, 3, &data[3..9]).unwrap(), 9);
+        assert!(uploads.chunk(&up, 11, &data[11..]).is_err(), "no gaps");
+        assert!(
+            uploads.end(&paths, &up, &sha(data)).is_err(),
+            "not all there"
+        );
+        assert_eq!(uploads.chunk(&up, 9, &data[9..]).unwrap(), 12);
+        assert!(
+            uploads.chunk(&up, 12, b"more").is_err(),
+            "no more than its size"
+        );
+        assert_eq!(
+            uploads.end(&paths, &up, &sha(data)).unwrap(),
+            "plugins/a.jar"
+        );
+        assert_eq!(
+            std::fs::read(paths.server("smp").join("plugins/a.jar")).unwrap(),
+            data
+        );
+        assert!(uploads.chunk(&up, 0, b"").is_err(), "finished");
+        assert!(!paths.temp().join(format!("upload-{up}.part")).exists());
+    }
+
+    #[test]
+    fn a_wrong_hash_or_an_abort_leaves_nothing() {
+        let (_dir, paths) = setup();
+        let uploads = Uploads::default();
+        let up = uploads.begin(&paths, "smp", "a.txt", 3, false).unwrap();
+        uploads.chunk(&up, 0, b"abc").unwrap();
+        assert!(matches!(
+            uploads.end(&paths, &up, &sha(b"abd")),
+            Err(Error::Checksum(_))
+        ));
+        assert!(!paths.server("smp").join("a.txt").exists());
+        let up = uploads.begin(&paths, "smp", "a.txt", 3, false).unwrap();
+        uploads.chunk(&up, 0, b"ab").unwrap();
+        assert!(uploads.abort(&up));
+        assert!(!uploads.abort(&up));
+        assert!(!paths.temp().join(format!("upload-{up}.part")).exists());
+    }
+
+    #[test]
+    fn uploads_stay_in_the_server_folder_and_ask_before_replacing() {
+        let (_dir, paths) = setup();
+        let uploads = Uploads::default();
+        assert!(uploads.begin(&paths, "smp", "../escape", 1, false).is_err());
+        assert!(
+            uploads
+                .begin(&paths, "smp", "/etc/passwd", 1, false)
+                .is_err()
+        );
+        assert!(uploads.begin(&paths, "smp", "raptr.toml", 1, true).is_err());
+        assert!(uploads.begin(&paths, "smp", "", 1, false).is_err());
+        std::fs::write(paths.server("smp").join("old.txt"), "old").unwrap();
+        assert!(uploads.begin(&paths, "smp", "old.txt", 3, false).is_err());
+        let up = uploads.begin(&paths, "smp", "old.txt", 3, true).unwrap();
+        uploads.chunk(&up, 0, b"new").unwrap();
+        uploads.end(&paths, &up, &sha(b"new")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(paths.server("smp").join("old.txt")).unwrap(),
+            "new"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_planted_while_uploading_is_refused() {
+        let (dir, paths) = setup();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let uploads = Uploads::default();
+        let up = uploads.begin(&paths, "smp", "sub/a.txt", 1, false).unwrap();
+        uploads.chunk(&up, 0, b"x").unwrap();
+        std::os::unix::fs::symlink(&outside, paths.server("smp").join("sub")).unwrap();
+        assert!(uploads.end(&paths, &up, &sha(b"x")).is_err());
+        assert!(!outside.join("a.txt").exists());
+    }
+
+    #[test]
+    fn staged_uploads_get_an_absolute_path_and_expire() {
+        let (_dir, paths) = setup();
+        let uploads = Uploads::default();
+        assert!(uploads.begin_staged(&paths, "../x.zip", 1).is_err());
+        let (up, path) = uploads.begin_staged(&paths, "smp.zip", 2).unwrap();
+        assert!(path.is_absolute());
+        uploads.chunk(&up, 0, b"PK").unwrap();
+        assert_eq!(
+            uploads.end(&paths, &up, &sha(b"PK")).unwrap(),
+            path.display().to_string()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"PK");
+        // Idle uploads and old staged files are swept.
+        let idle = uploads.begin(&paths, "smp", "b.txt", 5, false).unwrap();
+        uploads.sweep_older(&paths, Duration::ZERO, Duration::ZERO);
+        assert_eq!(uploads.received(&idle), None);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn too_many_uploads_or_too_big_a_chunk_is_refused() {
+        let (_dir, paths) = setup();
+        let uploads = Uploads::default();
+        for i in 0..MAX_OPEN {
+            uploads
+                .begin(&paths, "smp", &format!("f{i}"), 10, false)
+                .unwrap();
+        }
+        assert!(uploads.begin(&paths, "smp", "one-more", 10, false).is_err());
+        assert!(uploads.begin_staged(&paths, "x", 1).is_err());
+        let uploads = Uploads::default();
+        let up = uploads
+            .begin(&paths, "smp", "big", u64::MAX, false)
+            .unwrap();
+        let big = vec![0u8; CHUNK_BYTES as usize + 1];
+        assert!(uploads.chunk(&up, 0, &big).is_err());
+    }
+
+    #[test]
+    fn downloads_come_in_pieces() {
+        let (_dir, paths) = setup();
+        std::fs::write(paths.server("smp").join("world.zip"), b"0123456789").unwrap();
+        let first = download(&paths, "smp", "world.zip", 0, Some(4)).unwrap();
+        assert_eq!(
+            (first.bytes.as_slice(), first.size, first.eof),
+            (&b"0123"[..], 10, false)
+        );
+        let last = download(&paths, "smp", "world.zip", 8, None).unwrap();
+        assert_eq!((last.bytes.as_slice(), last.eof), (&b"89"[..], true));
+        let past = download(&paths, "smp", "world.zip", 50, None).unwrap();
+        assert!(past.bytes.is_empty() && past.eof);
+        assert!(download(&paths, "smp", "../x", 0, None).is_err());
+        std::fs::create_dir_all(paths.server("smp").join("world")).unwrap();
+        assert!(download(&paths, "smp", "world", 0, None).is_err());
+    }
+}

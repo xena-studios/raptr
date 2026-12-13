@@ -5,6 +5,7 @@ mod archive;
 mod download;
 pub mod sftp;
 pub mod transfers;
+pub mod upload;
 
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;

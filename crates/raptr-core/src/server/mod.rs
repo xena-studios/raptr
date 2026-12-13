@@ -602,8 +602,8 @@ impl Entry {
 /// (`tmp/import-<pid>…`, `tmp/world-upload-<pid>-…`, `tmp/backup-<pid>-…`) left behind
 /// when Raptr quit or an install was stopped.
 /// Ones whose process still runs (another Raptr on the same data folder) are kept.
-/// Half-unpacked downloads (`tmp/java-*-extract`, `tmp/extract-*`) and half-finished
-/// ones (`*.part`) go too.
+/// Half-unpacked downloads (`tmp/java-*-extract`, `tmp/extract-*`), half-finished
+/// downloads and uploads (`*.part`) and staged uploads (`tmp/staged-*`) go too.
 fn remove_stale_staging(paths: &Paths) {
     let Ok(entries) = std::fs::read_dir(paths.temp()) else {
         return;
@@ -613,6 +613,7 @@ fn remove_stale_staging(paths: &Paths) {
         let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
         if (name.starts_with("java-") && name.ends_with("-extract"))
             || name.starts_with("extract-")
+            || name.starts_with("staged-")
             || name.ends_with(".part")
         {
             let _ = if is_dir {

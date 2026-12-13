@@ -8,6 +8,7 @@ pub mod ai_tools;
 pub mod alerts;
 pub mod control;
 pub mod dns;
+pub mod machines;
 pub mod network;
 pub mod playit;
 pub mod tools;

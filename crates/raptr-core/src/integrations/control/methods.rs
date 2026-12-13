@@ -181,6 +181,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
                 pid: std::process::id(),
                 data_dir: core.paths().root().display().to_string(),
                 methods: method_names(),
+                machine: crate::integrations::machines::this_machine(),
             })
         }
         "show_window" => {
@@ -670,6 +671,12 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         m if super::app::METHODS.contains(&m) => super::app::dispatch(core, m, params).await,
         m if super::blueprints::METHODS.contains(&m) => {
             super::blueprints::dispatch(core, m, params).await
+        }
+        m if super::transfer::METHODS.contains(&m) => {
+            super::transfer::dispatch(ctx, m, params).await
+        }
+        m if super::machines::METHODS.contains(&m) => {
+            super::machines::dispatch(ctx, m, params).await
         }
         _ => Err(RpcError::new(
             RpcError::NO_METHOD,
