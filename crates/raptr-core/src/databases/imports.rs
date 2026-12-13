@@ -384,22 +384,30 @@ async fn run_import(
 /// place of the host's data, which it restarts on. The caller holds the host's lock and
 /// has dumped it.
 async fn run_snapshot_import(inner: &Arc<Inner>, h: &DbHost, path: &Path, job: &Job) -> Result<()> {
-    let size = std::fs::metadata(path)
-        .map_err(Error::io("read", path))?
-        .len();
+    // Read once: what's checked is exactly what's loaded, whatever happens to the file
+    // meanwhile. At most the host's memory (and a byte more, to tell it's bigger).
     let room = u64::from(h.memory_mb) * 1024 * 1024;
-    if size > room {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(room + 1).read_to_end(&mut bytes))
+        .map_err(Error::io("read", path))?;
+    if bytes.len() as u64 > room {
         return Err(Error::InvalidState(format!(
             "The snapshot is bigger than {} has memory for ({} MB). Give it more memory in its \
              settings first.",
             h.name, h.memory_mb
         )));
     }
+    if !engines::is_valkey_snapshot(&bytes) {
+        return Err(Error::InvalidState(format!(
+            "{} isn't a Valkey or Redis snapshot any more.",
+            path.display()
+        )));
+    }
     let docker = docker::connect().await?;
     let name = host::docker_name(&inner.paths, &h.id);
-    let file = std::fs::File::open(path).map_err(Error::io("open", path))?;
     let counted = Counted {
-        inner: file,
+        inner: std::io::Cursor::new(bytes.as_slice()),
         job: job.clone(),
         done: 0,
         shown: 0,
@@ -410,7 +418,7 @@ async fn run_snapshot_import(inner: &Arc<Inner>, h: &DbHost, path: &Path, job: &
         &name,
         Some(engines::UNPRIVILEGED_USER),
         &cmd,
-        Input::Reader(Box::new(BufReader::new(counted))),
+        Input::Reader(Box::new(counted)),
         Output::Writer(&mut sink),
     );
     match run_until_cancelled(job, check).await {
@@ -432,7 +440,6 @@ async fn run_snapshot_import(inner: &Arc<Inner>, h: &DbHost, path: &Path, job: &
         None => return Err(Error::Other("cancelled".into())),
     }
     job.step("Loading it…");
-    let bytes = std::fs::read(path).map_err(Error::io("read", path))?;
     let users = host::file_users(inner, h)?;
     // Loaded in place of its append-only file at the start.
     let files = [

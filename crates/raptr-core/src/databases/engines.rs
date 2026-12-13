@@ -174,6 +174,9 @@ pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
                 ("--appendonly", "yes".into()),
                 ("--appendfsync", "everysec".into()),
                 ("--aof-use-rdb-preamble", "yes".into()),
+                // Every value loaded (a snapshot imported, a backup put back) is checked
+                // through before it's used.
+                ("--sanitize-dump-payload", "yes".into()),
                 // Backups ask for the data as a replica would: written to disk first, so
                 // the copy is exactly the file.
                 ("--repl-diskless-sync", "no".into()),
@@ -1273,6 +1276,7 @@ mod tests {
         assert!(pair("--appendonly", "yes"));
         assert!(pair("--appendfsync", "everysec"));
         assert!(pair("--aof-use-rdb-preamble", "yes"));
+        assert!(pair("--sanitize-dump-payload", "yes"));
     }
 
     #[test]
