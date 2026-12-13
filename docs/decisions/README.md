@@ -12,5 +12,6 @@ Short records of decisions that shape Raptr: why, not just what.
 - [0008: Eggs and runtimes](0008-eggs-and-runtimes.md)
 - [0009: Server blueprints (servers from Git)](0009-server-blueprints.md)
 - [0010: Databases](0010-databases.md)
+- [0011: Raptr 0.1, a beta with your servers on any machine and teams](0011-beta-and-remote-machines.md)
 
 New decision: copy the shape of an existing one, take the next number, status `proposed`.
