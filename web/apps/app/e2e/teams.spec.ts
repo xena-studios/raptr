@@ -41,7 +41,9 @@ async function openFriends(page: Page) {
     name: "friends-box",
   });
   await box.getByText("Friends SMP").click();
-  await expect(page.getByRole("heading", { name: "Friends SMP" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Friends SMP", exact: true }),
+  ).toBeVisible();
   return box;
 }
 
@@ -153,7 +155,9 @@ test.describe("an invite link", () => {
     await page.getByRole("button", { name: "Join Bea's SMP" }).click();
     await expect(page.getByRole("status")).toContainText("You're in Bea's SMP.");
     await page.getByRole("link", { name: "Go to your machines" }).click();
-    await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
+    await expect(
+      page.getByRole("main").getByRole("heading", { name: "Machines", exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole("listitem").filter({ hasText: "beas-box" })).toBeVisible();
     expect(errors).toEqual([]);
   });
@@ -219,7 +223,9 @@ test("an operator can't change what runs on a server on the computer itself", as
     .getByRole("region", { name: "friends-box" })
     .getByText("Crew Valheim")
     .click();
-  await expect(page.getByRole("heading", { name: "Crew Valheim" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Crew Valheim", exact: true }),
+  ).toBeVisible();
   await tabs.getByRole("link", { name: "Files" }).click();
   await expect(page.getByRole("button", { name: "New", exact: true })).toBeVisible();
   await expect(page.getByRole("note")).toHaveCount(0);
@@ -239,7 +245,9 @@ test("settings that change what runs show why, for an operator with settings", a
   await expect(page.getByLabel("Java", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Reinstall" })).toHaveCount(0);
   // What doesn't change what runs stays theirs.
-  await expect(page.getByRole("heading", { name: "Automation" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Automation", exact: true }),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 

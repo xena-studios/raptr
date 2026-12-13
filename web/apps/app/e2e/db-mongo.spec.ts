@@ -28,6 +28,12 @@ async function violations(page: Page): Promise<string[]> {
 /** A server's new MongoDB database, then its page. */
 async function makeShop(page: Page) {
   await page.goto("/#/servers/smp/databases");
+  // Survival SMP is still starting when the page opens; once it runs, a banner (an update
+  // is ready) comes in above the tab and moves it down. Wait for that before clicking:
+  // Playwright checks what's under the pointer only at the press.
+  await expect(page.getByRole("main").getByText(/^An update for .+ is ready\./)).toBeVisible({
+    timeout: 10_000,
+  });
   await page.getByRole("combobox", { name: "Engine" }).selectOption("mongodb");
   await expect(page.getByText("Raptr sets up MongoDB the first time.")).toBeVisible();
   await page.getByRole("textbox", { name: "New database's name" }).fill("shop");
@@ -66,7 +72,9 @@ test("databases: browse a MongoDB database's documents, edit one and find", asyn
   await makeShop(page);
   await page.getByRole("button", { name: "Browse smp_shop" }).click();
   // The page's title, not the "Made smp_shop" toast that may still be showing.
-  await expect(page.getByRole("heading", { level: 1, name: /smp_shop/ })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: /smp_shop/ }),
+  ).toBeVisible();
 
   // Its collections, a view among them.
   const collections = page.getByRole("list", { name: "Collections" });
