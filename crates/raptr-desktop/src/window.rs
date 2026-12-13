@@ -103,6 +103,7 @@ fn open_main(app: &AppHandle, command: Option<&str>) -> bool {
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Started {
                 crate::engine::drop_subscriptions(&window.state::<crate::engine::Engine>());
+                window.state::<crate::remote::Remotes>().drop_subscriptions();
             }
         })
         .visible(true);
@@ -135,6 +136,7 @@ fn open_main(app: &AppHandle, command: Option<&str>) -> bool {
 /// Dock and stays in the menu bar.
 pub fn closed(app: &AppHandle) {
     crate::engine::drop_subscriptions(&app.state::<crate::engine::Engine>());
+    app.state::<crate::remote::Remotes>().drop_subscriptions();
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
