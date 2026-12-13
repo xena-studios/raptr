@@ -697,6 +697,7 @@ mod tests {
             install_pending: None,
             blueprint: None,
             java: None,
+            ask_before_start: false,
         }
     }
 

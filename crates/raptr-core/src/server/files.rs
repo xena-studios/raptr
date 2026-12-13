@@ -406,7 +406,10 @@ impl Core {
             };
             let recipe = inner.recipe(&config.recipe);
             let recipe_known = recipe.is_some();
-            untrusted_import(&mut config, recipe.as_ref());
+            if let Err(e) = untrusted_import(&mut config, recipe.as_ref()) {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(e);
+            }
             config.id = store::unique_id(&inner.paths, &config.name);
             let folder = inner.paths.server(&config.id);
             std::fs::create_dir_all(inner.paths.servers())
@@ -489,11 +492,12 @@ impl Core {
 
 /// A server exported elsewhere may have been made by anyone: nothing in its settings
 /// runs by itself, opens it to the internet or adds to what starts the server, until
-/// the user turns it on here.
+/// the user turns it on here. It runs in a container when its egg can; otherwise the
+/// user is asked before its first start. Settings its egg refuses are refused.
 pub(crate) fn untrusted_import(
     config: &mut ServerConfig,
     recipe: Option<&crate::catalog::recipe::Recipe>,
-) {
+) -> Result<()> {
     config.autostart = false;
     config.upnp = false;
     config.schedules.clear();
@@ -506,11 +510,22 @@ pub(crate) fn untrusted_import(
     if let Some(installed) = &mut config.installed {
         installed.jvm_flags.clear();
     }
-    if let Some(recipe) = recipe
-        && !recipe.supports(config.backend)
-    {
+    if let Some(java) = &mut config.java {
+        java.flags.clear();
+    }
+    let Some(recipe) = recipe else {
+        return Ok(());
+    };
+    if recipe.supports(crate::model::BackendKind::Docker) {
+        config.backend = crate::model::BackendKind::Docker;
+    } else if !recipe.supports(config.backend) {
         config.backend = recipe.backends[0];
     }
+    config.ask_before_start = config.backend == crate::model::BackendKind::Native;
+    config.values = recipe
+        .check_values(&config.values)
+        .map_err(|e| Error::InvalidState(format!("That server's settings don't fit: {e}")))?;
+    Ok(())
 }
 
 /// Adds one file to a finished zip.

@@ -273,6 +273,7 @@ fn paper_server(paths: &Paths, id: &str) {
         install_pending: None,
         blueprint: None,
         java: None,
+        ask_before_start: false,
     };
     store::save(paths, &config).unwrap();
 }
