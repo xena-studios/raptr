@@ -10,11 +10,12 @@
 #   2. downloads raptr-cli-<os>-<arch>.tar.gz and the release's SHA256SUMS,
 #   3. checks the archive's SHA-256 and stops if it doesn't match,
 #   4. installs `raptr` to ~/.local/bin (or /usr/local/bin when run as root).
-# With --service it also writes a systemd user service for `raptr serve`.
+# With --service it also sets up `raptr serve` to start with the machine: a
+# systemd user service on Linux, a launchd agent on macOS.
 # It changes nothing else. Source: https://github.com/xena-studios/raptr
 #
 # Options:
-#   --service          also set up and start a systemd user service (Linux)
+#   --service          also run `raptr serve` as a service (systemd or launchd)
 #   --dir <path>       install raptr into <path> instead
 #   --version <v>      install release v<v> (e.g. 1.0.0) instead of the latest
 #   -h, --help         show this help
@@ -47,7 +48,8 @@ Raptr installer: installs the `raptr` command from the latest GitHub release.
   curl -fsSL https://raptr.dev/install.sh | sh -s -- [options]
 
 Options:
-  --service        also set up and start a systemd user service (Linux)
+  --service        also run `raptr serve` as a service (systemd on Linux,
+                   launchd on macOS), so it starts with the machine
   --dir <path>     install raptr into <path> (default: ~/.local/bin, or
                    /usr/local/bin as root)
   --version <v>    install release v<v> (e.g. 1.0.0) instead of the latest
@@ -107,9 +109,76 @@ systemd_quote() {
 	printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g')"
 }
 
+# xml_escape <text>: the text with &, < and > escaped for a plist.
+xml_escape() {
+	printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+LAUNCHD_LABEL=dev.raptr.serve
+
+write_launchd() {
+	bin="$1"
+	[ "$(id -u)" -ne 0 ] || die "--service sets up a launchd agent for you: run the installer as the user who should own the servers, without sudo"
+	plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
+	logs="$HOME/Library/Logs"
+	step "Writing $plist"
+	mkdir -p "$HOME/Library/LaunchAgents" "$logs"
+	cat >"$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>$LAUNCHD_LABEL</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>$(xml_escape "$bin")</string>
+		<string>serve</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>$(xml_escape "$(dirname "$bin")"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>$(xml_escape "$logs/raptr.log")</string>
+	<key>StandardErrorPath</key>
+	<string>$(xml_escape "$logs/raptr.log")</string>
+</dict>
+</plist>
+EOF
+	step "Starting the service"
+	uid="$(id -u)"
+	# The login session's domain, or over SSH with nobody logged in at the screen,
+	# the user's background domain.
+	for domain in "gui/$uid" "user/$uid"; do
+		# Bootout first: on a re-run the new binary takes over.
+		launchctl bootout "$domain/$LAUNCHD_LABEL" >/dev/null 2>&1 || true
+		if launchctl bootstrap "$domain" "$plist" 2>/dev/null; then
+			say "    raptr serve runs while you're logged in, and starts when you log in."
+			say "    To keep it running with nobody logged in, turn on automatic login"
+			say "    (System Settings, Users & Groups) for this user."
+			return
+		fi
+	done
+	say "    Couldn't start it now; it starts the next time you log in. To start it now:"
+	say "      launchctl bootstrap gui/$uid $plist"
+}
+
 write_service() {
 	bin="$1"
-	[ "$(uname -s)" = Linux ] || die "--service sets up systemd, which is Linux only"
+	if [ "$(uname -s)" = Darwin ]; then
+		write_launchd "$bin"
+		return
+	fi
+	[ "$(uname -s)" = Linux ] || die "--service supports Linux (systemd) and macOS (launchd)"
 	[ "$(id -u)" -ne 0 ] || die "--service sets up a user service: run the installer as the user who should own the servers, without sudo"
 	has systemctl || die "--service needs systemd (systemctl not found)"
 
@@ -220,6 +289,9 @@ main() {
 	elif has systemctl && systemctl --user is-active --quiet raptr.service 2>/dev/null; then
 		say "    The raptr service is still running the old version. To switch, run:"
 		say "      systemctl --user restart raptr"
+	elif [ -f "$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist" ]; then
+		say "    The raptr service may still be running the old version. To switch, run:"
+		say "      launchctl kickstart -k gui/$(id -u)/$LAUNCHD_LABEL"
 	fi
 
 	say ""
@@ -233,7 +305,11 @@ main() {
 		;;
 	esac
 	say ""
-	if [ "$service" -eq 1 ]; then
+	if [ "$service" -eq 1 ] && [ "$os" = macos ]; then
+		say "raptr serve is set up as a service. Next:"
+		say "  launchctl print gui/$(id -u)/$LAUNCHD_LABEL    # is it up?"
+		say "  tail -f ~/Library/Logs/raptr.log               # its log"
+	elif [ "$service" -eq 1 ]; then
 		say "raptr serve is running as a service. Next:"
 		say "  systemctl --user status raptr    # is it up?"
 		say "  journalctl --user -u raptr -f    # its log"

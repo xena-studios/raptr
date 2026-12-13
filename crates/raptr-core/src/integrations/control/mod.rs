@@ -55,7 +55,7 @@ use crate::storage::paths::Paths;
 use console::{Consoles, event_tap};
 use methods::dispatch;
 
-pub use client::{Client, Tail, TailLine};
+pub use client::{Client, RawStream, Tail, TailLine, open_raw};
 pub use databases::call as call_databases;
 pub use game::call as call_game;
 pub use methods::{details, method_names, server_json, state_word, summary};
@@ -87,6 +87,8 @@ pub enum ControlError {
     NotSent(String),
     /// The owner answered with an error (bad input, "Stop the server first", …).
     Remote { code: i64, message: String },
+    /// Another machine couldn't be reached over SSH, or isn't running Raptr.
+    Machine(crate::integrations::machines::MachineError),
 }
 
 impl std::fmt::Display for ControlError {
@@ -100,6 +102,7 @@ impl std::fmt::Display for ControlError {
                 write!(f, "couldn't talk to Raptr: {message}")
             }
             ControlError::Remote { message, .. } => f.write_str(message),
+            ControlError::Machine(e) => e.fmt(f),
         }
     }
 }

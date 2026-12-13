@@ -180,6 +180,23 @@ touches the owner's. The `hello` reply says `"window": true` for the app.
 - The other commands send `status`, `start`, `stop`, `send`, `console`… to the owner
   with `control::Client`; `list` and `create` go through the owner when one runs; the
   rest (`run`, `versions`, `addons`, …) start a `Core` of their own.
+- **Other machines** (decision 0011, step 1). `raptr proxy` joins stdin and stdout to
+  the machine's endpoint byte for byte (on Windows it says the token `hello` itself), so
+  `ssh box raptr proxy` is a full connection. `integrations/machines.rs` keeps the list
+  (`<data>/machines.toml`, 0600) and the transport: the system `ssh` (BatchMode, keys
+  and agent only, a new host key accepted once) as an async line stream for the desktop
+  app, `BlockingProxy` for `control::Client::connect_ssh` (the CLI's `--machine`,
+  `raptr mcp --machine`), `run` for installing, starting or updating Raptr there, and
+  `classify`, which turns ssh's stderr and exit code into plain-language errors.
+  Files reach a machine with the chunked methods (`file_upload_*`, `file_download`,
+  `staging_upload_begin` for an archive to import; `storage/files/upload.rs`).
+  `protocol::compatible` is the version rule (same major, one minor apart), mirrored in
+  `@raptr/protocol` and tested against the same examples.
+- **Who may call what.** Every method in `protocol::METHODS` names a `Permission`
+  (decision 0005's, plus `admin`) and says whether it's `local_only` (it needs the
+  computer you sit at). Each connection has a `control::Caller`; `authorize` checks it
+  before dispatch. Today every caller is the `Owner` (the socket, an SSH proxy, the
+  app's window); later callers only add a kind.
 - Settings → AI tools registers `"<the raptr next to the app>" mcp` under the name
   `raptr` (`integrations/ai_tools.rs`). From an AppImage that's a copy in the data
   folder's `bin/` (the mount goes away); a Mac app not yet in Applications is asked to
@@ -203,8 +220,9 @@ cache/icons/           add-on icons
 playit/                the playit.gg agent and its secret
 logs/                  the app's daily logs (7 kept)
 crashes/               Raptr's own crash reports
-tmp/                   downloads in progress
+tmp/                   downloads and uploads in progress, staged uploads (a day)
 settings.toml          app settings
+machines.toml          machines reached over SSH (0600)
 control.sock | control.json
 ```
 
@@ -221,7 +239,8 @@ control.sock | control.json
   the protocol lacks, add a method first (below), then use it.
 - **A protocol method** (for the app, the CLI and MCP). Its parameter and result types in
   `crates/raptr-core/src/protocol/types.rs` (field docs are what AI tools read), an entry
-  in `protocol::METHODS` (its description, read-only or destructive), and its handler in
+  in `protocol::METHODS` (its description, read-only or destructive, the permission it
+  needs, and `local_only` if it needs this computer), and its handler in
   `integrations/control/methods.rs` (or `eggs.rs`, `game.rs`). `raptr mcp` offers it as a
   tool by itself; add a line to `summarize` in `crates/raptr-cli/src/mcp/tools.rs` if the
   reply needs one. Then `RAPTR_WRITE_PROTOCOL=1 cargo test -p raptr-core protocol`
