@@ -287,6 +287,10 @@ fn shells_and_mac_terminals() {
     let wt = program(TERMINALS, "windows-terminal", "wt.exe");
     let cmd = terminal_command(&wt, dir, Some(&["echo".into(), "a;b".into()])).unwrap();
     assert_eq!(args(&cmd), ["-d", DIR, "echo", "a\\;b"]);
+    // A `;` in the folder can't start another wt command either.
+    let odd = Path::new("/srv/a;new-tab cmd");
+    let cmd = terminal_command(&wt, odd, None).unwrap();
+    assert_eq!(args(&cmd)[1], "/srv/a\\;new-tab cmd");
 
     let terminal = app(
         TERMINALS,
@@ -446,5 +450,23 @@ fn cmd_runs_words_it_would_misread_through_powershell() {
     assert_eq!(
         decode_ps(&cmd.args),
         r"& 'C:\Program Files\Vim\vim.exe' 'C:\srv\a&calc.txt'"
+    );
+}
+
+#[test]
+fn the_editor_fallback_never_runs_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("run.bat");
+    std::fs::write(&script, "echo hi").unwrap();
+    let cmd = editor_fallback_command(&script);
+    if cfg!(windows) {
+        assert_eq!(cmd.program, "notepad.exe");
+    } else if cfg!(target_os = "macos") {
+        assert_eq!(args(&cmd)[0], "-t");
+    }
+    // A folder still opens in the file manager.
+    assert_eq!(
+        editor_fallback_command(dir.path()).program,
+        system_open_command(dir.path()).program
     );
 }

@@ -668,7 +668,7 @@ pub fn terminal_command(terminal: &Found, dir: &Path, run: Option<&[String]>) ->
             .collect(),
         Flavor::XTerm => rest(Some("-e")),
         // `;` separates wt's own commands; a literal one is `\;`.
-        Flavor::WindowsTerminal => ["-d".to_string(), d.clone()]
+        Flavor::WindowsTerminal => ["-d".to_string(), d.replace(';', r"\;")]
             .into_iter()
             .chain(rest(None).into_iter().map(|a| a.replace(';', r"\;")))
             .collect(),
@@ -772,6 +772,21 @@ pub fn system_open_command(path: &Path) -> Cmd {
     }
 }
 
+/// Opens `path` for editing when no editor is installed. The system's opener would run
+/// a script (`explorer run.bat`, `open start.command`), so a file goes to the plain
+/// text editor instead; a folder opens in the file manager.
+pub fn editor_fallback_command(path: &Path) -> Cmd {
+    if path.is_dir() {
+        system_open_command(path)
+    } else if cfg!(target_os = "macos") {
+        Cmd::new("open", vec!["-t".into(), text(path)])
+    } else if cfg!(windows) {
+        Cmd::new("notepad.exe", vec![text(path)])
+    } else {
+        system_open_command(path)
+    }
+}
+
 /// Shows `path` in Finder / Explorer / the file manager.
 pub fn reveal_command(path: &Path) -> Cmd {
     if cfg!(target_os = "macos") {
@@ -813,7 +828,7 @@ pub fn open_in_editor(
         if let Some(id) = editor {
             return Err(Error::Other(format!("{id} isn't installed.")));
         }
-        return system_open_command(path).spawn();
+        return editor_fallback_command(path).spawn();
     };
     let term = found.terminal(terminal);
     editor_command(chosen, path, line, term)
