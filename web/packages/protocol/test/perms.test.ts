@@ -163,6 +163,8 @@ describe("a link caller on the fake engine", () => {
   it("says which calls change what runs, and for whom", () => {
     expect(changesWhatRuns("write_file", {})).toBe(true);
     expect(changesWhatRuns("addon_remove", {})).toBe(true);
+    expect(changesWhatRuns("blueprint_sync", {})).toBe(true);
+    expect(changesWhatRuns("apply_fix", {})).toBe(true);
     expect(changesWhatRuns("server_settings_set", { id: "s", name: "x" })).toBe(false);
     expect(changesWhatRuns("server_settings_set", { id: "s", java: 21 })).toBe(true);
     expect(changesWhatRuns("start", {})).toBe(false);

@@ -126,8 +126,16 @@ export const NATIVE_LOCKED: ReadonlySet<Permission> = new Set<Permission>([
   "addons",
 ]);
 
-/** `settings` methods that change what runs (refused there the same way). */
-const NATIVE_LOCKED_METHODS = new Set<string>(["change_version", "reinstall", "update_server"]);
+/** `settings` methods that change what runs (refused there the same way; the engine's list,
+ *  crates/raptr-core/src/integrations/control/mod.rs). */
+const NATIVE_LOCKED_METHODS = new Set<string>([
+  "change_version",
+  "reinstall",
+  "update_server",
+  "blueprint_link",
+  "blueprint_sync",
+  "apply_fix",
+]);
 
 /** `server_settings_set` fields that change what runs: the game's values and Java. */
 export const NATIVE_LOCKED_SETTINGS = ["values", "java"] as const;
