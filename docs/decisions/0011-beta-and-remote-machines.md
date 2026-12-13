@@ -1,6 +1,6 @@
 # 0011: Raptr 0.1, a beta with your servers on any machine and teams
 
-Status: proposed (2026-12-12)
+Status: accepted (2026-12-12); step 1 built
 
 ## Context
 The roadmap shipped the desktop app as 1.0, remote servers as release 2 and our own relay
@@ -65,6 +65,48 @@ the one before, and each is tested and merged on its own along the way.
   `raptr serve` survives reboots.
 - **AI tools reach remote machines.** `raptr mcp --machine box` works over the same SSH
   proxy.
+
+**Step 1 as built** (engine and CLI). Choices made while building it:
+- **The system `ssh`, no SSH library.** Options: `-T`, `BatchMode=yes` (keys and agent
+  only, never a prompt), `ConnectTimeout=10`, `ServerAliveInterval=15`, and
+  `StrictHostKeyChecking=accept-new`: a new machine's host key is accepted the first
+  time (what everyone answers "yes" to anyway), a changed one never is. Hosts, users and
+  key paths that could read as an option (a leading `-`) or hold spaces are refused.
+  `RAPTR_SSH` names another ssh program (a wrapper) for power users and tests.
+- **Windows is a client only.** The app on Windows reaches machines with `ssh.exe`; a
+  Windows machine can't be reached in 0.1. `raptr proxy` still says the token `hello` on
+  Windows, and the engine lets a connection that's already signed in say `hello` again
+  without the token, so the proxy stays byte for byte.
+- **The protocol version stays 1.** `hello.machine`, the new methods and the method
+  table's `permission` and `local_only` are additions an older client ignores. Version
+  skew is decided by Raptr's own version instead: `protocol::compatible` (same major
+  version, at most one minor version apart, the side behind updates; mirrored in
+  `@raptr/protocol` and tested against the examples published in protocol.json).
+- **Permissions.** Reads that reveal nothing private (lists, status, the catalog,
+  network checks) need `status`; database methods and app-level settings, eggs, imports
+  and machines need `admin`; per-server changes use 0005's names. `local_only` is a hint
+  to clients (the engine doesn't refuse these calls): `raptr mcp --machine` leaves those
+  tools out, and the app hides them.
+- **Chunked files.** 1 MiB chunks (base64 in the line), at most 16 uploads at once,
+  dropped after 10 idle minutes. A chunk may repeat bytes already received, so a retry
+  is harmless and an empty chunk at offset 0 says where to resume. The SHA-256 is checked
+  at the end, then the file is renamed into place (after checking again that it's
+  inside the server's folder). Importing on another machine reuses the same methods:
+  `staging_upload_begin` uploads into the engine's `tmp/staged-<id>/` and returns the
+  path to pass to `import_server` or `egg_import`; staged files go after a day or at the
+  next start.
+- **Machines live in `<data>/machines.toml`**, read fresh on every call (no cache to go
+  stale between the app and the CLI). `machine_add` saves a machine once SSH works, even
+  when Raptr isn't installed or running there, and says which, so the app can offer to
+  install or start it. Installing, starting and updating run over SSH from this
+  computer (`machine_install`, `machine_start`, `machine_update`), so they work even
+  when the engine there is too old to understand the protocol.
+- **`raptr proxy --start`** starts the service when there is one (systemd, or launchd's
+  `dev.raptr.serve`), else `raptr serve` detached, logging to `<data>/logs/serve.log`.
+- **`raptr update`** takes GitHub's `releases/latest` (stable releases only), checks the
+  archive against the release's `SHA256SUMS`, renames the new binary over the old one,
+  and restarts the service if it runs. It refuses inside the desktop app, which updates
+  itself.
 
 **Step 2: Raptr Cloud, with the web and phone app.** For machines you can't SSH to, and
 for using Raptr from a browser or phone. This is [0002](0002-link-and-tunnel.md)'s

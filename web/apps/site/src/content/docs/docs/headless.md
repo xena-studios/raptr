@@ -1,6 +1,6 @@
 ---
 title: Running headless
-description: Run Raptr on a Linux server with no screen using raptr serve, install it with one command, and keep it running with systemd.
+description: Run Raptr on a Linux or Mac machine with no screen using raptr serve, install it with one command, keep it running with systemd or launchd, and update it with raptr update.
 ---
 
 `raptr serve` runs Raptr's engine without a window: your servers, their schedules and
@@ -20,7 +20,7 @@ Options go after `sh -s --`:
 
 | Option | What it does |
 |---|---|
-| `--service` | Also set up a systemd user service so `raptr serve` starts on its own (below) |
+| `--service` | Also run `raptr serve` as a service so it starts on its own: systemd on Linux, launchd on macOS (below) |
 | `--dir <path>` | Install `raptr` into this folder instead |
 
 ```sh
@@ -76,7 +76,38 @@ loginctl enable-linger "$USER"     # keep it running after you log out
 journalctl --user -u raptr -f      # its log
 ```
 
-Without `enable-linger`, systemd stops user services when you log out.
+Without `enable-linger`, systemd stops user services when you log out. `--service`
+tries to turn it on for you; if that needs an administrator, it prints the `sudo`
+command to run.
+
+## Keep it running on a Mac (launchd)
+
+On macOS, `--service` writes a launchd agent,
+`~/Library/LaunchAgents/dev.raptr.serve.plist`, and starts it (`launchctl bootstrap
+gui/$UID`). It starts again when you log in and if it stops unexpectedly; its log is
+`~/Library/Logs/raptr.log`.
+
+```sh
+launchctl print gui/$(id -u)/dev.raptr.serve       # is it up?
+launchctl kickstart -k gui/$(id -u)/dev.raptr.serve  # restart it
+```
+
+An agent runs while you're logged in. To keep a Mac serving with nobody logged in,
+turn on automatic login for that user (System Settings → Users & Groups).
+
+## Update it
+
+```sh
+raptr update --check   # is there a newer version?
+raptr update           # download it, check it, swap it in and restart the service
+```
+
+`raptr update` downloads the newest release's `raptr` for this machine, checks it
+against the release's SHA-256 checksums, replaces the binary in one step, and restarts
+the systemd or launchd service if it's running. `raptr serve` mentions it in its log
+once a day when a newer version is out (turn that off with
+`check_for_updates = false` in the data folder's `settings.toml`). The desktop app updates
+itself; this is for machines with only the `raptr` command.
 
 ## One owner per data folder
 
@@ -86,6 +117,19 @@ the Raptr app while it's open; `raptr serve` won't take over from it. On a serve
 
 ## Controlling it from elsewhere
 
-For now, control a headless Raptr from the machine itself (over SSH). Controlling your
-servers on other machines from the desktop app, the web and your phone arrives in a
-later release with Raptr Cloud.
+Add the machine to the Raptr app on your computer, and its servers show up beside your
+own: Raptr reaches it over SSH, with your usual keys, and nothing else needs opening.
+From a terminal, the same works with `--machine`:
+
+```sh
+raptr machines add box               # an SSH host, or a Host from ~/.ssh/config
+raptr list --machine box
+raptr console smp --follow --machine box
+raptr mcp --machine box              # AI tools, on that machine's servers
+```
+
+Under the hood, Raptr runs `ssh box raptr proxy`, which connects that SSH session to the
+engine there. `raptr proxy --start` starts the engine first if it isn't running (the
+service if there is one, else `raptr serve` in the background). The machine must be
+Linux or macOS; a Windows machine can't be reached this way yet. See
+[the command line](/docs/cli/#other-machines).
