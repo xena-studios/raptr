@@ -551,7 +551,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             parse::<p::NoParams>(params)?;
             reply(super::app::settings_view(core))
         }
-        "subscribe" => Err(RpcError::new(
+        "subscribe" | "unsubscribe" => Err(RpcError::new(
             RpcError::FAILED,
             "subscribe works on a connection (the control socket); in this process, use \
              Server::events",

@@ -296,7 +296,27 @@ fn subscribers_get_events() {
         .block_on(async { server.call("server_status", json!({ "id": id })).await })
         .unwrap();
     assert_eq!(status["state"], "running");
+
+    // `unsubscribe`: no more events on the connection, even as the server stops.
+    send(json!({"jsonrpc": "2.0", "id": 4, "method": "unsubscribe"}));
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["id"] == 4 {
+            assert_eq!(message["result"]["subscribed"], false);
+            break;
+        }
+    }
     core.stop(&id).unwrap();
+    send(json!({"jsonrpc": "2.0", "id": 5, "method": "server_status", "params": {"id": id}}));
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let message: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        message["id"], 5,
+        "an event came after unsubscribe: {message}"
+    );
 }
 
 /// The methods behind the app's server screens: settings, files, schedules, activity,

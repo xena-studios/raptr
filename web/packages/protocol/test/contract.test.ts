@@ -17,6 +17,7 @@ describe.skipIf(!bin || !unix)("the real engine", () => {
   let engine: ChildProcess;
   let socket: Socket;
   let raptr: RaptrClient;
+  let transport: LineTransport;
 
   beforeAll(async () => {
     // Short: Unix socket paths are limited to about 100 bytes.
@@ -34,7 +35,7 @@ describe.skipIf(!bin || !unix)("the real engine", () => {
     const path = join(home, "control.sock");
     for (let i = 0; i < 200 && !existsSync(path); i++) await new Promise((r) => setTimeout(r, 50));
     socket = connect(path);
-    const transport = new LineTransport((line) => socket.write(line));
+    transport = new LineTransport((line) => socket.write(line));
     let buffer = "";
     socket.on("data", (chunk) => {
       buffer += chunk.toString("utf8");
@@ -74,6 +75,14 @@ describe.skipIf(!bin || !unix)("the real engine", () => {
     expect(JSON.parse(exported.json).meta.version).toBe("PTDL_v2");
     const subscribed = await raptr.call("subscribe", { console: true, stats: true });
     expect(subscribed.subscribed).toBe(true);
+  });
+
+  it("unsubscribes", async () => {
+    const stop = transport.subscribe({ console: false, stats: false }, () => {});
+    stop();
+    expect(await raptr.call("unsubscribe")).toEqual({ subscribed: false, method: "event" });
+    // Still answering, and subscribing again works.
+    expect(await raptr.call("subscribe", { console: false })).toMatchObject({ subscribed: true });
   });
 
   it("fails the way the client expects", async () => {

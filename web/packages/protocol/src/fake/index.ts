@@ -1953,6 +1953,7 @@ export class FakeEngine implements Transport {
       return { reset: world ?? "world", note: "A backup was made first." };
     },
     subscribe: () => ({ subscribed: true, method: "event" }),
+    unsubscribe: () => ({ subscribed: false, method: "event" }),
     world_seed: ({ seed }) => ({ seed, note: "The seed only affects worlds made from now on." }),
 
     // Server settings

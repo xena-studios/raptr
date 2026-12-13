@@ -657,6 +657,12 @@ pub static METHODS: &[Method] = &[
     )
     .read_only()
     .not_a_tool(),
+    method::<NoParams, Subscribed>(
+        "unsubscribe",
+        "Stop receiving events on this connection (subscribe again to start).",
+    )
+    .read_only()
+    .not_a_tool(),
     method::<WorldSeed, SeedSet>(
         "world_seed",
         "Set the seed (level-seed) for worlds made from now on; existing worlds don't change. Empty for random.",
