@@ -15,11 +15,15 @@ export interface Env {
 }
 
 export interface Principal {
+  /** The user, or for an API token its service account (`sva_…`). */
   userId: string;
+  /** The device, or for an API token the token (`apt_…`). */
   deviceId: string;
-  via: "cookie" | "bearer" | "ticket";
+  via: "cookie" | "bearer" | "ticket" | "api_token";
   /** The cookie session's id (hash), when signed in through the browser. */
   sessionId?: string;
+  /** API tokens only: true. They reach just the machine list, link tokens and sessions. */
+  service?: boolean;
 }
 
 export interface AppEnv {

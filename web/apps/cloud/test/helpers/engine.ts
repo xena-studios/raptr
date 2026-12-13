@@ -38,8 +38,13 @@ export async function linkToken(user: User, machine: Machine): Promise<string> {
   return res.body.token;
 }
 
-/** Opens a client session socket with the user's cookie. */
+/** Opens a client session socket with the user's cookie (or Bearer token, if set). */
 export async function openClient(user: User, machine: Machine): Promise<Socket> {
+  if (user.api.bearer)
+    return mustOpen(`/v1/machines/${machine.id}/session`, {
+      authorization: `Bearer ${user.api.bearer}`,
+      "cf-connecting-ip": user.api.ip,
+    });
   return mustOpen(`/v1/machines/${machine.id}/session`, {
     cookie: user.api.cookie ?? "",
     origin: "https://app.raptr.dev",

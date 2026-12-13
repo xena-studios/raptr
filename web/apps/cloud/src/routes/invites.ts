@@ -1,0 +1,223 @@
+// Invite links: `<app>/invite/<token>`, single use, 7 days, carrying a role and any grants.
+// The token is stored hashed; taking the invite deletes it, so only one accept can win.
+
+import { type Context, Hono } from "hono";
+import { requireAuth } from "../auth.ts";
+import type { AppEnv } from "../env.ts";
+import { grantsText, isRole, readGrants, requireManager } from "../teams.ts";
+import {
+  ApiError,
+  appOrigins,
+  auditStatement,
+  hashSecret,
+  newId,
+  newSecret,
+  now,
+  readBody,
+} from "../util.ts";
+import { checkCanGiveRole } from "./orgs.ts";
+
+const INVITE_TTL = 7 * 24 * 3600;
+
+interface InviteGrant {
+  machine_id: string;
+  target: string;
+  permissions: string[];
+}
+
+export const inviteRoutes = new Hono<AppEnv>();
+
+/** `[{ machine_id, target, permissions }]`, each machine a linked one of the org. */
+async function readInviteGrants(
+  c: Context<AppEnv>,
+  orgId: string,
+  v: unknown,
+): Promise<InviteGrant[]> {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > 100)
+    throw new ApiError(400, "bad_request", '"grants" must be a list of at most 100 grants.');
+  const byMachine = new Map<string, unknown[]>();
+  for (const g of v) {
+    const machineId = (g as { machine_id?: unknown })?.machine_id;
+    if (typeof machineId !== "string" || machineId.length > 64)
+      throw new ApiError(400, "bad_request", 'Each grant needs a "machine_id".');
+    byMachine.set(machineId, [...(byMachine.get(machineId) ?? []), g]);
+  }
+  const out: InviteGrant[] = [];
+  for (const [machineId, list] of byMachine) {
+    const m = await c.env.DB.prepare(
+      "SELECT id FROM machines WHERE id = ? AND org_id = ? AND unlinked_at IS NULL",
+    )
+      .bind(machineId, orgId)
+      .first();
+    if (!m) throw new ApiError(404, "not_found", "No such machine.");
+    for (const g of readGrants(list)) out.push({ machine_id: machineId, ...g });
+  }
+  return out;
+}
+
+inviteRoutes.get("/orgs/:id/invites", requireAuth, async (c) => {
+  const orgId = c.req.param("id");
+  await requireManager(c, orgId);
+  const rows = await c.env.DB.prepare(
+    `SELECT i.id, i.role, i.grants, u.name AS created_by_name, i.created_at, i.expires_at
+     FROM invites i LEFT JOIN users u ON u.id = i.created_by
+     WHERE i.org_id = ? AND i.expires_at > ? ORDER BY i.created_at`,
+  )
+    .bind(orgId, now())
+    .all<{
+      id: string;
+      role: string;
+      grants: string;
+      created_by_name: string | null;
+      created_at: number;
+      expires_at: number;
+    }>();
+  return c.json(rows.results.map((r) => ({ ...r, grants: JSON.parse(r.grants) })));
+});
+
+inviteRoutes.post("/orgs/:id/invites", requireAuth, async (c) => {
+  const p = c.get("principal");
+  const orgId = c.req.param("id");
+  const callerRole = await requireManager(c, orgId);
+  const body = await readBody(c);
+  if (!isRole(body.role))
+    throw new ApiError(
+      400,
+      "bad_request",
+      '"role" must be owner, admin, operator, viewer or guest.',
+    );
+  const role = body.role;
+  await checkCanGiveRole(c, orgId, callerRole, role);
+  const grants = await readInviteGrants(c, orgId, body.grants);
+  const id = newId("inv");
+  const token = newSecret();
+  const t = now();
+  const expiresAt = t + INVITE_TTL;
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "INSERT INTO invites (id, org_id, token_hash, role, grants, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(
+      id,
+      orgId,
+      await hashSecret(token),
+      role,
+      JSON.stringify(grants),
+      p.userId,
+      t,
+      expiresAt,
+    ),
+    auditStatement(c, {
+      action: "invite_created",
+      userId: p.userId,
+      orgId,
+      deviceId: p.deviceId,
+      target: id,
+      detail: grants.length ? `${role}; ${grantsText(grants)}` : role,
+    }),
+  ]);
+  return c.json({
+    id,
+    url: `${appOrigins(c.env)[0]}/invite/${token}`,
+    token,
+    expires_at: expiresAt,
+  });
+});
+
+inviteRoutes.delete("/orgs/:id/invites/:invite", requireAuth, async (c) => {
+  const p = c.get("principal");
+  const orgId = c.req.param("id");
+  await requireManager(c, orgId);
+  const r = await c.env.DB.prepare("DELETE FROM invites WHERE id = ? AND org_id = ?")
+    .bind(c.req.param("invite"), orgId)
+    .run();
+  if (r.meta.changes !== 1) throw new ApiError(404, "not_found", "No such invite.");
+  await auditStatement(c, {
+    action: "invite_revoked",
+    userId: p.userId,
+    orgId,
+    deviceId: p.deviceId,
+    target: c.req.param("invite"),
+  }).run();
+  return c.json({ ok: true });
+});
+
+interface InviteRow {
+  id: string;
+  org_id: string;
+  org_name: string;
+  role: string;
+  grants: string;
+  inviter: string | null;
+  expires_at: number;
+}
+
+const invalidInvite = () =>
+  new ApiError(404, "invalid_invite", "That invite isn't valid any more. Ask for a new link.");
+
+async function inviteFor(c: Context<AppEnv>, token: string): Promise<InviteRow> {
+  const row = await c.env.DB.prepare(
+    `SELECT i.id, i.org_id, o.name AS org_name, i.role, i.grants, u.name AS inviter, i.expires_at
+     FROM invites i JOIN orgs o ON o.id = i.org_id LEFT JOIN users u ON u.id = i.created_by
+     WHERE i.token_hash = ?`,
+  )
+    .bind(await hashSecret(token.slice(0, 200)))
+    .first<InviteRow>();
+  if (!row || row.expires_at <= now()) throw invalidInvite();
+  return row;
+}
+
+/** What an invite is for, before signing in: no auth. */
+inviteRoutes.get("/invites/:token", async (c) => {
+  const i = await inviteFor(c, c.req.param("token"));
+  return c.json({
+    org: { id: i.org_id, name: i.org_name },
+    role: i.role,
+    inviter: { name: i.inviter ?? "" },
+    expires_at: i.expires_at,
+  });
+});
+
+inviteRoutes.post("/invites/:token/accept", requireAuth, async (c) => {
+  const p = c.get("principal");
+  const i = await inviteFor(c, c.req.param("token"));
+  const db = c.env.DB;
+  const member = await db
+    .prepare("SELECT role FROM org_members WHERE org_id = ? AND user_id = ?")
+    .bind(i.org_id, p.userId)
+    .first();
+  if (member) throw new ApiError(409, "already_member", "You're already in this organisation.");
+  // Single use: whoever deletes the row has it.
+  const taken = await db
+    .prepare("DELETE FROM invites WHERE id = ? AND expires_at > ? RETURNING id")
+    .bind(i.id, now())
+    .first();
+  if (!taken) throw invalidInvite();
+  const grants = JSON.parse(i.grants) as InviteGrant[];
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO org_members (org_id, user_id, role, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+      )
+      .bind(i.org_id, p.userId, i.role, now()),
+    // Grants only for machines still in the org (one may have moved since).
+    ...grants.map((g) =>
+      db
+        .prepare(
+          `INSERT INTO grants (org_id, user_id, machine_id, target, permissions)
+           SELECT ?, ?, id, ?, ? FROM machines WHERE id = ? AND org_id = ? AND unlinked_at IS NULL
+           ON CONFLICT DO UPDATE SET permissions = excluded.permissions`,
+        )
+        .bind(i.org_id, p.userId, g.target, JSON.stringify(g.permissions), g.machine_id, i.org_id),
+    ),
+    auditStatement(c, {
+      action: "invite_accepted",
+      userId: p.userId,
+      orgId: i.org_id,
+      deviceId: p.deviceId,
+      target: i.id,
+      detail: i.role,
+    }),
+  ]);
+  return c.json({ org: { id: i.org_id, name: i.org_name }, role: i.role });
+});

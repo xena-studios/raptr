@@ -209,7 +209,7 @@ authRoutes.post("/register/verify", async (c) => {
   ]);
   const deviceId = await newWebDevice(c, userId, body);
   await startSession(c, userId, deviceId);
-  await audit(c, { action: "sign_up", userId, orgId, deviceId });
+  await audit(c, { action: "signed_up", userId, orgId, deviceId });
   return c.json({
     user: { id: userId, name, email },
     org: { id: orgId, name },
@@ -286,7 +286,7 @@ authRoutes.post("/login/verify", async (c) => {
   }
   deviceId ??= await newWebDevice(c, pk.user_id, body);
   await startSession(c, pk.user_id, deviceId);
-  await audit(c, { action: "sign_in", userId: pk.user_id, deviceId });
+  await audit(c, { action: "signed_in", userId: pk.user_id, deviceId });
   return c.json({ user_id: pk.user_id, device_id: deviceId });
 });
 
