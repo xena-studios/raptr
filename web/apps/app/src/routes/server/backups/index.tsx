@@ -91,6 +91,12 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
       void queryClient.invalidateQueries({ queryKey: ["destinations"] });
     },
   });
+  const copyNow = useAction({
+    run: (v: { name: string; to: string; where: string }) =>
+      raptr.call("backup_copy", { id, name: v.name, to: v.to }),
+    done: (_r, v) => `Copying to ${v.where}`,
+    failed: "Couldn't copy it",
+  });
   const schedule = useAction({
     run: (hours: number | null) =>
       raptr.call("server_settings_set", { id, backup_every_hours: hours ?? 0 }),
@@ -280,9 +286,7 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
                       <DropdownMenuItem
                         disabled={c.state === "copying"}
                         onClick={() =>
-                          void raptr
-                            .call("backup_copy", { id, name: newest.name, to: c.destination })
-                            .then(() => toast.success(`Copying to ${c.name}`))
+                          copyNow.mutate({ name: newest.name, to: c.destination, where: c.name })
                         }
                       >
                         <Copy /> Copy the newest backup now
@@ -554,6 +558,11 @@ function Timeline({
     done: (r) => r.message,
     refresh: [["backups", id]],
   });
+  const copy = useAction({
+    run: (v: { name: string; to: string }) => raptr.call("backup_copy", { id, ...v }),
+    done: (r) => r.message,
+    failed: "Couldn't copy it",
+  });
   const stopped = canStart(server.state);
 
   const shown = backups.filter(
@@ -695,11 +704,7 @@ function Timeline({
                               {missing.map((d) => (
                                 <DropdownMenuItem
                                   key={d}
-                                  onClick={() =>
-                                    void raptr
-                                      .call("backup_copy", { id, name: b.name, to: d })
-                                      .then((r) => toast.success(r.message))
-                                  }
+                                  onClick={() => copy.mutate({ name: b.name, to: d })}
                                 >
                                   {names.get(d)?.name ?? d}
                                 </DropdownMenuItem>

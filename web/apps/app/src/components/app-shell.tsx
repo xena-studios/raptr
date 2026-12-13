@@ -6,6 +6,7 @@ import { CrashNotice } from "@/components/crash-notice";
 import { SettingsModal } from "@/components/settings-modal";
 import { Sidebar } from "@/components/sidebar";
 import { Tip } from "@/components/tip";
+import { toast } from "@/components/ui/toast";
 import {
   isMac,
   modKey,
@@ -15,8 +16,9 @@ import {
   useControlsLeft,
   useSidebarOpen,
 } from "@/lib/chrome";
-import { q, queryClient } from "@/lib/queries";
+import { message } from "@/lib/errors";
 import { onServerDeleted } from "@/lib/live";
+import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
 import { sidebarOrder } from "@/lib/servers";
 import { openSettings } from "@/lib/settings-modal";
@@ -119,7 +121,8 @@ function useShortcuts() {
       if (clamped === size) return;
       void raptr
         .call("settings_set", { text_size: clamped })
-        .then((r) => queryClient.setQueryData(q.settings().queryKey, r));
+        .then((r) => queryClient.setQueryData(q.settings().queryKey, r))
+        .catch((e: unknown) => toast.error("Couldn't change the text size", message(e)));
     };
     const onMenu = (e: Event) => {
       switch ((e as CustomEvent<string>).detail) {

@@ -11,10 +11,13 @@ export function message(error: unknown): string {
 export function report(error: unknown): void {
   console.error(error);
   if ("__TAURI_INTERNALS__" in window) {
-    void import("@tauri-apps/api/core").then(({ invoke }) =>
-      invoke("log_error", {
-        message: error instanceof Error ? (error.stack ?? error.message) : String(error),
-      }),
-    );
+    // A failure here is dropped: reporting it would come back here (unhandledrejection).
+    void import("@tauri-apps/api/core")
+      .then(({ invoke }) =>
+        invoke("log_error", {
+          message: error instanceof Error ? (error.stack ?? error.message) : String(error),
+        }),
+      )
+      .catch(() => {});
   }
 }
