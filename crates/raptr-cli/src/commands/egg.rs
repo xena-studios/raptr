@@ -175,3 +175,31 @@ fn check(path: &Path, strict: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library(id: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../eggs")
+            .join(id)
+    }
+
+    #[test]
+    fn native_only_eggs_and_egg_yaml_paths_pass() {
+        check(&library("minecraft/custom-java"), true).unwrap();
+        check(&library("minecraft/custom-java/egg.yaml"), false).unwrap();
+    }
+
+    #[test]
+    fn a_native_command_through_a_shell_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = std::fs::read_to_string(library("minecraft/custom-java/egg.yaml"))
+            .unwrap()
+            .replace("command: '{{java}} -Xms", "command: 'cmd /c {{java}} -Xms");
+        std::fs::write(dir.path().join("egg.yaml"), text).unwrap();
+        let e = check(dir.path(), false).unwrap_err();
+        assert!(e.to_string().contains("problem"), "{e}");
+    }
+}
