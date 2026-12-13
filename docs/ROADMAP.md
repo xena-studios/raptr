@@ -12,24 +12,26 @@ How it's built: [0007 Stack](decisions/0007-stack.md). How things are named:
 
 | Release | What people get |
 |---|---|
-| **1.0** | Raptr for Mac, Windows and Linux (Tauri + React), with playit.gg sharing, and raptr.dev |
-| **2** | Your servers on any machine, from desktop, web and phone; teams (Raptr Cloud) |
-| **3** | Share online with our own addresses (`name.raptr.games`) |
+| **0.1** (a beta) | Raptr for Mac, Windows and Linux (Tauri + React), playit.gg sharing, raptr.dev, your servers on any machine (SSH and Raptr Cloud, with the web and phone app) and teams ([0011](decisions/0011-beta-and-remote-machines.md)) |
+| **0.2, 0.3, …** | One minor version per big release, still a beta |
+| **1.0** | Real Windows and Linux runs behind it, formats frozen |
+| **After 1.0** | Share online with our own addresses (`name.raptr.games`) |
 
 Rules throughout:
 - Light, fast, robust, polished, **not over-engineered**; no telemetry by default; AGPL-3.0.
 - One branch and pull request per phase (or smaller piece), squash-merged with a
   [Conventional Commits](https://www.conventionalcommits.org) title; every commit signed
   off (DCO), no AI co-author lines.
-- **Formats freeze at 1.0, not before.** Until then the egg format, the protocol and the
-  data folder change freely, with no migrations (0.x, no users). From 1.0 they're
-  promises: versioned, with migrations.
+- **Formats freeze at 1.0, not before.** Until then the egg format and the protocol
+  change freely. The **data folder** doesn't: from 0.1 people have real servers
+  in it, so every change to stored state comes with a migration and a test. From 1.0 all
+  of them are promises: versioned, with migrations.
 - Supported systems: macOS 12+ (Apple Silicon and Intel), Windows 10 (1809+) and 11,
   Linux x64 with WebKitGTK 4.1 (Ubuntu 22.04+, Debian 12+, Fedora 38+).
 
 ---
 
-## Release 1: Raptr 1.0
+## Raptr 0.1: the app
 
 ### Where we are
 Done and tested: the engine (`raptr-core`), the `raptr` command (`serve`, `mcp` with 34
@@ -146,8 +148,8 @@ Before the protocol, because its types (server types, "run in", create) depend o
       measured and written to `docs/PERFORMANCE.md`.
 - [x] Review pass and polish pass.
 - [ ] Real Windows and Linux runs (the owner's checklist).
-- [x] Site: screenshots of the new app, download page and docs checked; version 1.0.0,
-      changelog, release notes.
+- [x] Site: screenshots of the new app, download page and docs checked; version
+      `0.1.0`, changelog, release notes.
 
 ### The owner's checklist before shipping
 1. **GitHub Actions billing**, so CI and releases run.
@@ -163,20 +165,24 @@ Before the protocol, because its types (server types, "run in", create) depend o
 5. **Test** on real Windows and Linux machines (and measure the budgets there,
    [docs/PERFORMANCE.md](PERFORMANCE.md)).
 6. **Yolks:** run `yolks.yml`, then pin each egg's image to the published digest.
-7. **Ship:** turn on private vulnerability reporting, tag `v1.0.0` (the release workflow
-   makes the draft with `docs/releases/v1.0.0.md`), publish the draft (which points the
+7. **Ship:** turn on private vulnerability reporting, tag `v0.1.0` (the release
+   workflow makes the draft with `docs/releases/v0.1.0.md`), publish the
+   draft (which points the
    update manifests at it), deploy the site.
 
 ---
 
-## 1.1
+## Later (0.2 and on)
 Bulk egg import from a repository folder (Pelican's egg repositories and the like);
 `raptr egg test` (run an egg's `test:` section for real); moving a server between
 running natively and in a container; installing Modrinth modpacks from the app (the
 engine can, the protocol doesn't yet); the file editor refusing to save over a file that
 changed on disk while it was open.
 
-## Release 2: remote servers and teams
+## Raptr 0.1: remote servers and teams
+Also in 0.1, built in three steps: machines over SSH, then Raptr Cloud with the web and
+phone app, then teams. The plan and its pull requests: [0011](decisions/0011-beta-and-remote-machines.md).
+
 Per-device tokens, roles and per-server grants checked in the engine
 ([0005](decisions/0005-organisations.md)), chunked files; `raptr serve` as a system
 service; SSH remote; Raptr Cloud ([0002](decisions/0002-link-and-tunnel.md)): accounts,
@@ -186,7 +192,7 @@ passkeys, pairing, organisations, audit log, API tokens; the same React app on t
 mobile or Capacitor only when push needs it); a live demo on raptr.dev from the fake
 engine; move servers between machines; push notifications; status pages; org templates.
 
-## Release 3: Share online with our own relay
+## After 1.0: Share online with our own relay
 Minecraft Java MVP on `raptr.games`, UDP games, regions, wake on join, custom domains,
 plans. playit.gg stays an option.
 
