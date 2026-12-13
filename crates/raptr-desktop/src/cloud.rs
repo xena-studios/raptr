@@ -1073,4 +1073,181 @@ mod tests {
         assert_eq!(again.device_key().unwrap().to_bytes(), key.to_bytes());
         assert_eq!(again.url(), DEFAULT_URL);
     }
+
+    // A session end to end, against an in-process Cloud: HTTP for the token and the
+    // machines list, and the relay socket with an engine behind it that runs the real
+    // handshake (raptr-core's engine side) and answers JSON-RPC.
+
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    const MACHINE: &str = "mch_test";
+
+    /// Serves the fake Cloud on a free port; returns its URL.
+    async fn fake_cloud(machine_key: ed25519_dalek::SigningKey, device_pub: String) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let key = machine_key.clone();
+                let device = device_pub.clone();
+                tokio::spawn(async move { answer(stream, key, device).await });
+            }
+        });
+        url
+    }
+
+    async fn answer(
+        mut stream: tokio::net::TcpStream,
+        key: ed25519_dalek::SigningKey,
+        device_pub: String,
+    ) {
+        let mut buf = vec![0u8; 8192];
+        let head = loop {
+            let n = stream.peek(&mut buf).await.unwrap();
+            let text = String::from_utf8_lossy(&buf[..n]).to_string();
+            if text.contains("\r\n\r\n") {
+                break text;
+            }
+            tokio::task::yield_now().await;
+        };
+        let lower = head.to_ascii_lowercase();
+        if lower.contains("upgrade: websocket") {
+            assert!(
+                lower.contains("authorization: bearer rdt_test"),
+                "the token rides along"
+            );
+            let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            return engine(ws, key, device_pub).await;
+        }
+        let end = head.find("\r\n\r\n").unwrap() + 4;
+        let length: usize = lower
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))
+            .map(|v| v.trim().parse().unwrap())
+            .unwrap_or(0);
+        let mut request = vec![0u8; end + length];
+        stream.read_exact(&mut request).await.unwrap();
+        let line = head.lines().next().unwrap_or("");
+        let body = if line.starts_with(&format!("POST /v1/machines/{MACHINE}/token")) {
+            json!({ "token": "link-token", "expires_in": 600 })
+        } else if line.starts_with("GET /v1/machines ") {
+            json!([{ "id": MACHINE, "public_key": b64e(key.verifying_key().as_bytes()) }])
+        } else {
+            json!({ "error": "not_found" })
+        };
+        let text = body.to_string();
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+            text.len()
+        );
+        stream.write_all(reply.as_bytes()).await.unwrap();
+    }
+
+    /// The relay and the engine in one: opens the session, answers the hello, then
+    /// JSON-RPC (sealed).
+    async fn engine(
+        mut ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+        key: ed25519_dalek::SigningKey,
+        device_pub: String,
+    ) {
+        let mut channel: Option<Channel> = None;
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let frame: Value = serde_json::from_str(&text).unwrap();
+            let reply = match frame["t"].as_str() {
+                Some("open") => {
+                    assert_eq!(frame["token"], "link-token");
+                    json!({ "t": "opened", "session": "ses_1" })
+                }
+                Some("data") if channel.is_none() => {
+                    let hello: Value =
+                        serde_json::from_str(frame["body"].as_str().unwrap()).unwrap();
+                    let accepted = e2e::engine_accept(
+                        hello["epk"].as_str().unwrap(),
+                        &device_pub,
+                        MACHINE,
+                        "ses_1",
+                        &key,
+                        None,
+                    )
+                    .unwrap();
+                    channel = Some(accepted.channel);
+                    json!({ "t": "data", "body": accepted.reply.to_string() })
+                }
+                Some("data") => {
+                    let ch = channel.as_mut().unwrap();
+                    let line = ch.open(frame["body"].as_str().unwrap()).unwrap();
+                    let call: Value = serde_json::from_str(&line).unwrap();
+                    let result = match call["method"].as_str() {
+                        Some("hello") => json!({ "version": env!("CARGO_PKG_VERSION") }),
+                        Some("list_servers") => json!([{ "id": "smp" }]),
+                        _ => json!({}),
+                    };
+                    let out = json!({ "jsonrpc": "2.0", "id": call["id"], "result": result });
+                    json!({ "t": "data", "body": ch.seal(&out.to_string()) })
+                }
+                Some("ping") => json!({ "t": "pong" }),
+                _ => continue,
+            };
+            if ws.send(Message::text(reply.to_string())).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    async fn signed_in(
+        dir: &std::path::Path,
+        machine_key: &ed25519_dalek::SigningKey,
+    ) -> Arc<Cloud> {
+        let cloud = Arc::new(Cloud::new(Paths::at(dir.to_path_buf())));
+        let device = cloud.device_key().unwrap();
+        let url = fake_cloud(machine_key.clone(), e2e::p256_raw(&device.public_key())).await;
+        cloud
+            .update(|s| {
+                s.url = Some(url);
+                s.token = Some("rdt_test".into());
+            })
+            .unwrap();
+        cloud
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_runs_end_to_end_encrypted() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine_key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let cloud = signed_in(dir.path(), &machine_key).await;
+        let remotes = Remotes::new(Paths::at(dir.path().to_path_buf()), cloud.clone());
+        let servers = remotes
+            .call(MACHINE, "list_servers", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(servers, json!([{ "id": "smp" }]));
+        // The machine's key is pinned now.
+        assert!(cloud.stored.lock().unwrap().pins.contains_key(MACHINE));
+        remotes.forget(MACHINE);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_machine_whose_key_changed_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine_key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let cloud = signed_in(dir.path(), &machine_key).await;
+        // Pinned to another key earlier: Cloud now hands out a different one.
+        let other = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+        cloud
+            .update(|s| {
+                s.pins
+                    .insert(MACHINE.into(), b64e(other.verifying_key().as_bytes()));
+            })
+            .unwrap();
+        let remotes = Remotes::new(Paths::at(dir.path().to_path_buf()), cloud);
+        let err = remotes
+            .call(MACHINE, "list_servers", json!({}))
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("key changed"), "{}", err.message);
+        remotes.forget(MACHINE);
+    }
 }
