@@ -23,6 +23,7 @@ import {
 import { type DragEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Failed, Loading } from "@/components/empty";
+import { NativeNotice } from "@/components/native-notice";
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,7 +35,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
-import { usePerm } from "@/lib/caller";
+import { useNativeLocked, usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { useNavigate } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
@@ -69,6 +70,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
   const fileManager = useFileManagerName();
   const { confirm } = useConfirm();
   const write = usePerm()("files.write", id);
+  const locked = useNativeLocked()(id);
   // Opened from a link (the Config tab's files): that file, or that folder.
   const search = useSearch({ strict: false }) as { file?: string; dir?: string };
   const navigate = useNavigate();
@@ -222,6 +224,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
 
   return (
     <div className={cn("flex h-full flex-col p-4", full && "fixed inset-0 z-40 bg-background p-3")}>
+      {locked && <NativeNotice className="mb-3" />}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
         <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-2">
           {!settings.treeOpen && (

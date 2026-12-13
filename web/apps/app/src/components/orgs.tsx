@@ -1007,6 +1007,9 @@ function AccountCard({ org, account: a }: { org: CloudOrg; account: CloudService
           <p className="truncate text-xs text-muted-foreground">
             {ROLE_LABEL[a.role]}: {permsText(ROLE_PERMS[a.role])}
           </p>
+          <p className="truncate text-xs text-muted-foreground">
+            Made by {a.created_by_name ?? "someone who has left"} on {when(a.created_at)}
+          </p>
         </div>
         <Button size="xs" onClick={() => void newToken()}>
           New token

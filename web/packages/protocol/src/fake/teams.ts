@@ -13,6 +13,7 @@ import {
   type CloudOrg,
   type CloudServiceAccount,
 } from "../cloud";
+import { fromB64url } from "../link/b64";
 import { FINE_PERMISSIONS } from "../perms";
 import { type CloudInviteGrant, type GrantTarget, type OrgRole, ROLE_PERMS } from "../teams";
 
@@ -46,6 +47,8 @@ interface Invite extends CloudInvite {
   org: string;
   token: string;
   used: boolean;
+  /** Who made it: it goes when they leave or can no longer give its role. */
+  by: string;
 }
 interface Account extends CloudServiceAccount {
   org: string;
@@ -92,6 +95,7 @@ export class FakeTeams {
       org: FAKE_TEAM.org,
       token,
       used,
+      by: "usr_fakebea",
       role: "operator",
       grants: [],
       created_by_name: "Bea",
@@ -272,6 +276,13 @@ export class FakeTeams {
     m = /^POST \/v1\/service-accounts\/([^/]+)\/tokens$/.exec(route);
     if (m) {
       const sa = this.account(m[1] as string);
+      // The client makes the key; Cloud only takes its public half.
+      if (!isP256Point(body.public_key))
+        throw new CloudError(
+          400,
+          "bad_request",
+          '"public_key" must be a P-256 public key (65 bytes, base64url).',
+        );
       const id = `apt_${rand()}`;
       const days = Number(body.expires_in_days ?? 0);
       const created = now();
@@ -284,7 +295,7 @@ export class FakeTeams {
       };
       sa.tokens.push(info);
       this.log("api_token_created", { target: id, detail: `${sa.name}: ${info.name}` });
-      return { ...info, token: `rat_${id}.${rand()}${rand()}.${rand()}${rand()}` };
+      return { ...info, token: `rat_${id}.${rand()}${rand()}` };
     }
     m = /^DELETE \/v1\/api-tokens\/([^/]+)$/.exec(route);
     if (m) {
@@ -337,6 +348,7 @@ export class FakeTeams {
         if (target.role === "owner" && role !== "owner" && owners.length === 1)
           throw new CloudError(409, "last_owner", "An organisation needs at least one owner.");
         target.role = role;
+        this.dropInvitesBy(org.id, target.user, role);
         this.reconnectAll(org.id);
         this.log("member_role_changed", { user: ME, target: target.user, detail: role });
         return this.membersOf(org.id).find((x) => x.user_id === target.user);
@@ -351,6 +363,7 @@ export class FakeTeams {
         if (target.role === "owner" && owners.length === 1)
           throw new CloudError(409, "last_owner", "An organisation needs at least one owner.");
         this.members = this.members.filter((x) => x !== target);
+        this.dropInvitesBy(org.id, target.user, null);
         this.grants = this.grants.filter((g) => !(g.org === org.id && g.user_id === target.user));
         this.reconnectAll(org.id);
         this.log(self ? "member_left" : "member_removed", { target: target.user });
@@ -362,7 +375,7 @@ export class FakeTeams {
       if (verb === "GET")
         return this.invites
           .filter((x) => x.org === org.id && !x.used && x.expires_at > now())
-          .map(({ org: _o, token: _t, used: _u, ...rest }) => rest);
+          .map(({ org: _o, token: _t, used: _u, by: _b, ...rest }) => rest);
       if (verb === "POST") {
         const role = roleOf(body.role);
         if (role === "owner" && mine !== "owner")
@@ -373,6 +386,7 @@ export class FakeTeams {
           org: org.id,
           token,
           used: false,
+          by: ME,
           role,
           grants: grantsOf(body.grants),
           created_by_name: PEOPLE[ME]?.name ?? "Ada",
@@ -437,6 +451,7 @@ export class FakeTeams {
           org: org.id,
           name: text(body.name, 100),
           role,
+          created_by_name: PEOPLE[ME]?.name ?? null,
           created_at: now(),
           tokens: [],
         };
@@ -478,12 +493,14 @@ export class FakeTeams {
   }
 
   private membersOf(org: string): CloudMember[] {
+    const role = this.roleIn(org);
+    const emails = role === "owner" || role === "admin";
     return this.members
       .filter((x) => x.org === org)
       .map((x) => ({
         user_id: x.user,
         name: PEOPLE[x.user]?.name ?? x.user,
-        email: PEOPLE[x.user]?.email ?? null,
+        email: emails ? (PEOPLE[x.user]?.email ?? null) : null,
         role: x.role,
         created_at: x.created_at,
         you: x.user === ME,
@@ -504,9 +521,20 @@ export class FakeTeams {
     return sa;
   }
 
+  /** Deletes the invites a member made that their new role (null: gone) can't give. */
+  private dropInvitesBy(org: string, user: string, role: OrgRole | null): void {
+    if (role === "owner") return;
+    this.invites = this.invites.filter(
+      (x) => !(x.org === org && x.by === user && (role !== "admin" || x.role === "owner")),
+    );
+  }
+
   private liveInvite(token: string): Invite {
     const inv = this.invites.find((x) => x.token === token);
-    if (!inv || inv.used || inv.expires_at <= now())
+    // Its maker must still be able to give that role.
+    const by = inv && this.members.find((x) => x.org === inv.org && x.user === inv.by)?.role;
+    const inviterOk = by === "owner" || (by === "admin" && inv?.role !== "owner");
+    if (!inv || inv.used || inv.expires_at <= now() || !inviterOk)
       throw new CloudError(
         404,
         "invalid_invite",
@@ -525,6 +553,17 @@ export class FakeTeams {
 
   private reconnectAll(org: string): void {
     for (const m of this.machines.all()) if (m.org_id === org) this.machines.reconnect(m.id);
+  }
+}
+
+/** A raw P-256 point, base64url (65 bytes, uncompressed). */
+function isP256Point(v: unknown): boolean {
+  if (typeof v !== "string") return false;
+  try {
+    const bytes = fromB64url(v);
+    return bytes.length === 65 && bytes[0] === 0x04;
+  } catch {
+    return false;
   }
 }
 

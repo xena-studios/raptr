@@ -167,7 +167,7 @@ describe("CloudSession", () => {
   it("connects on first use, sealed, and calls go through", async () => {
     const { session, states, sockets } = await setup();
     const servers = (await session.call("list_servers", {})) as { id: string }[];
-    expect(servers.map((s) => s.id)).toEqual(["friends"]);
+    expect(servers.map((s) => s.id)).toEqual(["friends", "crew"]);
     expect(sockets[0]).toMatch(/\/v1\/machines\/mch_fakefriendsbox\/session\?ticket=tkt_/);
     await until(() => session.state.state === "connected");
     expect(states).not.toContain("offline");

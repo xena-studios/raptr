@@ -14,9 +14,18 @@ import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { Part, Row, type Settings, useChange } from "./shared";
 
-export function JavaAndList({ server, s }: { server: ServerDetails; s: Settings }) {
+export function JavaAndList({
+  server,
+  s,
+  java: mayJava = true,
+}: {
+  server: ServerDetails;
+  s: Settings;
+  /** Whether Java is theirs to change here (not on a native server through Cloud). */
+  java?: boolean;
+}) {
   const change = useChange(server.id);
-  const java = !!s.java_choices?.length;
+  const java = mayJava && !!s.java_choices?.length;
   return (
     <Part
       id="java"

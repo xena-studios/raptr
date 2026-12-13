@@ -7,6 +7,7 @@ import { requireAuth } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
 import {
   canManage,
+  dropInvitesBy,
   grantsText,
   isRole,
   orgMachines,
@@ -16,7 +17,7 @@ import {
   revokeUser,
   roleIn,
 } from "../teams.ts";
-import { ApiError, audit, auditStatement, newId, now, readBody, reqStr } from "../util.ts";
+import { ApiError, auditStatement, newId, now, readBody, reqStr } from "../util.ts";
 
 /** The audit log keeps 90 days. */
 export const AUDIT_DAYS = 90;
@@ -193,11 +194,16 @@ const memberJson = (m: MemberRow, you: string) => ({ ...m, you: m.user_id === yo
 orgRoutes.get("/orgs/:id/members", requireAuth, async (c) => {
   const p = c.get("principal");
   const orgId = c.req.param("id");
-  await roleIn(c, orgId, p.userId);
-  const rows = await c.env.DB.prepare(`${MEMBER_SQL} ORDER BY om.created_at`)
+  const callerRole = await roleIn(c, orgId, p.userId);
+  // Join order; rowid breaks ties within a second.
+  const rows = await c.env.DB.prepare(`${MEMBER_SQL} ORDER BY om.created_at, om.rowid`)
     .bind(orgId)
     .all<MemberRow>();
-  return c.json(rows.results.map((m) => memberJson(m, p.userId)));
+  // Emails are for the people who manage the org.
+  const emails = canManage(callerRole);
+  return c.json(
+    rows.results.map((m) => memberJson({ ...m, email: emails ? m.email : null }, p.userId)),
+  );
 });
 
 async function memberOf(c: Context<AppEnv>, orgId: string, userId: string): Promise<MemberRow> {
@@ -260,14 +266,17 @@ orgRoutes.patch("/orgs/:id/members/:user", requireAuth, async (c) => {
     .bind(role, orgId, target.user_id, orgId)
     .run();
   if (r.meta.changes !== 1) throw lastOwner();
-  await audit(c, {
-    action: "member_role_changed",
-    userId: p.userId,
-    orgId,
-    deviceId: p.deviceId,
-    target: target.user_id,
-    detail: `${target.name}: ${target.role} → ${role}`,
-  });
+  await c.env.DB.batch([
+    ...dropInvitesBy(c, orgId, target.user_id, role),
+    auditStatement(c, {
+      action: "member_role_changed",
+      userId: p.userId,
+      orgId,
+      deviceId: p.deviceId,
+      target: target.user_id,
+      detail: `${target.name}: ${target.role} → ${role}`,
+    }),
+  ]);
   await revokeUser(c, await orgMachines(c, orgId), [target.user_id]);
   return c.json(memberJson({ ...target, role }, p.userId));
 });
@@ -300,6 +309,7 @@ orgRoutes.delete("/orgs/:id/members/:user", requireAuth, async (c) => {
   if (r.meta.changes !== 1) throw lastOwner();
   await db.batch([
     db.prepare("DELETE FROM grants WHERE org_id = ? AND user_id = ?").bind(orgId, target.user_id),
+    ...dropInvitesBy(c, orgId, target.user_id, null),
     auditStatement(c, {
       action: self ? "member_left" : "member_removed",
       userId: p.userId,

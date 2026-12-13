@@ -15,6 +15,7 @@ import type {
   GrantTarget,
   OrgRole,
 } from "@raptr/protocol";
+import { newApiTokenKey } from "@raptr/protocol/link";
 import { queryOptions } from "@tanstack/react-query";
 import { cloudBackend } from "./cloud-api";
 import { queryClient } from "./queries";
@@ -191,19 +192,23 @@ export async function deleteServiceAccount(org: string, id: string): Promise<voi
   await refresh(org);
 }
 
+/** Makes an API token. Its E2E key is made here with WebCrypto and only the public half
+ *  goes to Raptr Cloud; the full `rat_<id>.<secret>.<key>` exists only in what this
+ *  returns, to show once. */
 export async function createApiToken(
   org: string,
   account: string,
   name: string,
   days: number | null,
 ): Promise<CloudApiTokenCreated> {
+  const key = await newApiTokenKey();
   const r = await (await api()).request<CloudApiTokenCreated>(
     "POST",
     `/v1/service-accounts/${at(account)}/tokens`,
-    { name, ...(days ? { expires_in_days: days } : {}) },
+    { name, public_key: key.publicKey, ...(days ? { expires_in_days: days } : {}) },
   );
   await refresh(org);
-  return r;
+  return { ...r, token: `${r.token}.${key.key}` };
 }
 
 export async function revokeApiToken(org: string, id: string): Promise<void> {

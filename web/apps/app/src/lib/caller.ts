@@ -6,6 +6,8 @@ import {
   allowed,
   type Caller,
   isCloudMachine,
+  NATIVE_LOCKED,
+  nativeLocked,
   OWNER_CALLER,
   type Permission,
   readPerms,
@@ -34,8 +36,11 @@ export function useCaller(): Caller {
 export type Can = (perm: Permission, server?: string) => boolean;
 
 /** `can(perm, serverId?)`: whether the person may do it here (on that server, or anywhere
- *  on the machine without one). `admin` (app-level things) is machine-wide only. */
-export function usePerm(): Can {
+ *  on the machine without one). `admin` (app-level things) is machine-wide only. On a
+ *  server that runs on the computer itself, `files.write` and `addons` need machine-wide
+ *  `admin` through Raptr Cloud (`useNativeLocked`); `held` leaves that out, for showing
+ *  why instead of hiding. */
+export function usePerm({ held = false }: { held?: boolean } = {}): Can {
   const caller = useCaller();
   const { q, queryClient } = useMachine();
   const scoped = caller.kind === "link";
@@ -43,9 +48,24 @@ export function usePerm(): Can {
   return (perm, server) => {
     if (caller.kind === "owner") return true;
     if (!server) return allowed(caller.perms, perm);
-    const group = servers?.find((s) => s.id === server)?.group ?? null;
-    return allowed(caller.perms, perm, { id: server, group });
+    const s = servers?.find((x) => x.id === server);
+    if (!held && NATIVE_LOCKED.has(perm) && nativeLocked(caller, s)) return false;
+    return allowed(caller.perms, perm, { id: server, group: s?.group ?? null });
   };
+}
+
+/** Whether the person can't change what runs on this server (its files, add-ons, game
+ *  settings, Java and version): it runs on the computer itself and they're here through
+ *  Raptr Cloud without machine-wide `admin`. The app shows NATIVE_REFUSAL instead. */
+export function useNativeLocked(): (server: string) => boolean {
+  const caller = useCaller();
+  const { q, queryClient } = useMachine();
+  const servers = useQuery({ ...q.servers(), enabled: caller.kind === "link" }, queryClient).data;
+  return (server) =>
+    nativeLocked(
+      caller,
+      servers?.find((s) => s.id === server),
+    );
 }
 
 /** Whether the person may do a protected server's guarded things (force stop, delete,

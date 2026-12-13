@@ -10,7 +10,14 @@ import {
   PERMISSIONS,
   type SubscribeParams,
 } from "../gen/protocol";
-import { allowed, type Caller, OWNER_CALLER } from "../perms";
+import {
+  allowed,
+  type Caller,
+  changesWhatRuns,
+  NATIVE_REFUSAL,
+  nativeLocked,
+  OWNER_CALLER,
+} from "../perms";
 import { ErrorCode, RpcError, type Transport, type Unsubscribe } from "../transport";
 import { FakeAddons } from "./addons";
 import { CATALOG } from "./catalog";
@@ -537,6 +544,9 @@ export class FakeEngine implements Transport {
         25565,
       );
       this.boot("friends");
+      // One in a container too, so a team member's files and add-ons are theirs to change
+      // there (not on Friends SMP, which runs on the computer itself).
+      this.add("crew", "Crew Valheim", "steam/valheim", "Valheim", "", 2456, "container");
       return;
     }
     this.add("smp", "Survival SMP", "minecraft/paper", "Minecraft: Java Edition", "1.21.4", 25565);
@@ -1442,6 +1452,7 @@ export class FakeEngine implements Transport {
       players: s.state === "running" ? { online: s.online.length, max: 20 } : null,
       group: s.settings.group ?? null,
       protected: s.settings.protected,
+      native: s.runtime === "native",
     };
   }
 
@@ -1466,6 +1477,13 @@ export class FakeEngine implements Transport {
         ErrorCode.Forbidden,
         "You don't have permission to do that here. Ask an owner or admin of this machine's organisation.",
       );
+    // On a server that runs on the computer itself, changing what runs is for admins.
+    if (
+      server &&
+      nativeLocked(caller, { native: server.runtime === "native" }) &&
+      changesWhatRuns(method, params)
+    )
+      throw new RpcError(ErrorCode.Forbidden, NATIVE_REFUSAL);
     if (
       method === "server_settings_set" &&
       "protected" in params &&

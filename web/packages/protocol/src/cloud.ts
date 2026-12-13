@@ -154,6 +154,7 @@ export interface CloudOrg {
 export interface CloudMember {
   user_id: string;
   name: string;
+  /** Only owners and admins see emails; `null` for everyone else. */
   email: string | null;
   role: CloudRole;
   created_at: number;
@@ -202,7 +203,9 @@ export interface CloudApiToken {
   expires_at: number | null;
 }
 
-/** `POST /service-accounts/:id/tokens`: `token` (`rat_…`) is shown once. */
+/** `POST /service-accounts/:id/tokens { name?, expires_in_days?, public_key }`. `token` is
+ *  `rat_<id>.<secret>`: the client appends `.<key>` (the private half of the key it made,
+ *  see `newApiTokenKey()`) and shows the full token once. */
 export interface CloudApiTokenCreated {
   id: string;
   name: string;
@@ -215,6 +218,8 @@ export interface CloudServiceAccount {
   id: string;
   name: string;
   role: Exclude<CloudRole, "owner">;
+  /** Who created it (`null` if they've deleted their account). */
+  created_by_name: string | null;
   created_at: number;
   tokens: CloudApiToken[];
 }

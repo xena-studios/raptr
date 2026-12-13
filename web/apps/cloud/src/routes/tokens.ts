@@ -1,8 +1,8 @@
 // Service accounts and their API tokens, for CI, scripts and AI tools (`raptr mcp --cloud`).
 // A token is `rat_<id>.<secret>.<key>`: Cloud keeps a SHA-256 of the secret and the public
-// half of the P-256 key, which is registered as the token's device key for E2E.
+// half of the P-256 key, which is registered as the token's device key for E2E. The client
+// makes that key and sends only the public half; it appends `.<key>` itself.
 
-import { generateP256, p256Thumbprint, rawPublic } from "@raptr/protocol/link";
 import { type Context, Hono } from "hono";
 import { requireAuth } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
@@ -18,6 +18,7 @@ import {
   reqStr,
   str,
 } from "../util.ts";
+import { checkDeviceKey } from "./devices.ts";
 
 const SERVICE_ROLES = ["admin", "operator", "viewer", "guest"];
 
@@ -47,10 +48,18 @@ tokenRoutes.get("/orgs/:id/service-accounts", requireAuth, async (c) => {
   const [accounts, tokens] = await Promise.all([
     db
       .prepare(
-        "SELECT id, name, role, created_at FROM service_accounts WHERE org_id = ? ORDER BY created_at",
+        `SELECT s.id, s.name, s.role, u.name AS created_by_name, s.created_at
+         FROM service_accounts s LEFT JOIN users u ON u.id = s.created_by
+         WHERE s.org_id = ? ORDER BY s.created_at, s.rowid`,
       )
       .bind(orgId)
-      .all<{ id: string; name: string; role: string; created_at: number }>(),
+      .all<{
+        id: string;
+        name: string;
+        role: string;
+        created_by_name: string | null;
+        created_at: number;
+      }>(),
     db
       .prepare(
         `SELECT t.id, t.service_account_id, t.name, t.created_at, t.last_used_at, t.expires_at
@@ -80,6 +89,9 @@ tokenRoutes.post("/orgs/:id/service-accounts", requireAuth, async (c) => {
     throw new ApiError(400, "bad_request", '"role" must be admin, operator, viewer or guest.');
   const id = newId("sva");
   const t = now();
+  const me = await c.env.DB.prepare("SELECT name FROM users WHERE id = ?")
+    .bind(p.userId)
+    .first<{ name: string }>();
   await c.env.DB.batch([
     c.env.DB.prepare(
       "INSERT INTO service_accounts (id, org_id, name, role, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -93,7 +105,14 @@ tokenRoutes.post("/orgs/:id/service-accounts", requireAuth, async (c) => {
       detail: `${name} (${role})`,
     }),
   ]);
-  return c.json({ id, name, role, created_at: t, tokens: [] });
+  return c.json({
+    id,
+    name,
+    role,
+    created_by_name: me?.name ?? null,
+    created_at: t,
+    tokens: [],
+  });
 });
 
 /** A service account in an org the caller manages; 404 if they can't see it. */
@@ -157,28 +176,17 @@ tokenRoutes.post("/service-accounts/:id/tokens", requireAuth, async (c) => {
       "bad_request",
       '"expires_in_days" must be a whole number from 1 to 3650.',
     );
+  // The E2E key is made by the client: Cloud only ever sees its public half.
+  const key = await checkDeviceKey(reqStr(body, "public_key", 200));
   const t = now();
   const expiresAt = typeof days === "number" ? t + days * 86400 : null;
-  // The E2E key: Cloud keeps only the public half.
-  const keys = await generateP256(true);
-  const publicKey = await rawPublic(keys.publicKey);
-  const jwk = (await crypto.subtle.exportKey("jwk", keys.privateKey)) as JsonWebKey;
   const id = newId("apt");
   const secret = newSecret();
   await c.env.DB.batch([
     c.env.DB.prepare(
       `INSERT INTO api_tokens (id, service_account_id, name, secret_hash, public_key, key_id, created_at, expires_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
-      id,
-      sa.id,
-      name,
-      await hashSecret(secret),
-      publicKey,
-      await p256Thumbprint(publicKey),
-      t,
-      expiresAt,
-    ),
+    ).bind(id, sa.id, name, await hashSecret(secret), key.publicKey, key.keyId, t, expiresAt),
     auditStatement(c, {
       action: "api_token_created",
       userId: p.userId,
@@ -191,7 +199,7 @@ tokenRoutes.post("/service-accounts/:id/tokens", requireAuth, async (c) => {
   return c.json({
     id,
     name,
-    token: `rat_${id}.${secret}.${jwk.d}`,
+    token: `rat_${id}.${secret}`,
     created_at: t,
     expires_at: expiresAt,
   });

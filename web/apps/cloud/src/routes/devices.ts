@@ -5,6 +5,7 @@ import { importP256Public, p256Thumbprint } from "@raptr/protocol/link";
 import { type Context, Hono } from "hono";
 import { createDevice, requireAuth } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
+import { revokeDeviceOn } from "../teams.ts";
 import {
   ApiError,
   appOrigins,
@@ -67,13 +68,10 @@ export async function revokeDevice(
     )
     .bind(userId)
     .all<{ id: string }>();
-  await Promise.all(
-    machines.results.map((m) =>
-      c.env.MACHINE.get(c.env.MACHINE.idFromName(m.id)).fetch("https://relay/revoke", {
-        method: "POST",
-        body: JSON.stringify({ device: deviceId }),
-      }),
-    ),
+  await revokeDeviceOn(
+    c,
+    machines.results.map((m) => m.id),
+    deviceId,
   );
 }
 

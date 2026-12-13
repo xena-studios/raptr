@@ -114,7 +114,7 @@ function Address({ address }: { address: string }) {
 }
 
 function Tabs({ server }: { server: ServerDetails }) {
-  const can = usePerm();
+  const can = usePerm({ held: true });
   return (
     <nav aria-label="Server" className="-mb-px mt-3 flex gap-1 overflow-x-auto">
       {tabsFor(server, can).map((t) => (
