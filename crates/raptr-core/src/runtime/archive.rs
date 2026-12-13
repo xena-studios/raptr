@@ -21,21 +21,23 @@ pub fn extract_into(
             "the download doesn't contain {subfolder}"
         )));
     }
+    // What's in the folder may come from the server (or its container): every write
+    // checks it lands inside, and replaces files instead of writing through symlinks.
+    let real_root = folder.canonicalize().map_err(Error::io("open", folder))?;
     for entry in walkdir::WalkDir::new(&source).min_depth(1) {
         let entry = entry.map_err(|e| Error::Other(e.to_string()))?;
         let rel = entry.path().strip_prefix(&source).expect("under source");
         let dest = folder.join(rel);
         if entry.file_type().is_dir() {
-            std::fs::create_dir_all(&dest).map_err(Error::io("create folder", &dest))?;
-        } else {
+            crate::storage::files::make_dir_inside(&real_root, &dest)?;
+        } else if entry.file_type().is_file() {
             let rel_name = rel.to_string_lossy().replace('\\', "/");
             if dest.exists() && keep.contains(&rel_name) {
                 continue;
             }
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
-            }
-            std::fs::copy(entry.path(), &dest).map_err(Error::io("copy", &dest))?;
+            let mut from = std::fs::File::open(entry.path()).map_err(Error::io("copy", &dest))?;
+            let permissions = from.metadata().ok().map(|m| m.permissions());
+            crate::storage::files::copy_inside(&real_root, &dest, &mut from, permissions)?;
         }
     }
     let _ = std::fs::remove_dir_all(staging);
@@ -100,5 +102,37 @@ mod tests {
             "mine"
         );
         assert!(!folder.join("x.exe").exists());
+    }
+
+    /// A folder the server swapped for a symlink can't lead an update's files outside.
+    #[cfg(unix)]
+    #[test]
+    fn never_writes_through_a_planted_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, body) in [("libs/x.jar", "jar"), ("server.bin", "bin")] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret"), "mine").unwrap();
+        let folder = dir.path().join("server");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("libs")).unwrap();
+        // A file symlink is replaced, not written through.
+        std::os::unix::fs::symlink(outside.join("secret"), folder.join("server.bin")).unwrap();
+
+        let result = extract_into(&archive, "", &folder, &dir.path().join("stage"), &[]);
+        assert!(result.is_err());
+        assert!(!outside.join("x.jar").exists());
+        assert_eq!(
+            std::fs::read_to_string(outside.join("secret")).unwrap(),
+            "mine"
+        );
     }
 }

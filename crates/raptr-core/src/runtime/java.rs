@@ -137,7 +137,8 @@ pub async fn ensure(
         .ok_or_else(|| Error::Other(format!("Java {major} isn't available for this computer")))?;
 
     let temp = paths.temp();
-    let archive = temp.join(&package.name);
+    // A name of our own: the one Adoptium gives comes from the internet.
+    let archive = temp.join(archive_name(major, &package.name));
     let checksum = package.checksum.clone().map(download::Checksum::Sha256);
     download::download(
         http,
@@ -178,6 +179,18 @@ pub async fn ensure(
 }
 
 /// Extracts a `.tar.gz` or `.zip` into `dest` (replacing it).
+/// Where Java `major`'s download goes in the temp folder: a fixed name, with `.zip`
+/// when Adoptium's file is one (Windows) and `.tar.gz` otherwise, so [`extract`] knows
+/// how to open it.
+fn archive_name(major: u32, published: &str) -> String {
+    let ext = if published.to_lowercase().ends_with(".zip") {
+        "zip"
+    } else {
+        "tar.gz"
+    };
+    format!("java-{major}-download.{ext}")
+}
+
 pub(crate) fn extract(archive: &Path, dest: &Path) -> Result<()> {
     let _ = std::fs::remove_dir_all(dest);
     std::fs::create_dir_all(dest).map_err(Error::io("create folder", dest))?;
@@ -199,6 +212,18 @@ pub(crate) fn extract(archive: &Path, dest: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use std::io::Write;
+
+    #[test]
+    fn downloads_get_a_name_of_our_own() {
+        assert_eq!(
+            super::archive_name(21, "../../evil/OpenJDK21U-jre_x64_windows.ZIP"),
+            "java-21-download.zip"
+        );
+        assert_eq!(
+            super::archive_name(17, "/etc/OpenJDK17U-jre_aarch64_mac.tar.gz"),
+            "java-17-download.tar.gz"
+        );
+    }
 
     #[test]
     fn a_zip_is_a_zip_whatever_the_case_of_its_name() {

@@ -278,7 +278,7 @@ impl GameMods {
             Some(v) => self.dirs.get(v.trim()).or_else(|| self.dirs.get("*")),
             None => self.dirs.get("*"),
         }?;
-        (!dir.contains("..") && !dir.starts_with('/')).then(|| dir.clone())
+        crate::storage::files::plain_rel(dir).then(|| dir.clone())
     }
 }
 
