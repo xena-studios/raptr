@@ -192,6 +192,10 @@ pub(super) async fn dispatch(
                 data_dir: core.paths().root().display().to_string(),
                 methods: method_names(),
                 machine: crate::integrations::machines::this_machine(),
+                link_machine_id: crate::integrations::link::file::load(core.paths())
+                    .ok()
+                    .flatten()
+                    .map(|f| f.machine_id),
             })
         }
         "show_window" => {

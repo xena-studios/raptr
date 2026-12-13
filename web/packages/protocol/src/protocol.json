@@ -21,7 +21,8 @@
           "pid",
           "data_dir",
           "methods",
-          "machine"
+          "machine",
+          "link_machine_id"
         ],
         "properties": {
           "app": {
@@ -77,6 +78,13 @@
               "name",
               "os",
               "arch"
+            ]
+          },
+          "link_machine_id": {
+            "description": "Its id in Raptr Cloud when it's linked (so an app that also reaches it over SSH\ncan tell they're the same engine).",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },

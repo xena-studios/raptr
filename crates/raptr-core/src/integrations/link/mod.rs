@@ -18,6 +18,8 @@ pub mod e2e;
 pub mod file;
 pub mod token;
 
+pub use client::tls;
+
 #[cfg(test)]
 mod tests;
 

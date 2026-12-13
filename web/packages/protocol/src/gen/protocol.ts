@@ -47,6 +47,11 @@ export interface HelloResult {
      */
     arch: string;
   };
+  /**
+   * Its id in Raptr Cloud when it's linked (so an app that also reaches it over SSH
+   * can tell they're the same engine).
+   */
+  link_machine_id: string | null;
 }
 
 /** Bring the Raptr window forward. */

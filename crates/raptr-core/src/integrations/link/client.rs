@@ -141,7 +141,8 @@ fn engine_url(cloud_url: &str, machine_id: &str) -> Result<String, String> {
 }
 
 /// TLS for the socket: rustls with ring, like the rest of Raptr, and the Mozilla roots.
-fn tls() -> Arc<rustls::ClientConfig> {
+/// (The desktop app's Cloud sessions use it too.)
+pub fn tls() -> Arc<rustls::ClientConfig> {
     static CONFIG: std::sync::OnceLock<Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
     CONFIG
         .get_or_init(|| {

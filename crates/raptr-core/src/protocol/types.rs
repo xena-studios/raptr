@@ -153,6 +153,9 @@ pub struct Hello {
     pub methods: Vec<String>,
     /// The computer this engine runs on.
     pub machine: super::MachineInfo,
+    /// Its id in Raptr Cloud when it's linked (so an app that also reaches it over SSH
+    /// can tell they're the same engine).
+    pub link_machine_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
