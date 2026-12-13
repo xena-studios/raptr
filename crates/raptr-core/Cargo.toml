@@ -62,6 +62,12 @@ chacha20poly1305.workspace = true
 getrandom.workspace = true
 rcgen.workspace = true
 socket2.workspace = true
+tokio-tungstenite.workspace = true
+webpki-roots.workspace = true
+ed25519-dalek.workspace = true
+p256.workspace = true
+hkdf.workspace = true
+aes-gcm.workspace = true
 
 # Packs the server library (library/) into one compressed blob (build.rs).
 [build-dependencies]

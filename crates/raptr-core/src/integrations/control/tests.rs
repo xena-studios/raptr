@@ -150,6 +150,7 @@ fn ai_tools_read_files_with_database_passwords_hidden() {
         token: None,
         on_show: None,
         uploads: Default::default(),
+        link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };
     let read = |actor| {
         core.block_on(call_as(
@@ -199,6 +200,7 @@ fn ai_tools_ask_before_opening_a_database_host() {
         token: None,
         on_show: None,
         uploads: Default::default(),
+        link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };
     let call = |actor, params: Value| {
         core.block_on(call_as(
@@ -295,6 +297,7 @@ fn ai_tools_ask_before_data_leaves_and_cant_pack_passwords() {
         token: None,
         on_show: None,
         uploads: Default::default(),
+        link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };
     let pack = |actor| {
         core.block_on(call_as(
@@ -445,6 +448,147 @@ fn callers_see_only_the_events_they_may() {
     assert!(reader.may_see(&console));
 }
 
+fn cloud(perms: &[&str]) -> Caller {
+    Caller::Link(LinkCaller {
+        user: "usr_1".into(),
+        org: "org_1".into(),
+        device: "dev_1".into(),
+        perms: Perms::from_names(&perms.iter().map(|p| p.to_string()).collect::<Vec<_>>()),
+    })
+}
+
+/// Raptr Cloud callers: `["*"]` passes every method but the `local_only` ones, which
+/// mean "this computer" and are never a remote caller's; other perms map onto the
+/// permission check.
+#[test]
+fn cloud_callers_get_their_perms_and_never_local_only_methods() {
+    let owner = cloud(&["*"]);
+    assert!(!owner.is_local() && !owner.is_owner());
+    for m in proto::METHODS {
+        let allowed = authorize(&owner, m.name);
+        if m.local_only {
+            let refused = allowed.unwrap_err();
+            assert_eq!(refused.code, RpcError::FORBIDDEN, "{}", m.name);
+            assert!(
+                refused.message.contains("Raptr Cloud"),
+                "{}",
+                refused.message
+            );
+        } else {
+            assert!(allowed.is_ok(), "{}", m.name);
+        }
+    }
+    for method in [
+        "link_start",
+        "unlink",
+        "machine_add",
+        "open_path",
+        "files_import",
+    ] {
+        assert!(authorize(&owner, method).is_err(), "{method}");
+    }
+    let viewer = cloud(&["status", "console.read", "not.a.permission"]);
+    assert_eq!(
+        viewer,
+        Caller::Link(LinkCaller {
+            user: "usr_1".into(),
+            org: "org_1".into(),
+            device: "dev_1".into(),
+            perms: Perms::Only(vec![
+                proto::Permission::Status,
+                proto::Permission::ConsoleRead
+            ]),
+        })
+    );
+    assert!(authorize(&viewer, "list_servers").is_ok());
+    assert!(authorize(&viewer, "console_tail").is_ok());
+    assert_eq!(
+        authorize(&viewer, "start").unwrap_err().code,
+        RpcError::FORBIDDEN
+    );
+    assert!(!cloud(&[]).allows(proto::Permission::Status));
+    assert!(Perms::from_names(&[]).is_empty());
+    assert_eq!(viewer.key(), "link:usr_1:dev_1");
+}
+
+#[test]
+fn cloud_callers_dont_see_this_computers_own_events() {
+    let owner = cloud(&["*"]);
+    assert!(owner.may_see(&proto::Event::ServersChanged));
+    for private in [
+        proto::Event::MachinesChanged,
+        proto::Event::MachineOutput {
+            machine: "box".into(),
+            line: "x".into(),
+        },
+        proto::Event::LinkChanged,
+    ] {
+        assert!(!owner.may_see(&private), "{private:?}");
+        assert!(Caller::Owner.may_see(&private));
+    }
+    let console = proto::Event::Console {
+        id: "smp".into(),
+        line: proto::ConsoleLine {
+            seq: 1,
+            source: "server".into(),
+            text: "hi".into(),
+        },
+    };
+    assert!(!cloud(&["status"]).may_see(&console));
+    assert!(cloud(&["status", "console.read"]).may_see(&console));
+}
+
+/// A Cloud caller can't change whether (or how) the machine is reachable through Cloud,
+/// and what it does is credited to it in the activity log.
+#[test]
+fn cloud_callers_cant_change_cloud_settings_and_are_credited() {
+    use crate::storage::activity::Actor;
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+    let ctx = Ctx {
+        core: core.clone(),
+        consoles: Arc::new(Consoles::default()),
+        events: broadcast::channel(4).0,
+        token: None,
+        on_show: None,
+        uploads: Default::default(),
+        link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
+    };
+    let actor = Actor::cloud("Ada", "Ada's Mac");
+    let set = |caller: &Caller, params: Value| {
+        core.block_on(call_as(
+            &ctx,
+            caller,
+            actor.clone(),
+            "settings_set",
+            &params,
+        ))
+    };
+    let refused = set(&cloud(&["*"]), json!({ "cloud_allow_unencrypted": true })).unwrap_err();
+    assert_eq!(refused.code, RpcError::FORBIDDEN);
+    assert!(set(&cloud(&["*"]), json!({ "cloud_link": false })).is_err());
+    assert!(set(&cloud(&["*"]), json!({ "text_size": 18 })).is_ok());
+    assert!(!core.settings().cloud_allow_unencrypted);
+    set(&Caller::Owner, json!({ "cloud_allow_unencrypted": true })).unwrap();
+    assert!(core.settings().cloud_allow_unencrypted);
+
+    assert_eq!(actor.word(), "cloud");
+    assert_eq!(
+        actor.by().as_deref(),
+        Some("Ada via Raptr Cloud (Ada's Mac)")
+    );
+    let entry = core.block_on(crate::storage::activity::acting_as(actor.clone(), async {
+        crate::storage::activity::Event::new(crate::storage::activity::Kind::Power, "Started")
+            .into_entry()
+    }));
+    assert_eq!(entry.actor.as_deref(), Some("cloud"));
+    assert_eq!(entry.by.as_deref(), Some("Ada via Raptr Cloud (Ada's Mac)"));
+    assert_eq!(
+        Actor::cloud(" ", "").by().as_deref(),
+        Some("Someone via Raptr Cloud")
+    );
+}
+
 #[test]
 fn only_the_owner_imports_from_any_path() {
     use crate::storage::activity::Actor;
@@ -457,6 +601,7 @@ fn only_the_owner_imports_from_any_path() {
         token: None,
         on_show: None,
         uploads: Default::default(),
+        link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };
     let elsewhere = dir.path().join("elsewhere.json");
     std::fs::write(&elsewhere, "{}").unwrap();

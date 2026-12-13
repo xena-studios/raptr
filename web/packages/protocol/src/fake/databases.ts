@@ -583,6 +583,7 @@ export class FakeDatabases {
       kind,
       text,
       actor,
+      by: null,
       detail: null,
       event,
       subject: null,

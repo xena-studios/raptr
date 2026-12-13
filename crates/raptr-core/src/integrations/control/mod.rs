@@ -33,6 +33,7 @@ mod databases;
 mod db_health;
 mod eggs;
 mod game;
+mod link;
 mod machines;
 mod manage;
 mod methods;
@@ -178,24 +179,71 @@ type RpcResult = Result<Value, RpcError>;
 
 // Callers ------------------------------------------------------------------------
 
-/// Who a connection's requests come from. Steps 2 and 3 of decision 0011 add callers
-/// with a device token or a team role; the check below stays the same.
+/// Who a connection's requests come from. Step 3 of decision 0011 adds callers with a
+/// team role; the check below stays the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
     /// The machine's own user: the local socket (owner-only), `raptr proxy` over SSH
     /// (signed in as that user), and the desktop app's window. May do everything.
     Owner,
-    /// Only these permissions (for testing the check until real callers come).
+    /// Someone through Raptr Cloud, with a link token the engine checked: what its
+    /// `perms` allow, and never a `local_only` method.
+    Link(LinkCaller),
+    /// Only these permissions (for testing the check).
     #[cfg(test)]
     Granted(Vec<proto::Permission>),
 }
 
+/// A Raptr Cloud caller, from its link token's claims.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkCaller {
+    pub user: String,
+    pub org: String,
+    pub device: String,
+    pub perms: Perms,
+}
+
+/// What a link token's `perms` grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Perms {
+    /// `["*"]`: the machine's owner (everything but `local_only` methods).
+    All,
+    /// These permissions only (names this engine doesn't know are left out).
+    Only(Vec<proto::Permission>),
+}
+
+impl Perms {
+    /// From a token's permission names.
+    pub fn from_names(names: &[String]) -> Perms {
+        if names.iter().any(|n| n == "*") {
+            return Perms::All;
+        }
+        Perms::Only(
+            proto::Permission::ALL
+                .into_iter()
+                .filter(|p| names.iter().any(|n| n == p.name()))
+                .collect(),
+        )
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Perms::Only(p) if p.is_empty())
+    }
+
+    fn allows(&self, permission: proto::Permission) -> bool {
+        match self {
+            Perms::All => true,
+            Perms::Only(granted) => granted.contains(&permission),
+        }
+    }
+}
+
 impl Caller {
     /// Whether this caller may do what `permission` covers.
-    #[cfg_attr(not(test), allow(unused_variables))]
     pub fn allows(&self, permission: proto::Permission) -> bool {
         match self {
             Caller::Owner => true,
+            Caller::Link(link) => link.perms.allows(permission),
             #[cfg(test)]
             Caller::Granted(granted) => granted.contains(&permission),
         }
@@ -206,33 +254,50 @@ impl Caller {
         matches!(self, Caller::Owner)
     }
 
+    /// At this computer (or signed in to it as its user), so `local_only` methods make
+    /// sense. Raptr Cloud callers never are: "this computer" is never theirs.
+    pub fn is_local(&self) -> bool {
+        !matches!(self, Caller::Link(_))
+    }
+
     /// Who this is, to tie what they start (an upload) to them.
     pub fn key(&self) -> String {
         match self {
             Caller::Owner => "owner".into(),
+            Caller::Link(link) => format!("link:{}:{}", link.user, link.device),
             #[cfg(test)]
             Caller::Granted(granted) => format!("granted:{granted:?}"),
         }
     }
 
-    /// Whether this caller may be sent `event`: the hook later callers use to see only
-    /// the servers they may. Console lines need `console.read`, everything else
-    /// `status`. The Owner sees all.
-    #[cfg_attr(not(test), allow(unused_variables))]
+    /// Whether this caller may be sent `event`, so callers see only what they may.
+    /// Console lines need `console.read`, everything else `status`. The Owner sees all;
+    /// Raptr Cloud callers never see this computer's own business (its SSH machines, its
+    /// Cloud link).
     pub fn may_see(&self, event: &proto::Event) -> bool {
-        match self {
-            Caller::Owner => true,
-            #[cfg(test)]
-            Caller::Granted(_) => match event {
-                proto::Event::Console { .. } => self.allows(proto::Permission::ConsoleRead),
-                _ => self.allows(proto::Permission::Status),
-            },
+        if self.is_owner() {
+            return true;
+        }
+        if !self.is_local()
+            && matches!(
+                event,
+                proto::Event::MachinesChanged
+                    | proto::Event::MachineOutput { .. }
+                    | proto::Event::LinkChanged
+            )
+        {
+            return false;
+        }
+        match event {
+            proto::Event::Console { .. } => self.allows(proto::Permission::ConsoleRead),
+            _ => self.allows(proto::Permission::Status),
         }
     }
 }
 
 /// Refuses `method` unless `caller` holds the permission it needs. A method not in
-/// the table is refused too: nothing runs without a permission check.
+/// the table is refused too: nothing runs without a permission check. `local_only`
+/// methods are refused to callers who aren't at this computer.
 fn authorize(caller: &Caller, method: &str) -> Result<(), RpcError> {
     let Some(m) = proto::method_named(method) else {
         return Err(RpcError::new(
@@ -243,6 +308,12 @@ fn authorize(caller: &Caller, method: &str) -> Result<(), RpcError> {
             ),
         ));
     };
+    if m.local_only && !caller.is_local() {
+        return Err(RpcError::new(
+            RpcError::FORBIDDEN,
+            format!("{method} works only at the computer itself, not through Raptr Cloud"),
+        ));
+    }
     let needed = m.needs_permission();
     if caller.allows(needed) {
         Ok(())
@@ -364,17 +435,20 @@ impl Server {
         let (stop_tx, stop) = watch::channel(());
         let consoles = Arc::new(Consoles::default());
         let (events, _) = broadcast::channel(EVENT_BUFFER);
-        let ctx = Arc::new(Ctx {
+        let ctx = Arc::new_cyclic(|me| Ctx {
             core: core.clone(),
             consoles: consoles.clone(),
             events: events.clone(),
             token: listener.token.clone(),
             on_show,
             uploads: Arc::default(),
+            link: crate::integrations::link::Link::new(core, Remote(me.clone())),
         });
         core.set_event_tap(Some(event_tap(&consoles, events)));
         drop(core.spawn(accept_loop(listener.inner, ctx.clone(), stop)));
         drop(core.spawn(sweep_uploads(Arc::downgrade(&ctx))));
+        // Raptr Cloud, when this machine is linked: only the owner keeps the connection.
+        ctx.link.refresh();
         // Refresh each server's CLAUDE.md, unless someone edited it.
         for server in core.servers() {
             if let Some(recipe) = core.recipe(&server.config.recipe) {
@@ -613,6 +687,8 @@ struct Ctx {
     on_show: Option<Hook>,
     /// Chunked uploads in progress.
     uploads: Arc<crate::storage::files::upload::Uploads>,
+    /// Raptr Cloud: pairing, and the connection while linked.
+    link: crate::integrations::link::Link,
 }
 
 /// Drops idle uploads every minute, until the server is gone.
@@ -636,6 +712,8 @@ struct Conn {
     /// Lines to write: replies, and events once it subscribed.
     out: mpsc::Sender<Vec<u8>>,
     subscription: Option<tokio::task::JoinHandle<()>>,
+    /// What it subscribed to, to start again when its caller changes.
+    filter: Option<proto::Subscribe>,
 }
 
 /// Answers one client's requests, one at a time, until it hangs up; after `subscribe`,
@@ -657,6 +735,7 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream: 
         actor: crate::storage::activity::Actor::You,
         out,
         subscription: None,
+        filter: None,
     };
     let mut buf = Vec::new();
     loop {
@@ -789,8 +868,11 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
         let client = params
             .as_object_mut()
             .and_then(|fields| fields.remove("client"));
-        conn.actor =
-            crate::storage::activity::Actor::of_client(client.as_ref().and_then(Value::as_str));
+        // A Raptr Cloud session is credited to its user and device, whatever it says.
+        if conn.caller.is_local() {
+            conn.actor =
+                crate::storage::activity::Actor::of_client(client.as_ref().and_then(Value::as_str));
+        }
         // A connection that's already signed in may say hello again without the token
         // (`raptr proxy` on Windows says the first hello for its client).
         if let Some(token) = &ctx.token
@@ -822,15 +904,8 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
     }
     if method == "subscribe" {
         let result = methods::parse::<proto::Subscribe>(&params).map(|filter| {
-            if let Some(old) = conn.subscription.take() {
-                old.abort();
-            }
-            conn.subscription = Some(tokio::spawn(forward(
-                ctx.events.subscribe(),
-                filter,
-                conn.caller.clone(),
-                conn.out.clone(),
-            )));
+            conn.filter = Some(filter.clone());
+            subscribe(ctx, conn, filter);
             json!(proto::Subscribed {
                 subscribed: true,
                 method: "event".into(),
@@ -843,6 +918,7 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
             if let Some(old) = conn.subscription.take() {
                 old.abort();
             }
+            conn.filter = None;
             json!(proto::Subscribed {
                 subscribed: false,
                 method: "event".into(),
@@ -852,8 +928,107 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
     }
     reply(
         id,
-        call_as(ctx, &conn.caller, conn.actor, method, &params).await,
+        call_as(ctx, &conn.caller, conn.actor.clone(), method, &params).await,
     )
+}
+
+/// Starts (or restarts) `conn`'s subscription to the events `filter` wants.
+fn subscribe(ctx: &Ctx, conn: &mut Conn, filter: proto::Subscribe) {
+    if let Some(old) = conn.subscription.take() {
+        old.abort();
+    }
+    conn.subscription = Some(tokio::spawn(forward(
+        ctx.events.subscribe(),
+        filter,
+        conn.caller.clone(),
+        conn.out.clone(),
+    )));
+}
+
+// Sessions from elsewhere ---------------------------------------------------------
+
+/// A handle on the control server for sessions that don't come through its socket (Raptr
+/// Cloud's). It doesn't keep the server alive.
+#[derive(Clone)]
+pub(crate) struct Remote(std::sync::Weak<Ctx>);
+
+impl Remote {
+    /// A session for `caller`, as if it were a connection on the socket: its replies and
+    /// events go to `out`, one line each. `None` once the server is gone.
+    pub(crate) fn session(
+        &self,
+        caller: Caller,
+        actor: crate::storage::activity::Actor,
+        out: mpsc::Sender<Vec<u8>>,
+    ) -> Option<RemoteSession> {
+        let ctx = self.0.upgrade()?;
+        Some(RemoteSession {
+            conn: Conn {
+                authed: true,
+                caller,
+                actor,
+                out,
+                subscription: None,
+                filter: None,
+            },
+            ctx,
+            subscribed: Arc::default(),
+        })
+    }
+
+    /// Tells subscribers.
+    pub(crate) fn emit(&self, event: proto::Event) {
+        if let Some(ctx) = self.0.upgrade() {
+            let _ = ctx.events.send(event);
+        }
+    }
+}
+
+/// One session from elsewhere: requests in, replies and events out.
+pub(crate) struct RemoteSession {
+    conn: Conn,
+    ctx: Arc<Ctx>,
+    subscribed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RemoteSession {
+    /// Answers one request line; the reply goes out after any events before it. False
+    /// once nobody reads the session's lines.
+    pub(crate) async fn handle(&mut self, line: &[u8]) -> bool {
+        let response = handle_line(line, &self.ctx, &mut self.conn).await;
+        self.subscribed.store(
+            self.conn.subscription.is_some(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        self.conn.out.send(line_of(&response)).await.is_ok()
+    }
+
+    /// Whether it's subscribed to events now (a session that is never sits idle).
+    pub(crate) fn subscribed(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.subscribed.clone()
+    }
+
+    /// Who it's for from now on (a renewed token), its events filtered anew.
+    pub(crate) fn set_caller(&mut self, caller: Caller, actor: crate::storage::activity::Actor) {
+        if caller == self.conn.caller && actor == self.conn.actor {
+            return;
+        }
+        self.conn.caller = caller;
+        self.conn.actor = actor;
+        if let Some(filter) = self.conn.filter.clone()
+            && self.conn.subscription.is_some()
+        {
+            subscribe(&self.ctx, &mut self.conn, filter);
+        }
+    }
+}
+
+impl Drop for RemoteSession {
+    fn drop(&mut self) {
+        if let Some(subscription) = self.conn.subscription.take() {
+            subscription.abort();
+        }
+    }
 }
 
 // Params --------------------------------------------------------------------------

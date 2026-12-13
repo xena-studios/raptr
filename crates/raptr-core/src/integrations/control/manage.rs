@@ -454,6 +454,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                         kind: e.kind.word().to_string(),
                         text: e.text,
                         actor: e.actor,
+                        by: e.by,
                         detail: e.detail,
                         event: e.event,
                         subject: e.subject,

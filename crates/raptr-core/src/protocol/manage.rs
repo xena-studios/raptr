@@ -721,9 +721,13 @@ pub struct ActivityEntry {
     pub kind: String,
     pub text: String,
     /// Who did it: you (the app or the raptr command), ai (an AI tool), schedule, auto
-    /// (automatic backups, updates, restart after a crash, stop when empty) or raptr.
+    /// (automatic backups, updates, restart after a crash, stop when empty), cloud
+    /// (someone through Raptr Cloud) or raptr.
     #[serde(default)]
     pub actor: Option<String>,
+    /// Who exactly, for cloud: "Ada via Raptr Cloud (Ada's Mac)".
+    #[serde(default)]
+    pub by: Option<String>,
     /// More about it: the settings changed (old → new), the files, a crash's diagnosis.
     #[serde(default)]
     pub detail: Option<String>,
