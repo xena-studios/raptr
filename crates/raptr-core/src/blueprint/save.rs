@@ -187,9 +187,11 @@ pub fn secret_key(key: &str) -> bool {
     if k.ends_with("_file") || k.ends_with("_path") || k.ends_with("_location") {
         return false;
     }
-    WORDS
-        .iter()
-        .any(|w| k == *w || k.ends_with(&format!("_{w}")) || k.starts_with(&format!("{w}_")))
+    // A key named just `key` (an API's) is one too.
+    k == "key"
+        || WORDS
+            .iter()
+            .any(|w| k == *w || k.ends_with(&format!("_{w}")) || k.starts_with(&format!("{w}_")))
         || k.ends_with("password")
         || k.ends_with("secret")
         || k.ends_with("token")
@@ -259,35 +261,77 @@ fn name_for(rel: &str, key: &str, taken: &BTreeMap<String, String>) -> String {
     name
 }
 
-/// Takes secrets out of a config file's text, line by line: `key = value`,
-/// `key: value` and `"key": "value",`, for keys that name secrets, and passwords in
-/// URLs (`postgres://user:pass@host`). Each becomes `${NAME}`, keeping its quotes.
-/// `taken` holds names already used (and their values, so one value used twice gets
-/// one name).
-pub fn scrub(rel: &str, text: &str, taken: &mut BTreeMap<String, String>) -> (String, Vec<Found>) {
+/// Names secrets as they're found: one value used twice gets one name.
+struct Namer<'a> {
+    rel: &'a str,
+    taken: &'a mut BTreeMap<String, String>,
+    found: Vec<Found>,
+}
+
+impl Namer<'_> {
+    fn name(&mut self, key: &str, value: String) -> String {
+        if let Some((name, _)) = self.taken.iter().find(|(_, v)| **v == value) {
+            return name.clone();
+        }
+        let name = name_for(self.rel, key, self.taken);
+        self.taken.insert(name.clone(), value.clone());
+        self.found.push(Found {
+            name: name.clone(),
+            value,
+            key: format!("{key} in {}", self.rel),
+        });
+        name
+    }
+}
+
+/// A password in a connection URL (`postgres://user:pass@host`, `redis://:pass@host`).
+fn url_password_re() -> regex::Regex {
+    regex::Regex::new(r"(?P<pre>[a-z][a-z0-9+.\-]*://[^:/@\s]*:)(?P<pass>[^@\s/]+)(?P<post>@)")
+        .expect("regex")
+}
+
+/// A password in a URL's query (JDBC's `?user=lp&password=…`).
+fn query_password_re() -> regex::Regex {
+    regex::Regex::new(r#"(?i)(?P<pre>[?&;](?:password|passwd|pwd|pass)=)(?P<pass>[^&;\s"'<>]+)"#)
+        .expect("regex")
+}
+
+/// A value that's a placeholder already.
+fn placeholder(v: &str) -> bool {
+    v.contains("${") || v.contains("{{")
+}
+
+/// Whether a value (under `key`) still holds a secret: a secret key's real value, or a
+/// password in a URL.
+fn holds_secret(key: &str, value: &str) -> bool {
+    let in_url = |re: regex::Regex| re.captures_iter(value).any(|c| !placeholder(&c["pass"]));
+    (secret_key(key) && !not_a_value(value) && !value.contains("://"))
+        || in_url(url_password_re())
+        || in_url(query_password_re())
+}
+
+/// Takes secrets out of a config file's text: line by line (`key = value`,
+/// `key: value` and `"key": "value",`, for keys that name secrets), passwords in URLs
+/// (`postgres://user:pass@host`, `redis://:pass@host`, `jdbc:…?password=…`), and in JSON
+/// and XML, every value and attribute by its key whatever the layout (a minified file).
+/// Each becomes `${NAME}`, keeping its quotes. `taken` holds names already used (and
+/// their values, so one value used twice gets one name). `None` when the file is JSON
+/// or XML that couldn't be read, or still holds a secret after: it isn't kept.
+pub fn scrub(
+    rel: &str,
+    text: &str,
+    taken: &mut BTreeMap<String, String>,
+) -> Option<(String, Vec<Found>)> {
     let line_re = regex::Regex::new(
         r#"^(?P<head>\s*(?:-\s+)?["']?(?P<key>[A-Za-z0-9_.\-]+)["']?\s*(?:=|:)\s*)(?P<rest>.*)$"#,
     )
     .expect("regex");
-    let url_re =
-        regex::Regex::new(r"(?P<pre>[a-z][a-z0-9+.\-]*://[^:/@\s]+:)(?P<pass>[^@\s/]+)(?P<post>@)")
-            .expect("regex");
-    let mut found = Vec::new();
+    let mut namer = Namer {
+        rel,
+        taken,
+        found: Vec::new(),
+    };
     let mut out = Vec::with_capacity(text.lines().count());
-    let mut use_name =
-        |key: String, value: String, taken: &mut BTreeMap<String, String>| -> String {
-            if let Some((name, _)) = taken.iter().find(|(_, v)| **v == value) {
-                return name.clone();
-            }
-            let name = name_for(rel, &key, taken);
-            taken.insert(name.clone(), value.clone());
-            found.push(Found {
-                name: name.clone(),
-                value,
-                key: format!("{key} in {rel}"),
-            });
-            name
-        };
     for line in text.split_inclusive('\n') {
         let (body, newline) = match line.strip_suffix('\n') {
             Some(b) => (b, "\n"),
@@ -306,33 +350,167 @@ pub fn scrub(rel: &str, text: &str, taken: &mut BTreeMap<String, String>) -> (St
             let rest = &c["rest"];
             let (quote, value, after) = split_value(rest);
             if !not_a_value(&value) && !value.contains("://") {
-                let name = use_name(key, value, taken);
+                let name = namer.name(&key, value);
                 new_body = format!("{}{quote}${{{name}}}{quote}{after}", &c["head"]);
             }
         }
         // Passwords inside connection URLs, whatever the key.
-        if url_re.is_match(&new_body) {
-            let mut replaced = String::new();
-            let mut last = 0;
-            for c in url_re.captures_iter(&new_body.clone()) {
-                let m = c.get(0).expect("match");
-                let pass = c["pass"].to_string();
-                if pass.contains("${") || pass.contains("{{") {
-                    continue;
-                }
-                let name = use_name("password".into(), pass, taken);
-                replaced.push_str(&new_body[last..m.start()]);
-                replaced.push_str(&format!("{}${{{name}}}{}", &c["pre"], &c["post"]));
-                last = m.end();
-            }
-            if last > 0 {
-                replaced.push_str(&new_body[last..]);
-                new_body = replaced;
-            }
+        for re in [url_password_re(), query_password_re()] {
+            new_body = replace_passwords(&re, &new_body, &mut namer);
         }
         out.push(format!("{new_body}{newline}"));
     }
-    (out.concat(), found)
+    let mut text_out = out.concat();
+    let ext = rel
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "json" => {
+            let value: Value = serde_json::from_str(text).ok()?;
+            let mut secrets = Vec::new();
+            json_secrets(&value, "", &mut secrets);
+            for (key, secret) in secrets {
+                let literal = serde_json::to_string(&secret).ok()?;
+                if text_out.contains(&literal) {
+                    let name = namer.name(&key, secret);
+                    text_out = text_out.replace(&literal, &format!("\"${{{name}}}\""));
+                }
+            }
+            // It has to read back with nothing secret left.
+            let after: Value = serde_json::from_str(&text_out).ok()?;
+            let mut left = Vec::new();
+            json_secrets(&after, "", &mut left);
+            if !left.is_empty() {
+                return None;
+            }
+        }
+        "xml" => {
+            for (key, raw) in xml_secrets(text)? {
+                let name = namer.name(&key, raw.clone());
+                let k = regex::escape(&key);
+                let v = regex::escape(&raw);
+                let attr = regex::Regex::new(&format!(
+                    r#"(?P<pre>\b{k}\s*=\s*(?P<q>["'])){v}(?P<post>["'])"#
+                ))
+                .ok()?;
+                let element = regex::Regex::new(&format!(
+                    r"(?P<pre><{k}(?:\s[^>]*)?>\s*){v}(?P<post>\s*</{k}\s*>)"
+                ))
+                .ok()?;
+                // `$$` is a `$` in a replacement: `${pre}$${NAME}${post}`.
+                let with = format!("${{pre}}$${{{name}}}${{post}}");
+                text_out = attr.replace_all(&text_out, with.as_str()).into_owned();
+                text_out = element.replace_all(&text_out, with.as_str()).into_owned();
+            }
+            if !xml_secrets(&text_out)?.is_empty() {
+                return None;
+            }
+        }
+        _ => {}
+    }
+    Some((text_out, namer.found))
+}
+
+/// `body` with each password `re` finds as a `${NAME}`.
+fn replace_passwords(re: &regex::Regex, body: &str, namer: &mut Namer<'_>) -> String {
+    let mut replaced = String::new();
+    let mut last = 0;
+    for c in re.captures_iter(body) {
+        let m = c.get(0).expect("match");
+        let pass = c["pass"].to_string();
+        if placeholder(&pass) {
+            continue;
+        }
+        let name = namer.name("password", pass);
+        replaced.push_str(&body[last..m.start()]);
+        let post = c.name("post").map(|p| p.as_str()).unwrap_or("");
+        replaced.push_str(&format!("{}${{{name}}}{post}", &c["pre"]));
+        last = m.end();
+    }
+    if last == 0 {
+        return body.to_string();
+    }
+    replaced.push_str(&body[last..]);
+    replaced
+}
+
+/// Every string in a JSON document that holds a secret, with its key.
+fn json_secrets(value: &Value, key: &str, out: &mut Vec<(String, String)>) {
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                json_secrets(v, k, out);
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                json_secrets(v, key, out);
+            }
+        }
+        Value::String(s) if holds_secret(key, s) => out.push((key.to_string(), s.clone())),
+        _ => {}
+    }
+}
+
+/// Every secret in an XML document: an element's text or an attribute, under a secret
+/// key or holding a password in a URL, as `(key, its text as written)`. `None` when it
+/// isn't readable XML.
+fn xml_secrets(text: &str) -> Option<Vec<(String, String)>> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(text);
+    let mut stack: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(e) => {
+                let name = e.local_name().as_ref().to_string();
+                xml_attributes(&e, &mut out)?;
+                stack.push(name);
+            }
+            Event::Empty(e) => xml_attributes(&e, &mut out)?,
+            Event::End(_) => {
+                stack.pop();
+            }
+            Event::Text(t) => {
+                let raw = t.as_ref().trim().to_string();
+                if let Some(key) = stack.last()
+                    && !raw.is_empty()
+                    && holds_secret(key, &raw)
+                {
+                    out.push((key.clone(), raw));
+                }
+            }
+            Event::CData(t) => {
+                let raw = t.as_ref().to_string();
+                if let Some(key) = stack.last()
+                    && holds_secret(key, &raw)
+                {
+                    // Not one Raptr rewrites: the file isn't kept.
+                    return None;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    stack.is_empty().then_some(out)
+}
+
+fn xml_attributes(
+    e: &quick_xml::events::BytesStart<'_>,
+    out: &mut Vec<(String, String)>,
+) -> Option<()> {
+    for attr in e.attributes() {
+        let attr = attr.ok()?;
+        let key = attr.key.local_name().as_ref().to_string();
+        let raw = attr.value.to_string();
+        if holds_secret(&key, &raw) {
+            out.push((key, raw));
+        }
+    }
+    Some(())
 }
 
 /// A value after `key:` / `key =`: its quote (if any), the value, and what follows
@@ -374,7 +552,8 @@ mod tests {
             "plugins/LuckPerms/config.yml",
             "storage-method: postgresql\ndata:\n  address: localhost\n  password: 'hunter2' # db\n  username: lp\n",
             &mut taken,
-        );
+        )
+        .unwrap();
         assert_eq!(
             text,
             "storage-method: postgresql\ndata:\n  address: localhost\n  password: '${LUCKPERMS_PASSWORD}' # db\n  username: lp\n"
@@ -386,7 +565,8 @@ mod tests {
             "server.properties",
             "rcon.password=abc123\nmotd=Hi\n",
             &mut taken,
-        );
+        )
+        .unwrap();
         assert_eq!(text, "rcon.password=${SERVER_PASSWORD}\nmotd=Hi\n");
         assert_eq!(found.len(), 1);
 
@@ -394,7 +574,8 @@ mod tests {
             "config/app.json",
             "{\n  \"api_key\": \"k-1\",\n  \"db\": \"postgres://user:hunter2@db:5432/x\"\n}\n",
             &mut taken,
-        );
+        )
+        .unwrap();
         // The same password as LuckPerms': the same name.
         assert!(text.contains("\"api_key\": \"${APP_API_KEY}\","), "{text}");
         assert!(
@@ -406,16 +587,62 @@ mod tests {
             "velocity.toml",
             "forwarding-secret-file = \"forwarding.secret\"\nplayer-info-forwarding-mode = \"modern\"\nsecret = \"\"\n",
             &mut taken,
-        );
+        )
+        .unwrap();
         assert!(found.is_empty(), "{found:?}");
         assert!(text.contains("player-info-forwarding-mode = \"modern\""));
+    }
+
+    #[test]
+    fn secrets_come_out_of_minified_json_xml_and_urls() {
+        let mut taken = BTreeMap::new();
+        let (text, found) = scrub(
+            "plugins/Shop/config.json",
+            r#"{"key":"k-123","db":{"password":"p4ss"},"motd":"hi"}"#,
+            &mut taken,
+        )
+        .unwrap();
+        assert!(!text.contains("k-123") && !text.contains("p4ss"), "{text}");
+        assert!(text.contains(r#""motd":"hi""#), "{text}");
+        assert_eq!(found.len(), 2, "{found:?}");
+        serde_json::from_str::<serde_json::Value>(&text).unwrap();
+
+        let (text, _) = scrub(
+            "config/app.xml",
+            "<config><db password=\"x1y2\"/><token>t0k3n</token><name>srv</name></config>",
+            &mut taken,
+        )
+        .unwrap();
+        assert!(!text.contains("x1y2") && !text.contains("t0k3n"), "{text}");
+        assert!(text.contains("<name>srv</name>"), "{text}");
+        assert!(text.contains("<token>${"), "{text}");
+
+        let (text, _) = scrub(
+            "config/cache.yml",
+            "redis: redis://:r3d1s@cache:6379/0
+jdbc: jdbc:mysql://db/x?user=lp&password=jd8c&ssl=1
+",
+            &mut taken,
+        )
+        .unwrap();
+        assert!(!text.contains("r3d1s") && !text.contains("jd8c"), "{text}");
+        assert!(text.contains("&ssl=1"), "{text}");
+    }
+
+    #[test]
+    fn json_or_xml_it_cant_read_isnt_kept() {
+        let mut taken = BTreeMap::new();
+        assert!(scrub("a.json", "{\"password\": \"x\",,}", &mut taken).is_none());
+        assert!(scrub("a.xml", "<a><password>x</a>", &mut taken).is_none());
+        // A secret written so it can't be swapped out exactly: the file isn't kept.
+        assert!(scrub("b.json", r#"{"token":"a\u0062c"}"#, &mut taken).is_none());
     }
 
     #[test]
     fn plain_values_stay() {
         let mut taken = BTreeMap::new();
         let src = "password: ''\ntoken: ${TOKEN}\npassword-required: true\n# password: old\n";
-        let (text, found) = scrub("a.yml", src, &mut taken);
+        let (text, found) = scrub("a.yml", src, &mut taken).unwrap();
         assert_eq!(text, src);
         assert!(found.is_empty());
     }

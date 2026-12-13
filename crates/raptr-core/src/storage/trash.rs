@@ -80,11 +80,6 @@ pub fn delete(paths: &Paths, id: &str, rels: &[String]) -> Result<Vec<TrashEntry
         } else {
             meta.len()
         };
-        if let Err(e) = move_path(&from, &holder.join(&name)) {
-            // Don't leave an entry folder that has no entry.json.
-            let _ = std::fs::remove_dir_all(entry_dir(paths, id, &entry_id)?);
-            return Err(e);
-        }
         let entry = TrashEntry {
             id: entry_id,
             path: rel.trim_matches('/').to_string(),
@@ -92,9 +87,21 @@ pub fn delete(paths: &Paths, id: &str, rels: &[String]) -> Result<Vec<TrashEntry
             size,
             deleted_at: Local::now(),
         };
-        let meta_path = entry_dir(paths, id, &entry.id)?.join("entry.json");
+        // entry.json first: what's moved in is never in the trash without it (invisible,
+        // so it couldn't be put back).
+        let entry_folder = entry_dir(paths, id, &entry.id)?;
+        let meta_path = entry_folder.join("entry.json");
         let json = serde_json::to_string_pretty(&entry).map_err(|e| Error::Other(e.to_string()))?;
-        std::fs::write(&meta_path, json).map_err(Error::io("write", &meta_path))?;
+        let written = crate::storage::store::write_atomic(&meta_path, json.as_bytes())
+            .and_then(|()| move_path(&from, &holder.join(&name)));
+        if let Err(e) = written {
+            // Don't leave an entry that holds nothing. One whose copy got in stays: the
+            // original may be partly deleted.
+            if std::fs::symlink_metadata(holder.join(&name)).is_err() {
+                let _ = std::fs::remove_dir_all(&entry_folder);
+            }
+            return Err(e);
+        }
         entries.push(entry);
     }
     Ok(entries)

@@ -36,6 +36,35 @@ fn backup_while_running_pauses_saving() {
         b"world"
     );
     assert_eq!(core.backups(&id).len(), 2);
+    // Nothing is left to say the restore was cut short.
+    assert!(!dir.path().join("servers/fake/.raptr-restoring").exists());
+}
+
+/// Raptr closed part way through a restore: the next launch says so, until the server
+/// is started anyway or restored again.
+#[test]
+fn a_restore_cut_short_is_shown_at_the_next_launch() {
+    let (dir, core, id) = setup();
+    drop(core);
+    let marker = dir.path().join("servers/fake/.raptr-restoring");
+    std::fs::write(&marker, "Dec 6, 9:30 PM").unwrap();
+    let core = raptr_core::Core::new(raptr_core::storage::paths::Paths::at(
+        dir.path().to_path_buf(),
+    ))
+    .unwrap();
+    let info = core.server(&id).unwrap();
+    assert_eq!(info.state, ServerState::Crashed);
+    let error = info.last_error.unwrap();
+    assert!(
+        error.contains("restoring the backup of Dec 6, 9:30 PM"),
+        "{error}"
+    );
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    assert!(!marker.exists());
+    wait_for(&core, ServerState::Running, &mut console);
+    core.kill(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
 }
 
 #[test]

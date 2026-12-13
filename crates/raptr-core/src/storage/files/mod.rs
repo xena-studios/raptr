@@ -59,6 +59,17 @@ pub fn resolve(paths: &Paths, id: &str, rel: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Whether `rel`, from an egg, is a plain path inside the server's folder: relative,
+/// no `..`, and no drive letters (`C:`), UNC shares (`\\\\server`) or roots on any OS.
+pub fn plain_rel(rel: &str) -> bool {
+    !rel.trim().is_empty()
+        && !rel.contains([':', '\\', '\0'])
+        && !rel.starts_with('/')
+        && Path::new(rel)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
 /// The server's settings (`raptr.toml`) change in Raptr, never as a file: this
 /// refuses saving over them, renaming, moving or deleting them. (Anything else that
 /// writes into the folder never replaces what's there.)
@@ -67,7 +78,8 @@ pub(crate) fn not_settings(paths: &Paths, id: &str, path: &Path) -> Result<()> {
     let named_so = path.parent() == settings.parent()
         && path
             .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case(crate::storage::store::CONFIG_FILE));
+            .and_then(|n| n.to_str())
+            .is_some_and(crate::storage::store::is_config_name);
     if named_so || same_file(path, &settings) {
         return Err(Error::InvalidState(
             "raptr.toml holds Raptr's settings for this server. Change them in Settings.".into(),
@@ -102,11 +114,29 @@ pub(crate) fn ensure_inside(real_root: &Path, path: &Path) -> Result<()> {
 /// rather than writing through it.
 pub(crate) fn write_inside(root: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     let real_root = root.canonicalize().map_err(Error::io("open", root))?;
-    let parent = path.parent().unwrap_or(root);
-    ensure_inside(&real_root, parent)?;
-    std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
-    ensure_inside(&real_root, parent)?;
+    make_dir_inside(&real_root, path.parent().unwrap_or(root))?;
     crate::storage::store::write_atomic(path, bytes)
+}
+
+/// [`write_inside`] from a reader (a file unpacked from a download), with the
+/// permissions given. `real_root` must already be canonical.
+pub(crate) fn copy_inside(
+    real_root: &Path,
+    path: &Path,
+    reader: &mut dyn std::io::Read,
+    permissions: Option<std::fs::Permissions>,
+) -> Result<()> {
+    make_dir_inside(real_root, path.parent().unwrap_or(real_root))?;
+    crate::storage::store::write_atomic_from(path, reader, permissions)
+}
+
+/// Makes the folder `dir` (and its parents) in the server folder `real_root` (which
+/// must already be canonical), checking before and after that it really is inside: a
+/// symlinked folder the server planted can't lead a write anywhere else.
+pub(crate) fn make_dir_inside(real_root: &Path, dir: &Path) -> Result<()> {
+    ensure_inside(real_root, dir)?;
+    std::fs::create_dir_all(dir).map_err(Error::io("create folder", dir))?;
+    ensure_inside(real_root, dir)
 }
 
 /// Reads a text file in the server folder `root` from Raptr's side; `None` if there's
@@ -120,6 +150,56 @@ pub(crate) fn read_inside(root: &Path, path: &Path) -> Result<Option<String>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Error::io("read", path)(e)),
     }
+}
+
+/// A text file as [`read_text_inside`] finds it.
+#[derive(Debug, PartialEq)]
+pub(crate) enum TextFile {
+    Missing,
+    /// Its text without a leading byte-order mark, and whether it had one (written
+    /// back with [`TextFile::bytes`]).
+    Text {
+        text: String,
+        bom: bool,
+    },
+    /// Not UTF-8 (Latin-1, UTF-16, …): left as it is.
+    NotUtf8,
+}
+
+const BOM: &str = "\u{feff}";
+
+impl TextFile {
+    /// `text` as the file's bytes, with the byte-order mark it had.
+    pub fn bytes(bom: bool, text: &str) -> Vec<u8> {
+        if bom {
+            format!("{BOM}{text}").into_bytes()
+        } else {
+            text.as_bytes().to_vec()
+        }
+    }
+}
+
+/// Reads a text file in the server folder `root` from Raptr's side, as
+/// [`read_inside`] does, but a leading byte-order mark is set aside and a file that
+/// isn't UTF-8 is [`TextFile::NotUtf8`] instead of an error.
+pub(crate) fn read_text_inside(root: &Path, path: &Path) -> Result<TextFile> {
+    let real_root = root.canonicalize().map_err(Error::io("open", root))?;
+    ensure_inside(&real_root, path)?;
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(TextFile::Missing),
+        Err(e) => return Err(Error::io("read", path)(e)),
+    };
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => match text.strip_prefix(BOM) {
+            Some(rest) => TextFile::Text {
+                text: rest.to_string(),
+                bom: true,
+            },
+            None => TextFile::Text { text, bom: false },
+        },
+        Err(_) => TextFile::NotUtf8,
+    })
 }
 
 /// A folder's contents: folders first, then files, each alphabetically.
@@ -257,7 +337,7 @@ pub fn write_text(paths: &Paths, id: &str, rel: &str, text: &str) -> Result<()> 
     }
     let path = resolve(paths, id, rel)?;
     not_settings(paths, id, &path)?;
-    crate::storage::store::write_atomic(&path, text.as_bytes())
+    crate::storage::store::write_atomic_keeping_mode(&path, text.as_bytes())
 }
 
 /// Saves a text file like [`write_text`], but only if it hasn't changed since

@@ -101,6 +101,12 @@ detect_arch() {
 	esac
 }
 
+# systemd_quote <path>: the path as one quoted word for ExecStart (\ and " escaped,
+# % and $ doubled so systemd doesn't expand them).
+systemd_quote() {
+	printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g')"
+}
+
 write_service() {
 	bin="$1"
 	[ "$(uname -s)" = Linux ] || die "--service sets up systemd, which is Linux only"
@@ -117,7 +123,7 @@ Description=Raptr (raptr serve)
 After=network-online.target
 
 [Service]
-ExecStart=$bin serve
+ExecStart=$(systemd_quote "$bin") serve
 Restart=on-failure
 
 [Install]
@@ -125,7 +131,9 @@ WantedBy=default.target
 EOF
 	step "Starting the service"
 	systemctl --user daemon-reload
-	systemctl --user enable --now raptr.service
+	systemctl --user enable raptr.service
+	# Restart, not just start: on a re-run the new binary takes over.
+	systemctl --user restart raptr.service
 	if has loginctl && loginctl enable-linger "$(id -un)" 2>/dev/null; then
 		say "    Lingering is on, so raptr keeps running after you log out."
 	else
@@ -209,6 +217,9 @@ main() {
 
 	if [ "$service" -eq 1 ]; then
 		write_service "$bin"
+	elif has systemctl && systemctl --user is-active --quiet raptr.service 2>/dev/null; then
+		say "    The raptr service is still running the old version. To switch, run:"
+		say "      systemctl --user restart raptr"
 	fi
 
 	say ""

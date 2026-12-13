@@ -125,6 +125,7 @@ pub(crate) fn plan(picked: &Path, folder: &Path, staging: Option<PathBuf>) -> Re
         backend: detected.egg.is_none().then_some(BackendKind::Native),
         modpack: None,
         loader_version: detected.loader_version.clone(),
+        trust_native: false,
     };
     Ok(ImportPlan {
         detected,

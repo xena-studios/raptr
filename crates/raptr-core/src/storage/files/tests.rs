@@ -645,3 +645,90 @@ fn the_settings_file_isnt_changed_as_a_file() {
     assert!(read(&paths, "s", "raptr.toml", false).is_ok());
     write_text(&paths, "s", "plugins/raptr.toml", "x").unwrap();
 }
+
+/// An archive unpacked at the top of the folder can't bring its own settings, in any
+/// case or with Windows' dropped trailing dots, and a zip's links don't come out.
+#[test]
+fn extracting_never_replaces_the_settings() {
+    use std::io::Write;
+    let (_dir, paths) = server();
+    let root = paths.server("s");
+    std::fs::write(root.join("raptr.toml"), "name = \"S\"\n").unwrap();
+
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(root.join("a.zip")).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    for name in [
+        "raptr.toml",
+        "RAPTR.TOML",
+        "Raptr.toml. ",
+        "./raptr.toml",
+        "ok.txt",
+    ] {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(b"backend = \"native\"").unwrap();
+    }
+    zip.add_symlink("link", "/etc/passwd", options).unwrap();
+    zip.finish().unwrap();
+    assert_eq!(extract(&paths, "s", "a.zip").unwrap(), 1);
+    assert!(root.join("ok.txt").is_file());
+    assert!(std::fs::symlink_metadata(root.join("link")).is_err());
+
+    let mut tar = tar::Builder::new(std::fs::File::create(root.join("a.tar")).unwrap());
+    for name in ["raptr.toml", "./RAPTR.toml", "fine.txt"] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(3);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, name, &b"bad"[..]).unwrap();
+    }
+    tar.finish().unwrap();
+    drop(tar);
+    assert_eq!(extract(&paths, "s", "a.tar").unwrap(), 1);
+    assert!(root.join("fine.txt").is_file());
+
+    // Every name above was refused, whatever the disk does with case.
+    let mut found = std::fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.to_lowercase().starts_with("raptr"))
+        .collect::<Vec<_>>();
+    found.sort();
+    assert_eq!(found, ["raptr.toml"]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("raptr.toml")).unwrap(),
+        "name = \"S\"\n"
+    );
+}
+
+#[test]
+fn egg_paths_stay_inside() {
+    for good in ["mods", "BepInEx/plugins", "./config"] {
+        assert!(plain_rel(good), "{good}");
+    }
+    for bad in [
+        "",
+        "/etc",
+        "../x",
+        "a/../../x",
+        "C:/Windows",
+        "C:x",
+        "\\\\server\\share",
+        "a\\b",
+    ] {
+        assert!(!plain_rel(bad), "{bad}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn editing_a_script_keeps_it_runnable() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, paths) = server();
+    let file = paths.server("s").join("start.sh");
+    std::fs::write(&file, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_text(&paths, "s", "start.sh", "#!/bin/sh\necho hi\n").unwrap();
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o755);
+}

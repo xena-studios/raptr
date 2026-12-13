@@ -49,9 +49,17 @@ gemini mcp add --scope user raptr raptr mcp        # Gemini CLI
 ```
 
 If `raptr` isn't on your `PATH`, use the full path to the binary that ships with the app:
-on macOS it's inside the app bundle (`/Applications/Raptr.app/Contents/MacOS/raptr`), on
-Windows it's next to `Raptr.exe`, and the Linux packages put it on your `PATH`. Other
-tools take the same command in their MCP settings, under the name `raptr`.
+
+- **macOS:** inside the app (`/Applications/Raptr.app/Contents/MacOS/raptr`). Move Raptr
+  to Applications first: run from the download or the open `.dmg`, its path doesn't
+  last, and **SET UP** says so.
+- **Windows:** next to `raptr-desktop.exe`, in the install folder (`%LOCALAPPDATA%\Raptr`).
+- **Linux `.deb`:** on your `PATH` (`/usr/bin/raptr`).
+- **Linux AppImage:** the AppImage's own copy disappears when it closes, so **SET UP**
+  copies `raptr` to `~/.local/share/raptr/bin/raptr` (and links `~/.local/bin/raptr` to
+  it if that's free) and gives your AI tools that path. Use it by hand too.
+
+Other tools take the same command in their MCP settings, under the name `raptr`.
 
 ## How it works
 
@@ -64,53 +72,197 @@ Nothing goes over the internet: your AI tool talks to Raptr on your computer.
 
 ## Asking before anything destructive
 
-Deleting a server, a backup, a schedule, an add-on or a file, restoring a backup, emptying the
-trash and resetting a world need an explicit confirmation. Raptr refuses the first request and tells the AI tool to ask you, so you
-always get to say yes or no first.
+Some tools need an explicit confirmation. Raptr refuses the first request and tells the AI
+tool to ask you, so you always get to say yes or no first:
+
+<!-- generated: asks-first (cargo test -p raptr-core protocol; RAPTR_WRITE_PROTOCOL=1 rewrites it) -->
+- **Deletes or replaces something:** `delete_server`, `delete_file`, `game_mods_remove`, `game_world_delete`, `db_host_delete`, `db_host_restore`, `db_host_go_back`, `database_delete`, `database_restore`, `database_import`, `database_row_delete`, `database_key_delete`, `database_document_delete`, `database_reader_remove`, `backup_restore`, `backup_restore_files`, `backup_destination_delete`, `world_reset`, `trash_purge`, `trash_empty`, `backup_delete`, `addon_remove`, `schedule_delete`.
+- **Can run code on this computer, open a server to the internet or send data away:** `import_server`, `egg_import`, `db_host_reach_set`, `db_host_update`, `database_password`, `database_use_plugin`, `database_export`, `database_row_save`, `database_query`, `database_query_kill`, `database_key_set`, `database_document_save`, `database_reader_password`, `database_reader_rotate`, `backup_destination_test`, `backup_destination_save`, `files_pull`, `playit_share`, `upnp_forward`, `blueprint_link`, `blueprint_sync`, `blueprint_save`, `blueprint_create`, `blueprint_network_power`, `blueprint_trust`.
+<!-- end: asks-first -->
 
 ## The tools
 
-| Tool | What it does |
-|---|---|
-| `list_servers` | Your servers and their states |
-| `server_status` | One server's state, players, address, CPU and memory, and after a crash, [what went wrong](/docs/running/crashes/) and the suggested fix |
-| `eggs_search` | Search every kind of server: the [server library](/docs/library/) and eggs you imported, with how each runs here |
-| `versions` | The versions a game that runs on your computer has |
-| `create_server` | Make a new server from an egg or a preset, on your computer or in a container |
-| `egg_import`, `egg_export` | [Import an egg](/docs/eggs/) (Pterodactyl or Pelican), or export one as Pterodactyl JSON |
-| `import_server` | [Bring in an existing server](/docs/getting-started/import/) from a folder or archive |
-| `delete_server` | Delete a server (asks you first) |
-| `start`, `stop`, `restart`, `kill` | Power controls |
-| `send_command` | Type a command into the console |
-| `console_tail` | Read recent console output, and only what's new since last time |
-| `list_files`, `read_file`, `write_file` | Work with the server's files |
-| `delete_file` | Delete a file (asks you first) |
-| `file_create`, `file_rename`, `files_move`, `file_duplicate`, `files_compress`, `file_extract` | Organise the server's files |
-| `trash_list`, `trash_restore` | See and restore deleted files (kept 7 days) |
-| `trash_purge`, `trash_empty` | Delete from the trash for good (asks you first) |
-| `addons_search`, `addons_list`, `addons_install` | Plugins, mods and datapacks from Modrinth |
-| `addon_update`, `addon_set_enabled` | Update an add-on, or turn it on or off |
-| `addon_remove` | Remove an add-on (asks you first) |
-| `backups_list`, `backup_create` | See and make backups |
-| `backup_restore`, `backup_delete` | Restore or delete a backup (asks you first) |
-| `schedules_list`, `schedule_templates`, `schedule_save`, `schedule_set_enabled`, `schedule_run` | [Schedules](/docs/running/schedules/): restarts, backups, commands and updates on a timer |
-| `schedule_delete` | Delete a schedule (asks you first) |
-| `activity_list` | What happened to a server, newest first |
-| `apply_fix` | Apply the fix a crash's diagnosis suggests |
-| `network_info`, `connection_test`, `router_info` | How people reach a server, and whether the internet can |
-| `playit_account`, `playit_share`, `playit_unshare` | Share a server through playit.gg without port forwarding |
-| `container_engines`, `doctor` | The container engines found, and Raptr's checks for common problems |
-| `update_check` | Whether a newer build of the server's version is out |
-| `update_server` | [Update to it safely](/docs/running/updates/): back up, update, start, roll back by itself if it doesn't run (no confirmation needed, since nothing is lost) |
-| `settings_get` | Raptr's app settings |
-| `server_settings`, `server_settings_set` | A server's settings (memory, ports, game options, autostart, restart after a crash, stop when empty, automatic backups and updates, Java, MOTD), and changing them |
-| `change_version`, `reinstall`, `disk_usage` | Move to another game version (backed up first), install again, and how much space it takes |
-| `players_list` | A Minecraft server's players online, whitelist, operators and bans |
-| `player_action` | Kick, ban, unban, op, deop, add to or remove from the whitelist, or turn it on or off |
-| `worlds_list` | A Minecraft server's worlds, which one it plays, and the seed for new ones |
-| `world_switch` | Make another world the one the server plays |
-| `world_reset` | Back up, then delete a world so a new one is made (asks you first) |
-| `world_seed` | Set the seed for new worlds |
+Every tool `raptr mcp` offers. Your AI tool also gets each one's full description and
+parameters.
+
+<!-- generated: tools (cargo test -p raptr-core protocol; RAPTR_WRITE_PROTOCOL=1 rewrites it) -->
+| Tool | What it does | Asks you first |
+|---|---|---|
+| `list_servers` | List the game servers in Raptr: id, game, version, state (running, stopped, starting, crashed, installing…), port and players. |  |
+| `server_status` | One server in detail: state, last error and (after a crash or failed install) a diagnosis in plain words with a suggested fix, players (with names), port and the address to join, memory and CPU, folder, and which add-on kinds it takes. |  |
+| `eggs_search` | Search every kind of server Raptr can make: the egg library (games and apps, e.g. "paper", "valheim", "redis", "teamspeak", "minecraft proxy") and eggs the user imported. |  |
+| `versions` | Game versions an egg that runs on this computer offers (Paper, Fabric, Forge, Vanilla, …), newest first; stable only unless include_unstable. |  |
+| `create_server` | Make a new server from an egg (or a preset) and start installing it (downloads happen in the background). |  |
+| `import_server` | Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). | yes |
+| `egg_import` | Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. | yes |
+| `egg_export` | An egg as Pterodactyl egg JSON (PTDL_v2), which imports into a Pterodactyl or Pelican panel. |  |
+| `delete_server` | Delete a stopped server and its whole folder, worlds included. | yes |
+| `start` | Start a server. |  |
+| `start_without_databases` | Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). |  |
+| `stop` | Stop a server gracefully (it saves first). |  |
+| `restart` | Stop a server gracefully, then start it again. |  |
+| `kill` | End a server's process right away. |  |
+| `send_command` | Type a command into a running server's console, in the game's own words (Minecraft: "say hi", "op Steve"; ARK: "ServerChat hi"; Source games: "say hi"). |  |
+| `console_tail` | Recent console output of a server. |  |
+| `list_files` | List a folder in a server's files. |  |
+| `read_file` | Read a text file in a server's folder (up to 4 MB), e.g. server.properties or logs/latest.log. |  |
+| `write_file` | Write a text file in a server's folder. |  |
+| `delete_file` | Move a file or folder in a server's folder to its trash (restorable for 7 days). | yes |
+| `addons_search` | Search Modrinth for plugins, mods or datapacks that fit a server's game version and loader, by words and categories, 30 a page. |  |
+| `addon_project` | An add-on's full Modrinth page for a server: long description, gallery, authors, license, links, the versions that fit the server with changelogs, what it requires and whether it's installed. |  |
+| `addon_categories` | The Modrinth categories a server's add-ons can be searched by. |  |
+| `addons_install` | Install an add-on from Modrinth (and what it requires) into a server: its newest fitting version, or one picked from addon_project. |  |
+| `addons_list` | The add-ons installed in a server, as Modrinth knows them, optionally with available updates. |  |
+| `game_mods_search` | Search a non-Minecraft game's mod site for mods that fit it: Thunderstore (Valheim's BepInEx mods) or uMod (Rust's Oxide and Carbon plugins), 30 at a time, most downloaded first. |  |
+| `game_mods_list` | The mods in a non-Minecraft game's mod folder (Thunderstore packages, uMod plugins). |  |
+| `game_mods_install` | Install a mod from game_mods_search into a non-Minecraft game, with the mods it needs (Thunderstore). |  |
+| `game_mods_remove` | Remove a mod (to the server's trash, restorable for 7 days). | yes |
+| `game_worlds_list` | A non-Minecraft game's worlds (Valheim, Terraria, tModLoader, tShock, Factorio): each world's files, size and last save, and which one the server plays. |  |
+| `game_world_switch` | Make a non-Minecraft game play another world from its next start; a new name makes a new world. |  |
+| `game_world_delete` | Move one of a stopped non-Minecraft game's worlds to its trash (restorable for 7 days). | yes |
+| `workshop_list` | A game's Steam Workshop items (ARK, CS2, Garry's Mod, Conan, Squad), with their names and pictures from Steam. |  |
+| `workshop_set` | Set a game's Steam Workshop items (ids or links, the whole list). |  |
+| `db_hosts_list` | The database hosts Raptr runs (MariaDB, MySQL, PostgreSQL, Valkey or MongoDB, each in a container), with their engine, state, port on this computer, memory and how many databases each holds. |  |
+| `db_host_create` | Make a database host (MariaDB, MySQL, PostgreSQL, Valkey or MongoDB in a container, reachable only from this computer and the servers linked to it). |  |
+| `db_host_power` | Start, stop or restart a database host. |  |
+| `db_host_settings` | A database host's memory (used from its next start) and whether it keeps running when no linked server runs. |  |
+| `db_host_delete` | Delete a database host and every database in it (a final backup is kept for 30 days). | yes |
+| `db_host_logs` | A database host's recent log lines, newest last. |  |
+| `db_host_keep_data` | For a database host whose data is gone: use the data the container engine has for it now (it's back after switching engines back), and start it. |  |
+| `db_host_reach` | Who can connect to a database host from other computers (off by default: only this computer and its linked servers), the allowed addresses, the port, whether Raptr is listening, refused connections, and how a client elsewhere connects with TLS. |  |
+| `db_host_reach_set` | Open a database host to other computers on the local network or the internet, change who may connect (addresses and networks), or close it (off). | yes |
+| `db_host_ca` | A database host's CA certificate (PEM), for clients on other computers to verify its TLS certificate against, optionally saved to a new file. |  |
+| `db_host_backups` | A database host's backups (dumps of its databases), newest first. |  |
+| `db_host_backup` | Back up a database host's databases now. |  |
+| `db_host_restore` | Put a database host's databases back as they were in one of its backups (what's there now is backed up first). | yes |
+| `db_host_updates` | What a database host can update to: a newer patch release of its version (an update in place) and newer versions (major moves), plus how its latest update went (steps, and whether it rolled back) and, after a major move, the version it can go back to. |  |
+| `db_host_update` | Update a database host; every server linked to it must be stopped first. | yes |
+| `db_host_go_back` | Within 7 days of a major move, put a database host back on the version and data it had before. | yes |
+| `databases_list` | Databases, or one server's linked databases: their host, name, user, size and the servers they're linked to. |  |
+| `database_create` | Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB, MySQL, PostgreSQL and MongoDB, with LABEL_MONGODB_URI for MongoDB; LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. |  |
+| `database_delete` | Delete a database and everything in it (its host is backed up first). | yes |
+| `database_link` | Link a database to another server (a network sharing one LuckPerms database). |  |
+| `database_unlink` | Stop a server using a database; the database stays. |  |
+| `database_connection` | How to reach a database, for a server (its address depends on how the server runs) or from this computer, and the variables the server gets. |  |
+| `database_password` | A database's password. | yes |
+| `database_password_rotate` | Give a database a new password; linked servers get it from their next start and plugin settings Raptr wrote are updated. |  |
+| `database_plugins` | The plugins on a server whose database settings Raptr can write (LuckPerms…), whether each has data of its own, and the database it uses. |  |
+| `database_use_plugin` | Switch a plugin on a server to one of its linked databases, moving the plugin's existing data across where Raptr can (it may restart the server). | yes |
+| `database_backups` | The backups that hold a database: its host's own (dumps of every database in it) and its servers' backups (which include their linked databases), newest first. |  |
+| `database_restore` | Put one database back as it was in a backup from database_backups (its host's or a server's), leaving the server's files and other databases alone. | yes |
+| `database_import` | Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. | yes |
+| `database_export` | Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. | yes |
+| `database_jobs` | Database imports, exports and host backups, newest first: what each is doing, how far it's got and how it ended (finished ones stay listed for 10 minutes). |  |
+| `database_job_cancel` | Stop a running database import (the database is put back as it was) or export (the unfinished file is removed). |  |
+| `db_host_metrics` | How a database host is doing: its state and uptime, CPU and memory, what its data takes on disk and the disk's free space, open connections against the most it takes, and each database's size. |  |
+| `db_host_activity` | What happened to a database host, newest first: starts, stops, crashes, backups and alerts (disk nearly full, connections near the most it takes, a scheduled backup that failed) and their recoveries. |  |
+| `database_tables` | The tables and views in a MariaDB, MySQL or PostgreSQL database (a MongoDB database's collections and views), with the engine's estimate of their rows (documents) and their size. |  |
+| `database_table` | A table's structure: its columns (type, null or not, default), primary key and indexes. |  |
+| `database_rows` | A page of a table's rows (100 by default), sorted and filtered, read-only. |  |
+| `database_row_save` | Change one row of a table by its primary key, or add a row (without key). | yes |
+| `database_row_delete` | Delete one row of a table by its primary key. | yes |
+| `database_query` | Run SQL in a MariaDB, MySQL or PostgreSQL database as its own user (never an admin), with a timeout and a row cap. | yes |
+| `database_queries` | The connections of a database's users and the queries they're running now (MariaDB, MySQL or PostgreSQL; MongoDB: their operations). |  |
+| `database_query_kill` | Stop a running query from database_queries (the connection stays). | yes |
+| `database_keys` | A page of a Valkey database's keys matching a pattern, with each one's type and time to live. |  |
+| `database_key` | A Valkey key's value: a string, or a page of a hash's, list's, set's, sorted set's or stream's items. |  |
+| `database_key_set` | Set a Valkey key to a string, optionally expiring. | yes |
+| `database_key_delete` | Delete a Valkey key. | yes |
+| `database_documents` | A page of a MongoDB collection's documents (50 by default) as extended JSON, optionally filtered and sorted, read-only. |  |
+| `database_document_save` | Replace one document of a MongoDB collection by its _id, or add one (without document_id). | yes |
+| `database_document_delete` | Delete one document of a MongoDB collection by its _id. | yes |
+| `database_find` | Look for documents in a MongoDB collection: a find (filter, projection, sort, limit) or an aggregation pipeline, written as extended JSON. |  |
+| `database_reader` | A database's read-only user (for a dashboard or a report) and how to reach the database as it from this computer, if it has one. |  |
+| `database_reader_add` | Give a database a read-only user: it can read that database and nothing else. |  |
+| `database_reader_password` | The password of a database's read-only user. | yes |
+| `database_reader_rotate` | Give a database's read-only user a new password: whatever signs in with the old one stops working. | yes |
+| `database_reader_remove` | Remove a database's read-only user; whatever signs in as it stops working. | yes |
+| `backups_list` | A server's backups, newest first. |  |
+| `backup_create` | Back a server up now, optionally with a note. |  |
+| `backup_restore` | Replace a stopped server's files with a backup (the current files are backed up first), and put back the linked databases it holds (all by default; choose with databases, [] for none; the servers using them must be stopped). | yes |
+| `backup_files` | What's in a backup: the files and folders in one of its folders, with sizes, and whether the server's copy has changed since. |  |
+| `backup_restore_files` | Put chosen files or folders back from a backup into a stopped server (what's there now goes to its trash first). | yes |
+| `backups_overview` | A server's backups at a glance: space used here, which automatic backups are kept, when the next is due, and each destination it copies to with how copying is going. |  |
+| `backup_settings_set` | Change which automatic backups a server keeps here and at its destinations, which destinations it copies to, and whether its backups include its linked databases. |  |
+| `backup_copy` | Copy one backup to a destination now, in the background (backups_overview shows progress). |  |
+| `backup_label` | Give a backup a note, or remove it. |  |
+| `backup_destinations_list` | Where backups can be copied: folders (external drives, NAS) and S3-compatible storage, with the servers using each. |  |
+| `backup_destination_test` | Check a destination works (writes, reads and deletes a test file) before saving it, and list backups already there. | yes |
+| `backup_destination_save` | Add a destination, or change one (leave the S3 secret out to keep it). | yes |
+| `backup_destination_delete` | Remove a destination, optionally deleting the backups stored there. | yes |
+| `update_check` | Whether a newer build of the server's game version is out (Paper/Purpur/Folia/Velocity builds, Fabric loader, Forge/NeoForge, Bedrock, and Steam games' builds), and whether a newer game version exists (reported only: changing version is the user's call). |  |
+| `update_server` | Safely update the server to the newest build of its game version: warns players and stops it, backs up, installs, starts it and watches it for a minute, rolling back to the backup automatically if it doesn't run. |  |
+| `settings_get` | Raptr's app settings and data folder. |  |
+| `players_list` | A Minecraft server's players: who's online, whether the whitelist is on, and the whitelist, operators and bans (Bedrock: the allowlist). |  |
+| `player_action` | Change a Minecraft player's access: kick, ban, unban, op, deop, whitelist_add, whitelist_remove, or whitelist_on/whitelist_off (no player). |  |
+| `worlds_list` | A Minecraft server's worlds (folders with level.dat): name, folders, size, last played, which one is active, and the seed set for new worlds. |  |
+| `world_switch` | Make another world the one a stopped Minecraft server plays (sets level-name). |  |
+| `world_reset` | Back up a stopped Minecraft server, then delete a world so a new one is made at the next start. | yes |
+| `world_seed` | Set the seed (level-seed) for worlds made from now on; existing worlds don't change. |  |
+| `server_settings` | A server's settings: name, its egg's settings (memory, ports, game options) with their values, autostart, restart after a crash, UPnP, stop when empty, automatic updates and backups, Java version and MOTD (Minecraft). |  |
+| `server_settings_set` | Change a server's settings: pass only what changes. |  |
+| `change_version` | Move a stopped server to another game version (from versions): it's backed up first, then reinstalled. |  |
+| `reinstall` | Run a stopped server's install again (downloads its files again, and a Steam game has every file checked; worlds and settings stay). |  |
+| `disk_usage` | How much space a server's folder takes and how much is free on its disk, in bytes. |  |
+| `file_create` | Make an empty file, or a folder, in a server's files. |  |
+| `file_rename` | Rename a file or folder in a server's files. |  |
+| `files_move` | Move files or folders into another folder of the same server. |  |
+| `file_duplicate` | Copy a file or folder beside itself ("name copy.ext"). |  |
+| `files_compress` | Pack files or folders of one folder into a .zip or .tar.gz beside them. |  |
+| `file_extract` | Unpack a .zip, .tar.gz or .tar in its folder. |  |
+| `files_pull` | Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). | yes |
+| `transfers_list` | A server's downloads and SFTP imports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes). |  |
+| `transfer_cancel` | Stop a running download or SFTP import. |  |
+| `trash_list` | What's in a server's trash (deleted files, kept 7 days). |  |
+| `trash_restore` | Put something from a server's trash back where it was. |  |
+| `trash_purge` | Delete something from a server's trash for good. | yes |
+| `trash_empty` | Delete everything in a server's trash for good. | yes |
+| `backup_delete` | Delete one of a server's backups: everywhere, or only from some places (this computer, destinations). | yes |
+| `addon_update` | Update an installed add-on to its newest version for the server's game version. |  |
+| `addon_set_enabled` | Turn an installed add-on on or off (it stays installed). |  |
+| `addon_remove` | Remove an installed add-on. | yes |
+| `schedules_list` | A server's schedules: when each runs (a time, every few minutes, monthly, once, cron, or on start, crash or when empty), its steps (command, wait, warn, wait for empty, backup, restart, stop, start, update), whether it's on, when it runs next and how its last run went. |  |
+| `schedule_templates` | Ready-made schedules for a server (nightly restart with a warning, backups every few hours, updates overnight, backup when everyone leaves…) to pass to schedule_save, and whether its game can announce and count players. |  |
+| `schedule_preview` | What a schedule's timing means in words and its next runs, before saving it. |  |
+| `schedule_save` | Add a schedule to a server, or change one (pass its id). |  |
+| `schedule_set_enabled` | Turn a schedule on or off. |  |
+| `schedule_delete` | Delete a schedule. | yes |
+| `schedule_run` | Run a schedule's steps now. |  |
+| `activity_list` | What happened to a server, newest first: starts, stops, crashes, installs, settings, backups, file and add-on changes, schedule runs. |  |
+| `apply_fix` | Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). |  |
+| `network_info` | How people reach a server: its address on this network, its ports, whether UPnP forwards them, and its playit.gg address. |  |
+| `connection_test` | Test whether a running server can be reached from the internet at this network's public address. |  |
+| `router_info` | The router's internet address (via UPnP), and whether the provider shares it (CGNAT), which stops port forwarding. |  |
+| `playit_share` | Give a server a playit.gg address anyone on the internet can join, without port forwarding. | yes |
+| `playit_unshare` | Stop sharing a server through playit.gg. |  |
+| `network_check` | Check step by step why people might not be able to join: the server runs, answers on this computer and on the network, the firewall, the router and its forwards, the internet and playit.gg. |  |
+| `port_check` | Whether a port is free for a server: not used by another Raptr server or another app. |  |
+| `upnp_mappings` | The port forwards the router has (via UPnP): which go to this computer and which Raptr server each is for. |  |
+| `upnp_forward` | Forward a running server's ports on the router now (via UPnP), without restarting it. | yes |
+| `upnp_unforward` | Remove a server's port forwards from the router. |  |
+| `domain_check` | The DNS records a domain needs to lead to a server (A or CNAME, and SRV for a port other than the default), and whether each is there. |  |
+| `server_list_ping` | How a running Minecraft Java server looks in the multiplayer list: its description, players, version, icon and latency. |  |
+| `activity_summary` | A server's recent days: uptime, starts, crashes, backups and the most players on, with how many activity entries there are of each kind. |  |
+| `playit_account` | Whether a playit.gg account is linked to Raptr. |  |
+| `container_engines` | The container engines on this computer that answer (Docker, Podman, OrbStack, Colima, Rancher Desktop…) and which one Raptr uses. |  |
+| `doctor` | Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes. |  |
+| `blueprint_servers` | What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. |  |
+| `blueprint_link` | Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. | yes |
+| `blueprint_unlink` | Stop syncing a server from its blueprint. |  |
+| `blueprint_status` | Whether a server is linked to a blueprint, where, and its last sync. |  |
+| `blueprint_preview` | What syncing a linked server from its blueprint would change now: files added, updated or removed, plugin versions, files changed on the server since the last sync (kept unless taken), settings, databases it makes, links or unlinks (never deletes), and secrets still to fill in. |  |
+| `blueprint_sync` | Sync a linked server from its blueprint. | yes |
+| `blueprint_save` | Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. | yes |
+| `blueprint_releases` | A linked server's syncs, newest first: commit, when, what changed and whether it worked (a failed one was undone). |  |
+| `blueprint_pin` | Pin a linked server to a commit (to roll back, or hold it at a release), or with no commit, have it follow its branch again. |  |
+| `blueprint_promote` | Pin a linked server to exactly what another server following the same blueprint last synced and started with (promote dev to production). |  |
+| `blueprint_create` | Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. | yes |
+| `blueprint_network` | The servers here following the same blueprint as this one (its network), in start order, with their state. |  |
+| `blueprint_network_power` | Start, stop, restart or sync every server of a blueprint's network, one at a time in start order (stop in reverse), each waiting for the one before; a restarting server's players wait on the network's fallback server. | yes |
+| `blueprint_dev` | Dev mode for a server linked to a blueprint in a folder on this computer: its plugins come from your own builds (their dev paths), and a change to them or the blueprint's files syncs by itself (restarting it when it runs). |  |
+| `blueprint_settings` | Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only). |  |
+| `blueprint_trust` | Trust a linked server's blueprint, or stop trusting it: a trusted blueprint can sync into a server on this computer (where its plugins run as the user) and sync new commits by itself. | yes |
+<!-- end: tools -->
 
 ## Ask AI about a crash
 

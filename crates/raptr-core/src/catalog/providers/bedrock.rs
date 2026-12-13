@@ -60,6 +60,12 @@ fn pick(links: Links, kind: &str) -> Result<(String, String)> {
         .find(|l| l.kind == kind)
         .map(|l| l.url)
         .ok_or_else(|| Error::Other("Mojang's download list has no Bedrock server".into()))?;
+    // It comes from a list on the internet: only ever over https.
+    if !url.starts_with("https://") {
+        return Err(Error::Other(
+            "Mojang's download list gave a Bedrock address that isn't https".into(),
+        ));
+    }
     let version = version_of(&url).unwrap_or_else(|| "latest".into());
     Ok((version, url))
 }
@@ -99,6 +105,10 @@ mod tests {
         let latest = format!("Bedrock {version}");
         assert!(super::super::newer_build("Bedrock 1.26.66.1", &latest));
         assert!(!super::super::newer_build("Bedrock 1.26.70.2", &latest));
+        // A list pointing at plain http is refused.
+        let text = include_str!("fixtures/bedrock-links.json").replace("https://", "http://");
+        let links: super::Links = serde_json::from_str(&text).unwrap();
+        assert!(super::pick(links, "serverBedrockLinux").is_err());
     }
 
     #[test]

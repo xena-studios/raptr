@@ -81,6 +81,7 @@ config:
         install_pending: None,
         blueprint: None,
         java: None,
+        ask_before_start: false,
     };
     store::save(&paths, &config).unwrap();
     std::fs::write(
@@ -118,4 +119,66 @@ config:
     wait_for(&core, ServerState::Offline, &mut console);
     assert!(console.iter().any(|l| l == "echo: hello"), "{console:#?}");
     assert!(console.iter().any(|l| l == "bye"), "{console:#?}");
+}
+
+/// Installs pull an image's tag again (rebuilt yolks reach servers), but a failed pull
+/// (offline) falls back to the copy here, and a start never waits on one.
+#[test]
+fn images_are_pulled_again_but_the_copy_here_is_used_offline() {
+    if std::env::var_os("RAPTR_DOCKER_TESTS").is_none() {
+        eprintln!("RAPTR_DOCKER_TESTS isn't set; skipping");
+        return;
+    }
+    use bollard::query_parameters::{RemoveImageOptions, TagImageOptionsBuilder};
+    use raptr_core::runtime::docker::{Pull, ensure_image};
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let (docker, _) = raptr_core::runtime::docker::engine::connect_any()
+            .await
+            .unwrap();
+        let base = "ghcr.io/pterodactyl/installers:alpine";
+        ensure_image(&docker, base, None, Pull::IfMissing, |_| {})
+            .await
+            .unwrap();
+        // A tag whose registry doesn't answer: every pull of it fails, as offline.
+        let repo = "localhost:1/raptr-pull-test";
+        let image = format!("{repo}:old");
+        docker
+            .tag_image(
+                base,
+                Some(
+                    TagImageOptionsBuilder::default()
+                        .repo(repo)
+                        .tag("old")
+                        .build(),
+                ),
+            )
+            .await
+            .unwrap();
+        let mut said = Vec::new();
+        let result = ensure_image(&docker, &image, None, Pull::Always, |l| said.push(l)).await;
+        let started = std::time::Instant::now();
+        let background = ensure_image(&docker, &image, None, Pull::InBackground, |_| {}).await;
+        let quick = started.elapsed() < Duration::from_secs(5);
+        let missing = ensure_image(
+            &docker,
+            &format!("{repo}:missing"),
+            None,
+            Pull::Always,
+            |_| {},
+        )
+        .await;
+        let _ = docker
+            .remove_image(&image, None::<RemoveImageOptions>, None)
+            .await;
+        result.unwrap();
+        assert!(
+            !said.iter().any(|l| l.starts_with("Downloading localhost")),
+            "{said:?}"
+        );
+        background.unwrap();
+        assert!(quick, "a start doesn't wait on a pull");
+        assert!(missing.is_err(), "nothing to fall back to");
+    });
 }

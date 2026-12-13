@@ -15,6 +15,7 @@ mod idle;
 pub mod import;
 mod install;
 mod lifecycle;
+pub(crate) use lifecycle::FROM_A_FILE;
 pub mod memory;
 mod network;
 mod players;
@@ -87,8 +88,13 @@ impl<T: Send + 'static> TaskOutput for Option<T> {
 }
 
 /// Past this many waiting events, console lines and stats are dropped (the UI has
-/// stopped listening or is far behind). State changes are never dropped.
+/// stopped listening or is far behind).
 const MAX_QUEUED_LOSSY: usize = 20_000;
+/// The most events that wait at all. Past it, nobody is reading the stream (the desktop
+/// app listens through the control server's tap instead), so new ones are dropped and
+/// memory stays bounded. The room above [`MAX_QUEUED_LOSSY`] keeps state changes for a
+/// reader that's only behind.
+const MAX_QUEUED: usize = MAX_QUEUED_LOSSY + 2_000;
 
 pub(crate) struct Inner {
     /// For spawning from any thread, including the UI's.
@@ -115,6 +121,18 @@ pub(crate) struct Inner {
     /// This `Inner`, for starting background work from `&self` (schedules set off by a
     /// state change).
     me: std::sync::Weak<Inner>,
+    /// Set once this core owns the data folder ([`Core::start_owner_jobs`]).
+    owner: std::sync::atomic::AtomicBool,
+}
+
+/// The data folder's lock, held by its owner (see [`Core::lock_data_folder`]).
+pub(crate) struct FolderLock(#[allow(dead_code)] Option<std::fs::File>);
+
+impl Inner {
+    /// Whether this core owns the data folder (see [`Core::start_owner_jobs`]).
+    pub(crate) fn is_owner(&self) -> bool {
+        self.owner.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 /// A second listener for the core's events, called on the emitting thread: keep it quick.
@@ -145,6 +163,8 @@ struct Entry {
     empty_at: Option<chrono::DateTime<chrono::Local>>,
     /// Who asked for the coming start or stop, for the activity log.
     power_note: Option<state::PowerNote>,
+    /// Its `raptr.toml` couldn't be read at launch: shown, but never saved over.
+    broken: bool,
 }
 
 impl Entry {
@@ -165,8 +185,27 @@ impl Entry {
             empty_since: None,
             empty_at: None,
             power_note: None,
+            broken: false,
         }
     }
+}
+
+/// Why saved settings can't run with their egg: a way of running it doesn't have, or
+/// values its variables refuse. `None` when they fit.
+pub(crate) fn settings_problem(recipe: &Recipe, config: &crate::ServerConfig) -> Option<String> {
+    if !recipe.supports(config.backend) {
+        return Some(format!(
+            "This server's settings say it runs {}, which {} can't. Change it in Settings.",
+            config.backend.label().to_lowercase(),
+            recipe.name
+        ));
+    }
+    recipe.check_values(&config.values).err().map(|e| {
+        format!(
+            "This server's settings don't fit {} ({e}). Fix them in Settings.",
+            recipe.name
+        )
+    })
 }
 
 impl Core {
@@ -175,6 +214,8 @@ impl Core {
         crate::storage::backup::install_tls_provider();
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
+            // Everything Raptr downloads comes over https; a redirect can't drop to http.
+            .https_only(true)
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(30))
             .build()?;
@@ -183,17 +224,33 @@ impl Core {
 
     /// [`Self::new`] with a given HTTP client (tests use one that can't reach anything).
     pub(crate) fn with_http(paths: Paths, http: reqwest::Client) -> Result<Self> {
+        paths.ensure_root()?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("raptr-core")
             .enable_all()
             .build()
             .map_err(Error::io("start runtime", paths.root()))?;
-        remove_stale_staging(&paths);
         let recipes = recipe::load_all(&paths.eggs());
 
         let mut servers = HashMap::new();
-        for config in store::load_all(&paths)? {
+        let (configs, broken) = store::load_all_or_broken(&paths)?;
+        // Shown, so they don't just vanish from the list; nothing saves over their file.
+        for (id, why) in broken {
+            let mut config: ServerConfig =
+                serde_json::from_value(serde_json::json!({ "name": id, "recipe": "" }))
+                    .expect("the smallest settings parse");
+            config.id = id;
+            let message = format!(
+                "Its settings ({}) can't be read ({why}). Fix or replace that file and \
+                 open Raptr again, or delete the server.",
+                store::CONFIG_FILE
+            );
+            let mut entry = Entry::new(config, ServerState::InstallFailed, Some(message));
+            entry.broken = true;
+            servers.insert(entry.config.id.clone(), entry);
+        }
+        for config in configs {
             let mut leftover = false;
             let (state, last_error) = if !recipes.iter().any(|r| r.id == config.recipe) {
                 (
@@ -203,6 +260,15 @@ impl Core {
                         config.recipe
                     )),
                 )
+            } else if let Some(problem) = recipes
+                .iter()
+                .find(|r| r.id == config.recipe)
+                .and_then(|r| settings_problem(r, &config))
+            {
+                // Settings that don't fit the egg (edited by hand, or by what the server
+                // runs) never reach a start.
+                tracing::warn!("{}: {problem}", config.id);
+                (ServerState::InstallFailed, Some(problem))
             } else if let Some(pending) = &config.install_pending {
                 (ServerState::InstallFailed, Some(pending.message()))
             } else if config.installed.is_none() {
@@ -222,6 +288,10 @@ impl Core {
                          (PID {pid}) may still be running. End it before starting the server again."
                     )),
                 )
+            } else if let Some(message) =
+                crate::storage::backup::restore_cut_short(&paths, &config.id)
+            {
+                (ServerState::Crashed, Some(message))
             } else {
                 (ServerState::Offline, None)
             };
@@ -230,7 +300,7 @@ impl Core {
             servers.insert(entry.config.id.clone(), entry);
         }
 
-        let (tx, rx) = async_channel::unbounded();
+        let (tx, rx) = async_channel::bounded(MAX_QUEUED);
         let dbs = crate::databases::store::Dbs::load(&paths)?;
         let app_settings = crate::storage::settings::load(&paths);
         let keep_awake = app_settings.keep_awake;
@@ -242,6 +312,7 @@ impl Core {
         );
         let inner = Arc::new_cyclic(|me| Inner {
             me: me.clone(),
+            owner: Default::default(),
             awake: crate::runtime::awake::KeepAwake::new(keep_awake),
             stats_wake: tokio::sync::Notify::new(),
             dbs,
@@ -262,15 +333,7 @@ impl Core {
             recent: Default::default(),
         });
         runtime.spawn(stats::run(inner.clone()));
-        runtime.spawn(crate::schedules::scheduler(inner.clone()));
-        runtime.spawn(blueprint::watcher(inner.clone()));
-        runtime.spawn(blueprint::dev_watcher(inner.clone()));
         runtime.spawn(find_orphan_containers(inner.clone()));
-        // Database hosts' daily dumps (it does nothing while there are none).
-        {
-            let _guard = runtime.enter();
-            crate::databases::dumps::ensure_schedule(&inner);
-        }
         Ok(Self {
             inner,
             runtime: Arc::new(runtime),
@@ -278,8 +341,64 @@ impl Core {
         })
     }
 
+    /// Takes the data folder's lock (`<data>/owner.lock`), held until the returned value
+    /// is dropped. `None` while another process holds it. Where the file system can't
+    /// lock, it goes ahead without one (the control endpoint still decides the owner).
+    pub(crate) fn lock_data_folder(&self) -> Option<FolderLock> {
+        let path = self.inner.paths.root().join("owner.lock");
+        let _ = std::fs::create_dir_all(self.inner.paths.root());
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(e) => {
+                tracing::warn!("couldn't open {}: {e}", path.display());
+                return Some(FolderLock(None));
+            }
+        };
+        match file.try_lock() {
+            Ok(()) => Some(FolderLock(Some(file))),
+            Err(std::fs::TryLockError::WouldBlock) => None,
+            Err(std::fs::TryLockError::Error(e)) => {
+                tracing::warn!("couldn't lock {}: {e}", path.display());
+                Some(FolderLock(None))
+            }
+        }
+    }
+
+    /// Starts what only the data folder's owner runs: schedules and emptying the trash,
+    /// blueprint watching, database hosts' launch check and daily dumps, the playit.gg
+    /// agent, and clearing what an earlier run left in `tmp/`. `control::Server::start`
+    /// calls it once it owns the folder; a CLI command's own core never does, so it can't
+    /// undo or delete what the owner is doing. Later calls do nothing.
+    pub fn start_owner_jobs(&self) {
+        use std::sync::atomic::Ordering;
+        if self.inner.owner.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        remove_stale_staging(&self.inner.paths);
+        self.inner.playit.take_ownership();
+        let inner = &self.inner;
+        self.runtime
+            .spawn(crate::schedules::scheduler(inner.clone()));
+        self.runtime.spawn(blueprint::watcher(inner.clone()));
+        self.runtime.spawn(blueprint::dev_watcher(inner.clone()));
+        // Router forwards left from a Raptr that didn't get to take them away.
+        if lock(&inner.servers).values().any(|e| e.config.upnp) {
+            self.runtime
+                .spawn(crate::integrations::network::clean_stale());
+        }
+        // Database hosts' daily dumps (it does nothing while there are none).
+        let _guard = self.runtime.enter();
+        crate::databases::dumps::ensure_schedule(inner);
+    }
+
     /// The event stream. Every event goes to exactly one receiver, so the app should
-    /// have a single listener.
+    /// have a single listener. Events wait for it up to a bound, then are dropped.
     pub fn events(&self) -> async_channel::Receiver<Event> {
         self.events.clone()
     }
@@ -447,6 +566,15 @@ impl Core {
         }
         self.inner.playit.shutdown();
         self.inner.awake.release();
+        // The router forwards this Raptr made go too (a stopped server's are being taken
+        // away already, in the background, which quitting would cut short).
+        let rt = self.inner.rt.clone();
+        let _ = std::thread::spawn(move || {
+            rt.block_on(crate::integrations::network::unforward_all(
+                Duration::from_secs(3),
+            ))
+        })
+        .join();
         // Give killed processes a moment to be reaped.
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < deadline && self.running_count() > 0 {
@@ -470,8 +598,9 @@ impl Entry {
     }
 }
 
-/// At startup: removes unpacked imports and world uploads (`tmp/import-<pid>…`,
-/// `tmp/world-upload-<pid>-…`) left behind when Raptr quit or an install was stopped.
+/// At startup: removes unpacked imports, world uploads and backups' database dumps
+/// (`tmp/import-<pid>…`, `tmp/world-upload-<pid>-…`, `tmp/backup-<pid>-…`) left behind
+/// when Raptr quit or an install was stopped.
 /// Ones whose process still runs (another Raptr on the same data folder) are kept.
 /// Half-unpacked downloads (`tmp/java-*-extract`, `tmp/extract-*`) and half-finished
 /// ones (`*.part`) go too.
@@ -493,7 +622,7 @@ fn remove_stale_staging(paths: &Paths) {
             };
             continue;
         }
-        let Some(rest) = ["import-", "world-upload-"]
+        let Some(rest) = ["import-", "world-upload-", "backup-"]
             .iter()
             .find_map(|prefix| name.strip_prefix(prefix))
         else {

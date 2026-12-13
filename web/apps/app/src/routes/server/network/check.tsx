@@ -87,7 +87,7 @@ export function CheckSection({
   return (
     <Section
       title="Connection check"
-      description="Follows the way in step by step and stops at whatever's in the way."
+      description="Follows the way in step by step and stops at whatever's in the way. For Minecraft, the last step sends your internet address and the server's port to mcsrvstat.us, a public service, so it can try joining."
       actions={
         r && (
           <Button size="sm" variant="ghost" onClick={onRun} disabled={check.isFetching}>
@@ -108,7 +108,7 @@ export function CheckSection({
             <Stethoscope className="size-5 text-muted-foreground" />
             <p className="flex-1 text-sm text-pretty text-muted-foreground">
               {check.isFetching
-                ? "Checking… It asks a public service to try joining, so it takes a few seconds."
+                ? "Checking… It asks mcsrvstat.us to try joining, so it takes a few seconds."
                 : "Check the connection (above) to see what's in the way. It checks the server, this computer's firewall, your router and the internet, in that order."}
             </p>
           </div>

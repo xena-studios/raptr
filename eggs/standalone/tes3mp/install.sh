@@ -52,7 +52,7 @@ if [ "$want" = latest ]; then
 else
     tags="tes3mp-${want#tes3mp-}"
 fi
-tag= asset=
+tag='' asset=''
 for t in $tags; do
     a=$(gh-release assets "$repo" "$t" 2>/dev/null | awk '$1 ~ /^tes3mp-server-GNU\+Linux-x86_64-release-.*\.tar\.gz$/ { print $1; exit }') || true
     if [ -n "$a" ]; then tag=$t asset=$a; break; fi

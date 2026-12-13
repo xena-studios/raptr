@@ -26,7 +26,7 @@ Rules throughout:
   change freely. The **data folder** doesn't: from 0.1 people have real servers
   in it, so every change to stored state comes with a migration and a test. From 1.0 all
   of them are promises: versioned, with migrations.
-- Supported systems: macOS 12+ (Apple Silicon and Intel), Windows 10 (1809+) and 11,
+- Supported systems: macOS 12.3+ (Apple Silicon and Intel), Windows 10 (1809+) and 11,
   Linux x64 with WebKitGTK 4.1 (Ubuntu 22.04+, Debian 12+, Fedora 38+).
 
 ---
@@ -156,15 +156,24 @@ Before the protocol, because its types (server types, "run in", create) depend o
 2. **Domains:** `raptr.dev` and `raptr.games`; trademark search for "Raptr".
 3. **Signing secrets:** Apple Developer ID and notarisation (`APPLE_CERTIFICATE`,
    `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`,
-   `APPLE_TEAM_ID`), Windows code signing (`WINDOWS_CERTIFICATE`,
-   `WINDOWS_CERTIFICATE_PASSWORD`), and the updater key: `pnpm tauri signer generate`,
+   `APPLE_TEAM_ID`); without them the Mac app is ad-hoc signed. Windows code signing:
+   CAs no longer hand out `.pfx` files (keys live on an HSM since 2023), so use Azure
+   Trusted Signing: an account and certificate profile, and an app registration with
+   the signer role; its `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`
+   as secrets, and `AZURE_SIGNING_ENDPOINT` (e.g. `https://eus.codesigning.azure.net`),
+   `AZURE_SIGNING_ACCOUNT` and `AZURE_SIGNING_PROFILE` as variables. (A `.pfx` still
+   works: `WINDOWS_CERTIFICATE`, base64, and `WINDOWS_CERTIFICATE_PASSWORD`.) With
+   neither, the installer is unsigned. And the updater key: `pnpm tauri signer generate`,
    the private key and its password as `TAURI_SIGNING_PRIVATE_KEY` and
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets, the public key as the
-   `RAPTR_UPDATER_PUBKEY` variable.
+   `RAPTR_UPDATER_PUBKEY` variable (the release checks one signature against it).
 4. **playit.gg:** confirm launching their downloaded agent is fine.
 5. **Test** on real Windows and Linux machines (and measure the budgets there,
    [docs/PERFORMANCE.md](PERFORMANCE.md)).
-6. **Yolks:** run `yolks.yml`, then pin each egg's image to the published digest.
+6. **Yolks:** run `yolks.yml`, then pin each egg's image to the published digest. Make
+   the three GHCR packages public (`raptr-yolks`, `raptr-installers`, `raptr-steamcmd`:
+   Package settings → Change visibility); packages first pushed while the repository
+   was private stay private, and `yolks.yml` fails until anyone can pull them.
 7. **Ship:** turn on private vulnerability reporting, tag `v0.1.0` (the release
    workflow makes the draft with `docs/releases/v0.1.0.md`), publish the
    draft (which points the

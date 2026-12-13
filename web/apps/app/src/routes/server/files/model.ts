@@ -29,6 +29,18 @@ export const sortEntries = (list: FileEntry[]) =>
   [...list].sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || collator.compare(a.name, b.name));
 
 /** After a change: every listing of the server, and its trash. */
+/** Does `work` to each item, all of them even when some fail; then throws, saying how
+ *  many failed and why the first did, if any did. */
+export async function eachOf<T>(items: T[], work: (item: T) => Promise<unknown>): Promise<void> {
+  const results = await Promise.allSettled(items.map(work));
+  const failed = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed.length === 0) return;
+  const first = failed[0]?.reason;
+  const why = first instanceof Error ? first.message : String(first);
+  if (items.length === 1 || failed.length === items.length) throw first;
+  throw new Error(`${failed.length} of ${items.length} weren't done: ${why}`);
+}
+
 export function refreshFiles(id: string) {
   void queryClient.invalidateQueries({ queryKey: ["files", id] });
   void queryClient.invalidateQueries({ queryKey: ["trash", id] });

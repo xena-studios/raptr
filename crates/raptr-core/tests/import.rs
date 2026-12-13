@@ -32,6 +32,7 @@ fn import_as_fake(
 ) -> String {
     let mut new = plan.new.clone();
     new.recipe = "fake-native".into();
+    new.trust_native = true;
     let id = core.create_imported(plan, new).unwrap();
     wait_for(core, ServerState::Offline, &mut Vec::new());
     id

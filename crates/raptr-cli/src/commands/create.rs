@@ -53,6 +53,14 @@ pub(crate) fn create(core: &Core, args: &[String]) -> Result<()> {
         None => core.egg_recipe(egg, backend)?,
     };
     let recipe_id = recipe.id.as_str();
+    // An imported egg's own commands, run on this computer: say what they are first.
+    let trust_native = match core.native_egg_warning(&recipe) {
+        Some(warning) if !args.iter().any(|a| a == "--trust-native") => {
+            bail!("{warning} If you do, add --trust-native.")
+        }
+        Some(_) => true,
+        None => false,
+    };
     let accepted = args.iter().any(|a| a == "--accept-eula");
     if let Some(eula) = recipe.eula.filter(|_| !accepted) {
         bail!(
@@ -81,6 +89,7 @@ pub(crate) fn create(core: &Core, args: &[String]) -> Result<()> {
         backend,
         modpack: None,
         loader_version: None,
+        trust_native,
     };
     let id = match preset {
         Some(preset) => core.create_from_preset(&preset.id, new)?,
@@ -187,6 +196,7 @@ pub(crate) fn library(core: &Core, args: &[String]) -> Result<()> {
         backend,
         modpack: None,
         loader_version: None,
+        trust_native: false,
     };
     let id = core.create_from_library(id, new)?;
     wait_installed(core, &id)
@@ -292,6 +302,7 @@ pub(crate) fn modpack(core: &Core, args: &[String]) -> Result<()> {
                 backend: None,
                 modpack: Some(plan.modpack.clone()),
                 loader_version: Some(plan.loader_version.clone()),
+                trust_native: false,
             })?;
             wait_installed(core, &id)?;
         }

@@ -79,6 +79,8 @@ interface FakeServer {
   blueprintSecrets?: Record<string, string>;
   /** Its syncs, newest first. */
   blueprintReleases?: Result<"blueprint_releases">;
+  /** It runs in a container (made from a blueprint not trusted). */
+  inContainer?: boolean;
 }
 
 /** The fake blueprint's branch: its newest commit and the ones before it. */
@@ -1100,6 +1102,7 @@ export class FakeEngine implements Transport {
       latest: null,
       behind: false,
       dev: false,
+      trusted: false,
       databases: [],
     };
   }
@@ -1179,6 +1182,9 @@ export class FakeEngine implements Transport {
         { name: "FORWARDING_SECRET", ask: null, optional: false, generate: true, set: true },
       ],
       settings: synced === commit ? [] : ["Memory: 4096 → 6144 MB"],
+      once: synced === commit ? [] : ["lp group default permission set essentials.home true"],
+      trusted: s.blueprint?.trusted ?? false,
+      runs_here: !s.inContainer,
       databases: blueprintDatabases(s.blueprint?.repo).flatMap((d) =>
         this.databases.blueprintPreview(
           blueprintTitle(s.blueprint?.repo ?? ""),
@@ -1953,6 +1959,7 @@ export class FakeEngine implements Transport {
       return { reset: world ?? "world", note: "A backup was made first." };
     },
     subscribe: () => ({ subscribed: true, method: "event" }),
+    unsubscribe: () => ({ subscribed: false, method: "event" }),
     world_seed: ({ seed }) => ({ seed, note: "The seed only affects worlds made from now on." }),
 
     // Server settings
@@ -2568,9 +2575,16 @@ export class FakeEngine implements Transport {
     blueprint_servers: ({ repo }) => {
       if (repo.includes("missing"))
         throw new RpcError(ErrorCode.Failed, "Git: repository not found");
-      return { servers: ["game", "proxy"] };
+      return {
+        servers: ["game", "proxy"],
+        plugins: ["viaversion", "luckperms"],
+        repo_eggs: [],
+        once: true,
+        local: repo.startsWith("/") || repo.startsWith("~"),
+        containers: true,
+      };
     },
-    blueprint_link: ({ id, repo, ref, path, server, sync_before_start }) => {
+    blueprint_link: ({ id, repo, ref, path, server, sync_before_start, trusted }) => {
       const s = this.server(id);
       if (!["game", "proxy"].includes(server))
         throw new RpcError(
@@ -2591,6 +2605,7 @@ export class FakeEngine implements Transport {
         latest: null,
         behind: false,
         dev: false,
+        trusted: trusted ?? false,
         databases: [],
       };
       return this.blueprintPreview(s);
@@ -2606,6 +2621,11 @@ export class FakeEngine implements Transport {
     blueprint_sync: ({ id, restart }) => {
       const s = this.linked(id);
       const link = s.blueprint as NonNullable<FakeServer["blueprint"]>;
+      if (!link.trusted && !s.inContainer)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "This server runs on this computer, and its blueprint isn't trusted: its jars and plugins would run as you. Trust the blueprint (Settings → Blueprint) if it's yours or you trust whoever made it.",
+        );
       if (!s.blueprintSecrets?.DB_PASSWORD)
         throw new RpcError(ErrorCode.Failed, "Fill in its secrets first: DB_PASSWORD.");
       if (s.state === "running" && !restart) {
@@ -2666,6 +2686,7 @@ export class FakeEngine implements Transport {
           latest: null,
           behind: false,
           dev: false,
+          trusted: true,
           databases: [],
         };
       if (link) s.blueprintSecrets = { ...s.blueprintSecrets, DB_PASSWORD: "kept" };
@@ -2681,6 +2702,7 @@ export class FakeEngine implements Transport {
         plugins: ["luckperms v5.5.95-bukkit", "viaversion 5.12.3"],
         jars: ["OurOwn.jar"],
         secrets: ["LUCKPERMS_PASSWORD (password in plugins/LuckPerms/config.yml)"],
+        left_out: [],
         linked: !!link,
       };
     },
@@ -2688,10 +2710,25 @@ export class FakeEngine implements Transport {
       const s = this.linked(id);
       const link = s.blueprint as NonNullable<FakeServer["blueprint"]>;
       if (sync_before_start != null) link.sync_before_start = sync_before_start;
+      if (auto === "next_start" && !link.trusted)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "Syncing new commits by itself skips the preview, so it's only for a blueprint you trust.",
+        );
       if (auto) link.auto = auto;
       return this.blueprintStatus(s);
     },
-    blueprint_create: ({ repo, ref, path, servers, accept_eula }) => {
+    blueprint_trust: ({ id, trusted }) => {
+      const s = this.linked(id);
+      const link = s.blueprint as NonNullable<FakeServer["blueprint"]>;
+      link.trusted = trusted;
+      if (!trusted) {
+        if (link.auto === "next_start") link.auto = "notify";
+        link.dev = false;
+      }
+      return this.blueprintStatus(s);
+    },
+    blueprint_create: ({ repo, ref, path, servers, accept_eula, trusted }) => {
       if (repo.includes("missing"))
         throw new RpcError(ErrorCode.Failed, "Git: repository not found");
       if (!accept_eula)
@@ -2728,8 +2765,10 @@ export class FakeEngine implements Transport {
           latest: null,
           behind: false,
           dev: false,
+          trusted: trusted ?? false,
           databases: [],
         };
+        s.inContainer = !trusted;
         // Installed, then synced: the blueprint's databases are made and linked.
         this.later(1200, () => {
           this.setState(id, "stopped");
@@ -2784,6 +2823,11 @@ export class FakeEngine implements Transport {
         throw new RpcError(
           ErrorCode.Failed,
           "Dev mode is for a blueprint in a folder on this computer (your checkout).",
+        );
+      if (on && !link.trusted)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "Dev mode syncs your changes without the preview, so trust the blueprint first.",
         );
       link.dev = on;
       return this.blueprintStatus(s);

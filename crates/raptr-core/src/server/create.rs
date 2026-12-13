@@ -35,7 +35,43 @@ impl Core {
     /// Returns the recipe and what changed on the way in.
     pub fn import_egg(&self, path: &Path) -> Result<(Recipe, Vec<String>)> {
         let imported = eggs::read_any(path).map_err(Error::InvalidState)?;
-        self.save_imported(imported)
+        self.save_imported(imported, true)
+    }
+
+    /// [`Self::import_egg`] for an egg from somewhere the user didn't pick it from (a
+    /// blueprint's repo): its `native:` block is dropped, so it only ever runs in a
+    /// container.
+    pub(crate) fn import_egg_contained(&self, path: &Path) -> Result<(Recipe, Vec<String>)> {
+        let imported = eggs::read_any(path).map_err(Error::InvalidState)?;
+        self.save_imported(imported, false)
+    }
+
+    /// What a server from an imported egg's `native:` block runs on this computer, to
+    /// show the user before they make one; `None` for any other server type.
+    pub fn native_egg_warning(&self, recipe: &Recipe) -> Option<String> {
+        let egg = recipe.id.strip_suffix("-native")?;
+        if crate::catalog::recipe::is_built_in(&recipe.id)
+            || !self
+                .inner
+                .paths
+                .eggs()
+                .join(egg)
+                .join(eggs::EGG_FILE)
+                .is_file()
+        {
+            return None;
+        }
+        let env = if recipe.env.is_empty() {
+            String::new()
+        } else {
+            let pairs: Vec<String> = recipe.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            format!(" with {}", pairs.join(", "))
+        };
+        Some(format!(
+            "{} runs on this computer, outside a container, as you. It starts with `{}`{env}. \
+             Only make it if you trust where the egg came from.",
+            recipe.name, recipe.startup.command
+        ))
     }
 
     /// Imports an egg from a web address (`https://`, a Pterodactyl or Pelican egg file).
@@ -80,15 +116,22 @@ impl Core {
             let text = String::from_utf8(body)
                 .map_err(|_| Error::InvalidState("That file isn't an egg.".into()))?;
             let imported = eggs::ptdl::import(&text).map_err(Error::InvalidState)?;
-            core.save_imported(imported)
+            core.save_imported(imported, true)
         })
     }
 
     /// Saves an imported egg as `<data>/eggs/<id>/` and makes its server types
     /// available: in a container as `<id>`, on this computer as `<id>-native`. Returns
     /// the first of them and what changed on the way in.
-    fn save_imported(&self, imported: eggs::ptdl::Imported) -> Result<(Recipe, Vec<String>)> {
-        let id = eggs::compile::imported_id(&imported.egg);
+    fn save_imported(
+        &self,
+        mut imported: eggs::ptdl::Imported,
+        allow_native: bool,
+    ) -> Result<(Recipe, Vec<String>)> {
+        if !allow_native {
+            imported.egg.native = None;
+        }
+        let id = self.free_egg_id(&imported);
         let mut notes = imported.notes;
         let mut made = Vec::new();
         if !imported.egg.docker_images.is_empty() {
@@ -131,6 +174,35 @@ impl Core {
             first.get_or_insert(registered);
         }
         Ok((first.expect("one was made"), notes))
+    }
+
+    /// The id for an imported egg: from its name, with "-2", "-3", … when another egg
+    /// already has it. The same egg again keeps its id (an update replaces it).
+    fn free_egg_id(&self, imported: &eggs::ptdl::Imported) -> String {
+        let base = eggs::compile::imported_id(&imported.egg);
+        let dir = self.inner.paths.eggs();
+        (1..)
+            .map(|n| {
+                if n == 1 {
+                    base.clone()
+                } else {
+                    format!("{base}-{n}")
+                }
+            })
+            .find(|id| {
+                let folder = dir.join(id);
+                let taken = folder.exists()
+                    || dir.join(format!("{id}.json")).exists()
+                    || crate::catalog::recipe::is_built_in(id)
+                    || crate::catalog::recipe::is_built_in(
+                        &crate::catalog::recipe::imported_native_id(id),
+                    );
+                !taken
+                    || eggs::read_folder(&folder).is_ok_and(|(egg, install)| {
+                        egg == imported.egg && install.as_deref() == imported.install.as_deref()
+                    })
+            })
+            .expect("some id is free")
     }
 
     // ---- The server library (see `catalog::library`) ----
@@ -219,6 +291,7 @@ impl Core {
                 "There's no egg called {egg}; search the library or import one."
             )));
         }
+        let backend = imported_backend(backend, container.is_some());
         let chosen = match self.pick_backend(egg, native.is_some(), container.is_some(), backend)? {
             BackendKind::Native => native,
             BackendKind::Docker => container,
@@ -236,7 +309,8 @@ impl Core {
             return self.create_from_library(egg, new);
         }
         let (native, container) = self.imported_runtimes(egg);
-        let backend = self.pick_backend(egg, native.is_some(), container.is_some(), new.backend)?;
+        let wanted = imported_backend(new.backend, container.is_some());
+        let backend = self.pick_backend(egg, native.is_some(), container.is_some(), wanted)?;
         new.recipe = match backend {
             BackendKind::Native => native,
             BackendKind::Docker => container,
@@ -367,6 +441,12 @@ impl Core {
                 recipe.name
             )));
         }
+        if let Some(warning) = self
+            .native_egg_warning(&recipe)
+            .filter(|_| !new.trust_native)
+        {
+            return Err(Error::InvalidState(warning));
+        }
         let values = recipe.check_values(&new.values)?;
         let backend = new.backend.unwrap_or(recipe.backends[0]);
         if !recipe.supports(backend) {
@@ -399,6 +479,7 @@ impl Core {
             install_pending: None,
             blueprint: None,
             java: None,
+            ask_before_start: false,
         };
         store::save(&self.inner.paths, &config)?;
         let _ = crate::integrations::agent_guide::write_guide(&self.inner.paths, &config, &recipe);
@@ -410,4 +491,10 @@ impl Core {
         self.inner.emit(Event::ServersChanged);
         Ok(id)
     }
+}
+
+/// How a server from an imported egg runs when nobody said: in its container when it
+/// has one. Its `native:` block runs as the user, so it's only ever picked on purpose.
+fn imported_backend(wanted: Option<BackendKind>, container: bool) -> Option<BackendKind> {
+    wanted.or(container.then_some(BackendKind::Docker))
 }

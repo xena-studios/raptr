@@ -50,8 +50,15 @@ variables:
   env_variable: ADMIN_PASSWORD
   rules: nullable|string|max:60|regex:/^[^"]*$/
 raptr:
+  arch:
+  - amd64
+  - arm64
   port:
     default: 28801
     protocol: udp
+  source:
+    repo: xena-studios/raptr
+    path: eggs/standalone/red-eclipse
+  license: MIT
   credits:
   - Written for Raptr.

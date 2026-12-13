@@ -51,8 +51,13 @@ upstream support ends.
   with GitHub's SHA-256s, and `gh-release download <owner/repo> <tag>
   <asset> <file>` downloads one and checks it.
 - **Has nothing to install at start:** curl, git, jq, and the runtime are
-  in the image. `raptr-installers` has what install scripts use, so no
-  script runs `apt-get`.
+  in the image. `raptr-installers` has what most install scripts use. A few
+  run `apt-get` in the install container, which is thrown away afterwards:
+  some download Debian packages and keep only the libraries the server
+  needs in its folder (Mosquitto, ZNC, Prosody, NadekoBot, OpenArena,
+  Freeciv), and some install a tool they need: a compiler to build the
+  server from source (Luanti, Odamex, One Hour One Life, Simutrans), or
+  7-Zip (SPT).
 
 ## Changing them
 

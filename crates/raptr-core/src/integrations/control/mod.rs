@@ -191,6 +191,8 @@ pub struct Server {
     _stop: watch::Sender<()>,
     endpoint: PathBuf,
     ctx: Arc<Ctx>,
+    /// The data folder's lock, let go with the server.
+    _lock: crate::server::FolderLock,
 }
 
 /// How many events a subscriber may fall behind before it's told it lagged.
@@ -239,6 +241,13 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.endpoint);
+        // The private folder a long data folder's socket was in (when it's empty).
+        #[cfg(unix)]
+        if let Some(folder) = self.endpoint.parent()
+            && folder != self.ctx.core.paths().root()
+        {
+            let _ = std::fs::remove_dir(folder);
+        }
     }
 }
 
@@ -250,9 +259,13 @@ impl Server {
     /// [`StartError::AlreadyRunning`] when another live owner answers there.
     /// `on_show` handles `show_window` (the app brings its window forward).
     pub fn start(core: &Core, on_show: Option<Hook>) -> Result<Server, StartError> {
+        // The lock first: a second owner is refused even if it races this one to the
+        // endpoint.
+        let lock = core.lock_data_folder().ok_or(StartError::AlreadyRunning)?;
         let listener = bind(core.paths())?;
-        // This process owns the data folder now: it alone runs the playit agent.
-        core.inner.playit.take_ownership();
+        // This process owns the data folder now: it alone runs the playit agent, the
+        // schedules and the other background jobs.
+        core.start_owner_jobs();
         let (stop_tx, stop) = watch::channel(());
         let consoles = Arc::new(Consoles::default());
         let (events, _) = broadcast::channel(EVENT_BUFFER);
@@ -279,6 +292,7 @@ impl Server {
             _stop: stop_tx,
             endpoint: listener.endpoint,
             ctx,
+            _lock: lock,
         })
     }
 }
@@ -300,13 +314,7 @@ fn bind(paths: &Paths) -> Result<Bound, StartError> {
     let io = |e: std::io::Error| StartError::Io(e.to_string());
     std::fs::create_dir_all(paths.root()).map_err(io)?;
     let path = socket_path(paths);
-    // macOS allows 104 bytes in a socket path, Linux 108.
-    if path.as_os_str().len() > 100 {
-        return Err(StartError::Io(format!(
-            "the data folder's path is too long for a socket ({}); set RAPTR_HOME to a shorter one",
-            path.display()
-        )));
-    }
+    socket_folder(paths, &path).map_err(|e| StartError::Io(e.to_string()))?;
     if path.exists() {
         if UnixStream::connect(&path).is_ok() {
             return Err(StartError::AlreadyRunning);
@@ -337,8 +345,14 @@ fn bind(paths: &Paths) -> Result<Bound, StartError> {
     let token = random_token();
     let endpoint = paths.root().join(ENDPOINT_FILE);
     let body = json!({ "port": port, "token": token, "pid": std::process::id() });
-    // The data folder is in the user's own profile, which other users can't read.
+    // The data folder is normally in the user's own profile, which other users can't
+    // read. Elsewhere (RAPTR_HOME), the token's file is made readable by this user only.
+    // (Before the token is in it.)
     let tmp = endpoint.with_extension("json.tmp");
+    std::fs::write(&tmp, "").map_err(io)?;
+    if !paths.in_user_profile() {
+        only_this_user(&tmp).map_err(io)?;
+    }
     std::fs::write(&tmp, body.to_string()).map_err(io)?;
     std::fs::rename(&tmp, &endpoint).map_err(io)?;
     Ok(Bound {
@@ -346,6 +360,32 @@ fn bind(paths: &Paths) -> Result<Bound, StartError> {
         endpoint,
         token: Some(token),
     })
+}
+
+/// Takes away everyone's access to `file` but this user's (Windows' `icacls`).
+#[cfg(not(unix))]
+fn only_this_user(file: &std::path::Path) -> std::io::Result<()> {
+    let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+        (Ok(domain), Ok(name)) if !domain.is_empty() => format!("{domain}\\{name}"),
+        (_, Ok(name)) => name,
+        _ => return Err(std::io::Error::other("couldn't tell who you are")),
+    };
+    let mut icacls = std::process::Command::new("icacls");
+    icacls
+        .arg(file)
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(format!("{user}:F"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut icacls, 0x0800_0000);
+    if icacls.status()?.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            "couldn't make control.json private (icacls failed)",
+        ))
+    }
 }
 
 /// 128 random-enough bits from the standard library's seeded hasher (no `rand`).
@@ -368,9 +408,49 @@ fn random_token() -> String {
     out
 }
 
+/// The longest socket path that works everywhere: macOS allows 104 bytes, Linux 108.
+#[cfg(unix)]
+const MAX_SOCKET_PATH: usize = 100;
+
+/// Where the socket is: `<data>/control.sock`, or, when that path is too long for a
+/// socket, `control.sock` in a folder only this user can open, in `$XDG_RUNTIME_DIR`
+/// (or `/tmp`), named by a hash of the data folder so every client finds it.
 #[cfg(unix)]
 fn socket_path(paths: &Paths) -> PathBuf {
-    paths.root().join(SOCKET_FILE)
+    let path = paths.root().join(SOCKET_FILE);
+    if path.as_os_str().len() <= MAX_SOCKET_PATH {
+        return path;
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    short_socket_dir(paths.root(), runtime.as_deref()).join(SOCKET_FILE)
+}
+
+/// [`socket_path`]'s folder for a data folder whose own path is too long.
+#[cfg(unix)]
+fn short_socket_dir(root: &std::path::Path, runtime_dir: Option<&std::path::Path>) -> PathBuf {
+    use sha2::{Digest as _, Sha256};
+    // The same folder however the data folder was named (a relative path, a symlink).
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let hash = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    let name: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let base = runtime_dir
+        .filter(|d| d.is_absolute() && d.is_dir())
+        .map(std::path::Path::to_path_buf)
+        .filter(|d| d.as_os_str().len() + 40 <= MAX_SOCKET_PATH)
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join(format!("raptr-{name}"))
+}
+
+/// Makes the socket's folder when it isn't the data folder, and checks it's this
+/// user's own and closed to others (`/tmp` is shared with every user).
+#[cfg(unix)]
+fn socket_folder(paths: &Paths, socket: &std::path::Path) -> crate::Result<()> {
+    match socket.parent() {
+        Some(folder) if folder != paths.root() => {
+            crate::storage::paths::private_folder(folder, paths.root())
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(unix)]
@@ -631,6 +711,18 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
             )));
             json!(proto::Subscribed {
                 subscribed: true,
+                method: "event".into(),
+            })
+        });
+        return reply(id, result);
+    }
+    if method == "unsubscribe" {
+        let result = methods::parse::<proto::NoParams>(&params).map(|_| {
+            if let Some(old) = conn.subscription.take() {
+                old.abort();
+            }
+            json!(proto::Subscribed {
+                subscribed: false,
                 method: "event".into(),
             })
         });

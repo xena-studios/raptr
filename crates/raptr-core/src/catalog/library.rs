@@ -454,16 +454,41 @@ pub fn by_steam_app(app_id: u32) -> Option<&'static str> {
 /// The recipe an egg in the library makes (always the egg's, never the built-in's).
 pub fn recipe(id: &str) -> Result<Recipe, String> {
     let egg = egg(id)?;
-    egg::compile(
-        &egg,
-        install_script(id, &egg),
-        Some(LibraryHints {
-            id,
-            default_port: default_port(id).0,
-            protocol: default_port(id).1,
-        }),
-    )
-    .map_err(|e| format!("{id}: {e}"))
+    egg::compile(&egg, install_script(id, &egg), Some(hints(id))).map_err(|e| format!("{id}: {e}"))
+}
+
+/// What the library knows about its egg `id` (`minecraft/paper`) beyond the egg.
+pub fn hints(id: &str) -> LibraryHints<'_> {
+    let (default_port, protocol) = default_port(id);
+    LibraryHints {
+        id,
+        default_port,
+        protocol,
+    }
+}
+
+/// The library id of an egg from the library: by its `raptr.source.path`
+/// (`eggs/steam/valheim`), or by the folder it's in (`…/eggs/steam/valheim`).
+pub fn id_of(egg: &Egg, folder: Option<&std::path::Path>) -> Option<&'static str> {
+    let from_source = egg
+        .raptr
+        .source
+        .as_ref()
+        .and_then(|s| s.path.strip_prefix("eggs/"))
+        .map(|p| p.trim_end_matches('/').to_string());
+    let from_folder = folder.and_then(|dir| {
+        let mut parts = dir
+            .components()
+            .rev()
+            .map(|c| c.as_os_str().to_string_lossy());
+        let name = parts.next()?;
+        let category = parts.next()?;
+        Some(format!("{category}/{name}"))
+    });
+    [from_source, from_folder]
+        .into_iter()
+        .flatten()
+        .find_map(|id| ids().find(|known| *known == id))
 }
 
 #[cfg(test)]
@@ -541,6 +566,21 @@ mod tests {
         ] {
             assert!(formats.contains_key(&format!("{format:?}")), "{format:?}");
         }
+    }
+
+    /// What `raptr egg check` finds: both sides compile, start commands only use values
+    /// the egg has and never hand them to a shell, images are image names, and ports
+    /// don't clash.
+    #[test]
+    fn every_egg_passes_the_checks() {
+        let mut problems = Vec::new();
+        for id in ids() {
+            let egg = egg(id).unwrap();
+            for problem in egg::lint::problems(&egg, install_script(id, &egg), Some(hints(id))) {
+                problems.push(format!("{id}: {problem}"));
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
     }
 
     #[test]
@@ -653,6 +693,23 @@ mod tests {
         assert_eq!(ark.admin_ports(&values), [27020]);
         assert!(ark.ports(&values).iter().any(|(p, _)| *p == 27020));
         assert!(!ark.public_ports(&values).iter().any(|(p, _)| *p == 27020));
+        // Web admin panels, remote APIs and query consoles stay on this computer too.
+        for (id, admin) in [
+            ("standalone/fivem", &[40120][..]),
+            ("steam/killing-floor-2", &[8080]),
+            ("steam/space-engineers", &[8080]),
+            ("voice/teamspeak6", &[10022, 10080, 10443]),
+        ] {
+            let recipe = recipe(id).unwrap();
+            let values = recipe.default_values();
+            assert_eq!(recipe.admin_ports(&values), admin, "{id}");
+            let public = recipe.public_ports(&values);
+            assert!(!public.is_empty(), "{id}");
+            assert!(!public.iter().any(|(p, _)| admin.contains(p)), "{id}");
+        }
+        // Git over SSH is for everyone who clones, like the web page.
+        let gitea = recipe("software/gitea").unwrap();
+        assert!(gitea.admin_ports(&gitea.default_values()).is_empty());
         // Small games keep 2 GB; anything else stops in 30 seconds.
         let terraria = recipe("standalone/terraria").unwrap();
         assert_eq!(memory(&terraria), 2048);

@@ -71,8 +71,21 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         }
         "ai_tools_list" => {
             parse::<p::NoParams>(params)?;
-            let list = tokio::task::spawn_blocking(|| {
-                ai_tools::statuses(&tools::detected(), &ai_tools::raptr_binary())
+            let root = core.paths().root().to_path_buf();
+            let list = tokio::task::spawn_blocking(move || {
+                match ai_tools::binary_for_tools(&root) {
+                    Ok(app) => ai_tools::statuses(&tools::detected(), &app),
+                    // Running from somewhere temporary: say how to fix it first.
+                    Err(e) => {
+                        let mut list =
+                            ai_tools::statuses(&tools::detected(), &ai_tools::raptr_binary());
+                        for t in &mut list {
+                            t.can_set_up = false;
+                            t.note = Some(e.to_string());
+                        }
+                        list
+                    }
+                }
             })
             .await
             .map_err(|e| RpcError::new(RpcError::FAILED, e.to_string()))?;
@@ -86,16 +99,17 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                         config: t.config.map(|c| c.display().to_string()),
                         snippet: t.snippet,
                         can_set_up: t.can_set_up,
-                        note: t.note.map(str::to_string),
+                        note: t.note,
                     })
                     .collect::<Vec<_>>(),
             )
         }
         "ai_tool_setup" => {
             let q: p::AiToolId = parse(params)?;
+            let root = core.paths().root().to_path_buf();
             let message = tokio::task::spawn_blocking(move || -> Result<String, RpcError> {
                 let found = tools::detected();
-                let app = ai_tools::raptr_binary();
+                let app = ai_tools::binary_for_tools(&root)?;
                 let tool = ai_tools::statuses(&found, &app)
                     .into_iter()
                     .find(|t| t.id == q.tool)

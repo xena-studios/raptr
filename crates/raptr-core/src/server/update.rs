@@ -291,11 +291,7 @@ async fn safe_update(
             "Install the server before updating it.".into(),
         ));
     }
-    if lock(&inner.servers).get(id).is_some_and(|e| e.leftover) {
-        return Err(Error::InvalidState(
-            "An earlier run of this server may still be running. End it first.".into(),
-        ));
-    }
+    inner.check_no_leftover(id)?;
     // One busy state for the whole job: nothing else can start, restore or delete it.
     inner.set_busy(id, Some(format!("Updating to {to}…")))?;
     let result = update_claimed(inner, id, &to, installer, watch).await;

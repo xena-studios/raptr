@@ -75,6 +75,72 @@ pub(super) fn confirm_if_ai(confirmed: bool, what: &str) -> Result<(), RpcError>
     }
 }
 
+/// Console commands that hand out powers: AI tools ask first (see `send_command`).
+pub(super) fn privilege_command(command: &str) -> bool {
+    let command = command.trim().trim_start_matches('/');
+    let first = command
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    // `minecraft:op`, `bukkit:op`, …
+    let word = first.rsplit(':').next().unwrap_or("");
+    matches!(
+        word,
+        "op" | "deop"
+            | "lp"
+            | "luckperms"
+            | "perm"
+            | "perms"
+            | "permission"
+            | "permissions"
+            | "pex"
+            | "manuadd"
+            | "mangaddp"
+            | "manuaddp"
+            | "sudo"
+    )
+}
+
+/// Files that run, or change how the server starts: AI tools ask before writing them
+/// (see `write_file`).
+pub(super) fn runs_code(path: &str) -> bool {
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(['.', ' '])
+        .to_ascii_lowercase();
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    (name.contains("args") && ext == "txt")
+        || name == "user_jvm_args.txt"
+        || matches!(
+            ext,
+            "sh" | "bash"
+                | "bat"
+                | "cmd"
+                | "ps1"
+                | "command"
+                | "exe"
+                | "com"
+                | "jar"
+                | "so"
+                | "dylib"
+                | "dll"
+                | "app"
+                | "appimage"
+                | "x86_64"
+        )
+        || !name.contains('.') && !name.is_empty() && looks_like_program(&name)
+}
+
+/// Files without an extension that are usually programs (a Linux server binary).
+fn looks_like_program(name: &str) -> bool {
+    ["server", "srcds", "start", "run"]
+        .iter()
+        .any(|p| name == *p || name.ends_with(&format!("_{p}")))
+}
+
 /// The add-on kind to use: the one asked for, or the server's only one.
 pub(super) fn addon_kind(
     core: &Core,
@@ -190,12 +256,27 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             core.delete(&q.id).await?;
             reply(p::Deleted { deleted: q.id })
         }
-        "start" | "start_without_databases" | "stop" | "restart" | "kill" => {
+        "start" | "start_without_databases" => {
+            let q: p::StartServer = parse(params)?;
+            server(core, &q.id)?;
+            // A server that came from a file: everyone says yes once, the app too.
+            if core
+                .server(&q.id)
+                .is_some_and(|s| s.config.ask_before_start)
+            {
+                confirm(q.confirm, crate::server::FROM_A_FILE)?;
+                core.allow_start(&q.id)?;
+            }
+            match method {
+                "start" => core.start(&q.id)?,
+                _ => core.start_without_databases(&q.id)?,
+            }
+            reply(summary(core, &server(core, &q.id)?))
+        }
+        "stop" | "restart" | "kill" => {
             let q: p::ServerId = parse(params)?;
             server(core, &q.id)?;
             match method {
-                "start" => core.start(&q.id)?,
-                "start_without_databases" => core.start_without_databases(&q.id)?,
                 "stop" => core.stop(&q.id)?,
                 "restart" => core.restart(&q.id)?,
                 _ => core.kill(&q.id)?,
@@ -205,8 +286,14 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         "send_command" => {
             let q: p::SendCommand = parse(params)?;
             server(core, &q.id)?;
-            if q.command.contains('\n') {
+            if q.command.contains(['\n', '\r']) {
                 return Err(RpcError::params("send one command at a time (no newlines)"));
+            }
+            if privilege_command(&q.command) {
+                confirm_if_ai(
+                    q.confirm,
+                    &format!("\"{}\" changes who controls the server.", q.command.trim()),
+                )?;
             }
             // Read first, so the reply's lines (and the echo) all come after it.
             let cursor = ctx.consoles.cursor(&q.id);
@@ -262,6 +349,15 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
         "write_file" => {
             let q: p::WriteFile = parse(params)?;
             server(core, &q.id)?;
+            if runs_code(&q.path) {
+                confirm_if_ai(
+                    q.confirm,
+                    &format!(
+                        "{} runs on this computer or changes how the server starts.",
+                        q.path
+                    ),
+                )?;
+            }
             let content = if is_ai() {
                 core.restore_database_passwords(&q.id, &q.path, &q.content)?
             } else {
@@ -551,7 +647,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             parse::<p::NoParams>(params)?;
             reply(super::app::settings_view(core))
         }
-        "subscribe" => Err(RpcError::new(
+        "subscribe" | "unsubscribe" => Err(RpcError::new(
             RpcError::FAILED,
             "subscribe works on a connection (the control socket); in this process, use \
              Server::events",
@@ -795,6 +891,15 @@ async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
     let recipe = core
         .egg_recipe(&egg, runtime)
         .map_err(|e| RpcError::params(format!("{e} (call eggs_search)")))?;
+    // An imported egg's `native:` block runs its own commands as the user: everyone
+    // sees what they are and says yes, the app too.
+    let trust_native = match core.native_egg_warning(&recipe) {
+        Some(warning) => {
+            confirm(q.confirm, &warning)?;
+            true
+        }
+        None => false,
+    };
     let version = match q.version {
         Some(v) => v,
         None if recipe.provider.has_versions() => core
@@ -820,6 +925,7 @@ async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
         backend: runtime,
         modpack: None,
         loader_version: None,
+        trust_native,
     };
     let id = match &preset {
         Some(preset) => core.create_from_preset(&preset.id, new)?,

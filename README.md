@@ -26,8 +26,8 @@ Fast, light and open source.
   in the server's folder with the crash in its prompt. Safe updates back up, update, and
   roll back by themselves if the server doesn't come up.
 - **Share it:** your LAN address, UPnP, or one toggle for a public address via playit.gg.
-- **Let AI help:** `raptr mcp` gives Claude Code, Codex, Gemini CLI, Cursor, VS Code, Windsurf, Zed
-  and Gemini CLI tools to create, run, update and fix your servers, and manage their
+- **Let AI help:** `raptr mcp` gives Claude Code, Codex, Gemini CLI, Cursor, VS Code,
+  Windsurf and Zed tools to create, run, update and fix your servers, and manage their
   players and worlds. Settings → AI tools sets it up.
 - **Lives in your menu bar:** servers keep running with the window closed, the computer
   stays awake while they run, and an empty server can stop itself. Raptr updates itself
@@ -39,7 +39,7 @@ Download Raptr from [raptr.dev/download](https://raptr.dev/download/) or the
 
 | | |
 |---|---|
-| macOS 12+ | `raptr-macos-arm64.dmg` (Apple Silicon) or `raptr-macos-x64.dmg` (Intel) |
+| macOS 12.3+ | `raptr-macos-arm64.dmg` (Apple Silicon) or `raptr-macos-x64.dmg` (Intel) |
 | Windows 10 (1809+) / 11 | `raptr-windows-x64-setup.exe` |
 | Linux x64 (Ubuntu 22.04+, Debian 12+, Fedora 38+) | `raptr-linux-x64.deb` or `raptr-linux-x64.AppImage` |
 

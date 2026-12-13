@@ -6,7 +6,7 @@ the background.
 
 ## At a glance
 
-| | macOS 12+ | Windows 10 (1809+) / 11 | Linux x64 (Ubuntu 22.04+, Debian 12+, Fedora 38+) |
+| | macOS 12.3+ | Windows 10 (1809+) / 11 | Linux x64 (Ubuntu 22.04+, Debian 12+, Fedora 38+) |
 |---|---|---|---|
 | Installer | `.dmg` (Apple Silicon and Intel) | `.exe` (NSIS, per-user, no admin) | `.deb`, `.AppImage` |
 | Minecraft Java (Paper, Fabric, Forge, …) | ✓ | ✓ | ✓ |
@@ -46,7 +46,11 @@ the background.
 **macOS**
 - Apple Silicon: Intel-only servers (and Java 8, which has no Apple Silicon build) need
   Rosetta: `softwareupdate --install-rosetta`. The doctor checks for it.
-- Unsigned builds: right-click → Open the first time (Gatekeeper).
+- Builds without the Developer ID are ad-hoc signed: the first open needs System
+  Settings → Privacy & Security → Open Anyway (right-click → Open no longer works on
+  macOS 15+). "Damaged" means quarantined: `xattr -cr /Applications/Raptr.app`.
+- macOS 15+ asks once for local network access (UPnP and players on your network);
+  `NSLocalNetworkUsageDescription` in `crates/raptr-desktop/Info.plist` says why.
 
 **Windows**
 - Windows Defender Firewall asks the first time a server listens on a port; allow it on

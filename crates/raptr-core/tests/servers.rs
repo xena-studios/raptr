@@ -89,6 +89,12 @@ fn export_and_import_round_trip() {
         std::fs::read(dir.path().join("servers/fake-2/world.dat")).unwrap(),
         b"world"
     );
+    // It runs on this computer only, so its first start waits for a yes.
+    assert!(imported.config.ask_before_start);
+    let refused = core.start(&new_id).unwrap_err().to_string();
+    assert!(refused.contains("came from a file"), "{refused}");
+    core.allow_start(&new_id).unwrap();
+    assert!(!core.server(&new_id).unwrap().config.ask_before_start);
 }
 
 #[test]

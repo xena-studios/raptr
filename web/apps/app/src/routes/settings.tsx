@@ -911,6 +911,16 @@ function About({ dataDir }: { dataDir: string }) {
           rel="noreferrer"
         >
           Report a problem
+        </a>{" "}
+        ·{" "}
+        <a
+          className="text-brand underline-offset-4 hover:underline"
+          href={`https://github.com/xena-studios/raptr/releases/download/v${hello?.version ?? ""}/THIRD-PARTY-NOTICES.txt`}
+          target="_blank"
+          rel="noreferrer"
+          title="Also in THIRD-PARTY-NOTICES.txt in the app's folder"
+        >
+          Third-party licences
         </a>
       </p>
     </div>
@@ -927,11 +937,7 @@ function CopyCrashReport() {
     <Button
       variant="outline"
       className="self-start"
-      onClick={() =>
-        void navigator.clipboard
-          .writeText(report.text)
-          .then(() => toast.success("Report copied", "Paste it into a GitHub issue."))
-      }
+      onClick={() => void copyText(report.text, "Report copied", "Paste it into a GitHub issue.")}
     >
       <Copy data-icon="inline-start" /> Copy the last crash report
     </Button>

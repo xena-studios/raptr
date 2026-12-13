@@ -97,8 +97,10 @@ fn network() -> (tempfile::TempDir, Core) {
                 auto: Default::default(),
                 latest: None,
                 dev: false,
+                trusted: true,
             }),
             java: None,
+            ask_before_start: false,
         };
         store::save(&paths, &config).unwrap();
         // LuckPerms made its settings on a first start (Raptr writes only into those).

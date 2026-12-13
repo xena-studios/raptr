@@ -107,6 +107,10 @@ raptr:
   port:
     default: 9987
     protocol: udp
+  admin_ports:
+  - TSSERVER_QUERY_SSH_PORT
+  - TSSERVER_QUERY_HTTP_PORT
+  - TSSERVER_QUERY_HTTPS_PORT
   source:
     repo: xena-studios/raptr
     path: eggs/voice/teamspeak6

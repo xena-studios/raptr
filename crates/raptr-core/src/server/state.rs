@@ -11,6 +11,11 @@ use crate::{ConsoleLine, Error, Event, LineSource, Result, ServerConfig, ServerS
 
 use super::{Inner, MAX_QUEUED_LOSSY, lock};
 
+/// Why a server whose process an earlier run of Raptr left running can't start, be
+/// restored, reinstalled or deleted.
+pub(crate) const LEFTOVER: &str =
+    "An earlier run of this server may still be running. End it first.";
+
 /// Who asked for a start or stop, until its activity entry is written.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PowerNote {
@@ -42,7 +47,8 @@ impl Inner {
         true
     }
 
-    /// Moves a stopped server to `Installing`, failing if it runs, installs, or is busy.
+    /// Moves a stopped server to `Installing`, failing if it runs, installs, is busy, or
+    /// an earlier run left its process running.
     /// The check and the change happen under one lock.
     pub fn begin_install(&self, id: &str) -> Result<()> {
         {
@@ -52,6 +58,9 @@ impl Inner {
                 .ok_or_else(|| Error::UnknownServer(id.into()))?;
             if entry.state.can_kill() || entry.state == ServerState::Installing {
                 return Err(Error::InvalidState("Stop the server first.".into()));
+            }
+            if entry.leftover {
+                return Err(Error::InvalidState(LEFTOVER.into()));
             }
             if let Some(busy) = &entry.busy {
                 return Err(Error::InvalidState(format!("Wait until it's done: {busy}")));
@@ -65,7 +74,8 @@ impl Inner {
     }
 
     /// Takes the busy state for a job that needs the server stopped (restore, delete),
-    /// checking both in one step so a start can't slip in between.
+    /// checking both in one step so a start can't slip in between. Refused while an
+    /// earlier run's process may still be running.
     pub fn claim_stopped(&self, id: &str, busy: &str, running_message: &str) -> Result<()> {
         {
             let mut servers = lock(&self.servers);
@@ -74,6 +84,9 @@ impl Inner {
                 .ok_or_else(|| Error::UnknownServer(id.into()))?;
             if entry.state.can_kill() || entry.state == ServerState::Installing {
                 return Err(Error::InvalidState(running_message.into()));
+            }
+            if entry.leftover {
+                return Err(Error::InvalidState(LEFTOVER.into()));
             }
             if let Some(current) = &entry.busy {
                 return Err(Error::InvalidState(format!(
@@ -110,6 +123,25 @@ impl Inner {
             busy,
         });
         Ok(())
+    }
+
+    /// Fails while an earlier run of Raptr may have left the server's process running.
+    pub fn check_no_leftover(&self, id: &str) -> Result<()> {
+        if lock(&self.servers).get(id).is_some_and(|e| e.leftover) {
+            return Err(Error::InvalidState(LEFTOVER.into()));
+        }
+        Ok(())
+    }
+
+    /// Fails while a restore runs (its busy state is "Restoring…"), so the backup it
+    /// reads can't be deleted under it.
+    pub fn check_not_restoring(&self, id: &str) -> Result<()> {
+        match lock(&self.servers).get(id).and_then(|e| e.busy.clone()) {
+            Some(busy) if busy.starts_with("Restoring") => {
+                Err(Error::InvalidState(format!("Wait until it's done: {busy}")))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn check_not_busy(&self, id: &str) -> Result<()> {
@@ -285,8 +317,8 @@ impl Inner {
         if let Some(tap) = self.tap.read().unwrap().as_ref() {
             tap(&event);
         }
-        // The queue is unbounded so a state change is never lost, but the chatty events
-        // are dropped if nobody is reading them.
+        // The chatty events are dropped first if nobody is reading them; past
+        // MAX_QUEUED everything is (try_send fails), so an unread queue can't grow.
         if matches!(
             event,
             Event::Console { .. } | Event::Stats { .. } | Event::DbHostStats { .. }
@@ -324,6 +356,13 @@ impl Inner {
         change: impl FnOnce(&mut ServerConfig) -> Result<T>,
     ) -> Result<T> {
         let _one_at_a_time = lock(&self.config_lock);
+        if lock(&self.servers).get(id).is_some_and(|e| e.broken) {
+            return Err(Error::InvalidState(format!(
+                "Its settings ({}) can't be read, so they can't be changed. Fix that file \
+                 and open Raptr again, or delete the server.",
+                store::CONFIG_FILE
+            )));
+        }
         let mut config = self.config(id)?;
         let out = change(&mut config)?;
         store::save(&self.paths, &config)?;

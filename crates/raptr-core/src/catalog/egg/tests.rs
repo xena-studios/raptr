@@ -168,6 +168,11 @@ fn every_library_egg_round_trips() {
                 .map(|f| std::fs::read_to_string(dir.join(f)).unwrap());
             let json = ptdl::export(&egg, install.as_deref(), false);
             let back = ptdl::import(&json).unwrap();
+            assert!(
+                egg.raptr.license.as_deref().is_some_and(|l| !l.is_empty()),
+                "{} has no raptr.license (eggs/NOTICE)",
+                dir.display()
+            );
             assert_eq!(back.egg, egg, "{}", dir.display());
             assert_eq!(back.install, install, "{}", dir.display());
             assert_eq!(

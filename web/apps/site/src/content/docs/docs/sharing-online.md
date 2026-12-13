@@ -66,7 +66,10 @@ works because the connection starts from your computer.
 
 For Minecraft servers, **Test from the internet** (in the **Network** tab, while the
 server runs) asks an outside service to connect to your server the way a friend would,
-and tells you whether it worked.
+and tells you whether it worked. To do that, Raptr sends your internet address and the
+server's port to [mcsrvstat.us](https://mcsrvstat.us), and first asks
+[api.ipify.org](https://www.ipify.org) for that address. Nothing else is sent, and only
+when you run the check.
 
 ## Coming later
 

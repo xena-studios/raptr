@@ -104,6 +104,33 @@ fn control_round_trip() {
         json!(["native", "container"]),
         "native: came along in x-raptr: {ours}"
     );
+    // "Automatic" runs an imported egg in its container; its native block only on
+    // purpose, after a yes.
+    assert_eq!(
+        core.egg_recipe("egg-our-paper", None).unwrap().id,
+        "egg-our-paper"
+    );
+    let native = core
+        .egg_recipe("egg-our-paper", Some(raptr_core::BackendKind::Native))
+        .unwrap();
+    assert!(core.native_egg_warning(&native).is_some());
+    assert!(
+        core.native_egg_warning(&core.recipe("minecraft-paper").unwrap())
+            .is_none()
+    );
+    // The same egg again keeps its id; a different egg with the same name gets its own.
+    let again = client.call("egg_import", json!({ "path": file })).unwrap();
+    assert_eq!(again["egg"], "egg-our-paper", "{again}");
+    std::fs::write(
+        &file,
+        json_text
+            .replace("Minecraft: Paper", "Our Paper")
+            .replace("-jar", "-Devil=1 -jar"),
+    )
+    .unwrap();
+    let other = client.call("egg_import", json!({ "path": file })).unwrap();
+    assert_eq!(other["egg"], "egg-our-paper-2", "{other}");
+    assert!(core.recipe("egg-our-paper-native").is_some());
 
     // Bad input is an error, never a crash.
     let err = client.call("start", json!({})).unwrap_err();
@@ -111,10 +138,24 @@ fn control_round_trip() {
     let err = client.call("no_such_method", json!({})).unwrap_err();
     assert!(matches!(err, ControlError::Remote { code: -32601, .. }));
 
+    // The fake egg runs its own command on this computer: it says what, and waits for
+    // a yes (from the app too).
+    let port = free_port();
+    let err = client
+        .call(
+            "create_server",
+            json!({ "name": "Fake One", "egg": "fake", "values": { "PORT": port } }),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, ControlError::Remote { code: -32001, .. })
+            && err.to_string().contains("raptr-fake-server"),
+        "{err}"
+    );
     let created = client
         .call(
             "create_server",
-            json!({ "name": "Fake One", "egg": "fake", "values": { "PORT": free_port() } }),
+            json!({ "name": "Fake One", "egg": "fake", "values": { "PORT": port }, "confirm": true }),
         )
         .unwrap();
     let id = created["id"].as_str().unwrap().to_string();
@@ -192,7 +233,7 @@ fn control_round_trip() {
 
 /// Only the process that owns the data folder (won the control endpoint) ends a
 /// playit agent left behind: a CLI command, or a second app, must not end the agent
-/// of the app that runs.
+/// of the app that runs (nor clears its `tmp/`).
 #[test]
 fn only_the_owner_touches_the_playit_agent() {
     use raptr_core::Core;
@@ -203,6 +244,9 @@ fn only_the_owner_touches_the_playit_agent() {
     let pid_file = dir.path().join("playit/playitd.pid");
     std::fs::create_dir_all(pid_file.parent().unwrap()).unwrap();
     std::fs::write(&pid_file, std::process::id().to_string()).unwrap();
+    // A download in progress, as the owner's `tmp/` holds it.
+    let download = paths.temp().join("extract-x");
+    std::fs::create_dir_all(&download).unwrap();
 
     let guest = Core::new(paths.clone()).unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -211,11 +255,21 @@ fn only_the_owner_touches_the_playit_agent() {
         pid_file.exists(),
         "a core that doesn't own the folder ended the agent"
     );
+    assert!(download.exists(), "a guest core cleaned the owner's tmp");
     drop(guest);
 
-    let owner = Core::new(paths).unwrap();
-    let _server = Server::start(&owner, None).unwrap();
+    let owner = Core::new(paths.clone()).unwrap();
+    let server = Server::start(&owner, None).unwrap();
     assert!(!pid_file.exists());
+    assert!(!download.exists());
+
+    // A second owner is refused while the first holds the folder.
+    let second = Core::new(paths).unwrap();
+    assert!(matches!(
+        Server::start(&second, None),
+        Err(raptr_core::integrations::control::StartError::AlreadyRunning)
+    ));
+    drop(server);
 }
 
 /// `subscribe`: events arrive on the same connection between replies, numbered console
@@ -296,7 +350,27 @@ fn subscribers_get_events() {
         .block_on(async { server.call("server_status", json!({ "id": id })).await })
         .unwrap();
     assert_eq!(status["state"], "running");
+
+    // `unsubscribe`: no more events on the connection, even as the server stops.
+    send(json!({"jsonrpc": "2.0", "id": 4, "method": "unsubscribe"}));
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["id"] == 4 {
+            assert_eq!(message["result"]["subscribed"], false);
+            break;
+        }
+    }
     core.stop(&id).unwrap();
+    send(json!({"jsonrpc": "2.0", "id": 5, "method": "server_status", "params": {"id": id}}));
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let message: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        message["id"], 5,
+        "an event came after unsubscribe: {message}"
+    );
 }
 
 /// The methods behind the app's server screens: settings, files, schedules, activity,
@@ -594,4 +668,85 @@ fn ai_tools_must_ask_before_risky_methods() {
         .join("missing.txt");
     assert!(err.contains(&shown.display().to_string()), "{err}");
     assert!(!err.contains(&dir.path().display().to_string()), "{err}");
+}
+
+/// A data folder whose path is too long for a socket still gets one, in a private
+/// folder named for it, and clients find it there.
+#[cfg(unix)]
+#[test]
+fn a_long_data_folder_still_gets_a_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir
+        .path()
+        .join("a-data-folder-whose-path-is-much-too-long-for-a-unix-socket")
+        .join("because-macos-only-allows-104-bytes-and-linux-108");
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = Paths::at(root.clone());
+    let core = raptr_core::Core::new(paths.clone()).unwrap();
+    assert!(matches!(
+        Client::connect(&paths),
+        Err(ControlError::NotRunning(_))
+    ));
+    let server = Server::start(&core, None).unwrap();
+    assert!(!root.join("control.sock").exists());
+    let mut client = Client::connect(&paths).unwrap();
+    assert_eq!(client.hello["app"], "raptr");
+    assert!(client.call("list_servers", json!({})).is_ok());
+    // Found the same way by another client.
+    assert!(Client::connect(&Paths::at(root.clone())).is_ok());
+    assert!(matches!(
+        Server::start(&core, None),
+        Err(StartError::AlreadyRunning)
+    ));
+    drop(client);
+    drop(server);
+}
+
+/// AI tools ask before files that run or change how the server starts, before op and
+/// deop, and before commands that hand out powers; everyday writes and commands don't.
+#[test]
+fn ai_tools_ask_before_what_hands_out_control() {
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _server = Server::start(&core, None).unwrap();
+    let mut ai = Client::connect_as(&paths, "mcp").unwrap();
+    let mut you = Client::connect(&paths).unwrap();
+    let asks = |e: ControlError| matches!(e, ControlError::Remote { code: -32001, .. });
+
+    for path in ["user_jvm_args.txt", "unix_args.txt", "start.sh", "run.BAT"] {
+        let write = json!({ "id": id, "path": path, "content": "-javaagent:x.jar" });
+        assert!(
+            asks(ai.call("write_file", write.clone()).unwrap_err()),
+            "{path}"
+        );
+        // The app writes them as before.
+        you.call("write_file", write.clone()).unwrap();
+        let mut confirmed = write;
+        confirmed["confirm"] = json!(true);
+        ai.call("write_file", confirmed).unwrap();
+    }
+    ai.call(
+        "write_file",
+        json!({ "id": id, "path": "server.properties", "content": "motd=hi" }),
+    )
+    .unwrap();
+
+    for command in [
+        "op Steve",
+        "/deop Steve",
+        "lp user Steve permission set *",
+        "minecraft:op Alex",
+    ] {
+        let send = json!({ "id": id, "command": command });
+        assert!(
+            asks(ai.call("send_command", send).unwrap_err()),
+            "{command}"
+        );
+    }
+    // An everyday command isn't asked about (it fails here only because the fake
+    // server isn't running).
+    let err = ai
+        .call("send_command", json!({ "id": id, "command": "say hi" }))
+        .unwrap_err();
+    assert!(!asks(err));
 }

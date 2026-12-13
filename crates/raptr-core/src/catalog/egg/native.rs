@@ -136,6 +136,7 @@ pub fn compile(egg: &Egg, id: &str) -> Option<Result<Recipe, String>> {
                 if recipe.provider == crate::catalog::recipe::ProviderKind::Steamcmd {
                     recipe.skip_steam_files();
                 }
+                super::compile::mark_admin_ports(&mut recipe.variables, &egg.raptr.admin_ports);
                 if recipe.worlds.is_none() {
                     recipe.worlds = egg.raptr.worlds.clone();
                 }

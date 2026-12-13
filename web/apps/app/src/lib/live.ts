@@ -28,6 +28,14 @@ const statListeners = new Set<() => void>();
 const consoleListeners = new Map<string, Set<(line: ConsoleLine) => void>>();
 const lagListeners = new Set<() => void>();
 
+const deletedListeners = new Set<(id: string) => void>();
+
+/** Called when a server is deleted (here or elsewhere: the CLI, an AI tool). */
+export function onServerDeleted(listener: (id: string) => void): () => void {
+  deletedListeners.add(listener);
+  return () => deletedListeners.delete(listener);
+}
+
 /** Called when events were dropped (console lines are the first to go). */
 export function onLagged(listener: () => void): () => void {
   lagListeners.add(listener);
@@ -50,17 +58,26 @@ export function onEvent(event: Event) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
       break;
-    case "server_deleted":
+    case "server_deleted": {
       stats.delete(event.id);
-      // Everything cached about it: ["server", id], ["files", id, path], …
-      queryClient.removeQueries({ predicate: (q) => q.queryKey[1] === event.id });
+      // Everything cached about it: ["server", id], ["files", id, path], … What no screen
+      // shows goes; what one shows (its page, open when it was deleted elsewhere) is only
+      // marked stale, without a refetch that would fail, while the page leaves.
+      const about = (q: { queryKey: readonly unknown[] }) => q.queryKey[1] === event.id;
+      queryClient.removeQueries({ predicate: about, type: "inactive" });
+      void queryClient.invalidateQueries({ predicate: about, refetchType: "none" });
       void queryClient.invalidateQueries({ queryKey: ["servers"] });
+      for (const l of deletedListeners) l(event.id);
       break;
+    }
     case "state":
       patchServer(event.id, {
         state: event.state,
         ...(event.error ? { last_error: event.error } : {}),
       });
+      // A list fetched while the state changed can land after the patch with the old
+      // state: fetch it again, once for a burst of changes (a network starting).
+      refreshServersSoon();
       // Details (address, memory, the diagnosis) change with the state.
       void queryClient.invalidateQueries({ queryKey: ["server", event.id] });
       // Whether it runs decides what the players and worlds tabs allow.
@@ -163,6 +180,17 @@ export function onEvent(event: Event) {
       break;
     }
   }
+}
+
+let serversTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Refetches the server list a moment from now (once, however many ask meanwhile). */
+function refreshServersSoon() {
+  if (serversTimer !== undefined) return;
+  serversTimer = setTimeout(() => {
+    serversTimer = undefined;
+    void queryClient.invalidateQueries({ queryKey: ["servers"], exact: true });
+  }, 500);
 }
 
 /** The queries that mirror the engine's own state, refetched after a lag. */

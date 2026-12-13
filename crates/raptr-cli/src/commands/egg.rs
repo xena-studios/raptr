@@ -11,8 +11,12 @@ pub(crate) fn egg(core: &Core, args: &[String]) -> Result<()> {
         Some("import") => {
             let path = args
                 .get(1)
-                .context("which egg? a file or an egg's folder")?;
-            let (recipe, notes) = core.import_egg(Path::new(path))?;
+                .context("which egg? a file, an egg's folder or an https:// address")?;
+            let (recipe, notes) = if is_url(path) {
+                core.block_on(core.import_egg_from_url(path))?
+            } else {
+                core.import_egg(Path::new(path))?
+            };
             println!("Imported {} as {}.", recipe.name, recipe.id);
             for note in notes {
                 println!("  {note}");
@@ -38,20 +42,32 @@ pub(crate) fn egg(core: &Core, args: &[String]) -> Result<()> {
         }
         Some("check") => {
             let path = args
-                .get(1)
+                .iter()
+                .skip(1)
+                .find(|a| !a.starts_with("--"))
                 .context("which egg? a file or an egg's folder")?;
-            check(Path::new(path))
+            let strict = args.iter().any(|a| a == "--strict");
+            check(Path::new(path), strict)
         }
         _ => {
             println!(
-                "raptr egg import <file|folder>     Import a Pterodactyl, Pelican or Raptr egg\n\
+                "raptr egg import <file|folder|url> Import a Pterodactyl, Pelican or Raptr egg\n\
                  raptr egg export <id|folder> [--plain] [--out <file.json>]\n\
                  \x20                                  Write it as Pterodactyl JSON (PTDL_v2)\n\
-                 raptr egg check <file|folder>      Check an egg before sharing it"
+                 raptr egg check <file|folder> [--strict]\n\
+                 \x20                                  Check an egg before sharing it; --strict\n\
+                 \x20                                  also fails on warnings (shellcheck)"
             );
             Ok(())
         }
     }
+}
+
+/// A web address rather than a path. `http://` goes to the importer too, which says
+/// why it must be https.
+fn is_url(arg: &str) -> bool {
+    let lower = arg.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
@@ -79,39 +95,44 @@ fn find(core: &Core, what: &str) -> Result<(Egg, Option<String>)> {
     bail!("no egg called {what}: try a library id like minecraft/paper, or a folder")
 }
 
-fn check(path: &Path) -> Result<()> {
+/// Checks an egg the way the library test checks its own: both sides compile, start
+/// commands only use values it has, images are image names, ports don't clash, and
+/// install.sh passes shellcheck. Problems fail it; warnings (shellcheck's among them)
+/// fail it with `--strict`.
+fn check(path: &Path, strict: bool) -> Result<()> {
     let imported = egg::read_any(path).map_err(anyhow::Error::msg)?;
-    let recipe = egg::compile(&imported.egg, imported.install.as_deref(), None)
-        .map_err(anyhow::Error::msg)?;
     let egg = &imported.egg;
-    println!("{}: ok", egg.name);
-    println!(
-        "  {} image(s), {} variable(s), {}",
-        egg.docker_images.len(),
-        egg.variables.len(),
-        match &imported.install {
-            Some(script) => format!("an install script ({} lines)", script.lines().count()),
-            None => "no install script".into(),
-        }
-    );
+    let folder = if path.is_dir() {
+        Some(path.to_path_buf())
+    } else if path.file_name().is_some_and(|n| n == egg::EGG_FILE) {
+        path.parent().map(Path::to_path_buf)
+    } else {
+        None
+    };
+    let library_id = raptr_core::catalog::library::id_of(egg, folder.as_deref());
+    let hints = library_id.map(raptr_core::catalog::library::hints);
+    let problems = egg::lint::problems(egg, imported.install.as_deref(), hints);
+
     let mut warnings = imported.notes.clone();
-    if let Some(parts) = &recipe.egg
+    // Rules Pterodactyl has and Raptr doesn't (conditional ones): kept for exports.
+    let mut notes = Vec::new();
+    if !egg.docker_images.is_empty()
+        && let Ok(recipe) = egg::compile(egg, imported.install.as_deref(), None)
+        && let Some(parts) = &recipe.egg
         && !parts.skipped.is_empty()
     {
-        warnings.push(format!(
-            "Config file rules Raptr can't apply: {}",
+        notes.push(format!(
+            "Config file rules Raptr can't apply (Pterodactyl still can): {}",
             parts.skipped.join(", ")
         ));
     }
-    if egg.raptr.arch.is_empty() {
+    if egg.raptr.arch.is_empty() && !egg.docker_images.is_empty() {
         warnings.push("raptr.arch is empty: say which CPUs it runs on (amd64, arm64).".into());
     }
-    if path.is_dir()
-        && let Some(file) = egg.install_file()
-    {
+    if let (Some(dir), Some(file)) = (&folder, egg.install_file()) {
         match std::process::Command::new("shellcheck")
             .args(["-S", "warning", "-s", "bash"])
-            .arg(path.join(file))
+            .arg(dir.join(file))
             .output()
         {
             Ok(out) if !out.status.success() => warnings.push(format!(
@@ -124,8 +145,84 @@ fn check(path: &Path) -> Result<()> {
             }
         }
     }
+
+    println!(
+        "{}: {}",
+        egg.name,
+        if problems.is_empty() {
+            "ok"
+        } else {
+            "problems"
+        }
+    );
+    println!(
+        "  {} image(s), {} variable(s), {}{}",
+        egg.docker_images.len(),
+        egg.variables.len(),
+        match &imported.install {
+            Some(script) => format!("an install script ({} lines)", script.lines().count()),
+            None => "no install script".into(),
+        },
+        match (egg.native.is_some(), egg.docker_images.is_empty()) {
+            (true, true) => ", runs on this computer only (native:)",
+            (true, false) => ", runs on this computer too (native:)",
+            _ => "",
+        }
+    );
+    for problem in &problems {
+        println!("  problem: {problem}");
+    }
     for warning in &warnings {
         println!("  warning: {warning}");
     }
+    for note in &notes {
+        println!("  note: {note}");
+    }
+    if !problems.is_empty() {
+        bail!("{} problem(s) to fix", problems.len());
+    }
+    if strict && !warnings.is_empty() {
+        bail!("{} warning(s), and --strict was given", warnings.len());
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_url;
+
+    #[test]
+    fn web_addresses_go_to_the_url_importer() {
+        assert!(is_url("https://example.com/egg-paper.json"));
+        assert!(is_url("HTTPS://example.com/egg.json"));
+        assert!(is_url("http://example.com/egg.json"));
+        assert!(!is_url("egg-paper.json"));
+        assert!(!is_url("./https/egg.json"));
+        assert!(!is_url("C:\\eggs\\egg.json"));
+    }
+
+    use super::*;
+
+    fn library(id: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../eggs")
+            .join(id)
+    }
+
+    #[test]
+    fn native_only_eggs_and_egg_yaml_paths_pass() {
+        check(&library("minecraft/custom-java"), true).unwrap();
+        check(&library("minecraft/custom-java/egg.yaml"), false).unwrap();
+    }
+
+    #[test]
+    fn a_native_command_through_a_shell_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = std::fs::read_to_string(library("minecraft/custom-java/egg.yaml"))
+            .unwrap()
+            .replace("command: '{{java}} -Xms", "command: 'cmd /c {{java}} -Xms");
+        std::fs::write(dir.path().join("egg.yaml"), text).unwrap();
+        let e = check(dir.path(), false).unwrap_err();
+        assert!(e.to_string().contains("problem"), "{e}");
+    }
 }

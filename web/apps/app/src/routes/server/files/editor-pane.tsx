@@ -32,30 +32,42 @@ import { ShortcutsDialog } from "./shortcuts";
 
 const Monaco = lazy(() => import("@/components/monaco"));
 
-// Drafts: kept on this computer, forgotten after two weeks.
+// Drafts: kept on this computer, forgotten after two weeks. Each keeps the file's
+// modified time it was based on, so a save after the file changed elsewhere is a conflict.
 const DRAFT_DAYS = 14;
 const draftKey = (id: string, path: string) => `raptr.draft:${id}:${path}`;
-function readDraft(id: string, path: string): string | null {
+interface Draft {
+  text: string;
+  /** The file's modified time the text was based on (absent in older drafts). */
+  base?: string | null;
+}
+function readDraft(id: string, path: string): Draft | null {
   try {
     const raw = localStorage.getItem(draftKey(id, path));
     if (!raw) return null;
-    const d = JSON.parse(raw) as { text?: unknown; at?: unknown };
+    const d = JSON.parse(raw) as { text?: unknown; at?: unknown; base?: unknown };
     if (typeof d.text !== "string" || typeof d.at !== "number") return null;
     if (Date.now() - d.at > DRAFT_DAYS * 86_400_000) {
       localStorage.removeItem(draftKey(id, path));
       return null;
     }
-    return d.text;
+    const base = typeof d.base === "string" || d.base === null ? d.base : undefined;
+    return { text: d.text, base };
   } catch {
     return null;
   }
 }
-function writeDraft(id: string, path: string, text: string | null) {
+let warnedDraft = false;
+function writeDraft(id: string, path: string, draft: Draft | null) {
   try {
-    if (text === null) localStorage.removeItem(draftKey(id, path));
-    else localStorage.setItem(draftKey(id, path), JSON.stringify({ text, at: Date.now() }));
-  } catch {
-    // Not kept (private storage, or it's full).
+    if (draft === null) localStorage.removeItem(draftKey(id, path));
+    else localStorage.setItem(draftKey(id, path), JSON.stringify({ ...draft, at: Date.now() }));
+  } catch (e) {
+    // Private storage, or it's full: say so once, since closing now would lose the edits.
+    if (draft !== null && !warnedDraft) {
+      warnedDraft = true;
+      toast.error("Unsaved changes aren't kept on this computer", message(e));
+    }
   }
 }
 
@@ -137,36 +149,58 @@ function TextFile({
   const [shortcuts, setShortcuts] = useState(false);
   const dirty = text !== null && saved !== undefined && text !== saved;
 
-  // Where the editor starts, once: last time's draft if there is one, else the file.
+  // Where the editor starts, once: last time's draft if there is one, else the file. A
+  // draft keeps the version it was based on: if the file changed since, saving it is a
+  // conflict, and the bar says so straight away.
   useEffect(() => {
     const data = file.data;
     if (!data || initial !== null || data.binary) return;
+    const modified = data.modified ?? null;
     const draft = readOnly ? null : readDraft(id, path);
-    const start = draft !== null && draft !== data.content ? draft : data.content;
-    setBase({ content: data.content, modified: data.modified ?? null });
+    const restoring = draft !== null && draft.text !== data.content;
+    const start = restoring ? draft.text : data.content;
+    const changed = restoring && draft.base !== modified;
+    setBase({
+      content: data.content,
+      modified: restoring && draft.base !== undefined ? draft.base : modified,
+    });
     setInitial(start);
     setText(start);
-    setRestored(start !== data.content);
+    setRestored(restoring);
+    setConflict(changed);
   }, [file.data, initial, readOnly, id, path]);
 
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
 
-  // The draft follows the text, a moment after typing stops.
+  // The draft follows the text, a moment after typing stops, and is written at once when
+  // the file closes (so the last keys aren't lost).
+  const baseModified = base?.modified ?? null;
+  const pendingDraft = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (readOnly || text === null) return;
-    const t = setTimeout(() => writeDraft(id, path, dirty ? text : null), 600);
+    const write = () => {
+      pendingDraft.current = null;
+      writeDraft(id, path, dirty ? { text, base: baseModified } : null);
+    };
+    pendingDraft.current = write;
+    const t = setTimeout(write, 600);
     return () => clearTimeout(t);
-  }, [text, dirty, readOnly, id, path]);
+  }, [text, dirty, baseModified, readOnly, id, path]);
+  useEffect(() => () => pendingDraft.current?.(), []);
 
   /** Puts a version in the editor and makes it the baseline. */
   const load = useCallback(
     (next: string, modified: string | null) => {
       editor.current?.setValue(next);
+      // And where a not-yet-shown editor starts.
+      setInitial(next);
       setBase({ content: next, modified });
       setText(next);
+      pendingDraft.current = null;
       writeDraft(id, path, null);
       setRestored(false);
+      setConflict(false);
     },
     [id, path],
   );
@@ -210,12 +244,14 @@ function TextFile({
     [dirty, readOnly, pending, mutate, text],
   );
 
-  // Saving as you type: a moment after the last key (not while a conflict waits).
+  // Saving as you type: a moment after the last key (not while a conflict waits, nor a
+  // draft from last time that hasn't been looked at: typing in it or saving it says yes).
+  const untouchedDraft = restored && text === initial;
   useEffect(() => {
-    if (!settings.autoSave || !dirty || conflict) return;
+    if (!settings.autoSave || !dirty || conflict || untouchedDraft) return;
     const t = setTimeout(() => doSave(false), 1500);
     return () => clearTimeout(t);
-  }, [settings.autoSave, dirty, conflict, doSave]);
+  }, [settings.autoSave, dirty, conflict, untouchedDraft, doSave]);
 
   const status = readOnly ? "Read-only" : save.isPending ? "Saving…" : dirty ? "Unsaved" : "Saved";
 
@@ -242,7 +278,10 @@ function TextFile({
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => base && load(base.content, base.modified)}
+            onClick={() => {
+              const data = file.data;
+              if (data && !data.binary) load(data.content, data.modified ?? null);
+            }}
           >
             Discard them
           </Button>
@@ -251,8 +290,9 @@ function TextFile({
       {conflict && (
         <Bar tone="danger">
           <span className="flex-1">
-            {nameOf(path)} changed on disk since you opened it (the server may have written it, or
-            it was renamed or moved).
+            {nameOf(path)} changed on disk since{" "}
+            {restored ? "these changes were made" : "you opened it"} (the server may have written
+            it, or it was renamed or moved).
           </span>
           <Button
             size="xs"

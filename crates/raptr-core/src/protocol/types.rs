@@ -27,6 +27,17 @@ pub struct ServerId {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct StartServer {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// Needed once for a server that came from a file and runs on this computer (the
+    /// start fails asking for it): its programs run as the user. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ShareServer {
     /// The server's id, from list_servers.
     pub id: String,
@@ -280,6 +291,11 @@ pub struct CreateServer {
     /// when the egg runs that way here.
     #[serde(default, alias = "backend")]
     pub runtime: Option<Runtime>,
+    /// Needed for an imported egg that runs on this computer (its own commands run as
+    /// the user): the call fails saying what it runs. Show the user, and pass true only
+    /// once they agree.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -335,6 +351,10 @@ pub struct SendCommand {
     pub id: String,
     /// One console command, without a leading slash.
     pub command: String,
+    /// Needed from AI tools for commands that hand out powers (op, deop, lp/luckperms,
+    /// permission commands). Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -453,6 +473,11 @@ pub struct WriteFile {
     /// written and the call fails with a conflict (-32003).
     #[serde(default)]
     pub expected_modified: Option<String>,
+    /// Needed from AI tools for files that run or change how the server starts: Java
+    /// argument files (*args*.txt, user_jvm_args.txt), scripts (.sh, .bat, .cmd, .ps1,
+    /// .command) and programs. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -832,6 +857,9 @@ pub struct PlayerAction {
     /// For kick and ban.
     #[serde(default)]
     pub reason: Option<String>,
+    /// Needed from AI tools for op and deop. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

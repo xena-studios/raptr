@@ -68,6 +68,7 @@ variables:
 raptr:
   arch: [amd64, arm64]                      # CPU types it runs on
   port: { default: 25565, protocol: tcp }   # the port players join on; tcp, udp or both
+  admin_ports: [WEB_ADMIN_PORT]             # ports only admin tools use (see Ports)
   stop_timeout: 2m                          # how long a stop may take (30s when left out)
   console: { announce: 'say {text}' }       # how to tell every player something; and
                                             # `commands: false` when the game takes none
@@ -109,8 +110,12 @@ Defaults are left out: `user_viewable` and `user_editable` (true), `field_type` 
 another `^SIG…`) that signal, the way Wings does.
 
 **Ports.** Variables ending in `PORT` are ports the server listens on, and Docker
-publishes them. Those named `…RCON…` or `…TELNET…` are admin ports: published on this
-computer only, never forwarded on the router or tunnelled. The ports of servers an egg
+publishes them. Admin ports are published on this computer only, never forwarded on the
+router or tunnelled: those named `…RCON…`, `…TELNET…`, `…WEB_ADMIN…`, `…TXA…` (txAdmin),
+`…QUERY_SSH…`, `…QUERY_HTTP…` (TeamSpeak's query), `…MANAGEMENT…` or `…REMOTEAPI…`, and any
+the egg lists in `raptr.admin_ports` (list them there even when the name already says so,
+so the egg is clear). Game, voice, web and git-over-SSH ports (Gitea's `SSH_PORT`) are for
+everyone, so they stay public. The ports of servers an egg
 connects to (`DB_PORT`, `EMAIL_PORT`, `JAVA_PORT`, …) are plain numbers. Give `port.default`
 a port none of the egg's other port variables start on: the library test checks.
 
@@ -154,7 +159,8 @@ they're only made another way.
 ```sh
 raptr egg import egg-something.json    # Pterodactyl or Pelican (PTDL_v1/v2, JSON or YAML)
 raptr egg export minecraft/paper --out paper.json   # PTDL_v2 for Pterodactyl or Pelican
-raptr egg check eggs/steam/valheim     # parse, compile, and shellcheck install.sh
+raptr egg check eggs/steam/valheim     # what the library test checks, and shellcheck;
+                                       # --strict also fails on warnings
 ```
 
 Exports carry the `raptr:` block in an `x-raptr` key that Pterodactyl and Pelican ignore
@@ -164,7 +170,8 @@ Raptr's data folder as `eggs/<id>/egg.yaml` and `install.sh`.
 ## Changing eggs
 
 Edit `egg.yaml` and `install.sh`, then `cargo test -p raptr-core egg` (every egg must parse,
-be in canonical form, and round-trip through Pterodactyl JSON) and `raptr egg check`. If a
+be in canonical form, round-trip through Pterodactyl JSON, and pass `raptr egg check`'s checks)
+and `raptr egg check --strict`. If a
 change to the format rewrites eggs, `RAPTR_WRITE_EGGS=1 cargo test -p raptr-core
 every_library_egg` puts them all back in canonical form, and `RAPTR_WRITE_SCHEMA=1 cargo test
 -p raptr-core schema` refreshes the schema. After adding or removing eggs, refresh the site's

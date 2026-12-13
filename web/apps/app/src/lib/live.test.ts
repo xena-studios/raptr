@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { onConsole, onEvent } from "./live";
+import { QueryObserver } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { onConsole, onEvent, onServerDeleted } from "./live";
 import { queryClient } from "./queries";
 import type { ServerDetails, ServerSummary } from "./types";
 
@@ -17,9 +18,15 @@ const summary: ServerSummary = {
 
 describe("live events patch the cache", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     queryClient.clear();
     queryClient.setQueryData(["servers"], [summary]);
     queryClient.setQueryData(["server", "smp"], { ...summary } as unknown as ServerDetails);
+  });
+
+  afterEach(() => {
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
   });
 
   it("state changes reach the list and the details", () => {
@@ -44,6 +51,43 @@ describe("live events patch the cache", () => {
   it("a deleted server leaves the cache", () => {
     onEvent({ type: "server_deleted", id: "smp" });
     expect(queryClient.getQueryData(["server", "smp"])).toBeUndefined();
+  });
+
+  it("a deleted server's open page is told, and keeps its data until it leaves", () => {
+    queryClient.setQueryData(["files", "smp", ""], []);
+    // Its page is on screen: the query has an observer.
+    const page = new QueryObserver(queryClient, {
+      queryKey: ["server", "smp"],
+      queryFn: () => Promise.reject(new Error("gone")),
+      staleTime: Infinity,
+    });
+    const stop = page.subscribe(() => {});
+    const left: string[] = [];
+    const unlisten = onServerDeleted((id) => left.push(id));
+    onEvent({ type: "server_deleted", id: "smp" });
+    expect(left).toEqual(["smp"]);
+    // Not yanked from under the screen, nor refetched (it would fail), only stale.
+    expect(queryClient.getQueryData(["server", "smp"])).toBeDefined();
+    const state = queryClient.getQueryState(["server", "smp"]);
+    expect(state?.isInvalidated).toBe(true);
+    expect(state?.fetchStatus).toBe("idle");
+    // What nothing shows is gone.
+    expect(queryClient.getQueryData(["files", "smp", ""])).toBeUndefined();
+    stop();
+    unlisten();
+  });
+
+  it("state changes refetch the server list, once for a burst", () => {
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    onEvent({ type: "state", id: "smp", state: "starting", error: null });
+    onEvent({ type: "state", id: "smp", state: "running", error: null });
+    onEvent({ type: "state", id: "smp", state: "stopping", error: null });
+    const list = () =>
+      spy.mock.calls.filter(([f]) => JSON.stringify(f?.queryKey) === '["servers"]').length;
+    expect(list()).toBe(0);
+    vi.advanceTimersByTime(600);
+    expect(list()).toBe(1);
+    spy.mockRestore();
   });
 
   it("console lines go to whoever listens", () => {

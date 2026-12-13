@@ -7,7 +7,7 @@ use chrono::Local;
 use crate::storage::paths::Paths;
 use crate::{Error, Result};
 
-use super::{check_name, join_rel, parent_of, resolve};
+use super::{check_name, join_rel, not_settings, parent_of, resolve};
 
 pub fn is_archive(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -153,19 +153,40 @@ fn tar_to(items: &[(String, PathBuf)], file: std::fs::File, out: &Path, gzip: bo
 }
 
 /// Unpacks an archive into its own folder, replacing files with the same names.
-/// Entries that would land outside the folder are skipped.
+/// Entries that would land outside the folder, links in zips, and the server's
+/// settings (`raptr.toml`) are skipped.
 pub fn extract(paths: &Paths, id: &str, rel: &str) -> Result<usize> {
     let archive = resolve(paths, id, rel)?;
     let dir = resolve(paths, id, parent_of(rel))?;
+    let root = paths.server(id);
+    let real_root = root.canonicalize().map_err(Error::io("open", &root))?;
+    // The settings change in Raptr only: an archive can't bring its own.
+    let settings = |path: &Path| not_settings(paths, id, path).is_err();
     let lower = rel.to_lowercase();
     let file = std::fs::File::open(&archive).map_err(Error::io("open", &archive))?;
     if lower.ends_with(".zip") {
         let mut zip = zip::ZipArchive::new(file)
             .map_err(|e| Error::Other(format!("the zip is damaged: {e}")))?;
-        let count = zip.len();
-        // `extract` cleans every name and refuses ones that climb out.
-        zip.extract(&dir)
-            .map_err(|e| Error::Other(format!("couldn't unpack: {e}")))?;
+        let mut count = 0;
+        for i in 0..zip.len() {
+            let mut entry = zip
+                .by_index(i)
+                .map_err(|e| Error::Other(format!("couldn't unpack: {e}")))?;
+            // Names that climb out (or are absolute) are skipped; so are links, which
+            // could point anywhere.
+            let Some(inside) = entry.enclosed_name() else {
+                continue;
+            };
+            let out = dir.join(inside);
+            if entry.is_dir() {
+                super::make_dir_inside(&real_root, &out)?;
+            } else if entry.is_file() && !entry.is_symlink() && !settings(&out) {
+                // Written beside and renamed over: a symlink at `out` is replaced, and
+                // its folder must really be inside the server's.
+                super::copy_inside(&real_root, &out, &mut entry, None)?;
+                count += 1;
+            }
+        }
         Ok(count)
     } else if lower.ends_with(".tar") || lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         let reader: Box<dyn std::io::Read> = if lower.ends_with(".tar") {
@@ -178,8 +199,15 @@ pub fn extract(paths: &Paths, id: &str, rel: &str) -> Result<usize> {
         let mut count = 0;
         for entry in tar.entries().map_err(Error::io("read", &archive))? {
             let mut entry = entry.map_err(Error::io("read", &archive))?;
+            let named_settings = entry.path().ok().is_some_and(|p| {
+                let plain: PathBuf = p
+                    .components()
+                    .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                    .collect();
+                settings(&dir.join(plain))
+            });
             // `unpack_in` skips entries that would land outside `dir`.
-            if entry.unpack_in(&dir).map_err(Error::io("unpack", &dir))? {
+            if !named_settings && entry.unpack_in(&dir).map_err(Error::io("unpack", &dir))? {
                 count += 1;
             }
         }
@@ -195,20 +223,11 @@ pub fn extract(paths: &Paths, id: &str, rel: &str) -> Result<usize> {
             })
             .unwrap_or_default();
         let out = dir.join(check_name(&name)?);
+        not_settings(paths, id, &out)?;
         // Into a new file, then renamed over: a symlink at `out` is replaced, not
         // written through.
-        let tmp = dir.join(format!(".raptr-unpack-{}", std::process::id()));
-        let _ = std::fs::remove_file(&tmp);
         let mut reader = flate2::read::GzDecoder::new(file);
-        let unpacked = create_new(&tmp).and_then(|mut writer| {
-            std::io::copy(&mut reader, &mut writer).map_err(Error::io("unpack", &out))
-        });
-        if let Err(e) =
-            unpacked.and_then(|_| std::fs::rename(&tmp, &out).map_err(Error::io("unpack", &out)))
-        {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
+        super::copy_inside(&real_root, &out, &mut reader, None)?;
         Ok(1)
     } else {
         Err(Error::InvalidState(

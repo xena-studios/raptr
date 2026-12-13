@@ -9,8 +9,9 @@ them, read the console, install add-ons, and more. It ships with the app:
 | OS | Where `raptr` is |
 |---|---|
 | macOS | Inside the app: `/Applications/Raptr.app/Contents/MacOS/raptr` |
-| Windows | Next to `Raptr.exe` |
+| Windows | Next to `raptr-desktop.exe`, in the install folder (`%LOCALAPPDATA%\Raptr`) |
 | Linux (`.deb`) | On your `PATH` (`/usr/bin/raptr`) |
+| Linux (AppImage) | Inside the AppImage; setting up an AI tool copies it to `~/.local/share/raptr/bin/raptr` and links it as `~/.local/bin/raptr` |
 | Linux server | Installed by [install.sh](/docs/headless/) to `~/.local/bin` or `/usr/local/bin` |
 
 Run `raptr help` for the full list, and `raptr version` for the version.
@@ -38,6 +39,10 @@ raptr console smp --follow       # keep watching
 
 Servers are named by their id (shown by `raptr list`).
 
+`raptr run smp` starts a server right here, in this terminal, and attaches to its
+console: type commands, and Ctrl-C or Ctrl-D stops it. It's for when neither the app nor
+`raptr serve` is running.
+
 ## Making servers
 
 ```sh
@@ -49,8 +54,11 @@ raptr import ~/old-server --name smp --accept-eula   # a folder, .zip or .tar.gz
 raptr library valheim            # search the whole server library
 raptr library create steam/valheim my-valheim --set SERVER_NAME="Our world"
 raptr modpack search "better minecraft"
+raptr modpack versions <project>   # its versions, newest first
+raptr modpack plan <version>       # what a version would install, before making anything
 raptr modpack create pack <version> --accept-eula
 raptr egg import egg-something.json            # a Pterodactyl or Pelican egg
+raptr egg import https://example.com/egg.json  # or from a web address
 raptr egg export minecraft/paper --out paper.json   # back out as Pterodactyl JSON
 raptr egg check my-egg/                         # check an egg before sharing it
 ```
@@ -87,11 +95,49 @@ raptr share link                        # link playit.gg once
 raptr share smp on                      # share a server online
 ```
 
+## Databases
+
+A database host is MariaDB, MySQL, PostgreSQL, Valkey or MongoDB in a container; each
+host holds databases for your servers. These commands go through the app or
+`raptr serve`.
+
+```sh
+raptr db                                   # your hosts and databases
+raptr db create luckperms --server smp     # a database for a server (Raptr picks or makes a host)
+raptr db create cache --engine valkey
+raptr db shell <database>                  # the engine's own shell
+raptr db query <database> "SELECT 1"       # read-only unless --write
+raptr db import <database> dump.sql
+raptr db export <database> backup.sql
+raptr db dump <host>                       # back up a whole host
+raptr db update <host> --to <version>      # also: go-back <host> --yes
+raptr db reach <host> lan                  # open it to your network (or internet, off)
+raptr db ca <host> --out ca.pem            # its TLS certificate, for clients
+```
+
+`raptr help` lists every option (`find` for MongoDB, readers, TLS and more).
+
+## Blueprints
+
+A [blueprint](/docs/blueprints/) describes servers in a Git repository
+(`raptr-blueprint.toml`).
+
+```sh
+raptr blueprint check                      # check it and its lock
+raptr blueprint lock --update              # pin every plugin, looking for newer ones
+raptr blueprint apply smp ./out --locked   # put one of its servers into a folder
+raptr blueprint init smp ./my-blueprint    # save one of your servers as a blueprint
+raptr blueprint test --accept-eula         # boot a throwaway copy of each and check it starts
+```
+
+`raptr blueprint` on its own explains every option.
+
 ## Checking things
 
 ```sh
 raptr doctor     # common problems and how to fix them
 raptr containers # the container engines here, and which one Raptr uses
+raptr containers use podman     # pick one (or auto)
 raptr network    # this computer's addresses, and what the router says
 raptr tools      # editors, terminals and AI tools found here
 raptr open smp --editor zed     # open a server's folder (or --terminal)

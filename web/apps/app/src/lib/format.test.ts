@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ago, bytes, gameLine, isUp, megabytes, playerCount, stateTone } from "./format";
+import {
+  ago,
+  bytes,
+  gameLine,
+  isUp,
+  megabytes,
+  playerCount,
+  stateTone,
+  terminalText,
+} from "./format";
 
 describe("format", () => {
   it("sizes", () => {
@@ -35,5 +44,31 @@ describe("playerCount", () => {
   it("leaves out a maximum the game doesn't give", () => {
     expect(playerCount({ online: 3, max: 20 })).toBe("3/20");
     expect(playerCount({ online: 3, max: 0 })).toBe("3");
+  });
+});
+
+describe("terminalText", () => {
+  // Rows as xterm keeps them: fixed width, padded with spaces.
+  const rows = [
+    { text: "[12:00] Done   ", wrapped: false },
+    { text: "a long line th", wrapped: false },
+    { text: "at wraps once ", wrapped: true },
+    { text: "and again     ", wrapped: true },
+    { text: "              ", wrapped: false },
+  ];
+  const row = (i: number) => {
+    const r = rows[i];
+    return (
+      r && {
+        isWrapped: r.wrapped,
+        translateToString: (trim?: boolean) => (trim ? r.text.trimEnd() : r.text),
+      }
+    );
+  };
+
+  it("joins wrapped rows into the line they came from", () => {
+    expect(terminalText(rows.length, row)).toBe(
+      "[12:00] Done\na long line that wraps once and again",
+    );
   });
 });

@@ -59,16 +59,21 @@ Usage:
   raptr containers [use <engine|auto>]
                                   The container engines here (Docker, OrbStack, Podman, …),
                                   and which one Raptr uses
-  raptr egg [import <file|folder> | export <id|folder> [--plain] [--out <file>] | check <path>]
-                                  Import, export (as Pterodactyl JSON) or check an egg
-  raptr blueprint [check [path] | lock [path] [--update] | apply <server> <folder> [path]
+  raptr egg [import <file|folder|https url> | export <id|folder> [--plain] [--out <file>]
+                | check <path>]   Import, export (as Pterodactyl JSON) or check an egg
+  raptr blueprint [check [path] | lock [path] [--update]
+                | apply <server> <folder> [path] [--locked] [--dry-run] [--take <file>]...
+                | init <server-id> <folder> [--link] [--only-changes]
+                | test [server] [path] [--accept-eula] [--dummy-secrets] [--timeout <minutes>]
                 | schema]       Servers described in Git (raptr-blueprint.toml): check one,
-                                  lock its plugins, or put one of its servers into a folder
+                                  lock its plugins, put one of its servers into a folder,
+                                  save one of yours as a blueprint, or boot-test it
+                                  (`raptr blueprint` for details)
   raptr library [words]           Search the server library (every game and app Raptr can make)
   raptr library create <entry> <name> [--set KEY=VALUE]... [--accept-eula]
                                   Make a server from the library (e.g. minecraft/quilt)
   raptr create <name> [--egg <id> | --preset <id>] [--version <v>] [--set KEY=VALUE]...
-                [--backend native|container] [--accept-eula]
+                [--backend native|container] [--accept-eula] [--trust-native]
                                   Make a server from an egg (default: minecraft/paper)
   raptr presets                   List ready-made setups for `create --preset`
   raptr import <folder|.zip|.tar.gz> [--name <name>] [--version <v>] [--accept-eula]
@@ -285,4 +290,25 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .position(|a| a == name)
         .and_then(|i| args.get(i + 1))
         .map(String::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    /// `raptr help` names every `raptr blueprint` subcommand its own help has.
+    #[test]
+    fn help_lists_every_blueprint_subcommand() {
+        let usage = super::USAGE
+            .split("raptr blueprint")
+            .nth(1)
+            .and_then(|s| s.split("raptr library").next())
+            .expect("raptr blueprint in the help");
+        for line in super::commands::blueprint::HELP.lines() {
+            if let Some(sub) = line
+                .strip_prefix("raptr blueprint ")
+                .and_then(|r| r.split_whitespace().next())
+            {
+                assert!(usage.contains(sub), "`raptr help` lacks blueprint {sub}");
+            }
+        }
+    }
 }

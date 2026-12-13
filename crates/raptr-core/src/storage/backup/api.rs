@@ -384,6 +384,8 @@ async fn delete_from(
     from: Option<Vec<String>>,
 ) -> Result<String> {
     checked_name(name)?;
+    // Not while a restore may be reading it.
+    inner.check_not_restoring(id)?;
     let (here, dests) = locate(inner, id, name).await?;
     let wanted: Vec<String> = match from {
         Some(places) if !places.is_empty() => places,
@@ -529,6 +531,7 @@ impl crate::Core {
                     "Stop the server before restoring a backup.".into(),
                 ));
             }
+            inner.check_no_leftover(&id)?;
             ensure_local(&inner, &id, &name, from.as_deref()).await?;
             restore(&inner, &id, &name, databases).await
         })

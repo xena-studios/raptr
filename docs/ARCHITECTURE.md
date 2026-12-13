@@ -60,8 +60,8 @@ the `raptr` command, and Windows and macOS file names ignore case.
 
 ### The desktop app
 
-The shell and the protocol are done; the screens are being built ([roadmap](ROADMAP.md),
-phases 3 and 4).
+The shell, the protocol and the screens are done ([roadmap](ROADMAP.md), phases 3 and
+4).
 
 | Where | What lives there |
 |---|---|
@@ -133,10 +133,12 @@ Exactly one process owns a data folder's servers: the desktop app, or `raptr ser
 on a machine without a window ([decision 0001](decisions/0001-control-protocol.md)).
 `integrations/control/` serves JSON-RPC 2.0, one object per line, on `<data>/control.sock`
 (owner-only) or, on Windows, a loopback port with a token in `<data>/control.json`.
-Destructive methods need `"confirm": true`. Winning that endpoint (`control::Server::start`)
-is what makes a process the owner: only then does it run the playit.gg agent or end one
-left behind, so a CLI command that makes its own `Core` never touches the owner's. The
-`hello` reply says `"window": true` for the app.
+Destructive methods need `"confirm": true`. Winning that endpoint (`control::Server::start`),
+with an exclusive lock on `<data>/owner.lock`, is what makes a process the owner: only
+then does it start the owner's background jobs (`Core::start_owner_jobs`: schedules and
+trash emptying, blueprint watching, database hosts' launch check and daily dumps, the
+playit.gg agent, clearing `tmp/`), so a CLI command that makes its own `Core` never
+touches the owner's. The `hello` reply says `"window": true` for the app.
 
 - `raptr serve` (`crates/raptr-cli/src/commands/serve.rs`) makes a `Core`, wins the
   endpoint (or refuses: the app or another `serve` has it), starts the servers set to
@@ -150,7 +152,9 @@ left behind, so a CLI command that makes its own `Core` never touches the owner'
   with `control::Client`; `list` and `create` go through the owner when one runs; the
   rest (`run`, `versions`, `addons`, …) start a `Core` of their own.
 - Settings → AI tools registers `"<the raptr next to the app>" mcp` under the name
-  `raptr` (`integrations/ai_tools.rs`).
+  `raptr` (`integrations/ai_tools.rs`). From an AppImage that's a copy in the data
+  folder's `bin/` (the mount goes away); a Mac app not yet in Applications is asked to
+  move first.
 
 ## The data folder
 

@@ -22,7 +22,12 @@ else
 fi
 bin="LAC_Linux_v$ver.x86_64"
 
-if [ -x "$bin" ] && [ -d "LAC_Linux_v${ver}_Data" ] && [ -z "$(ls -d LAC_Linux_v*.x86_64 | grep -vxF "$bin")" ]; then
+# Installed when it's the only server build here.
+only=1
+for other in LAC_Linux_v*.x86_64; do
+    [ "$other" = "$bin" ] || [ ! -e "$other" ] || only=0
+done
+if [ -x "$bin" ] && [ -d "LAC_Linux_v${ver}_Data" ] && [ "$only" = 1 ]; then
     echo "Los Angeles Crimes $ver is already installed."
 else
     build=/mnt/server/.raptr-build

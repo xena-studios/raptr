@@ -1,5 +1,5 @@
 //! `.tmpl` files: `${NAME}` is filled in from the server's values, `${NAME:-default}`
-//! falls back to a default, and `$${` writes a literal `${`. A linked database's
+//! falls back to a default (when it's unset or empty), and `$${` writes a literal `${`. A linked database's
 //! details are `{{db.luckperms.host}}` (as in eggs' config files), the same as
 //! `${db.luckperms.host}`. Nothing else: no conditionals, no loops. A name that isn't
 //! like `DB_PASSWORD` (letters, digits, `_`, dots for `servers.survival.port`) is left
@@ -59,8 +59,10 @@ pub fn render(text: &str, value: impl Fn(&str) -> Option<String>) -> Result<Stri
         if !is_placeholder(name) {
             out.push_str(&tail[..2 + close + 1]);
         } else {
+            // An empty value takes the default when there is one; otherwise it's
+            // empty (an optional secret left unset).
             match value(name)
-                .filter(|v| !v.is_empty())
+                .filter(|v| !v.is_empty() || default.is_none())
                 .or(default.map(str::to_string))
             {
                 Some(v) => out.push_str(&v),
@@ -139,7 +141,16 @@ mod tests {
     fn reports_every_missing_name_once() {
         assert_eq!(
             render("${A} ${B} ${A} ${EMPTY}", values).unwrap_err(),
-            ["A", "B", "EMPTY"]
+            ["A", "B"]
+        );
+    }
+
+    #[test]
+    fn an_empty_value_is_empty_unless_there_is_a_default() {
+        // An optional secret left unset.
+        assert_eq!(
+            render("a=${EMPTY};b=${EMPTY:-x}", values).unwrap(),
+            "a=;b=x"
         );
     }
 

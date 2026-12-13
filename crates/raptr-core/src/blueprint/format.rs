@@ -738,7 +738,19 @@ fn check_repo_path(
             format!("{path:?} is a symlink; use the file itself"),
         ),
         Ok(m) if m.is_dir() && !folder_ok => problem(at.into(), format!("{path:?} is a folder")),
-        Ok(_) => {}
+        // A symlinked folder partway down can still lead out of the repo.
+        Ok(_) => {
+            let inside = match (root.canonicalize(), full.canonicalize()) {
+                (Ok(root), Ok(full)) => full.starts_with(root),
+                _ => false,
+            };
+            if !inside {
+                problem(
+                    at.into(),
+                    format!("{path:?} leads outside the repo (through a symlinked folder)"),
+                );
+            }
+        }
     }
 }
 

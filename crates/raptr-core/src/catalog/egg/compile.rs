@@ -115,6 +115,7 @@ fn plain_variable(key: &str, label: &str) -> Variable {
         pattern: None,
         min_len: None,
         max_len: None,
+        admin: false,
     }
 }
 
@@ -372,6 +373,15 @@ fn is_remote_port(key: &str) -> bool {
         || key.starts_with("TS3_")
 }
 
+/// Marks the port variables an egg's `raptr.admin_ports` names as admin-only.
+pub(crate) fn mark_admin_ports(variables: &mut [Variable], admin: &[String]) {
+    for v in variables.iter_mut() {
+        if admin.contains(&v.key) {
+            v.admin = true;
+        }
+    }
+}
+
 /// `players: {query: console, join, leave}` as a recipe's console player count.
 pub(crate) fn console_players(p: &super::PlayerQuery) -> Option<ConsolePlayers> {
     (p.query == "console").then_some(())?;
@@ -501,6 +511,7 @@ pub fn compile(
             })
             .map(variable),
     );
+    mark_admin_ports(&mut variables, &settings.admin_ports);
     let keys: Vec<String> = variables.iter().map(|v| v.key.clone()).collect();
 
     let mut config_files = Vec::new();

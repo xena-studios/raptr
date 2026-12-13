@@ -323,8 +323,14 @@ pub(crate) fn safe_path(path: &str) -> Option<PathBuf> {
             _ => return None,
         }
     }
-    // Never the server's own settings file.
-    (!out.as_os_str().is_empty() && out != Path::new("raptr.toml")).then_some(out)
+    // Never the server's own settings file, in any case (disks on macOS and Windows
+    // don't tell RAPTR.TOML from raptr.toml), nor with dots or spaces after it (Windows
+    // drops them).
+    let settings = out.components().count() == 1
+        && out
+            .to_str()
+            .is_some_and(crate::storage::store::is_config_name);
+    (!out.as_os_str().is_empty() && !settings).then_some(out)
 }
 
 /// An https URL on a host Modrinth allows pack files from.
@@ -511,7 +517,12 @@ fn sha512_matches(path: &Path, expected: &str) -> bool {
 }
 
 /// Downloads one pack file, trying each allowed mirror in turn.
-async fn download_file(http: &reqwest::Client, file: &IndexFile, dest: &Path) -> Result<()> {
+async fn download_file(
+    http: &reqwest::Client,
+    file: &IndexFile,
+    folder: &Path,
+    dest: &Path,
+) -> Result<()> {
     let checksum = file
         .checksum()
         .ok_or_else(|| Error::Other(format!("the modpack lists {} without a hash", file.path)))?;
@@ -526,7 +537,7 @@ async fn download_file(http: &reqwest::Client, file: &IndexFile, dest: &Path) ->
     }
     let mut last = None;
     for url in file.downloads.iter().filter(|u| allowed_url(u)) {
-        match download::download(http, url, Some(&checksum), dest, |_| {}).await {
+        match download::download_inside(http, url, Some(&checksum), folder, dest, |_| {}).await {
             Ok(()) => return Ok(()),
             Err(e) => last = Some(e),
         }
@@ -543,6 +554,7 @@ async fn download_file(http: &reqwest::Client, file: &IndexFile, dest: &Path) ->
 /// Returns how many files were written.
 fn extract_overrides(archive: &Path, folder: &Path) -> Result<usize> {
     let mut zip = open_zip(archive)?;
+    let real_root = folder.canonicalize().map_err(Error::io("open", folder))?;
     let mut written = 0;
     for prefix in ["overrides/", "server-overrides/"] {
         for i in 0..zip.len() {
@@ -563,12 +575,10 @@ fn extract_overrides(archive: &Path, folder: &Path) -> Result<usize> {
                 tracing::warn!("skipped unsafe modpack path {name}");
                 continue;
             };
+            // Checked to land inside, and replaced rather than written through a
+            // symlink the server may have left there.
             let dest = folder.join(rel);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
-            }
-            let mut out = std::fs::File::create(&dest).map_err(Error::io("create", &dest))?;
-            std::io::copy(&mut entry, &mut out).map_err(Error::io("write", &dest))?;
+            crate::storage::files::copy_inside(&real_root, &dest, &mut entry, None)?;
             written += 1;
         }
     }
@@ -604,11 +614,12 @@ pub(crate) async fn install(inner: &Arc<Inner>, id: &str, config: &ServerConfig)
     let done = AtomicUsize::new(0);
     let step = (total / 10).max(1);
     let http = &inner.http;
+    let folder = &folder;
     let results: Vec<Result<()>> = futures_util::stream::iter(jobs)
         .map(|(file, dest)| {
             let done = &done;
             async move {
-                download_file(http, &file, &dest).await?;
+                download_file(http, &file, folder, &dest).await?;
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 if n.is_multiple_of(step) && n < total {
                     inner.say(id, format!("Modpack files: {n} of {total}"));

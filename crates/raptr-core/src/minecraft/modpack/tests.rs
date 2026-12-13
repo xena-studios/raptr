@@ -114,6 +114,10 @@ fn validates_paths() {
         "\\\\server\\share",
         ".",
         "raptr.toml",
+        "RAPTR.TOML",
+        "Raptr.Toml",
+        "raptr.toml.",
+        "raptr.toml ",
     ] {
         assert_eq!(safe_path(bad), None, "{bad}");
     }
@@ -165,4 +169,29 @@ fn extracts_overrides_safely() {
     assert!(server.join("server.properties").exists());
     assert!(!dir.path().join("escape.txt").exists());
     assert!(!server.join("options.txt").exists());
+}
+
+/// A folder the server swapped for a symlink can't send override files outside it.
+#[cfg(unix)]
+#[test]
+fn overrides_never_go_through_a_planted_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("pack.mrpack");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, body) in [
+        ("modrinth.index.json", INDEX),
+        ("overrides/config/a.toml", "pack"),
+    ] {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let server = dir.path().join("server");
+    std::fs::create_dir_all(&server).unwrap();
+    std::os::unix::fs::symlink(&outside, server.join("config")).unwrap();
+    assert!(extract_overrides(&archive, &server).is_err());
+    assert!(!outside.join("a.toml").exists());
 }

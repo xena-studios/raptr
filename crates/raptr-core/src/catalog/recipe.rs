@@ -278,7 +278,7 @@ impl GameMods {
             Some(v) => self.dirs.get(v.trim()).or_else(|| self.dirs.get("*")),
             None => self.dirs.get("*"),
         }?;
-        (!dir.contains("..") && !dir.starts_with('/')).then(|| dir.clone())
+        crate::storage::files::plain_rel(dir).then(|| dir.clone())
     }
 }
 
@@ -573,12 +573,25 @@ impl StopSignal {
     }
 }
 
-/// Ports that only admin tools use (RCON, telnet). Their password is often the admin
-/// password, or there is none, so they're never forwarded or opened beyond this
-/// computer.
+/// Ports that only admin tools use, by name: RCON, telnet, web admin panels (txAdmin,
+/// WebAdmin), server queries over SSH or HTTP (TeamSpeak), management consoles and
+/// remote APIs. Their password is often the admin password, or there is none, so
+/// they're never forwarded or opened beyond this computer. An egg names others in
+/// `raptr.admin_ports`.
 pub fn is_admin_port(key: &str) -> bool {
+    const ADMIN: &[&str] = &[
+        "RCON",
+        "TELNET",
+        "WEB_ADMIN",
+        "WEBADMIN",
+        "TXA",
+        "QUERY_SSH",
+        "QUERY_HTTP",
+        "MANAGEMENT",
+        "REMOTEAPI",
+    ];
     let key = key.to_ascii_uppercase();
-    key.contains("RCON") || key.contains("TELNET")
+    ADMIN.iter().any(|word| key.contains(word))
 }
 
 fn default_stop() -> String {
@@ -623,6 +636,12 @@ pub struct Variable {
     pub min_len: Option<usize>,
     #[serde(default)]
     pub max_len: Option<usize>,
+    /// For ports: only admin tools use it, so it's never forwarded or opened beyond
+    /// this computer. Set from the egg's `raptr.admin_ports`; names [`is_admin_port`]
+    /// knows count without it.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
@@ -783,7 +802,7 @@ impl Recipe {
         ports
     }
 
-    /// [`Self::ports`] without the admin ones ([`is_admin_port`]): what may be
+    /// [`Self::ports`] without the admin ones ([`Self::admin_ports`]): what may be
     /// forwarded on the router.
     pub fn public_ports(&self, values: &BTreeMap<String, String>) -> Vec<(u16, Protocol)> {
         let admin = self.admin_ports(values);
@@ -793,11 +812,11 @@ impl Recipe {
             .collect()
     }
 
-    /// The admin ports' values ([`is_admin_port`]).
+    /// The admin ports' values ([`Variable::admin`] and [`is_admin_port`]).
     pub fn admin_ports(&self, values: &BTreeMap<String, String>) -> Vec<u16> {
         self.variables
             .iter()
-            .filter(|v| v.kind == VariableKind::Port && is_admin_port(&v.key))
+            .filter(|v| v.kind == VariableKind::Port && (v.admin || is_admin_port(&v.key)))
             .filter_map(|v| values.get(&v.key).unwrap_or(&v.default).parse().ok())
             .collect()
     }

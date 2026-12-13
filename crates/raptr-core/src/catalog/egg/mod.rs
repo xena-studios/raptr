@@ -18,6 +18,7 @@
 //! runs.
 
 pub mod compile;
+pub mod lint;
 pub mod native;
 pub mod ptdl;
 
@@ -207,6 +208,12 @@ pub struct Settings {
     /// The port players join on, when it isn't the library's guess for its kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<GamePort>,
+    /// Port variables that only admin tools use (a web admin panel, a remote API, a
+    /// query console): they're never forwarded on the router or opened beyond this
+    /// computer. RCON, telnet, web admin, txAdmin, SSH/HTTP query, management and
+    /// remote API ports are found by their names without it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub admin_ports: Vec<String>,
     /// How long a stop may take before the server is killed: `90s`, `3m` (30 seconds
     /// when left out). Games that save a big world on the way out need longer.
     #[serde(default, skip_serializing_if = "Option::is_none")]

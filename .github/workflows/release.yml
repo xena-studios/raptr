@@ -5,11 +5,13 @@ name: Release
 #     `raptr` inside it as a sidecar, under the names web/apps/site/src/data/release.ts
 #     lists;
 #   - the `raptr` command alone for /install.sh (raptr-cli-<os>-<arch>.tar.gz);
-#   - SHA256SUMS for all of them.
-# Signing happens only when its secrets exist: Apple (Developer ID and notarisation),
-# Windows (.github/scripts/sign-windows.ps1) and the updater (TAURI_SIGNING_PRIVATE_KEY,
-# with RAPTR_UPDATER_PUBKEY built into the app). Publishing the draft is done by hand;
-# then the `updater` job points the app's update manifests at it.
+#   - THIRD-PARTY-NOTICES.txt (also inside the app) and SHA256SUMS for all of them.
+# The tag must match the workspace version in Cargo.toml.
+# Signing happens only when its secrets exist: Apple (Developer ID and notarisation;
+# without it the app is ad-hoc signed), Windows (.github/scripts/sign-windows.ps1: Azure
+# Trusted Signing or a .pfx) and the updater (TAURI_SIGNING_PRIVATE_KEY, with
+# RAPTR_UPDATER_PUBKEY built into the app). Publishing the draft is done by hand; then
+# the `updater` job points the app's update manifests at it.
 on:
   push:
     tags: ["v*"]
@@ -18,14 +20,73 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  cli:
+  # A tag that doesn't match the version would publish an app that calls itself
+  # something else (and confuse the updater). Fails before anything is built.
+  version:
     if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(awk '/^\[workspace.package\]/ { f = 1; next } /^\[/ { f = 0 }
+            f && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' Cargo.toml)"
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but Cargo.toml says $version. Tag v$version, or bump the version first."
+            exit 1
+          fi
+          echo "v$version matches Cargo.toml."
+
+  # The licences of everything the app ships (Rust crates and npm packages), bundled
+  # into the app and attached to the release.
+  notices:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - name: cargo-about
+        env:
+          VERSION: 0.9.3
+          SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+        run: |
+          name="cargo-about-$VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL -o "$RUNNER_TEMP/$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-about/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: THIRD-PARTY-NOTICES.txt
+        run: |
+          cargo-about generate --locked -c .github/notices/about.toml \
+            .github/notices/about.hbs -o "$RUNNER_TEMP/rust.txt"
+          (cd web && pnpm --filter @raptr/app licenses list --prod --json) > "$RUNNER_TEMP/npm.json"
+          mkdir -p out
+          node .github/scripts/third-party-notices.mjs \
+            "$RUNNER_TEMP/rust.txt" "$RUNNER_TEMP/npm.json" out/THIRD-PARTY-NOTICES.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: notices
+          path: out/THIRD-PARTY-NOTICES.txt
+
+  cli:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -37,8 +98,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
       - run: cargo build --release --locked -p raptr-cli --target ${{ matrix.target }}
       - name: Pack
@@ -51,7 +113,7 @@ jobs:
           path: out/*
 
   desktop:
-    if: github.event_name != 'release'
+    needs: notices
     strategy:
       fail-fast: false
       matrix:
@@ -61,24 +123,13 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x64, bundles: nsis }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: linux-x64, bundles: "deb,appimage" }
     runs-on: ${{ matrix.os }}
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      RAPTR_UPDATER_PUBKEY: ${{ vars.RAPTR_UPDATER_PUBKEY }}
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
       - uses: actions/setup-node@v7
@@ -95,6 +146,9 @@ jobs:
             librsvg2-dev libxdo-dev libssl-dev patchelf
       - run: pnpm install --frozen-lockfile
         working-directory: web
+      - uses: actions/download-artifact@v7
+        with:
+          name: notices
 
       # `raptr` rides inside the app (AI tools run `raptr mcp`; the terminal gets it too).
       - name: The raptr sidecar
@@ -106,51 +160,91 @@ jobs:
           cp "target/${{ matrix.target }}/release/raptr$ext" \
             "crates/raptr-desktop/binaries/raptr-${{ matrix.target }}$ext"
 
+      # Which signing to do. Only whether each secret exists reaches this step, not
+      # the secret itself.
       - name: Build configuration
         id: config
         shell: bash
+        env:
+          HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_APPLE: ${{ secrets.APPLE_SIGNING_IDENTITY != '' || secrets.APPLE_CERTIFICATE != '' }}
+          HAS_WINDOWS_PFX: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+          HAS_AZURE: ${{ vars.AZURE_SIGNING_ACCOUNT != '' }}
         run: |
-          config='{"bundle":{"externalBin":["binaries/raptr"]'
+          bundle='"externalBin":["binaries/raptr"],"resources":{"../../THIRD-PARTY-NOTICES.txt":"THIRD-PARTY-NOTICES.txt"}'
           # Updater artifacts (.sig files) need the signing key.
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then config="$config"',"createUpdaterArtifacts":true'; fi
-          # Windows signing through our script, when the certificate is there.
-          if [ "${{ runner.os }}" = Windows ] && [ -n "$WINDOWS_CERTIFICATE" ]; then
-            script="$(cygpath -m "$GITHUB_WORKSPACE/.github/scripts/sign-windows.ps1")"
-            config="$config"',"windows":{"signCommand":"pwsh -File '"$script"' %1"}'
+          if [ "$HAS_UPDATER_KEY" = true ]; then bundle="$bundle"',"createUpdaterArtifacts":true'; fi
+          # Without a Developer ID, an ad-hoc signature: macOS then offers "Open Anyway"
+          # instead of calling the app damaged.
+          if [ "${{ runner.os }}" = macOS ] && [ "$HAS_APPLE" != true ]; then
+            bundle="$bundle"',"macOS":{"signingIdentity":"-"}'
           fi
-          config="$config}}"
-          echo "json=$config" >> "$GITHUB_OUTPUT"
+          # Windows signing through our script, with Azure Trusted Signing or a .pfx.
+          if [ "${{ runner.os }}" = Windows ] && { [ "$HAS_AZURE" = true ] || [ "$HAS_WINDOWS_PFX" = true ]; }; then
+            script="$(cygpath -m "$GITHUB_WORKSPACE/.github/scripts/sign-windows.ps1")"
+            bundle="$bundle"',"windows":{"signCommand":"pwsh -NoProfile -File '"$script"' %1"}'
+          fi
+          echo "json={\"bundle\":{$bundle}}" >> "$GITHUB_OUTPUT"
 
+      # The signing secrets go to this step only (Tauri signs while it bundles). A
+      # secret that isn't set arrives as an empty variable, which Tauri would take as
+      # "sign with nothing", so empty ones are unset first.
       - name: Build the app
         working-directory: web
         shell: bash
-        run: >
-          pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-          --config '${{ steps.config.outputs.json }}'
+        env:
+          RAPTR_UPDATER_PUBKEY: ${{ vars.RAPTR_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          WINDOWS_CERTIFICATE: ${{ runner.os == 'Windows' && secrets.WINDOWS_CERTIFICATE || '' }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ runner.os == 'Windows' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+          AZURE_TENANT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          for v in RAPTR_UPDATER_PUBKEY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
+            APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID WINDOWS_CERTIFICATE \
+            WINDOWS_CERTIFICATE_PASSWORD AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET \
+            AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE; do
+            [ -n "${!v}" ] || unset "$v"
+          done
+          # The key's password may really be empty, so it goes with the key.
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
+          pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
+            --config '${{ steps.config.outputs.json }}'
 
       - name: Rename to the published names
         shell: bash
         run: |
           b="target/${{ matrix.target }}/release/bundle"
           mkdir -p out
+          # copy <from> <to>, and its updater signature if there is one.
+          copy() {
+            cp "$1" "out/$2"
+            if [ -f "$1.sig" ]; then cp "$1.sig" "out/$2.sig"; fi
+          }
           case "${{ matrix.name }}" in
             macos-*)
-              cp "$b"/dmg/*.dmg "out/raptr-${{ matrix.name }}.dmg"
+              copy "$(ls "$b"/dmg/*.dmg)" "raptr-${{ matrix.name }}.dmg"
               if ls "$b"/macos/*.app.tar.gz >/dev/null 2>&1; then
-                cp "$b"/macos/*.app.tar.gz "out/raptr-${{ matrix.name }}.app.tar.gz"
-                cp "$b"/macos/*.app.tar.gz.sig "out/raptr-${{ matrix.name }}.app.tar.gz.sig"
+                copy "$(ls "$b"/macos/*.app.tar.gz)" "raptr-${{ matrix.name }}.app.tar.gz"
               fi ;;
             windows-*)
-              cp "$b"/nsis/*-setup.exe "out/raptr-${{ matrix.name }}-setup.exe"
-              if ls "$b"/nsis/*-setup.exe.sig >/dev/null 2>&1; then
-                cp "$b"/nsis/*-setup.exe.sig "out/raptr-${{ matrix.name }}-setup.exe.sig"
-              fi ;;
+              copy "$(ls "$b"/nsis/*-setup.exe)" "raptr-${{ matrix.name }}-setup.exe" ;;
             linux-*)
-              cp "$b"/deb/*.deb "out/raptr-${{ matrix.name }}.deb"
-              cp "$b"/appimage/*.AppImage "out/raptr-${{ matrix.name }}.AppImage"
-              if ls "$b"/appimage/*.AppImage.sig >/dev/null 2>&1; then
-                cp "$b"/appimage/*.AppImage.sig "out/raptr-${{ matrix.name }}.AppImage.sig"
-              fi ;;
+              copy "$(ls "$b"/deb/*.deb)" "raptr-${{ matrix.name }}.deb"
+              copy "$(ls "$b"/appimage/*.AppImage)" "raptr-${{ matrix.name }}.AppImage" ;;
           esac
           ls -la out
       - uses: actions/upload-artifact@v6
@@ -159,15 +253,33 @@ jobs:
           path: out/*
 
   draft:
-    needs: [cli, desktop]
+    needs: [cli, desktop, notices]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           path: assets
           merge-multiple: true
+      # A signature the app's key can't check would make every update fail: check one
+      # before anything is published.
+      - name: The updater signatures match the app's key
+        env:
+          PUBKEY: ${{ vars.RAPTR_UPDATER_PUBKEY }}
+        run: |
+          sig="$(find assets -maxdepth 1 -name '*.sig' | sort | head -n 1)"
+          if [ -z "$sig" ] || [ -z "$PUBKEY" ]; then
+            echo "No updater signatures or no RAPTR_UPDATER_PUBKEY: nothing to check."
+            exit 0
+          fi
+          sudo apt-get install -y --no-install-recommends minisign >/dev/null
+          # Tauri's key and signatures are minisign files, base64-encoded once more.
+          echo "$PUBKEY" | base64 -d > "$RUNNER_TEMP/updater.pub"
+          base64 -d < "$sig" > "$RUNNER_TEMP/updater.minisig"
+          minisign -V -p "$RUNNER_TEMP/updater.pub" -x "$RUNNER_TEMP/updater.minisig" -m "${sig%.sig}"
       - name: Checksums
         working-directory: assets
         run: sha256sum -- * | grep -v '\.sig$' > SHA256SUMS && cat SHA256SUMS
@@ -188,6 +300,8 @@ jobs:
   updater:
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:

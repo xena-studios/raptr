@@ -150,6 +150,23 @@ pub async fn download(
     Ok(())
 }
 
+/// [`download`] into the server folder `root`: `dest`'s folder is made there and must
+/// really be inside it, so a symlinked folder the server planted can't send the file
+/// elsewhere. (The file itself is renamed into place, which replaces a symlink rather
+/// than writing through it.)
+pub async fn download_inside(
+    http: &reqwest::Client,
+    url: &str,
+    checksum: Option<&Checksum>,
+    root: &Path,
+    dest: &Path,
+    on_progress: impl FnMut(Progress),
+) -> Result<()> {
+    let real_root = root.canonicalize().map_err(Error::io("open", root))?;
+    crate::storage::files::make_dir_inside(&real_root, dest.parent().unwrap_or(root))?;
+    download(http, url, checksum, dest, on_progress).await
+}
+
 /// Throttles progress reports to whole-percent (or whole-MB) steps.
 pub(crate) struct ProgressGate {
     last: Option<u64>,
