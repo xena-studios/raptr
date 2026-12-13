@@ -61,6 +61,7 @@ pub fn show_main(app: &AppHandle) {
 /// open already. A window made for it starts with the command in its address
 /// (`?menu=new`), which the screen carries out once it's ready, since an event sent now
 /// would come before anything listens.
+#[cfg(target_os = "macos")]
 pub fn show_main_for(app: &AppHandle, command: &str) -> bool {
     open_main(app, Some(command))
 }
