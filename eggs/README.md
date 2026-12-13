@@ -159,7 +159,8 @@ they're only made another way.
 ```sh
 raptr egg import egg-something.json    # Pterodactyl or Pelican (PTDL_v1/v2, JSON or YAML)
 raptr egg export minecraft/paper --out paper.json   # PTDL_v2 for Pterodactyl or Pelican
-raptr egg check eggs/steam/valheim     # parse, compile, and shellcheck install.sh
+raptr egg check eggs/steam/valheim     # what the library test checks, and shellcheck;
+                                       # --strict also fails on warnings
 ```
 
 Exports carry the `raptr:` block in an `x-raptr` key that Pterodactyl and Pelican ignore
@@ -169,7 +170,8 @@ Raptr's data folder as `eggs/<id>/egg.yaml` and `install.sh`.
 ## Changing eggs
 
 Edit `egg.yaml` and `install.sh`, then `cargo test -p raptr-core egg` (every egg must parse,
-be in canonical form, and round-trip through Pterodactyl JSON) and `raptr egg check`. If a
+be in canonical form, round-trip through Pterodactyl JSON, and pass `raptr egg check`'s checks)
+and `raptr egg check --strict`. If a
 change to the format rewrites eggs, `RAPTR_WRITE_EGGS=1 cargo test -p raptr-core
 every_library_egg` puts them all back in canonical form, and `RAPTR_WRITE_SCHEMA=1 cargo test
 -p raptr-core schema` refreshes the schema. After adding or removing eggs, refresh the site's
