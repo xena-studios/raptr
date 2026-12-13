@@ -93,3 +93,86 @@ fn the_published_protocol_is_current() {
         "web/packages/protocol/src/protocol.json is out of date: run RAPTR_WRITE_PROTOCOL=1 cargo test -p raptr-core protocol"
     );
 }
+
+/// The first sentence of a description, for a table cell.
+fn first_sentence(text: &str) -> String {
+    let mut from = 0;
+    while let Some(i) = text[from..].find(". ").map(|i| i + from) {
+        let before = &text[..i];
+        if !["e.g", "i.e", "etc", "vs"]
+            .iter()
+            .any(|a| before.ends_with(a))
+        {
+            return text[..=i].replace('|', "\\|");
+        }
+        from = i + 2;
+    }
+    text.replace('|', "\\|")
+}
+
+/// Replaces what's between `<!-- generated: name … -->` and `<!-- end: name -->`.
+fn fill(doc: &str, name: &str, body: &str) -> String {
+    let start = format!("<!-- generated: {name}");
+    let end = format!("<!-- end: {name} -->");
+    let s = doc
+        .find(&start)
+        .unwrap_or_else(|| panic!("no {start} marker"));
+    let s = s + doc[s..].find("-->").expect("marker closes") + 3;
+    let e = doc.find(&end).unwrap_or_else(|| panic!("no {end} marker"));
+    format!("{}\n{body}{}", &doc[..s], &doc[e..])
+}
+
+/// The AI tools page lists every MCP tool and every one that asks first, from
+/// [`METHODS`]: `RAPTR_WRITE_PROTOCOL=1 cargo test -p raptr-core protocol` rewrites it.
+#[test]
+fn the_ai_tools_page_lists_every_tool() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/apps/site/src/content/docs/docs/ai-tools.md");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let tools: Vec<&Method> = METHODS.iter().filter(|m| m.tool).collect();
+    let names = |pick: fn(&Method) -> bool| {
+        tools
+            .iter()
+            .filter(|m| pick(m))
+            .map(|m| format!("`{}`", m.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let asks = format!(
+        "- **Deletes or replaces something:** {}.\n- **Can run code on this computer, open a \
+         server to the internet or send data away:** {}.\n",
+        names(|m| m.destructive),
+        names(|m| m.ask_first),
+    );
+    let mut table = String::from("| Tool | What it does | Asks you first |\n|---|---|---|\n");
+    for m in &tools {
+        let asks = if m.destructive || m.ask_first {
+            "yes"
+        } else {
+            ""
+        };
+        table += &format!(
+            "| `{}` | {} | {asks} |\n",
+            m.name,
+            first_sentence(m.description)
+        );
+    }
+    let current = fill(&fill(&saved, "asks-first", &asks), "tools", &table);
+    if std::env::var_os("RAPTR_WRITE_PROTOCOL").is_some() {
+        std::fs::write(&path, &current).unwrap();
+        return;
+    }
+    assert!(
+        saved == current,
+        "ai-tools.md's tool list is out of date: run RAPTR_WRITE_PROTOCOL=1 cargo test -p raptr-core protocol"
+    );
+}
+
+#[test]
+fn first_sentences_skip_abbreviations() {
+    assert_eq!(
+        first_sentence("Search (e.g. paper). Then more."),
+        "Search (e.g. paper)."
+    );
+    assert_eq!(first_sentence("One | two"), "One \\| two");
+}

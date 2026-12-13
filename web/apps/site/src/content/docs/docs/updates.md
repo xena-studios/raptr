@@ -28,7 +28,7 @@ until you press it.
 | macOS `.dmg` | The new `Raptr.app` replaces the old one, then opens. |
 | Windows installer | The installer runs and opens Raptr when it's done. |
 | Linux AppImage | The AppImage file is replaced, then opens. |
-| Linux `.deb` | Download the new `.deb` from the [download page](/download/) (installing it needs `sudo`). |
+| Linux `.deb` | The new `.deb` installs (your password is asked for, as for any package), then Raptr opens. |
 
 A copy of Raptr you built yourself can't update itself; it says so and points to the
 releases.

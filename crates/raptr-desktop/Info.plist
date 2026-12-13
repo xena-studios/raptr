@@ -11,5 +11,8 @@
 	<false/>
 	<key>NSSupportsSuddenTermination</key>
 	<false/>
+	<!-- macOS 15+ asks before an app talks to the local network; this is the reason shown. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Raptr finds your router to open ports (UPnP) and lets players on your network join your servers.</string>
 </dict>
 </plist>

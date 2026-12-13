@@ -34,8 +34,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
         with:
+          toolchain: stable
           components: clippy, rustfmt
 
       # What Tauri links against on Linux (WebKitGTK, GTK, the tray).
@@ -48,7 +49,7 @@ jobs:
             libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
 
       # The desktop crate embeds the built React app, so build it first.
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
       - uses: actions/setup-node@v7
@@ -62,7 +63,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @raptr/app build
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Format
         if: runner.os == 'Linux'
@@ -87,17 +88,20 @@ jobs:
           RAPTR_BIN: ${{ github.workspace }}/target/debug/raptr
         run: pnpm --filter @raptr/protocol test
 
-  # Eggs in a container on rootless Podman (the Docker job above uses Docker Engine):
+  # Eggs in a container on rootless Podman (the Linux job's `cargo test` above runs the
+  # same test on Docker Engine):
   # files stay the user's (keep-id) and the Docker-compatible API works end to end.
   podman:
     name: Podman (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+        with:
+          toolchain: stable
       - name: Podman
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends podman
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Podman's API socket (rootless)
         run: |
           systemctl --user enable --now podman.socket
@@ -125,6 +129,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check

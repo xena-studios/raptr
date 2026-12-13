@@ -32,12 +32,28 @@ raptr blueprint schema             The JSON Schema, for editors
 [path] is the repo or the blueprint file; default: here. The blueprint is looked for at
 the top, then in server/ and deploy/.";
 
+/// Flags followed by a value (`--take <file>`, `--timeout <minutes>`).
+const VALUE_FLAGS: &[&str] = &["--take", "--timeout"];
+
+/// The arguments after the subcommand that aren't flags or a flag's value.
+fn positional(args: &[String]) -> Vec<&String> {
+    let mut rest = Vec::new();
+    let mut skip_value = false;
+    for a in args.iter().skip(1) {
+        if std::mem::take(&mut skip_value) {
+            continue;
+        }
+        if a.starts_with("--") {
+            skip_value = VALUE_FLAGS.contains(&a.as_str());
+            continue;
+        }
+        rest.push(a);
+    }
+    rest
+}
+
 pub(crate) fn blueprint(args: &[String]) -> Result<()> {
-    let rest: Vec<&String> = args
-        .iter()
-        .skip(1)
-        .filter(|a| !a.starts_with("--"))
-        .collect();
+    let rest = positional(args);
     match args.first().map(String::as_str) {
         Some("check") => check(rest.first().map(|s| s.as_str())),
         Some("lock") => lock_cmd(
@@ -84,13 +100,6 @@ pub(crate) fn blueprint(args: &[String]) -> Result<()> {
                 .find(|w| w[0] == "--timeout")
                 .and_then(|w| w[1].parse::<u64>().ok())
                 .unwrap_or(10);
-            let rest: Vec<&String> = args
-                .iter()
-                .skip(1)
-                .enumerate()
-                .filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && args[*i] == "--timeout"))
-                .map(|(_, a)| a)
-                .collect();
             // `test <server>`, `test <path>` or `test <server> <path>`.
             let (server, path) = match rest.as_slice() {
                 [] => (None, None),
@@ -666,4 +675,23 @@ fn tempfile_dir() -> Result<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::positional;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_flags_value_is_not_a_positional_argument() {
+        let a = args(&[
+            "apply", "smp", "--take", "ops.json", "out/", "--locked", "repo/",
+        ]);
+        assert_eq!(positional(&a), ["smp", "out/", "repo/"]);
+        let a = args(&["test", "--timeout", "5", "smp", "--accept-eula"]);
+        assert_eq!(positional(&a), ["smp"]);
+    }
 }

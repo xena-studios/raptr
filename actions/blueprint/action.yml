@@ -28,26 +28,45 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: dtolnay/rust-toolchain@stable
-    - uses: Swatinem/rust-cache@v2
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
       with:
-        shared-key: raptr-${{ inputs.raptr-version }}
+        toolchain: stable
+    # A branch moves, so it's pinned to its newest commit: the cached raptr is reused only
+    # while the branch hasn't changed. A tag stays put.
+    - name: Which raptr
+      id: which
+      shell: bash
+      env:
+        VERSION: ${{ inputs.raptr-version }}
+      run: |
+        set -euo pipefail
+        case "$VERSION" in
+          v[0-9]*) echo "key=$VERSION" >> "$GITHUB_OUTPUT" ;;
+          *)
+            sha="$(git ls-remote https://github.com/xena-studios/raptr "refs/heads/$VERSION" | cut -f1)"
+            if [ -z "$sha" ]; then echo "no branch or tag $VERSION in xena-studios/raptr" >&2; exit 1; fi
+            echo "key=$sha" >> "$GITHUB_OUTPUT" ;;
+        esac
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: raptr-${{ steps.which.outputs.key }}
         cache-bin: "true"
         cache-targets: "false"
     - name: Install raptr
       shell: bash
       env:
-        VERSION: ${{ inputs.raptr-version }}
+        KEY: ${{ steps.which.outputs.key }}
       run: |
-        if command -v raptr >/dev/null && [ -f "$HOME/.cargo/bin/.raptr-$VERSION" ]; then
+        if command -v raptr >/dev/null && [ -f "$HOME/.cargo/bin/.raptr-$KEY" ]; then
           echo "raptr is installed"
         else
-          case "$VERSION" in
-            v[0-9]*) which=(--tag "$VERSION") ;;
-            *) which=(--branch "$VERSION") ;;
+          case "$KEY" in
+            v[0-9]*) which=(--tag "$KEY") ;;
+            *) which=(--rev "$KEY") ;;
           esac
-          cargo install --locked --git https://github.com/xena-studios/raptr "${which[@]}" raptr-cli
-          touch "$HOME/.cargo/bin/.raptr-$VERSION"
+          cargo install --locked --force --git https://github.com/xena-studios/raptr "${which[@]}" raptr-cli
+          rm -f "$HOME"/.cargo/bin/.raptr-*
+          touch "$HOME/.cargo/bin/.raptr-$KEY"
         fi
     - name: raptr blueprint ${{ inputs.command }}
       shell: bash

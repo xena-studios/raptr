@@ -911,6 +911,16 @@ function About({ dataDir }: { dataDir: string }) {
           rel="noreferrer"
         >
           Report a problem
+        </a>{" "}
+        ·{" "}
+        <a
+          className="text-brand underline-offset-4 hover:underline"
+          href={`https://github.com/xena-studios/raptr/releases/download/v${hello?.version ?? ""}/THIRD-PARTY-NOTICES.txt`}
+          target="_blank"
+          rel="noreferrer"
+          title="Also in THIRD-PARTY-NOTICES.txt in the app's folder"
+        >
+          Third-party licences
         </a>
       </p>
     </div>

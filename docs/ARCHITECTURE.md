@@ -60,8 +60,8 @@ the `raptr` command, and Windows and macOS file names ignore case.
 
 ### The desktop app
 
-The shell and the protocol are done; the screens are being built ([roadmap](ROADMAP.md),
-phases 3 and 4).
+The shell, the protocol and the screens are done ([roadmap](ROADMAP.md), phases 3 and
+4).
 
 | Where | What lives there |
 |---|---|
@@ -152,7 +152,9 @@ touches the owner's. The `hello` reply says `"window": true` for the app.
   with `control::Client`; `list` and `create` go through the owner when one runs; the
   rest (`run`, `versions`, `addons`, …) start a `Core` of their own.
 - Settings → AI tools registers `"<the raptr next to the app>" mcp` under the name
-  `raptr` (`integrations/ai_tools.rs`).
+  `raptr` (`integrations/ai_tools.rs`). From an AppImage that's a copy in the data
+  folder's `bin/` (the mount goes away); a Mac app not yet in Applications is asked to
+  move first.
 
 ## The data folder
 
