@@ -114,7 +114,7 @@ fn deleting_claims_the_server_so_it_cant_start() {
 }
 
 #[test]
-fn a_full_queue_drops_console_lines_but_never_state_changes() {
+fn a_full_queue_drops_console_lines_first_and_stays_bounded() {
     let (_dir, core) = core_with_server();
     for _ in 0..MAX_QUEUED_LOSSY + 100 {
         core.inner.say("s", "line".into());
@@ -135,6 +135,12 @@ fn a_full_queue_drops_console_lines_but_never_state_changes() {
         );
     }
     assert!(crashed);
+
+    // Nobody reading at all: the queue stops growing.
+    for _ in 0..MAX_QUEUED + 100 {
+        core.inner.emit(Event::ServersChanged);
+    }
+    assert_eq!(core.events().len(), MAX_QUEUED);
 }
 
 #[test]

@@ -87,8 +87,13 @@ impl<T: Send + 'static> TaskOutput for Option<T> {
 }
 
 /// Past this many waiting events, console lines and stats are dropped (the UI has
-/// stopped listening or is far behind). State changes are never dropped.
+/// stopped listening or is far behind).
 const MAX_QUEUED_LOSSY: usize = 20_000;
+/// The most events that wait at all. Past it, nobody is reading the stream (the desktop
+/// app listens through the control server's tap instead), so new ones are dropped and
+/// memory stays bounded. The room above [`MAX_QUEUED_LOSSY`] keeps state changes for a
+/// reader that's only behind.
+const MAX_QUEUED: usize = MAX_QUEUED_LOSSY + 2_000;
 
 pub(crate) struct Inner {
     /// For spawning from any thread, including the UI's.
@@ -260,7 +265,7 @@ impl Core {
             servers.insert(entry.config.id.clone(), entry);
         }
 
-        let (tx, rx) = async_channel::unbounded();
+        let (tx, rx) = async_channel::bounded(MAX_QUEUED);
         let dbs = crate::databases::store::Dbs::load(&paths)?;
         let app_settings = crate::storage::settings::load(&paths);
         let keep_awake = app_settings.keep_awake;
@@ -353,7 +358,7 @@ impl Core {
     }
 
     /// The event stream. Every event goes to exactly one receiver, so the app should
-    /// have a single listener.
+    /// have a single listener. Events wait for it up to a bound, then are dropped.
     pub fn events(&self) -> async_channel::Receiver<Event> {
         self.events.clone()
     }

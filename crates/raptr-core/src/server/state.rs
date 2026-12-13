@@ -317,8 +317,8 @@ impl Inner {
         if let Some(tap) = self.tap.read().unwrap().as_ref() {
             tap(&event);
         }
-        // The queue is unbounded so a state change is never lost, but the chatty events
-        // are dropped if nobody is reading them.
+        // The chatty events are dropped first if nobody is reading them; past
+        // MAX_QUEUED everything is (try_send fails), so an unread queue can't grow.
         if matches!(
             event,
             Event::Console { .. } | Event::Stats { .. } | Event::DbHostStats { .. }
