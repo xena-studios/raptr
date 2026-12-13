@@ -239,7 +239,7 @@ deviceRoutes.post("/device/token", async (c) => {
     keyId: key?.keyId,
     tokenHash: await hashSecret(token),
   });
-  await audit(c, { action: "sign_in", userId, deviceId, target: "desktop" });
+  await audit(c, { action: "signed_in", userId, deviceId, target: "desktop" });
   return c.json({ token, device_id: deviceId, user_id: userId });
 });
 

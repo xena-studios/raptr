@@ -99,6 +99,15 @@ describe("shared vectors", () => {
       expect(r.ok ? { ok: true } : { ok: false, error: r.error }, c.name).toEqual(c.expect);
       if (r.ok) expect(r.claims).toEqual(t.claims);
     }
+    // Step 3's object form of perms, with a role.
+    const o = t.object_perms;
+    const r = await verifyLinkToken(o.token, {
+      publicKey,
+      iss: t.cloud_url,
+      aud: t.machine_id,
+      now: o.now,
+    });
+    expect(r.ok && r.claims).toEqual(o.claims);
   });
 
   it("loads the signing key as PKCS#8 or JWK, and refuses a mismatched JWK", async () => {

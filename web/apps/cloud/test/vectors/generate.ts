@@ -244,6 +244,22 @@ export async function generateVectors() {
     const p = b64url(utf8(JSON.stringify(payload)));
     return `${h}.${p}.${await signText(key, `${h}.${p}`)}`;
   };
+  // Step 3's form of perms (a guest with grants) and the role claim: valid, with these claims.
+  const objectClaims = {
+    ...claims,
+    perms: {
+      machine: ["status"],
+      servers: { "smp-1": ["console.read", "power"] },
+      groups: { prod: ["status", "console.read"] },
+      protected: false,
+    },
+    role: "guest",
+  };
+  const objectPerms = {
+    token: await signJws(cloudKey, LINK_TYP, objectClaims),
+    now: IAT + 1,
+    claims: objectClaims,
+  };
   const tamperedPayload = b64url(utf8(JSON.stringify({ ...claims, perms: ["*", "extra"] })));
   const ok = { ok: true };
   const fail = (error: string) => ({ ok: false, error });
@@ -310,6 +326,21 @@ export async function generateVectors() {
     {
       name: "missing dk",
       token: await signJws(cloudKey, LINK_TYP, { ...claims, dk: undefined }),
+      now: IAT + 1,
+      expect: fail("bad_claims"),
+    },
+    {
+      name: "perms object with a part of the wrong type",
+      token: await signJws(cloudKey, LINK_TYP, {
+        ...claims,
+        perms: { machine: ["status"], servers: { "smp-1": "power" } },
+      }),
+      now: IAT + 1,
+      expect: fail("bad_claims"),
+    },
+    {
+      name: "role not a string",
+      token: await signJws(cloudKey, LINK_TYP, { ...claims, role: 1 }),
       now: IAT + 1,
       expect: fail("bad_claims"),
     },
@@ -470,6 +501,7 @@ export async function generateVectors() {
       other_key: { seed: b64url(otherSeed), public: await publicKeyOf(otherKey) },
       claims,
       cases,
+      object_perms: objectPerms,
     },
     engine_auth: {
       machine_id: MACHINE_ID,

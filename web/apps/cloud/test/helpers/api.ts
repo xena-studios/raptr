@@ -72,6 +72,7 @@ export class Api {
   get = (path: string) => this.req("GET", path);
   post = (path: string, body: unknown = {}) => this.req("POST", path, body);
   patch = (path: string, body: unknown) => this.req("PATCH", path, body);
+  put = (path: string, body: unknown) => this.req("PUT", path, body);
   del = (path: string) => this.req("DELETE", path);
 }
 
@@ -106,8 +107,8 @@ export interface Machine {
   publicKey: string;
 }
 
-/** Pairs a fake engine with the user's account: start, claim, poll. */
-export async function pair(user: User, name = "box"): Promise<Machine> {
+/** Pairs a fake engine with the user's account (or `orgId`): start, claim, poll. */
+export async function pair(user: User, name = "box", orgId?: string): Promise<Machine> {
   const engine = new Api();
   engine.origin = undefined;
   const key = await importSeed(randomBytes(32));
@@ -120,7 +121,10 @@ export async function pair(user: User, name = "box"): Promise<Machine> {
     version: "0.1.0",
   });
   if (start.status !== 200) throw new Error(`pair/start: ${JSON.stringify(start.body)}`);
-  const claim = await user.api.post("/v1/pair/claim", { code: start.body.code });
+  const claim = await user.api.post("/v1/pair/claim", {
+    code: start.body.code,
+    ...(orgId ? { org_id: orgId } : {}),
+  });
   if (claim.status !== 200) throw new Error(`pair/claim: ${JSON.stringify(claim.body)}`);
   const poll = await pollPair(engine, start.body.pair_id, key);
   if (poll.status !== 200) throw new Error(`pair/poll: ${JSON.stringify(poll.body)}`);

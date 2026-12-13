@@ -343,6 +343,24 @@
         }
       },
       {
+        "name": "perms object with a part of the wrong type",
+        "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InJhcHRyLWxpbmsifQ.eyJpc3MiOiJodHRwczovL2FwaS5yYXB0ci5kZXYiLCJhdWQiOiJtY2hfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwic3ViIjoidXNyX3ZlY3RvcnN2ZWN0b3JzdmVjdG9ycyIsIm9yZyI6Im9yZ192ZWN0b3JzdmVjdG9yc3ZlY3RvcnMiLCJkZXYiOiJkZXZfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwiZGsiOnsia2lkIjoiRDYwTEs5czVBUjRwTUtQZ1dyOEJqNlNzLUZMM0YtcDAwUTVOekFFZ1E0dyIsInB1YiI6IkJNd1Btc0x0M2hrY3VPajNEZ0Y2anpWU0sxaHFaTTk2c2RZRUNXV19KUjBPblVGalZKYmp6SHpZV2toWF9sSFEwVXBmZjRmWFpMTjAtQTNkN05vWXhfUSJ9LCJwZXJtcyI6eyJtYWNoaW5lIjpbInN0YXR1cyJdLCJzZXJ2ZXJzIjp7InNtcC0xIjoicG93ZXIifX0sImlhdCI6MTc5NzEyMDAwMCwiZXhwIjoxNzk3MTIwNjAwLCJqdGkiOiJ0b2tfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwibmFtZSI6IkFkYSIsImRuIjoiQWRhJ3MgTWFjIn0.Iq5aF0NJxTqUjGKGy3ZkMohCgfOomocDBIN3oS30AeTofP5nmTBobR4aQGh1cObmj_5Vmlqf6yT9l2cl5sGICg",
+        "now": 1797120001,
+        "expect": {
+          "ok": false,
+          "error": "bad_claims"
+        }
+      },
+      {
+        "name": "role not a string",
+        "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InJhcHRyLWxpbmsifQ.eyJpc3MiOiJodHRwczovL2FwaS5yYXB0ci5kZXYiLCJhdWQiOiJtY2hfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwic3ViIjoidXNyX3ZlY3RvcnN2ZWN0b3JzdmVjdG9ycyIsIm9yZyI6Im9yZ192ZWN0b3JzdmVjdG9yc3ZlY3RvcnMiLCJkZXYiOiJkZXZfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwiZGsiOnsia2lkIjoiRDYwTEs5czVBUjRwTUtQZ1dyOEJqNlNzLUZMM0YtcDAwUTVOekFFZ1E0dyIsInB1YiI6IkJNd1Btc0x0M2hrY3VPajNEZ0Y2anpWU0sxaHFaTTk2c2RZRUNXV19KUjBPblVGalZKYmp6SHpZV2toWF9sSFEwVXBmZjRmWFpMTjAtQTNkN05vWXhfUSJ9LCJwZXJtcyI6WyIqIl0sImlhdCI6MTc5NzEyMDAwMCwiZXhwIjoxNzk3MTIwNjAwLCJqdGkiOiJ0b2tfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwibmFtZSI6IkFkYSIsImRuIjoiQWRhJ3MgTWFjIiwicm9sZSI6MX0.tM2M9-t-UGcBmXQ4rVdRMcpWHUhWba9pOdMv9rCF11UkSuj7NGrr-GdZSDC5uwBEikwc4ZePpwVfKLe7gCo0CQ",
+        "now": 1797120001,
+        "expect": {
+          "ok": false,
+          "error": "bad_claims"
+        }
+      },
+      {
         "name": "not a JWS",
         "token": "not.a.token",
         "now": 1797120001,
@@ -387,7 +405,38 @@
           "error": "malformed"
         }
       }
-    ]
+    ],
+    "object_perms": {
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InJhcHRyLWxpbmsifQ.eyJpc3MiOiJodHRwczovL2FwaS5yYXB0ci5kZXYiLCJhdWQiOiJtY2hfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwic3ViIjoidXNyX3ZlY3RvcnN2ZWN0b3JzdmVjdG9ycyIsIm9yZyI6Im9yZ192ZWN0b3JzdmVjdG9yc3ZlY3RvcnMiLCJkZXYiOiJkZXZfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwiZGsiOnsia2lkIjoiRDYwTEs5czVBUjRwTUtQZ1dyOEJqNlNzLUZMM0YtcDAwUTVOekFFZ1E0dyIsInB1YiI6IkJNd1Btc0x0M2hrY3VPajNEZ0Y2anpWU0sxaHFaTTk2c2RZRUNXV19KUjBPblVGalZKYmp6SHpZV2toWF9sSFEwVXBmZjRmWFpMTjAtQTNkN05vWXhfUSJ9LCJwZXJtcyI6eyJtYWNoaW5lIjpbInN0YXR1cyJdLCJzZXJ2ZXJzIjp7InNtcC0xIjpbImNvbnNvbGUucmVhZCIsInBvd2VyIl19LCJncm91cHMiOnsicHJvZCI6WyJzdGF0dXMiLCJjb25zb2xlLnJlYWQiXX0sInByb3RlY3RlZCI6ZmFsc2V9LCJpYXQiOjE3OTcxMjAwMDAsImV4cCI6MTc5NzEyMDYwMCwianRpIjoidG9rX3ZlY3RvcnN2ZWN0b3JzdmVjdG9ycyIsIm5hbWUiOiJBZGEiLCJkbiI6IkFkYSdzIE1hYyIsInJvbGUiOiJndWVzdCJ9.LGRuoo0GqYfVpfOyCFhWx9jlbUvIcdMmgxXYNvQFvP_c89dN5OlAIyI31F0CWsJT0ceplVdNl_pnWH65BDiRBw",
+      "now": 1797120001,
+      "claims": {
+        "iss": "https://api.raptr.dev",
+        "aud": "mch_vectorsvectorsvectors",
+        "sub": "usr_vectorsvectorsvectors",
+        "org": "org_vectorsvectorsvectors",
+        "dev": "dev_vectorsvectorsvectors",
+        "dk": {
+          "kid": "D60LK9s5AR4pMKPgWr8Bj6Ss-FL3F-p00Q5NzAEgQ4w",
+          "pub": "BMwPmsLt3hkcuOj3DgF6jzVSK1hqZM96sdYECWW_JR0OnUFjVJbjzHzYWkhX_lHQ0Upff4fXZLN0-A3d7NoYx_Q"
+        },
+        "perms": {
+          "machine": ["status"],
+          "servers": {
+            "smp-1": ["console.read", "power"]
+          },
+          "groups": {
+            "prod": ["status", "console.read"]
+          },
+          "protected": false
+        },
+        "iat": 1797120000,
+        "exp": 1797120600,
+        "jti": "tok_vectorsvectorsvectors",
+        "name": "Ada",
+        "dn": "Ada's Mac",
+        "role": "guest"
+      }
+    }
   },
   "engine_auth": {
     "machine_id": "mch_vectorsvectorsvectors",

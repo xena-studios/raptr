@@ -2,7 +2,8 @@
 
 The wire contract between Raptr Cloud (`web/apps/cloud`), engines (`raptr-core`'s Link
 client) and clients (`@raptr/protocol`'s `websocket` transport, the app, the desktop). It is
-step 2 of [decision 0011](decisions/0011-beta-and-remote-machines.md), building on
+steps 2 (remote machines) and 3 (teams) of
+[decision 0011](decisions/0011-beta-and-remote-machines.md), building on
 [0002](decisions/0002-link-and-tunnel.md) and [0005](decisions/0005-organisations.md).
 
 The Cloud service is the reference implementation. When this document and the code
@@ -18,8 +19,9 @@ Raptr Cloud is optional: the app and the engine work fully without it.
   padding, `+`, `/` and non-canonical trailing bits.
 - **Text** is UTF-8. **JSON** everywhere, one object per HTTP body or WebSocket message.
 - **Times** are integer unix seconds (`ts`, `iat`, `exp`, `created_at`, `last_seen`, …).
-- **Ids** are opaque strings. Today they look like `usr_…`, `org_…`, `dev_…`, `mch_…`
-  (a prefix and 24 lowercase base32 characters), but nobody should parse them. A passkey's
+- **Ids** are opaque strings. Today they look like `usr_…`, `org_…`, `dev_…`, `mch_…`,
+  `inv_…` (invites), `sva_…` (service accounts) and `apt_…` (API tokens): a prefix and 24
+  lowercase base32 characters. Nobody should parse them. A passkey's
   id is its WebAuthn credential id.
 - **Codes** people type (pairing and desktop sign-in) are 8 characters from
   `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O, 1/I/L), shown as `ABCD-EFGH`. Input is
@@ -33,28 +35,31 @@ Raptr Cloud is optional: the app and the engine work fully without it.
 |---|---|---|---|
 | Cloud signing key | Ed25519 | the Worker secret `LINK_SIGNING_KEY` (private JWK or PKCS#8) | `GET /v1/keys`; returned at pairing and **pinned by the engine** in `link.toml` |
 | Machine key | Ed25519 | the engine, `<data>/link.toml` (0600) | registered at `POST /v1/pair/start`; listed as `public_key` in `GET /v1/machines` |
-| Device key | P-256 ECDH | each client device (web: non-extractable in IndexedDB; desktop: a 0600 file) | registered at sign-in or `POST /v1/devices/:id/key`; carried in every link token (`dk`) |
+| Device key | P-256 ECDH | each client device (web: non-extractable in IndexedDB; desktop: a 0600 file; an API token: its third part) | registered at sign-in, `POST /v1/devices/:id/key`, or made with the API token; carried in every link token (`dk`) |
 
 Public keys on the wire: Ed25519 as the raw 32 bytes; P-256 as the 65-byte uncompressed
 SEC1 point (`0x04 || x || y`). Key ids (`kid`) are RFC 7638 JWK thumbprints (SHA-256,
 base64url).
 
-An account is a user with one or more passkeys and a **personal org** (an org of one, role
-`owner`). Machines belong to orgs (`org_id`), so teams (step 3) need no migration.
+An account is a user with one or more passkeys and a **personal org** (role `owner`).
+Machines belong to orgs (`org_id`). A personal user never needs more; to work with others
+they invite people into their personal org, or create more orgs ([Teams](#teams)).
 
 ## HTTP API
 
 All under `/v1`. Rules for every endpoint:
 
-- **CSRF:** every `POST`, `PATCH` and `DELETE` must carry `X-Raptr: 1`, from every client
-  (browser, desktop, engine). Without it: `403 csrf`.
-- **Auth,** where needed, is either
+- **CSRF:** every `POST`, `PUT`, `PATCH` and `DELETE` must carry `X-Raptr: 1`, from every
+  client (browser, desktop, engine, scripts). Without it: `403 csrf`.
+- **Auth,** where needed, is one of
   - the browser session cookie `__Host-raptr_session` (HttpOnly, Secure, SameSite=Lax, Path=/, no Domain,
-    30 days), set by sign-up and sign-in, or
-  - `Authorization: Bearer rdt_…`, a desktop device token.
-  A request with neither (or a revoked one) gets `401 unauthorized`.
+    30 days), set by sign-up and sign-in,
+  - `Authorization: Bearer rdt_…`, a desktop device token, or
+  - `Authorization: Bearer rat_…`, an [API token](#service-accounts-and-api-tokens), which
+    only the four endpoints marked "token" below accept (`403 forbidden` elsewhere).
+  A request with none (or a revoked or expired one) gets `401 unauthorized`.
 - **CORS** allows only the app origin(s) (`APP_ORIGIN`, default `https://app.raptr.dev`),
-  with credentials, for `GET POST PATCH DELETE` and the headers `Content-Type`,
+  with credentials, for `GET POST PUT PATCH DELETE` and the headers `Content-Type`,
   `Authorization`, `X-Raptr`.
 - **Bodies** are JSON objects of at most 64 KiB (`413 payload_too_large`); an empty body
   counts as `{}`.
@@ -76,11 +81,15 @@ All under `/v1`. Rules for every endpoint:
 | 401 | `unauthorized` | Not signed in, revoked, or a bad or used ticket |
 | 401 | `bad_signature` | An engine signature didn't verify, or its `ts` is more than 5 minutes off |
 | 403 | `csrf` | `X-Raptr: 1` missing |
-| 403 | `forbidden` | Signed in, but not allowed (another device's key, another org, a cookie from a foreign Origin on the WebSocket) |
-| 404 | `not_found` | No such endpoint, or nothing the caller can see by that id |
+| 403 | `forbidden` | Signed in, but not allowed (another device's key, a role that can't do it, an API token outside its endpoints, a token that would grant nothing, a cookie from a foreign Origin on the WebSocket) |
+| 404 | `not_found` | No such endpoint, or nothing the caller can see by that id (another org's machine, an org you're not in) |
 | 404 | `invalid_code` | A pairing or sign-in code that is wrong, expired or already used |
+| 404 | `invalid_invite` | An invite that is wrong, used, revoked or expired |
 | 409 | `conflict` | That passkey is already registered |
 | 409 | `last_passkey` | You can't remove your only passkey |
+| 409 | `last_owner` | The change would leave the org without an owner |
+| 409 | `already_member` | Accepting an invite to an org you're already in |
+| 409 | `org_not_empty` | Deleting an org that still has machines |
 | 409 | `device_key_missing` | The device has no E2E key yet, so no link token can be minted |
 | 413 | `payload_too_large` | Body over 64 KiB |
 | 426 | `upgrade_required` | A WebSocket endpoint called without `Upgrade: websocket` |
@@ -211,18 +220,22 @@ rate-limited.
 
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
-| `GET /machines` | yes | | `[{ id, org_id, name, os, arch, version, public_key, online, last_seen, created_at, role }]` |
+| `GET /machines` | yes, token | | `[{ id, org_id, org_name, name, os, arch, version, public_key, online, last_seen, created_at, role }]` |
 | `PATCH /machines/:id` | owner/admin | `{ name }` | the machine |
 | `DELETE /machines/:id` | owner/admin | | `{ ok: true }`: unlinks it (below) |
-| `POST /machines/:id/token` | yes | `{}` | `{ token, expires_at, expires_in: 600 }`, or `409 device_key_missing` |
-| `POST /machines/:id/ticket` | yes | `{}` | `{ ticket, expires_in: 60 }` |
-| `GET /machines/:id/session` | cookie, Bearer or `?ticket=` | WebSocket | [Client socket](#client-socket) |
+| `POST /machines/:id/transfer` | owner of both orgs | `{ org }` | the machine, now in `org` ([Teams](#transfers)) |
+| `POST /machines/:id/token` | yes, token | `{}` | `{ token, expires_at, expires_in: 600 }`; `409 device_key_missing`; `403 forbidden` when the caller's perms there are empty |
+| `POST /machines/:id/ticket` | yes, token | `{}` | `{ ticket, expires_in: 60 }` |
+| `GET /machines/:id/session` | cookie, Bearer (`rdt_` or `rat_`) or `?ticket=` | WebSocket | [Client socket](#client-socket) |
 | `GET /machines/:id/engine` | inside the socket | WebSocket | [Engine socket](#engine-socket) |
 
 `online` is true while the engine's socket is connected and authenticated; `last_seen` is
 when it last connected or disconnected; `version` is updated from the engine's `auth`
 frame. `public_key` is the machine's Ed25519 key, which clients use to check the engine's
-E2E hello (and should pin per machine). `role` is the caller's role in the machine's org.
+E2E hello (and should pin per machine). `role` is the caller's role in the machine's org,
+and `org_name` that org's name. The list holds every linked machine of the caller's orgs,
+except that a `guest` sees only machines they hold a grant on; an API token sees its own
+org's.
 
 **Unlinking** marks the machine unlinked (it disappears from lists; tokens can't be
 minted), sends a connected engine `{"t":"unlink"}` and closes everything with 4004. An
@@ -237,6 +250,168 @@ removes it in the app.
 - `GET /v1/keys` → `{ issuer, keys: [{ kty: "OKP", crv: "Ed25519", x, kid, alg: "EdDSA", use: "sig" }] }`.
 - `GET /health` and `GET /v1/health` → `{ ok: true, service: "raptr-cloud" }`.
 
+## Teams
+
+Step 3: orgs with members, roles, per-server grants, invites, service accounts and the audit
+log ([0005](decisions/0005-organisations.md)). Cloud decides who may do what in Cloud and
+puts the result in the link token's `perms`; the engine enforces it and needs no knowledge
+of orgs.
+
+### Roles and permissions
+
+The fine permissions are 0005's: `status`, `console.read`, `console.send`, `power`, `kill`,
+`files.read`, `files.write`, `backups`, `backups.restore`, `addons`, `settings`, `delete`.
+The engine also has `admin` (app-level things: settings, eggs, databases, adding servers),
+which only owners and admins hold; a grant can never give it.
+
+A role applies to every machine of its org:
+
+| Role | Machine perms in the token | `protected` | In Cloud |
+|---|---|---|---|
+| `owner` | `["*"]`: everything, `admin` included | true | everything; only owners delete the org, transfer machines, and make, demote or remove owners |
+| `admin` | `["*"]` | true | everything else: rename the org, members (not owners), invites, grants, service accounts, the audit log |
+| `operator` | `status console.read console.send power files.read files.write addons backups` | false | nothing to manage |
+| `viewer` | `status console.read` | false | nothing to manage |
+| `guest` | none: only what grants give (like a Pterodactyl subuser) | false | nothing to manage |
+
+An org always has at least one owner (`409 last_owner`); the check and the change are one
+statement, so two at once can't both win. A **personal org** can have members (sharing a
+server with friends) but has just its own owner: nobody else can be made `owner` in it, it
+can't be deleted, and its owner can't leave.
+
+**Grants** are `(org, subject, machine, target, permissions)`, extras on top of the role.
+The subject is a user or a service account; `target` is `machine` (every server on it),
+`server:<id>` or `group:<name>` (a sidebar group, as the engine knows it).
+
+**Who may:** any member reads `GET /orgs` and the member list, and may leave. Owners and
+admins do the rest, except what's owner-only above. Anyone else gets `403 forbidden`, and
+someone not in the org at all `404 not_found`.
+
+### Orgs and members
+
+All need a signed-in person (no API tokens).
+
+| Method and path | Who | Request | Response |
+|---|---|---|---|
+| `GET /orgs` | yes | | `[{ id, name, personal, role, created_at, members, machines, invites }]`: counts; `invites` is pending invites, 0 for anyone but owners and admins; a guest's `machines` counts those they hold grants on |
+| `POST /orgs` | yes | `{ name }` | that org (role `owner`) |
+| `PATCH /orgs/:id` | owner/admin | `{ name }` | the org |
+| `DELETE /orgs/:id` | owner | | `{ ok: true }`; not a personal org (`403`); `409 org_not_empty` while it has machines |
+| `GET /orgs/:id/members` | member | | `[{ user_id, name, email, role, created_at, you }]` |
+| `PATCH /orgs/:id/members/:user` | owner/admin | `{ role }` | the member |
+| `DELETE /orgs/:id/members/:user` | owner/admin, or the member themselves | | `{ ok: true }` |
+
+`name` is at most 100 characters. Removing a member also deletes their grants in the org.
+Removing a member and changing a role each [close their sessions](#revoking-a-user) on
+every machine of the org.
+
+### Invites
+
+A link, `<app>/invite/<token>`, single use, valid 7 days, carrying a role and any grants.
+Cloud keeps only the SHA-256 of `token`. Email invites wait for an email sender.
+
+| Method and path | Who | Request | Response |
+|---|---|---|---|
+| `GET /orgs/:id/invites` | owner/admin | | `[{ id, role, grants, created_by_name, created_at, expires_at }]` (pending) |
+| `POST /orgs/:id/invites` | owner/admin | `{ role, grants?: [{ machine_id, target, permissions }] }` | `{ id, url, token, expires_at }` |
+| `DELETE /orgs/:id/invites/:id` | owner/admin | | `{ ok: true }` |
+| `GET /invites/:token` | – | | `{ org: { id, name }, role, inviter: { name }, expires_at }` |
+| `POST /invites/:token/accept` | a signed-in person | `{}` | `{ org: { id, name }, role }` |
+
+Only owners invite owners. Each grant's machine must be a linked machine of the org
+(`404` otherwise); at most 100 grants. Accepting deletes the invite in the same step that
+claims it, so only one accept wins; the rest get `404 invalid_invite`, as do unknown,
+revoked and expired invites. Someone already in the org gets `409 already_member` and the
+invite stays usable. Grants on machines that left the org since are skipped. The app's
+`/invite/<token>` page shows the preview, then signs in or up with a passkey and accepts.
+
+### Grants
+
+| Method and path | Who | Request | Response |
+|---|---|---|---|
+| `GET /orgs/:id/grants` | owner/admin | | `[{ user_id, machine_id, target, permissions }]` |
+| `PUT /orgs/:id/grants` | owner/admin | `{ user_id, machine_id, grants: [{ target, permissions }] }` | that subject's grants, on every machine |
+
+`PUT` replaces the subject's grants on that machine (an empty list removes them).
+`user_id` is a member or a service account of the org, `machine_id` a linked machine of it
+(`404` otherwise); entries with the same target merge; `permissions` come from the 12 fine
+names (`400` for anything else, `admin` and `*` included); at most 100 entries. Admins
+can't change an owner's grants. A change [closes the subject's sessions](#revoking-a-user)
+on that machine.
+
+### Transfers
+
+`POST /machines/:id/transfer { org }` moves a machine into another org. The caller must be
+an owner of both (`403`; `404` for an org they aren't in). The machine's grants are
+deleted (they named the old org's people), every member and service account of the old
+org has their sessions on it [closed](#revoking-a-user), and both orgs' audit logs record
+it. Its link tokens name the new org from then on; the engine doesn't compare `org` with
+the one in `link.toml`.
+
+### Service accounts and API tokens
+
+A service account (CI, scripts, `raptr mcp --cloud`) belongs to an org and has a name, a
+role (`admin`, `operator`, `viewer` or `guest`, never `owner`) and grants like a member.
+Its API tokens work like devices.
+
+| Method and path | Who | Request | Response |
+|---|---|---|---|
+| `GET /orgs/:id/service-accounts` | owner/admin | | `[{ id, name, role, created_at, tokens: [{ id, name, created_at, last_used_at, expires_at }] }]` |
+| `POST /orgs/:id/service-accounts` | owner/admin | `{ name, role }` | the service account (`tokens: []`) |
+| `DELETE /service-accounts/:id` | owner/admin | | `{ ok: true }`: deletes it, its grants and its tokens |
+| `POST /service-accounts/:id/tokens` | owner/admin | `{ name?, expires_in_days? }` | `{ id, name, token, created_at, expires_at }` |
+| `DELETE /api-tokens/:id` | owner/admin | | `{ ok: true }`: revokes it |
+
+`expires_in_days` is 1 to 3650; without it the token never expires (`expires_at: null`).
+**The token is shown once:** `rat_<id>.<secret>.<key>`, where `<id>` is the token id
+(`apt_…`), `<secret>` 32 random bytes and `<key>` the 32-byte P-256 private scalar, both
+base64url. Cloud makes the key pair at creation, registers the public key as the token's
+device key, and keeps only that and the SHA-256 of `<secret>`.
+
+Clients send `Authorization: Bearer rat_<id>.<secret>` (a third part is accepted and
+ignored). An API token can only call `GET /machines` (its org's), `POST
+/machines/:id/token`, `POST /machines/:id/ticket` and `GET /machines/:id/session`; anything
+else is `403 forbidden`, and another org's machine `404`. Its link tokens carry `sub` = the
+service account id, `dev` = the token id, `name` = the service account's name, `dn` = the
+token's name, `role` = the service account's role, and `dk` = the token's key, so the
+client does E2E with `<key>`. `last_used_at` is written at most every 5 minutes. Revoking
+a token (or deleting its service account) uses the device path: the relay closes its
+sessions and the engine gets `{"t":"revoke","device":"apt_…"}`.
+
+### Revoking a user
+
+When a member is removed, their role or grants change, or a machine is transferred, Cloud
+tells each affected machine's relay at once: the relay closes every client socket of that
+user (or service account) with 4003 and sends the engine `{"t":"revoke","user"}`, so the
+engine drops their sessions and refuses their older tokens. Their clients reconnect with a
+fresh token, so new perms apply right away; tokens live 10 minutes at most anyway.
+
+### Audit log
+
+`GET /orgs/:id/audit?since=<unix>&format=json|csv&limit=` (owner/admin), newest first:
+
+- `json`: `[{ id, at, action, user_id, user_name, device_id, device_name, machine_id,
+  target, ip, detail }]`.
+- `csv`: `text/csv` with those columns as a header row, CRLF line ends, RFC 4180 quoting,
+  and a `'` before any field starting with `=`, `+`, `-`, `@`, a tab or CR (so a name can't
+  become a spreadsheet formula).
+
+`limit` defaults to 1000 (at most 10,000). `user_*` and `device_*` name a person and
+device, or a service account and API token. `ip` is a prefix, IPv4 by its /24
+(`198.51.100.0/24`) and IPv6 by its /64, never a whole address. `target` is what was acted
+on (a member, invite, token, service account) and `detail` a short text (the old and new
+role, the grants). Rows are kept 90 days.
+
+Actions: `signed_up`, `signed_in`, `device_revoked`, `machine_paired`, `machine_confirmed`,
+`machine_declined`, `machine_unlinked`, `machine_transferred`, `org_created`, `org_renamed`,
+`org_deleted`, `invite_created`, `invite_revoked`, `invite_accepted`,
+`member_role_changed`, `member_removed`, `member_left`, `grants_changed`,
+`service_account_created`, `service_account_deleted`, `api_token_created`,
+`api_token_revoked`, and `session_opened` (when a client socket is accepted). An org's log
+shows the rows about that org; sign-ins and device revocations are account events, kept
+but not shown in org logs (a member's sign-ins would otherwise reach the admins of every
+org they're in).
+
 ## Link tokens
 
 A compact JWS, signed with the Cloud key:
@@ -248,15 +423,36 @@ A compact JWS, signed with the Cloud key:
 |---|---|---|
 | `iss` | string | the Cloud URL (the engine pins it with the key) |
 | `aud` | string | the machine id |
-| `sub` | string | the user id |
+| `sub` | string | the user id (or service account id) |
 | `org` | string | the machine's org id |
-| `dev` | string | the device id |
+| `dev` | string | the device id (or API token id) |
 | `dk` | `{ kid, pub }` | the device's P-256 key: RFC 7638 thumbprint and the raw 65-byte point |
-| `perms` | string[] | permission names ([0005](decisions/0005-organisations.md)), or `["*"]` for owner |
+| `perms` | object or string[] | what the caller may do (below) |
 | `iat`, `exp` | int | issued and expiry times; `exp - iat` ≤ 600 |
 | `jti` | string | unique id |
 | `name` | string | the user's display name (for the activity log) |
 | `dn` | string | the device's name (for the activity log) |
+| `role` | string, optional | the caller's role (`owner`, `admin`, `operator`, `viewer`, `guest`), for display only |
+
+`perms` is an object:
+
+```
+{ "machine"?: [...],                  // machine-wide; "*" is every permission, admin included
+  "servers"?: { "<server id>": [...] },
+  "groups"?:  { "<group name>": [...] },
+  "protected"?: bool }                // default false
+```
+
+Cloud computes it when it mints the token: the role's machine perms
+([Roles](#roles-and-permissions)), then each grant adds its permissions to `machine`,
+`servers[id]` or `groups[name]`. Empty parts are left out. Cloud never evaluates groups:
+the engine knows which group each server is in. Owner and admin tokens are
+`{"machine":["*"],"protected":true}`. A caller whose perms would be empty everywhere gets
+no token (`403 forbidden`).
+
+The array form is step 2's and stays accepted during 0.1 development: `["*"]` means
+`{"machine":["*"],"protected":true}`, any other array those machine perms with
+`protected` false. Unknown names are ignored by the engine.
 
 **Verification,** in this order; the first failure is the result (names as in the vectors):
 
@@ -266,7 +462,10 @@ A compact JWS, signed with the Cloud key:
 3. `typ` is `raptr-link` → else `bad_typ`.
 4. The Ed25519 signature over `header.payload` verifies with the **pinned** Cloud key → else
    `bad_signature`.
-5. Every claim above is present with its type → else `bad_claims`.
+5. Every claim above is present with its type → else `bad_claims`. `perms` is a list of
+   strings, or an object whose `machine` (if present) is a list of strings, `servers` and
+   `groups` (if present) objects of lists of strings, and `protected` (if present) a
+   boolean; `role`, if present, is a string.
 6. `iss` equals the pinned Cloud URL → else `bad_iss`.
 7. `aud` equals this machine's id → else `bad_aud`.
 8. `iat < exp` and `exp - iat ≤ 600` → else `lifetime_too_long`.
@@ -276,9 +475,13 @@ A compact JWS, signed with the Cloud key:
 The 60 s leeway covers clock differences between Cloud and the machine. The relay checks
 signature, `aud`, `sub` and `dev` (against the socket's signed-in device) before
 forwarding, but **the engine is the authority**: it verifies every token itself and maps
-`perms` onto its permission checks. `local_only` methods are refused for Link callers;
-`["*"]` passes everything else. The activity log credits
-"`<name>` via Raptr Cloud (`<dn>`)".
+`perms` onto its permission checks. `local_only` methods are refused for Link callers. A
+method needing permission P on server S passes when P is in `machine`, in `servers[S]`, or
+in `groups[g]` for the group g that S is in; methods needing `admin` need it in `machine`
+(`create_server` is one). On a protected server, `kill`, deleting, restoring backups and
+changing the version or egg need `protected: true`, and power actions by a Link caller
+need a reason. Server lists and events show only servers the caller has `status` on. The
+activity log credits "`<name>` (`<role>`) via Raptr Cloud (`<dn>`)".
 
 **Tickets** (for the browser WebSocket URL) are the same JWS with `typ: "raptr-ticket"`,
 claims `{ iss, aud: machine id, sub, dev, iat, exp, jti }`, valid 60 s and single use
@@ -318,7 +521,8 @@ machines too.
 | `{"t":"open","session","token"}` | A client session starts. Verify the token, then answer `opened` or `refused`. |
 | `{"t":"data","session","body"}` | One message from the client (see [E2E](#end-to-end-encryption)). |
 | `{"t":"close","session","reason"?}` | The client went away (`reason` may be `timeout`, `frame_too_large`, `gone`…). |
-| `{"t":"revoke","device"}` | Close every session of that device, and refuse new `open`s from it for the next 10 minutes (the longest a token can live). |
+| `{"t":"revoke","device"}` | Close every session of that device (or API token), and refuse new `open`s from it for the next 10 minutes (the longest a token can live). |
+| `{"t":"revoke","user"}` | Close every session whose token's `sub` is that user (or service account), and refuse their tokens issued (`iat`) at or before now for the next 11 minutes. Sent when their membership, role or grants change ([Revoking a user](#revoking-a-user)). |
 | `{"t":"unlink"}` | Delete `link.toml` and stop the Link client. |
 
 **Engine → relay**
@@ -353,7 +557,8 @@ one of:
 - `?ticket=…` from `POST /machines/:id/ticket`, for browsers that can't send the cookie.
   Never put a long-lived token in a URL.
 
-The caller must be a member of the machine's org (`404` otherwise). Then:
+The caller must be a member (or, for an API token, a service account) of the machine's org
+(`404` otherwise). Cloud records `session_opened` in the audit log. Then:
 
 1. Within 30 s the client sends `{"t":"open","token":"<link token>"}`. The token's `sub`
    and `dev` must be the socket's user and device.
@@ -373,7 +578,7 @@ the relay; each WebSocket message is at most 1 MiB.
 | 1000 | Normal close; the reason may be the engine's (`idle`, `token_expired`, …) |
 | 4001 | Unauthorized: engine auth failed or timed out, or a bad link token |
 | 4002 | Protocol error: a non-JSON frame, binary, or a frame out of order |
-| 4003 | The device was revoked |
+| 4003 | The device was revoked, or the user's access changed (removed, new role, new grants, machine transferred) |
 | 4004 | The machine was unlinked |
 | 4008 | Too many sessions (or too many unauthenticated engine connections) |
 | 4009 | A frame over 1 MiB |
@@ -481,7 +686,9 @@ LineTransport semantics) or a control message:
   claims, and `cases` of tokens with a `now` and the expected result
   (`{"ok":true}` or `{"ok":false,"error"}` with the names above), including a float or
   string `iat` (`bad_claims`), a claim given twice (duplicate JSON keys: `malformed`) and
-  padded base64url (`malformed`).
+  padded base64url (`malformed`), and perms of the wrong shape (`bad_claims`); and
+  `object_perms`, a valid token with step 3's object `perms` and a `role`, with its
+  `claims`.
 - `engine_auth` and `pair_poll`: the signed messages and their signatures.
 
 The Cloud tests use the same Cloud key seed (bytes 1..32), so a token minted by a local
@@ -518,7 +725,13 @@ Where the plan left room, these are the choices, kept simple and standard:
   ([0007](decisions/0007-stack.md) named them): fewer dependencies, and the schema is
   small. One SQL migration file per change in `web/apps/cloud/migrations/`.
 - **Rate limits** are fixed-window counters in D1, per IP; an hourly cron drops expired
-  codes, challenges, sessions and old windows.
+  codes, challenges, sessions, invites and old windows, and audit rows past 90 days.
+- **Teams:** a fifth role, `guest`, names "only what grants give". Cloud puts group grants
+  in the token unevaluated, so it needs no copy of the engine's groups. Permission changes
+  close the affected sessions through the relay instead of waiting for tokens to expire.
+  Invites are deleted when taken (single use without a flag to forget). API tokens carry
+  their own E2E key, so a script is a device like any other and the relay can't read its
+  sessions either.
 
 ## Deploying
 

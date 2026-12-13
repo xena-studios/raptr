@@ -1,5 +1,5 @@
-// Who is calling: a browser session cookie, a desktop device token (Bearer), or (only for
-// the client WebSocket) a short-lived ticket.
+// Who is calling: a browser session cookie, a desktop device token (Bearer), a service
+// account's API token (Bearer rat_…), or (only for the client WebSocket) a short-lived ticket.
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppEnv, Principal } from "./env.ts";
@@ -21,11 +21,55 @@ async function touchDevice(c: Context<AppEnv>, deviceId: string): Promise<void> 
     .run();
 }
 
+/** An API token, `rat_<id>.<secret>` (a third part, the E2E key, is ignored), if it's live. */
+async function apiTokenPrincipal(c: Context<AppEnv>, token: string): Promise<Principal | null> {
+  const [id, secret] = token.slice(4).split(".");
+  if (!id || !secret) return null;
+  const t = now();
+  const row = await c.env.DB.prepare(
+    `SELECT t.secret_hash, t.last_used_at, t.service_account_id FROM api_tokens t
+     WHERE t.id = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)`,
+  )
+    .bind(id, t)
+    .first<{ secret_hash: string; last_used_at: number | null; service_account_id: string }>();
+  // Comparing hashes, so the time taken says nothing about the secret.
+  if (!row || row.secret_hash !== (await hashSecret(secret))) return null;
+  if (row.last_used_at === null || row.last_used_at < t - TOUCH_EVERY) {
+    await c.env.DB.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ?").bind(t, id).run();
+  }
+  return { userId: row.service_account_id, deviceId: id, via: "api_token", service: true };
+}
+
+/**
+ * The user (or service account) and device (or API token) named by a ticket, if the
+ * device is still signed in and the user may still use it.
+ */
+export async function ticketPrincipal(
+  c: Context<AppEnv>,
+  userId: string,
+  deviceId: string,
+): Promise<Principal | null> {
+  const dev = await c.env.DB.prepare(
+    "SELECT id FROM devices WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+  )
+    .bind(deviceId, userId)
+    .first();
+  if (dev) return { userId, deviceId, via: "ticket" };
+  const tok = await c.env.DB.prepare(
+    `SELECT id FROM api_tokens WHERE id = ? AND service_account_id = ? AND revoked_at IS NULL
+     AND (expires_at IS NULL OR expires_at > ?)`,
+  )
+    .bind(deviceId, userId, now())
+    .first();
+  return tok ? { userId, deviceId, via: "ticket", service: true } : null;
+}
+
 export async function resolvePrincipal(c: Context<AppEnv>): Promise<Principal | null> {
   const auth = c.req.header("authorization");
   if (auth) {
     const m = /^Bearer (\S+)$/.exec(auth);
     if (!m) return null;
+    if (m[1]?.startsWith("rat_")) return apiTokenPrincipal(c, m[1]);
     const row = await c.env.DB.prepare(
       "SELECT id, user_id FROM devices WHERE token_hash = ? AND revoked_at IS NULL",
     )
@@ -51,7 +95,18 @@ export async function resolvePrincipal(c: Context<AppEnv>): Promise<Principal | 
   return null;
 }
 
+/** Signed in as a person (a browser or desktop device). API tokens get 403 here. */
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const p = await resolvePrincipal(c);
+  if (!p) throw new ApiError(401, "unauthorized", "Sign in to Raptr Cloud first.");
+  if (p.service) throw new ApiError(403, "forbidden", "An API token can't do that.");
+  c.set("principal", p);
+  await next();
+};
+
+/** Signed in as a person, or with an API token: only the machine list, link tokens,
+ *  tickets and sessions take this. */
+export const requireAuthOrToken: MiddlewareHandler<AppEnv> = async (c, next) => {
   const p = await resolvePrincipal(c);
   if (!p) throw new ApiError(401, "unauthorized", "Sign in to Raptr Cloud first.");
   c.set("principal", p);

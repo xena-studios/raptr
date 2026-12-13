@@ -105,6 +105,11 @@ export class MachineRelay extends DurableObject<Env> {
         this.revoke(device);
         return Response.json({ ok: true });
       }
+      case "/revoke-user": {
+        const { users } = (await request.json()) as { users: string[] };
+        this.revokeUsers(users);
+        return Response.json({ ok: true });
+      }
       case "/unlink":
         this.unlink();
         return Response.json({ ok: true });
@@ -460,6 +465,18 @@ export class MachineRelay extends DurableObject<Env> {
     if (engine) send(engine, { t: "revoke", device });
   }
 
+  /** A member was removed or their role, grants or org changed: their sessions end now,
+   *  and the engine refuses their older tokens. */
+  private revokeUsers(users: string[]): void {
+    const set = new Set(users);
+    for (const ws of this.ctx.getWebSockets("client")) {
+      const att = ws.deserializeAttachment() as ClientAttachment;
+      if (set.has(att.user)) this.endClient(ws, Close.revoked, "access changed", false);
+    }
+    const engine = this.engine();
+    if (engine) for (const user of set) send(engine, { t: "revoke", user });
+  }
+
   /** The engine unlinked itself (`raptr unlink`): the machine leaves its org's list. */
   private async engineUnlinked(att: EngineAttachment): Promise<void> {
     await this.env.DB.prepare(
@@ -468,7 +485,7 @@ export class MachineRelay extends DurableObject<Env> {
       .bind(now(), now(), att.machineId)
       .run();
     await this.env.DB.prepare(
-      "INSERT INTO audit (at, org_id, user_id, device_id, action, target, ip) SELECT ?, org_id, NULL, NULL, 'machine_unlinked', id, NULL FROM machines WHERE id = ?",
+      "INSERT INTO audit (at, org_id, machine_id, action) SELECT ?, org_id, id, 'machine_unlinked' FROM machines WHERE id = ?",
     )
       .bind(now(), att.machineId)
       .run();

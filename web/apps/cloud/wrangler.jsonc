@@ -30,7 +30,8 @@
     "bindings": [{ "name": "MACHINE", "class_name": "MachineRelay" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MachineRelay"] }],
-  // Hourly cleanup of expired codes, challenges, sessions and rate-limit windows.
+  // Hourly cleanup of expired codes, challenges, sessions, invites and rate-limit windows,
+  // and audit rows past 90 days.
   "triggers": { "crons": ["17 * * * *"] },
   "observability": { "enabled": true }
 }

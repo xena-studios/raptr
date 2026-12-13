@@ -6,7 +6,7 @@
 
 export const DEFAULT_CLOUD_URL = "https://api.raptr.dev";
 
-export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /** Something that answers Cloud API calls. `path` is under the Cloud URL, like `/v1/me`. */
 export interface CloudApi {
@@ -130,6 +130,108 @@ export interface CloudMachine {
   last_seen: number | null;
   created_at: number;
   role: string;
+  /** The machine's org's name (Cloud sends it from step 3 on). */
+  org_name?: string;
+}
+
+// Teams (step 3) ------------------------------------------------------------------------
+
+/** A role in an org. `guest` has only what grants give. */
+export type CloudRole = "owner" | "admin" | "operator" | "viewer" | "guest";
+
+export interface CloudOrg {
+  id: string;
+  name: string;
+  personal: boolean;
+  role: CloudRole;
+  created_at: number;
+  /** Counts; `invites` is pending invites, 0 for anyone but owners and admins. */
+  members: number;
+  machines: number;
+  invites: number;
+}
+
+export interface CloudMember {
+  user_id: string;
+  name: string;
+  email: string | null;
+  role: CloudRole;
+  created_at: number;
+  you: boolean;
+}
+
+/** A grant: `target` is `machine`, `server:<id>` or `group:<name>`. */
+export interface CloudGrant {
+  /** A user, or a service account (`sva_…`). */
+  user_id: string;
+  machine_id: string;
+  target: string;
+  permissions: string[];
+}
+
+export interface CloudInvite {
+  id: string;
+  role: CloudRole;
+  grants: { machine_id: string; target: string; permissions: string[] }[];
+  created_by_name: string | null;
+  created_at: number;
+  expires_at: number;
+}
+
+/** `POST /orgs/:id/invites`: the link, shown once. */
+export interface CloudInviteCreated {
+  id: string;
+  url: string;
+  token: string;
+  expires_at: number;
+}
+
+/** `GET /invites/:token`, before signing in. */
+export interface CloudInvitePreview {
+  org: { id: string; name: string };
+  role: CloudRole;
+  inviter: { name: string };
+  expires_at: number;
+}
+
+export interface CloudApiToken {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at: number | null;
+  expires_at: number | null;
+}
+
+/** `POST /service-accounts/:id/tokens`: `token` (`rat_…`) is shown once. */
+export interface CloudApiTokenCreated {
+  id: string;
+  name: string;
+  token: string;
+  created_at: number;
+  expires_at: number | null;
+}
+
+export interface CloudServiceAccount {
+  id: string;
+  name: string;
+  role: Exclude<CloudRole, "owner">;
+  created_at: number;
+  tokens: CloudApiToken[];
+}
+
+/** One audit log row; `ip` is a prefix (IPv4 /24, IPv6 /64). */
+export interface CloudAuditEntry {
+  id: number;
+  at: number;
+  action: string;
+  user_id: string | null;
+  user_name: string | null;
+  device_id: string | null;
+  device_name: string | null;
+  machine_id: string | null;
+  target: string | null;
+  ip: string | null;
+  detail: string | null;
 }
 
 export interface CloudToken {

@@ -17,6 +17,21 @@ export interface DeviceKey {
   pub: string;
 }
 
+/**
+ * What a token lets its holder do. The array form is step 2's: `["*"]` is everything
+ * (protected too), any other array those machine-wide permissions. Cloud now always sends
+ * the object form; servers and groups are extras per server id and per sidebar group, and
+ * the engine evaluates group membership.
+ */
+export type LinkPerms =
+  | string[]
+  | {
+      machine?: string[];
+      servers?: Record<string, string[]>;
+      groups?: Record<string, string[]>;
+      protected?: boolean;
+    };
+
 export interface LinkClaims {
   iss: string;
   aud: string;
@@ -24,7 +39,7 @@ export interface LinkClaims {
   org: string;
   dev: string;
   dk: DeviceKey;
-  perms: string[];
+  perms: LinkPerms;
   iat: number;
   exp: number;
   jti: string;
@@ -32,6 +47,8 @@ export interface LinkClaims {
   name: string;
   /** The device's name, for the engine's activity log. */
   dn: string;
+  /** The caller's role (owner, admin, operator, viewer, guest), for display only. */
+  role?: string;
 }
 
 export interface TicketClaims {
@@ -134,6 +151,21 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
+const isStrList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr);
+const isPermMap = (v: unknown): boolean =>
+  isObject(v) && Object.values(v).every((list) => isStrList(list));
+
+/** `perms` is a list of names, or the object form with each part the right type. */
+function isPerms(v: unknown): v is LinkPerms {
+  if (isStrList(v)) return true;
+  if (!isObject(v)) return false;
+  return (
+    (v.machine === undefined || isStrList(v.machine)) &&
+    (v.servers === undefined || isPermMap(v.servers)) &&
+    (v.groups === undefined || isPermMap(v.groups)) &&
+    (v.protected === undefined || typeof v.protected === "boolean")
+  );
+}
 
 /** Verifies the header and signature; checks order: malformed, bad_alg, bad_typ, bad_signature. */
 async function verifySigned(
@@ -190,8 +222,8 @@ export async function verifyLinkToken(
     isObject(dk) &&
     isStr(dk.kid) &&
     isStr(dk.pub) &&
-    Array.isArray(c.perms) &&
-    c.perms.every(isStr) &&
+    isPerms(c.perms) &&
+    (c.role === undefined || typeof c.role === "string") &&
     isInt(c.iat) &&
     isInt(c.exp) &&
     isStr(c.jti) &&
