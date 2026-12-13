@@ -502,9 +502,7 @@ fn spawn_reader(
             let text = String::from_utf8_lossy(&buf);
             let text = text.trim_end_matches(['\n', '\r']).to_string();
             // Docker merges some servers' output into one stream, so check both.
-            if source != LineSource::Raptr && recipe.is_done_line(&text) {
-                inner.transition(&id, ServerState::Starting, ServerState::Running);
-            }
+            let done = source != LineSource::Raptr && recipe.is_done_line(&text);
             if let Some(major) = needed_java(&text) {
                 inner.set_java_hint(&id, Some(major));
             }
@@ -536,6 +534,11 @@ fn spawn_reader(
                 id: id.clone(),
                 line: ConsoleLine { source, text },
             });
+            // After the line itself, so whatever "running" sets off (a schedule's next
+            // step) shows up in the console below the line that started it.
+            if done {
+                inner.transition(&id, ServerState::Starting, ServerState::Running);
+            }
         }
     })
 }
