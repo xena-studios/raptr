@@ -1,5 +1,5 @@
 // End to end with nothing faked: the real Worker under `wrangler dev` (local D1), a real
-// `raptr serve` linked to it with `raptr link`, and a client that signs up with a passkey,
+// `raptr serve` linked to it with `raptr link` (and `raptr link confirm`), and a client that signs up with a passkey,
 // claims the code, opens a session through the relay, runs the E2E handshake and calls
 // list_servers. Then `raptr unlink` takes the machine off the account.
 //
@@ -125,7 +125,7 @@ async function api(method: string, path: string, body?: unknown): Promise<any> {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const set = res.headers.get("set-cookie");
-  if (set?.startsWith("raptr_session=")) cookie = set.split(";")[0] as string;
+  if (set?.startsWith("__Host-raptr_session=")) cookie = set.split(";")[0] as string;
   const json = await res.json();
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(json)}`);
   return json;
@@ -162,6 +162,14 @@ if (started.state !== "pairing" || !/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(started.cod
 }
 console.log(`raptr link: code ${started.code}`);
 await api("POST", "/v1/pair/claim", { code: started.code });
+// Nothing links until the machine's owner confirms the account that claimed the code.
+const claimed = await until("the claim to reach the engine", 30_000, async () => {
+  const status = JSON.parse(run("link", "status", "--json"));
+  return status.state === "confirm" ? status : undefined;
+});
+if (claimed.account?.name !== "Ada") fail(`the engine heard ${JSON.stringify(claimed)}`);
+run("link", "confirm");
+console.log(`Confirmed the claim by ${claimed.account.name}`);
 const linked = await until("the engine to connect", 30_000, async () => {
   const status = JSON.parse(run("link", "status", "--json"));
   return status.connection === "connected" ? status : undefined;

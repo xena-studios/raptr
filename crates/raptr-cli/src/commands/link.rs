@@ -18,6 +18,8 @@ raptr link [--cloud <url>] [--name <name>]
                                   Link this machine to Raptr Cloud: shows a code to enter
                                   in the Raptr app (Add a machine, With a code), then asks
                                   you to confirm the account that entered it
+raptr link confirm | decline      Answer the account that entered the code (when `raptr
+                                  link` couldn't ask: --json, or no terminal)
 raptr link status                 Whether it's linked, and connected
 raptr unlink                      Forget the link (Raptr Cloud is told when connected)";
 
@@ -33,6 +35,7 @@ fn owner(paths: &Paths) -> Result<Option<Client>> {
 pub(crate) fn link(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
     match args.first().map(String::as_str) {
         Some("status") => status(paths, json_out),
+        Some(answer @ ("confirm" | "decline")) => confirm(paths, answer == "confirm", json_out),
         Some("help" | "--help" | "-h") => {
             println!("{HELP}");
             Ok(())
@@ -107,6 +110,27 @@ fn pair(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
         }
     }
     bail!("The code expired. Run `raptr link` again.")
+}
+
+fn confirm(paths: &Paths, accept: bool, json_out: bool) -> Result<()> {
+    let Some(mut client) = owner(paths)? else {
+        bail!("Raptr isn't running here, so there's no claim to answer.");
+    };
+    let before = client.call("link_status", json!({}))?;
+    if before["state"] != "confirm" {
+        bail!("Nobody has entered this machine's code yet (see `raptr link status`).");
+    }
+    let after = client.call("link_confirm", json!({ "accept": accept }))?;
+    if json_out {
+        return print_json(&after);
+    }
+    let who = account_text(&before["account"]);
+    if accept {
+        println!("Linked to {who}'s Raptr Cloud account.");
+    } else {
+        println!("Not linked. {who} can't reach this machine.");
+    }
+    Ok(())
 }
 
 /// "Ada (ada@example.com)", or "Ada".
