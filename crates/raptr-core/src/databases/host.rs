@@ -666,7 +666,7 @@ async fn start_container(
         .await);
     }
     let password = secrets::require(paths, &admin_key(&host.id))?;
-    docker::ensure_image(docker, &image, None, say).await?;
+    docker::ensure_image(docker, &image, None, docker::Pull::IfMissing, say).await?;
     db::ensure_network(docker, &name, &labels).await?;
     // The old container goes first: it holds the volume, and its port. (It isn't running:
     // a running one is never replaced.)

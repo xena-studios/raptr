@@ -21,7 +21,7 @@ use crate::model::Stats;
 use crate::runtime::backend::{Exit, Launch, ServerChild, Spawned};
 use crate::{Error, Result};
 
-use super::image::{canonical_image, ensure_image};
+use super::image::{Pull, canonical_image, ensure_image};
 use super::{
     CONTAINER_HOME, DEFAULT_INSTALL_TIMEOUT, DEFAULT_MEMORY_MB, DROPPED_CAPS,
     INSTALL_MIN_MEMORY_MB, LABEL, PIDS_LIMIT,
@@ -534,7 +534,7 @@ pub(crate) async fn run_install(
     name: &str,
     mut say: impl FnMut(String),
 ) -> Result<()> {
-    ensure_image(docker, &install.container, platform, &mut say).await?;
+    ensure_image(docker, &install.container, platform, Pull::Always, &mut say).await?;
     // Stop or Kill aborts this task; the container and scratch folder still go.
     let mut cleanup = InstallCleanup {
         docker: docker.clone(),
