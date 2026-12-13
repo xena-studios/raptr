@@ -15,7 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clientFinish, generateP256, rawPublic } from "@raptr/protocol/link";
+import { clientFinish, generateP256, newApiTokenKey, rawPublic } from "@raptr/protocol/link";
 import { Passkey } from "../test/helpers/passkey.ts";
 import vectors from "../test/vectors/e2e.json" with { type: "json" };
 
@@ -330,9 +330,14 @@ const robot = await api("POST", `/v1/orgs/${personal.id}/service-accounts`, {
   name: "status bot",
   role: "viewer",
 });
-const apiToken = await api("POST", `/v1/service-accounts/${robot.id}/tokens`, { name: "ci" });
+// The token's E2E key is made here, like the app does: Cloud gets only the public half.
+const tokenKey = await newApiTokenKey();
+const apiToken = await api("POST", `/v1/service-accounts/${robot.id}/tokens`, {
+  name: "ci",
+  public_key: tokenKey.publicKey,
+});
 const tokenFile = join(tmp, "token");
-writeFileSync(tokenFile, `${apiToken.token}\n`, { mode: 0o600 });
+writeFileSync(tokenFile, `${apiToken.token}.${tokenKey.key}\n`, { mode: 0o600 });
 const mcpInput = [
   { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
   { jsonrpc: "2.0", id: 2, method: "tools/list" },

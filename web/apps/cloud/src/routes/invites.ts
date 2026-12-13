@@ -1,5 +1,7 @@
 // Invite links: `<app>/invite/<token>`, single use, 7 days, carrying a role and any grants.
 // The token is stored hashed; taking the invite deletes it, so only one accept can win.
+// An invite is only as good as its maker: it goes when they leave or are demoted, and
+// accepting checks they may still give that role.
 
 import { type Context, Hono } from "hono";
 import { requireAuth } from "../auth.ts";
@@ -155,11 +157,17 @@ interface InviteRow {
 const invalidInvite = () =>
   new ApiError(404, "invalid_invite", "That invite isn't valid any more. Ask for a new link.");
 
+/** The inviter is still allowed to give this invite's role: an owner, or an admin for any
+ *  role but owner. (Invites go when their maker leaves or is demoted; this is the check.) */
+const INVITER_OK = `EXISTS (SELECT 1 FROM org_members im
+  WHERE im.org_id = i.org_id AND im.user_id = i.created_by
+    AND (im.role = 'owner' OR (im.role = 'admin' AND i.role != 'owner')))`;
+
 async function inviteFor(c: Context<AppEnv>, token: string): Promise<InviteRow> {
   const row = await c.env.DB.prepare(
     `SELECT i.id, i.org_id, o.name AS org_name, i.role, i.grants, u.name AS inviter, i.expires_at
      FROM invites i JOIN orgs o ON o.id = i.org_id LEFT JOIN users u ON u.id = i.created_by
-     WHERE i.token_hash = ?`,
+     WHERE i.token_hash = ? AND ${INVITER_OK}`,
   )
     .bind(await hashSecret(token.slice(0, 200)))
     .first<InviteRow>();
@@ -189,7 +197,9 @@ inviteRoutes.post("/invites/:token/accept", requireAuth, async (c) => {
   if (member) throw new ApiError(409, "already_member", "You're already in this organisation.");
   // Single use: whoever deletes the row has it.
   const taken = await db
-    .prepare("DELETE FROM invites WHERE id = ? AND expires_at > ? RETURNING id")
+    .prepare(
+      `DELETE FROM invites AS i WHERE id = ? AND expires_at > ? AND ${INVITER_OK} RETURNING id`,
+    )
     .bind(i.id, now())
     .first();
   if (!taken) throw invalidInvite();

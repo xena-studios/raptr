@@ -3,7 +3,7 @@
 // plus their grants on the machine; the engine enforces it and evaluates groups itself.
 import type { Context } from "hono";
 import type { AppEnv, Principal } from "./env.ts";
-import { ApiError } from "./util.ts";
+import { ApiError, now } from "./util.ts";
 
 export const ROLES = ["owner", "admin", "operator", "viewer", "guest"] as const;
 export type Role = (typeof ROLES)[number];
@@ -169,6 +169,30 @@ export function membersOf(p: Principal): string {
   return p.service ? "(SELECT org_id, id AS user_id, role FROM service_accounts)" : "org_members";
 }
 
+/**
+ * Deletes the pending invites a member made that their role no longer lets them make:
+ * all of them when they leave or drop below admin, their owner invites when they stop
+ * being an owner. `role` is their new role, or null when they're gone.
+ */
+export function dropInvitesBy(
+  c: Context<AppEnv>,
+  orgId: string,
+  userId: string,
+  role: Role | null,
+): D1PreparedStatement[] {
+  if (role === "owner") return [];
+  const db = c.env.DB;
+  if (role === "admin")
+    return [
+      db
+        .prepare("DELETE FROM invites WHERE org_id = ? AND created_by = ? AND role = 'owner'")
+        .bind(orgId, userId),
+    ];
+  return [
+    db.prepare("DELETE FROM invites WHERE org_id = ? AND created_by = ?").bind(orgId, userId),
+  ];
+}
+
 // --- Telling the relays -------------------------------------------------------------------
 
 function relay(c: Context<AppEnv>, machineId: string) {
@@ -187,7 +211,8 @@ export async function orgMachines(c: Context<AppEnv>, orgId: string): Promise<st
 
 /**
  * Closes a user's (or service account's) live sessions on these machines at once, and
- * tells each engine to refuse their older tokens. Their clients reconnect with a fresh
+ * tells each engine to refuse their tokens made at or before now (Cloud's clock; the relay
+ * replays it to an engine that's offline, for 10 minutes). Their clients reconnect with a fresh
  * token, so a new role or new grants apply right away.
  */
 export async function revokeUser(
@@ -196,11 +221,12 @@ export async function revokeUser(
   userIds: string[],
 ): Promise<void> {
   if (!userIds.length) return;
+  const at = now();
   await Promise.all(
     machineIds.map((id) =>
       relay(c, id).fetch("https://relay/revoke-user", {
         method: "POST",
-        body: JSON.stringify({ users: userIds }),
+        body: JSON.stringify({ users: userIds, at }),
       }),
     ),
   );
@@ -212,11 +238,12 @@ export async function revokeDeviceOn(
   machineIds: string[],
   deviceId: string,
 ): Promise<void> {
+  const at = now();
   await Promise.all(
     machineIds.map((id) =>
       relay(c, id).fetch("https://relay/revoke", {
         method: "POST",
-        body: JSON.stringify({ device: deviceId }),
+        body: JSON.stringify({ device: deviceId, at }),
       }),
     ),
   );

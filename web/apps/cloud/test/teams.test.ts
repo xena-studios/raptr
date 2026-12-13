@@ -2,7 +2,13 @@
 // transfers, service accounts and API tokens, the audit log, and the escalations that
 // must fail.
 import { env } from "cloudflare:workers";
-import { b64url, fromB64url, importP256Private, importPublicKey } from "@raptr/protocol/link";
+import {
+  b64url,
+  fromB64url,
+  importP256Private,
+  importPublicKey,
+  newApiTokenKey,
+} from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
 import { verifyLinkToken } from "../src/link/token.ts";
 import {
@@ -64,6 +70,10 @@ async function perms(user: User | { api: Api }, machine: Machine) {
   if (!v.ok) throw new Error(v.error);
   return { status: 200, claims: v.claims };
 }
+
+/** Cloud's now, give or take the test's own seconds. */
+const nearNow = () =>
+  expect.toSatisfy((at: unknown) => typeof at === "number" && Math.abs(at - nowSec()) <= 5);
 
 async function auditActions(orgId: string): Promise<string[]> {
   const rows = await env.DB.prepare("SELECT action FROM audit WHERE org_id = ? ORDER BY id")
@@ -198,11 +208,15 @@ describe("invites", () => {
     const bob = await signUp("Bob");
     const acc = await bob.api.post(`/v1/invites/${inv.body.token}/accept`);
     expect(acc.body).toEqual({ org: { id: orgId, name: "SMP staff" }, role: "guest" });
+    // Both may have joined within the same second: don't rely on the order.
     const members = await bob.api.get(`/v1/orgs/${orgId}/members`);
-    expect(members.body).toEqual([
-      expect.objectContaining({ name: "Olive", role: "owner", you: false }),
-      expect.objectContaining({ user_id: bob.userId, name: "Bob", role: "guest", you: true }),
-    ]);
+    expect(members.body).toHaveLength(2);
+    expect(members.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "Olive", role: "owner", you: false }),
+        expect.objectContaining({ user_id: bob.userId, name: "Bob", role: "guest", you: true }),
+      ]),
+    );
     expect((await owner.api.get(`/v1/orgs/${orgId}/grants`)).body).toEqual([
       {
         user_id: bob.userId,
@@ -283,6 +297,81 @@ describe("invites", () => {
     expect(foreign.status).toBe(404);
   });
 
+  it("drops an inviter's invites when they leave or lose the role to give them", async () => {
+    const { owner, orgId } = await team();
+    const pending = async () =>
+      (await owner.api.get(`/v1/orgs/${orgId}/invites`)).body.map(
+        (i: { role: string; created_by_name: string }) => `${i.created_by_name}:${i.role}`,
+      );
+    const invite = async (by: User, role: string) => {
+      const res = await by.api.post(`/v1/orgs/${orgId}/invites`, { role });
+      expect(res.status).toBe(200);
+      return res.body.token as string;
+    };
+    const accept = async (token: string) =>
+      (await (await signUp("Newbie")).api.post(`/v1/invites/${token}/accept`)).body;
+
+    // An admin demoted to operator: all their invites go.
+    const adam = await join(owner, orgId, "admin", undefined, "Adam");
+    const fromAdam = await invite(adam, "viewer");
+    await owner.api.patch(`/v1/orgs/${orgId}/members/${adam.userId}`, { role: "operator" });
+    expect(await pending()).toEqual([]);
+    expect((await accept(fromAdam)).error).toBe("invalid_invite");
+
+    // An owner demoted to admin: only their owner invites go.
+    const otto = await join(owner, orgId, "owner", undefined, "Otto");
+    const ownerInvite = await invite(otto, "owner");
+    const adminInvite = await invite(otto, "admin");
+    await owner.api.patch(`/v1/orgs/${orgId}/members/${otto.userId}`, { role: "admin" });
+    expect(await pending()).toEqual(["Otto:admin"]);
+    expect((await accept(ownerInvite)).error).toBe("invalid_invite");
+
+    // Removed (or leaving): all their invites go.
+    await owner.api.del(`/v1/orgs/${orgId}/members/${otto.userId}`);
+    expect(await pending()).toEqual([]);
+    expect((await accept(adminInvite)).error).toBe("invalid_invite");
+    const ada = await join(owner, orgId, "admin", undefined, "Ada");
+    const fromAda = await invite(ada, "guest");
+    await ada.api.del(`/v1/orgs/${orgId}/members/${ada.userId}`);
+    expect((await accept(fromAda)).error).toBe("invalid_invite");
+  });
+
+  it("checks on accept that the inviter may still give that role", async () => {
+    const { owner, orgId } = await team();
+    const otto = await join(owner, orgId, "owner", undefined, "Otto");
+    const adam = await join(owner, orgId, "admin", undefined, "Adam");
+    const ownerInvite = (await otto.api.post(`/v1/orgs/${orgId}/invites`, { role: "owner" })).body;
+    const viewerInvite = (await otto.api.post(`/v1/orgs/${orgId}/invites`, { role: "viewer" }))
+      .body;
+    const fromAdam = (await adam.api.post(`/v1/orgs/${orgId}/invites`, { role: "viewer" })).body;
+    // Role changes that skipped the clean-up (an older Cloud, a race): accept still checks.
+    const setRole = (u: User, role: string) =>
+      env.DB.prepare("UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?")
+        .bind(role, orgId, u.userId)
+        .run();
+    await setRole(otto, "admin");
+    await setRole(adam, "viewer");
+    const bob = await signUp("Bob");
+    for (const inv of [ownerInvite, fromAdam]) {
+      expect((await new Api().get(`/v1/invites/${inv.token}`)).body.error).toBe("invalid_invite");
+      const res = await bob.api.post(`/v1/invites/${inv.token}/accept`);
+      expect(res.status).toBe(404);
+      expect(res.body.error).toBe("invalid_invite");
+    }
+    // An admin may still give viewer.
+    expect((await bob.api.post(`/v1/invites/${viewerInvite.token}/accept`)).body.role).toBe(
+      "viewer",
+    );
+    // And an inviter who's gone entirely.
+    const fromOtto = (await otto.api.post(`/v1/orgs/${orgId}/invites`, { role: "guest" })).body;
+    await env.DB.prepare("DELETE FROM org_members WHERE org_id = ? AND user_id = ?")
+      .bind(orgId, otto.userId)
+      .run();
+    expect(
+      (await (await signUp("Carol")).api.post(`/v1/invites/${fromOtto.token}/accept`)).body.error,
+    ).toBe("invalid_invite");
+  });
+
   it("lets a personal org share with friends, but keeps one owner", async () => {
     const ada = await signUp("Ada");
     const personal = (await ada.api.get("/v1/orgs")).body[0].id;
@@ -310,6 +399,26 @@ describe("invites", () => {
 });
 
 describe("members and roles", () => {
+  it("shows members' emails only to owners and admins", async () => {
+    const { owner, orgId } = await team();
+    const admin = await join(owner, orgId, "admin", undefined, "Adam");
+    const emails = async (who: User) =>
+      (await who.api.get(`/v1/orgs/${orgId}/members`)).body.map(
+        (m: { email: string | null }) => m.email,
+      );
+    await env.DB.prepare("UPDATE users SET email = name || '@example.com' WHERE id IN (?, ?)")
+      .bind(owner.userId, admin.userId)
+      .run();
+    for (const role of ["operator", "viewer", "guest"]) {
+      const m = await join(owner, orgId, role, undefined, role);
+      expect((await emails(m)).every((e: string | null) => e === null)).toBe(true);
+    }
+    for (const who of [owner, admin])
+      expect(await emails(who)).toEqual(
+        expect.arrayContaining(["Olive@example.com", "Adam@example.com"]),
+      );
+  });
+
   it("lets owners and admins change roles, within the rules", async () => {
     const { owner, orgId } = await team();
     const admin = await join(owner, orgId, "admin", undefined, "Adam");
@@ -366,7 +475,7 @@ describe("members and roles", () => {
       ok: true,
     });
     expect((await live.client.waitClose()).code).toBe(4014);
-    expect(await engine.next("revoke")).toEqual({ t: "revoke", user: bob.userId });
+    expect(await engine.next("revoke")).toEqual({ t: "revoke", user: bob.userId, at: nearNow() });
     expect((await owner.api.get(`/v1/orgs/${orgId}/grants`)).body).toEqual([]);
 
     // The old ticket, the old cookie session, and new tokens: all refused.
@@ -383,6 +492,17 @@ describe("members and roles", () => {
     expect(await auditActions(orgId)).toContain("member_removed");
   });
 
+  it("replays a member's revocation to an engine that was offline", async () => {
+    const { owner, orgId, machine } = await team();
+    const bob = await join(owner, orgId, "operator");
+    const t = nowSec();
+    await owner.api.del(`/v1/orgs/${orgId}/members/${bob.userId}`);
+    const engine = await connectEngine(machine);
+    const frame = await engine.next("revoke");
+    expect(frame).toEqual({ t: "revoke", user: bob.userId, at: expect.any(Number) });
+    expect(frame.at).toBeGreaterThanOrEqual(t);
+  });
+
   it("closes a member's sessions when their role changes, so the new perms apply", async () => {
     const { owner, orgId, machine } = await team();
     const engine = await connectEngine(machine);
@@ -390,7 +510,7 @@ describe("members and roles", () => {
     const live = await openE2ESession(bob, machine, engine, await cloudKey());
     await owner.api.patch(`/v1/orgs/${orgId}/members/${bob.userId}`, { role: "viewer" });
     expect((await live.client.waitClose()).code).toBe(4014);
-    expect(await engine.next("revoke")).toEqual({ t: "revoke", user: bob.userId });
+    expect(await engine.next("revoke")).toEqual({ t: "revoke", user: bob.userId, at: nearNow() });
     expect((await perms(bob, machine)).claims?.perms).toEqual({
       machine: ["status", "console.read"],
       protected: false,
@@ -571,7 +691,11 @@ describe("grants and token perms", () => {
     const live = await openE2ESession(guest, machine, engine, await cloudKey());
     await grant(["status"]);
     expect((await live.client.waitClose()).code).toBe(4014);
-    expect(await engine.next("revoke")).toEqual({ t: "revoke", user: guest.userId });
+    expect(await engine.next("revoke")).toEqual({
+      t: "revoke",
+      user: guest.userId,
+      at: nearNow(),
+    });
   });
 
   it("allows PUT in CORS preflights", async () => {
@@ -636,15 +760,18 @@ describe("service accounts and API tokens", () => {
   async function serviceToken(owner: User, orgId: string, role: string, body: object = {}) {
     const sa = await owner.api.post(`/v1/orgs/${orgId}/service-accounts`, { name: "CI", role });
     if (sa.status !== 200) throw new Error(JSON.stringify(sa.body));
+    // The key is made here, like the app does: Cloud only gets the public half.
+    const key = await newApiTokenKey();
     const tok = await owner.api.post(`/v1/service-accounts/${sa.body.id}/tokens`, {
       name: "deploy",
+      public_key: key.publicKey,
       ...body,
     });
     if (tok.status !== 200) throw new Error(JSON.stringify(tok.body));
     const api = new Api();
     api.origin = undefined;
-    api.bearer = tok.body.token;
-    return { sa: sa.body, tok: tok.body, api };
+    api.bearer = `${tok.body.token}.${key.key}`;
+    return { sa: sa.body, tok: tok.body, api, key };
   }
 
   it("creates, lists and deletes service accounts and tokens", async () => {
@@ -653,27 +780,48 @@ describe("service accounts and API tokens", () => {
       (await owner.api.post(`/v1/orgs/${orgId}/service-accounts`, { name: "x", role: "owner" }))
         .status,
     ).toBe(400);
-    const { sa, tok } = await serviceToken(owner, orgId, "operator", { expires_in_days: 30 });
-    expect(sa).toMatchObject({ name: "CI", role: "operator", tokens: [] });
+    const { sa, tok, key } = await serviceToken(owner, orgId, "operator", {
+      expires_in_days: 30,
+    });
+    expect(sa).toMatchObject({
+      name: "CI",
+      role: "operator",
+      created_by_name: "Olive",
+      tokens: [],
+    });
     expect(sa.id).toMatch(/^sva_/);
     expect(tok.id).toMatch(/^apt_/);
-    expect(tok.token).toMatch(/^rat_apt_[a-z2-7]{24}\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/);
+    // Cloud returns only `rat_<id>.<secret>`: it never makes or sees the private key.
+    expect(tok.token).toMatch(/^rat_apt_[a-z2-7]{24}\.[A-Za-z0-9_-]{43}$/);
+    expect(JSON.stringify(tok)).not.toContain(key.key);
     expect(tok.expires_at - tok.created_at).toBe(30 * 86400);
     const row = await env.DB.prepare("SELECT secret_hash, public_key FROM api_tokens WHERE id = ?")
       .bind(tok.id)
       .first<{ secret_hash: string; public_key: string }>();
     expect(row?.secret_hash).not.toContain(tok.token.split(".")[1]);
-    expect(JSON.stringify(row)).not.toContain(tok.token.split(".")[2]);
+    expect(row?.public_key).toBe(key.publicKey);
+    // The public key is required, and must be a P-256 point.
+    for (const public_key of [undefined, "", "abc", b64url(new Uint8Array(65))]) {
+      const bad = await owner.api.post(`/v1/service-accounts/${sa.id}/tokens`, { public_key });
+      expect(bad.status).toBe(400);
+      expect(bad.body.error).toBe("bad_request");
+    }
 
     const list = await owner.api.get(`/v1/orgs/${orgId}/service-accounts`);
     expect(list.body).toEqual([
       expect.objectContaining({
         id: sa.id,
+        created_by_name: "Olive",
         tokens: [expect.objectContaining({ id: tok.id, name: "deploy", last_used_at: null })],
       }),
     ]);
     expect(
-      (await owner.api.post(`/v1/service-accounts/${sa.id}/tokens`, { expires_in_days: 0 })).status,
+      (
+        await owner.api.post(`/v1/service-accounts/${sa.id}/tokens`, {
+          expires_in_days: 0,
+          public_key: key.publicKey,
+        })
+      ).status,
     ).toBe(400);
     const viewer = await join(owner, orgId, "viewer");
     expect((await viewer.api.post(`/v1/service-accounts/${sa.id}/tokens`, {})).status).toBe(403);
@@ -696,7 +844,7 @@ describe("service accounts and API tokens", () => {
   it("works like a device, only for the machine list, tokens, tickets and sessions", async () => {
     const { owner, orgId, machine } = await team();
     const engine = await connectEngine(machine);
-    const { sa, tok, api } = await serviceToken(owner, orgId, "operator");
+    const { sa, tok, api, key } = await serviceToken(owner, orgId, "operator");
     const list = await api.get("/v1/machines");
     expect(list.body).toEqual([
       expect.objectContaining({ id: machine.id, role: "operator", org_name: "SMP staff" }),
@@ -756,8 +904,9 @@ describe("service accounts and API tokens", () => {
       },
     });
 
-    // A full E2E session with the token's own key (the third part).
-    const d = tok.token.split(".")[2];
+    // A full E2E session with the token's own key (the third part, made by the client).
+    const d = api.bearer?.split(".")[2] as string;
+    expect(d).toBe(key.key);
     const pub = fromB64url(p.claims?.dk.pub as string);
     const deviceKey = {
       privateKey: await importP256Private({
@@ -780,7 +929,7 @@ describe("service accounts and API tokens", () => {
     viaTicket.close();
 
     // Without the key part it still authenticates; a wrong secret doesn't.
-    const [idPart, secret] = tok.token.split(".");
+    const [idPart, secret] = (api.bearer as string).split(".");
     const short = new Api();
     short.bearer = `${idPart}.${secret}`;
     expect((await short.get("/v1/machines")).status).toBe(200);
@@ -795,7 +944,7 @@ describe("service accounts and API tokens", () => {
     // Revoking: requests fail, its live session closes and the engine hears of it.
     expect((await owner.api.del(`/v1/api-tokens/${tok.id}`)).body).toEqual({ ok: true });
     expect((await live.client.waitClose()).code).toBe(4003);
-    expect(await engine.next("revoke")).toEqual({ t: "revoke", device: tok.id });
+    expect(await engine.next("revoke")).toEqual({ t: "revoke", device: tok.id, at: nearNow() });
     expect((await api.get("/v1/machines")).status).toBe(401);
     expect((await owner.api.del(`/v1/api-tokens/${tok.id}`)).status).toBe(404);
     expect(await auditActions(orgId)).toContain("api_token_revoked");

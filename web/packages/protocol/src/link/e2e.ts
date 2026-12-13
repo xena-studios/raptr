@@ -47,6 +47,19 @@ export async function importP256Private(jwk: {
   )) as CryptoKey;
 }
 
+/**
+ * A new key for an API token, made on the client so Raptr Cloud never sees its private
+ * half: `publicKey` (the raw point, base64url) goes to `POST /v1/service-accounts/:id/tokens`,
+ * and `key` (the 32-byte private scalar d, base64url) is appended to the token Cloud
+ * returns, giving `rat_<id>.<secret>.<key>`.
+ */
+export async function newApiTokenKey(): Promise<{ publicKey: string; key: string }> {
+  const pair = await generateP256(true);
+  const jwk = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey;
+  if (!jwk.d) throw new Error("the key has no private part");
+  return { publicKey: await rawPublic(pair.publicKey), key: jwk.d };
+}
+
 /** RFC 7638 thumbprint of a P-256 public key given as its raw point (base64url). */
 export async function p256Thumbprint(raw: string): Promise<string> {
   const bytes = fromB64url(raw);
