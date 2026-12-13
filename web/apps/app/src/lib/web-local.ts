@@ -6,6 +6,7 @@
 import {
   ErrorCode,
   type Event,
+  OWNER_CALLER,
   RpcError,
   type SubscribeParams,
   type Transport,
@@ -53,6 +54,7 @@ export function webLocal(version: string): Transport {
             methods: ["hello", "settings_get", "settings_set"],
             machine: { name: "browser", os: "web", arch: "" },
             link_machine_id: null,
+            caller: OWNER_CALLER,
           };
         case "settings_get":
           return { data_dir: "", settings: load() };

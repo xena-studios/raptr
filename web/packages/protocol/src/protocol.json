@@ -22,7 +22,8 @@
           "data_dir",
           "methods",
           "machine",
-          "link_machine_id"
+          "link_machine_id",
+          "caller"
         ],
         "properties": {
           "app": {
@@ -85,6 +86,79 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "caller": {
+            "description": "Who's calling and what they may do: the machine's owner (this computer, SSH), or\nsomeone through Raptr Cloud with their link token's permissions.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "`owner` (this computer, SSH) or `link` (through Raptr Cloud).",
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "link"
+                ]
+              },
+              "perms": {
+                "description": "What the caller may do: permissions machine-wide, per server and per sidebar group,\nand whether protected servers' guarded actions are allowed. `machine` is spelled\nout (never `*`).",
+                "type": "object",
+                "properties": {
+                  "machine": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "servers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "groups": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "protected": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "machine",
+                  "servers",
+                  "groups",
+                  "protected"
+                ]
+              },
+              "role": {
+                "description": "The caller's role in the machine's organisation, from the token.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "The caller's name, from the token.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "perms",
+              "role",
+              "name"
             ]
           }
         },
@@ -219,6 +293,10 @@
                 "string",
                 "null"
               ]
+            },
+            "protected": {
+              "description": "Protected: force stop, delete, restore and version changes need an owner or admin,\nand power actions through Raptr Cloud need a reason.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -230,7 +308,8 @@
             "state",
             "port",
             "players",
-            "group"
+            "group",
+            "protected"
           ]
         },
         "type": "array"
@@ -285,7 +364,8 @@
           "game_worlds",
           "features",
           "java_needed",
-          "diagnosis"
+          "diagnosis",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -807,6 +887,10 @@
               "fix_label",
               "details"
             ]
+          },
+          "protected": {
+            "description": "Protected: force stop, delete, restore and version changes need an owner or admin,\nand power actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server in detail.",
@@ -1538,6 +1622,14 @@
             "description": "Needed once for a server that came from a file and runs on this computer (the\nstart fails asking for it): its programs run as the user. Ask the user first.",
             "type": "boolean",
             "default": false
+          },
+          "reason": {
+            "description": "Why (at most 200 characters): needed through Raptr Cloud when the server is\nprotected, and kept in the activity log.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1551,7 +1643,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -1643,6 +1736,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Protected: force stop, delete, restore and version changes need an owner or admin,\nand power actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -1670,6 +1767,14 @@
             "description": "Needed once for a server that came from a file and runs on this computer (the\nstart fails asking for it): its programs run as the user. Ask the user first.",
             "type": "boolean",
             "default": false
+          },
+          "reason": {
+            "description": "Why (at most 200 characters): needed through Raptr Cloud when the server is\nprotected, and kept in the activity log.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1683,7 +1788,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -1775,6 +1881,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Protected: force stop, delete, restore and version changes need an owner or admin,\nand power actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -1797,6 +1907,14 @@
           "id": {
             "description": "The server's id, from list_servers.",
             "type": "string"
+          },
+          "reason": {
+            "description": "Why (at most 200 characters): needed through Raptr Cloud when the server is\nprotected, and kept in the activity log.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1810,7 +1928,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -1902,6 +2021,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Protected: force stop, delete, restore and version changes need an owner or admin,\nand power actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -1924,6 +2047,14 @@
           "id": {
             "description": "The server's id, from list_servers.",
             "type": "string"
+          },
+          "reason": {
+            "description": "Why (at most 200 characters): needed through Raptr Cloud when the server is\nprotected, and kept in the activity log.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1937,7 +2068,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -2029,6 +2161,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Protected: force stop, delete, restore and version changes need an owner or admin,\nand power actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -2051,6 +2187,14 @@
           "id": {
             "description": "The server's id, from list_servers.",
             "type": "string"
+          },
+          "reason": {
+            "description": "Why (at most 200 characters): needed through Raptr Cloud when the server is\nprotected, and kept in the activity log.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -2064,7 +2208,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -2156,6 +2301,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Protected: force stop, delete, restore and version changes need an owner or admin,\nand power actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -11126,7 +11275,8 @@
           "motd",
           "version",
           "has_versions",
-          "memory"
+          "memory",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -11352,6 +11502,10 @@
               "total_mb",
               "others_mb"
             ]
+          },
+          "protected": {
+            "description": "Protected: force stop, delete, restore and version changes need an owner or admin,\nand power actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -11489,6 +11643,14 @@
               "null"
             ],
             "default": null
+          },
+          "protected": {
+            "description": "Protect it (or not). Needs machine `admin`.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -11512,7 +11674,8 @@
           "motd",
           "version",
           "has_versions",
-          "memory"
+          "memory",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -11738,6 +11901,10 @@
               "total_mb",
               "others_mb"
             ]
+          },
+          "protected": {
+            "description": "Protected: force stop, delete, restore and version changes need an owner or admin,\nand power actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -15459,6 +15626,83 @@
           ]
         },
         "type": "array"
+      }
+    },
+    "activity_export": {
+      "description": "Download a server's activity log (or every server's) as JSON or CSV, newest kept when it's over 600 KiB.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "status",
+      "localOnly": false,
+      "params": {
+        "required": [
+          "format"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers; every server you can see when left out.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "since": {
+            "description": "Only entries from this time on (RFC 3339).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "format": {
+            "description": "`json` or `csv`.",
+            "type": "string",
+            "enum": [
+              "json",
+              "csv"
+            ]
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "csv"
+            ]
+          },
+          "filename": {
+            "description": "A file name to save it as.",
+            "type": "string"
+          },
+          "content": {
+            "description": "The file's text.",
+            "type": "string"
+          },
+          "count": {
+            "description": "How many entries it holds.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "truncated": {
+            "description": "Older entries were left out to keep it under 600 KiB.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "format",
+          "filename",
+          "content",
+          "count",
+          "truncated"
+        ]
       }
     },
     "apply_fix": {

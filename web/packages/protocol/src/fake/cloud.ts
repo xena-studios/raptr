@@ -4,15 +4,19 @@
 // and sealing (the engine side of @raptr/protocol/link), so the app's `websocket`
 // transport is exercised as it is against the real Cloud. Pairing codes and desktop
 // sign-in codes that work are in FAKE_CLOUD_CODES.
-import type { CloudApi, CloudDevice, CloudMachine, HttpMethod } from "../cloud";
+import type { CloudApi, CloudDevice, CloudMachine, HttpMethod, OrgRole } from "../cloud";
 import { CloudError, normalizeCode } from "../cloud";
 import { type Event, LOCAL_ONLY, type MethodName } from "../gen/protocol";
 import { b64url, fromB64url, fromUtf8, utf8 } from "../link/b64";
 import { type E2EChannel, engineAccept } from "../link/e2e";
 import { importSeed, publicKeyOf } from "../link/ed25519";
-import type { Transport, Unsubscribe } from "../transport";
+import { type Caller, readPerms } from "../perms";
+import type { Unsubscribe } from "../transport";
 import type { CloudSessionSource, WebSocketLike } from "../websocket";
 import { FakeEngine } from "./index";
+import { FakeTeams } from "./teams";
+
+export { FAKE_TEAM } from "./teams";
 
 /** Codes the fake Cloud accepts. */
 export const FAKE_CLOUD_CODES = {
@@ -64,6 +68,8 @@ export class FakeCloud implements CloudApi {
     claimed: (id: string, account: { id: string; name: string; email: string | null }) => void;
   } | null = null;
   private ready: Promise<void>;
+  /** Organisations, members, invites, grants, service accounts and the audit log. */
+  readonly teams: FakeTeams;
 
   constructor(options: FakeCloudOptions = {}) {
     this.signedIn = options.signedIn ?? false;
@@ -99,19 +105,32 @@ export class FakeCloud implements CloudApi {
         current: false,
       },
     ];
-    this.ready = this.addMachine("mch_fakefriendsbox", "friends-box", 1, "cloud").then(() => {});
+    this.teams = new FakeTeams({
+      all: () => [...this.machines.values()].map((m) => m.info),
+      get: (id) => this.machines.get(id)?.info,
+      reconnect: (id) => {
+        for (const s of [...this.sockets])
+          if (s.machine === id) s.kill(4011, "permissions_changed");
+      },
+    });
+    this.ready = Promise.all([
+      this.addMachine("mch_fakefriendsbox", "friends-box", 1, "cloud"),
+      // Bea's machine, in her org: Ada sees it once she joins.
+      this.addMachine("mch_fakebeasbox", "beas-box", 4, "box", "org_fakebea"),
+    ]).then(() => {});
   }
 
   private async addMachine(
     id: string,
     name: string,
     n: number,
-    seed: "cloud" | "empty" | FakeEngine,
+    seed: "cloud" | "empty" | "box" | FakeEngine,
+    org = "org_fakeada",
   ): Promise<CloudMachine> {
     const key = seedOf(n);
     const info: CloudMachine = {
       id,
-      org_id: "org_fakeada",
+      org_id: org,
       name,
       os: "linux",
       arch: "x86_64",
@@ -158,6 +177,18 @@ export class FakeCloud implements CloudApi {
   dropLink(id: string): void {
     this.offered = null;
     this.machines.delete(id);
+  }
+
+  /** Tests: makes Ada a member of Bea's org with `role` (and these grants), with
+   *  friends-box moved there, so its sessions run with that role's permissions. */
+  actAs(
+    role: OrgRole,
+    grants: {
+      target: `server:${string}` | `group:${string}` | "machine";
+      permissions: string[];
+    }[] = [],
+  ): void {
+    this.teams.actAs("mch_fakefriendsbox", role, grants);
   }
 
   /** The machine's engine, to drive it from a test. */
@@ -215,6 +246,8 @@ export class FakeCloud implements CloudApi {
     path: string,
     body: Record<string, unknown>,
   ): Promise<unknown> {
+    const team = this.teams.route(method, path, body, () => this.signedInOnly());
+    if (team !== undefined) return team;
     const route = `${method} ${path.split("?")[0]}`;
     switch (route) {
       case "POST /v1/auth/register/options":
@@ -232,22 +265,24 @@ export class FakeCloud implements CloudApi {
         this.signedInOnly();
         this.signedIn = false;
         return { ok: true };
-      case "GET /v1/me":
+      case "GET /v1/me": {
         this.signedInOnly();
+        const personal = this.teams.personalOrg();
         return {
           user: { id: "usr_fakeada", name: "Ada", email: null, created_at: now() - 86_400 },
-          org: { id: "org_fakeada", name: "Ada", role: "owner" },
+          org: { id: personal.id, name: personal.name, role: "owner" },
           device_id: "dev_fakethisbrowser",
           passkeys: [
             { id: "pk1", name: "iCloud Keychain", created_at: now(), last_used_at: now() },
           ],
         };
+      }
       case "GET /v1/devices":
         this.signedInOnly();
         return this.devices;
       case "GET /v1/machines":
         this.signedInOnly();
-        return [...this.machines.values()].map((x) => ({ ...x.info }));
+        return this.teams.visibleMachines();
       case "POST /v1/pair/claim": {
         this.signedInOnly();
         const code = normalizeCode(String(body.code ?? ""));
@@ -319,13 +354,23 @@ export class FakeCloud implements CloudApi {
     const tok = /^POST \/v1\/machines\/([^/]+)\/(ticket|token)$/.exec(route);
     if (tok) {
       this.signedInOnly();
-      if (!this.machines.has(tok[1] as string))
+      if (!this.teams.visibleMachines().some((m) => m.id === tok[1]))
         throw new CloudError(404, "not_found", "No such machine.");
       if (tok[2] === "ticket")
         return { ticket: `tkt_${Math.random().toString(36).slice(2)}`, expires_in: 60 };
       if (!this.deviceKey)
         throw new CloudError(409, "device_key_missing", "This device has no encryption key yet.");
-      const claims = { aud: tok[1], dev: "dev_fakethisbrowser", dk: { pub: this.deviceKey } };
+      const granted = this.teams.tokenClaims(tok[1] as string);
+      if (!granted) throw new CloudError(403, "forbidden", "You have no access to this machine.");
+      const claims = {
+        aud: tok[1],
+        sub: "usr_fakeada",
+        dev: "dev_fakethisbrowser",
+        dk: { pub: this.deviceKey },
+        name: "Ada",
+        dn: "This browser",
+        ...granted,
+      };
       return {
         token: `fake.${b64url(utf8(JSON.stringify(claims)))}.sig`,
         expires_at: now() + 600,
@@ -345,6 +390,8 @@ class FakeRelaySocket implements WebSocketLike {
   onerror: ((ev: unknown) => void) | null = null;
   private readonly session = `ses_${Math.random().toString(36).slice(2, 10)}`;
   private devicePub: string | null = null;
+  /** Who's calling, from the link token (the engine's own reading of its perms). */
+  private caller: Caller | null = null;
   private channel: E2EChannel | null = null;
   private closed = false;
   private stop: Unsubscribe | null = null;
@@ -394,7 +441,7 @@ class FakeRelaySocket implements WebSocketLike {
 
   private async handle(data: string): Promise<void> {
     const f = JSON.parse(data) as { t?: string; token?: string; body?: string };
-    const engine: Transport | undefined = this.target?.engine;
+    const engine: FakeEngine | undefined = this.target?.engine;
     if (f.t === "ping") return this.deliver({ t: "pong" });
     if (f.t === "close") return this.kill(1000, "");
     if (f.t === "open") {
@@ -405,8 +452,17 @@ class FakeRelaySocket implements WebSocketLike {
       }
       const claims = JSON.parse(fromUtf8(fromB64url(String(f.token).split(".")[1] ?? ""))) as {
         dk: { pub: string };
+        perms?: unknown;
+        role?: string;
+        name?: string;
       };
       this.devicePub = claims.dk.pub;
+      this.caller = {
+        kind: "link",
+        perms: readPerms(claims.perms ?? ["*"]),
+        role: claims.role ?? null,
+        name: claims.name ?? null,
+      };
       return this.deliver({ t: "opened", session: this.session });
     }
     if (f.t !== "data" || typeof f.body !== "string" || !this.target || !engine) return;
@@ -436,9 +492,10 @@ class FakeRelaySocket implements WebSocketLike {
     const answer = (reply: object) => this.sealed(JSON.stringify({ jsonrpc: "2.0", id, ...reply }));
     if (method === "subscribe") {
       this.stop?.();
-      this.stop = engine.subscribe(params as never, (event: Event) =>
-        this.sealed(JSON.stringify({ jsonrpc: "2.0", method: "event", params: event })),
-      );
+      this.stop = engine.subscribe(params as never, (event: Event) => {
+        if (this.caller && !engine.hears(this.caller, event)) return;
+        this.sealed(JSON.stringify({ jsonrpc: "2.0", method: "event", params: event }));
+      });
       return answer({ result: { subscribed: true } });
     }
     if (method === "unsubscribe") {
@@ -451,7 +508,8 @@ class FakeRelaySocket implements WebSocketLike {
       return answer({
         error: { code: -32002, message: `${method} only works on the machine itself.` },
       });
-    engine.call(method, params).then(
+    const caller = this.caller;
+    (caller ? engine.callAs(caller, method, params) : engine.call(method, params)).then(
       (result) => answer({ result: result ?? null }),
       (e: { code?: number; message?: string }) =>
         answer({ error: { code: e.code ?? -32000, message: e.message ?? String(e) } }),
