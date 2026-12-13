@@ -16,6 +16,7 @@ import {
   appOrigins,
   audit,
   clientIp,
+  ipBucket,
   LIMITS,
   newId,
   now,
@@ -140,7 +141,7 @@ async function verifyRegistration(
       expectedChallenge: challenge,
       expectedOrigin: appOrigins(c.env),
       expectedRPID: c.env.RP_ID,
-      requireUserVerification: false,
+      requireUserVerification: true,
     });
     if (v.verified) return v.registrationInfo;
   } catch {
@@ -152,7 +153,7 @@ async function verifyRegistration(
 export const authRoutes = new Hono<AppEnv>();
 
 authRoutes.post("/register/options", async (c) => {
-  await rateLimit(c.env, LIMITS.auth, clientIp(c));
+  await rateLimit(c.env, LIMITS.auth, ipBucket(clientIp(c)));
   const body = await readBody(c);
   const name = reqStr(body, "name", 100).trim();
   if (!name) throw new ApiError(400, "bad_request", '"name" is required.');
@@ -165,7 +166,7 @@ authRoutes.post("/register/options", async (c) => {
     userDisplayName: name,
     userID: utf8(userId),
     attestationType: "none",
-    authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+    authenticatorSelection: { residentKey: "required", userVerification: "required" },
   });
   const flowId = await saveChallenge(c, "register", options.challenge, userId, {
     name,
@@ -175,7 +176,7 @@ authRoutes.post("/register/options", async (c) => {
 });
 
 authRoutes.post("/register/verify", async (c) => {
-  await rateLimit(c.env, LIMITS.auth, clientIp(c));
+  await rateLimit(c.env, LIMITS.auth, ipBucket(clientIp(c)));
   const body = await readBody(c);
   const pending = await takeChallenge(c, reqStr(body, "flow_id"), "register");
   const info = await verifyRegistration(c, webauthnResponse(body), pending.challenge);
@@ -217,17 +218,17 @@ authRoutes.post("/register/verify", async (c) => {
 });
 
 authRoutes.post("/login/options", async (c) => {
-  await rateLimit(c.env, LIMITS.auth, clientIp(c));
+  await rateLimit(c.env, LIMITS.auth, ipBucket(clientIp(c)));
   const options = await generateAuthenticationOptions({
     rpID: c.env.RP_ID,
-    userVerification: "preferred",
+    userVerification: "required",
   });
   const flowId = await saveChallenge(c, "login", options.challenge, null);
   return c.json({ flow_id: flowId, options });
 });
 
 authRoutes.post("/login/verify", async (c) => {
-  await rateLimit(c.env, LIMITS.auth, clientIp(c));
+  await rateLimit(c.env, LIMITS.auth, ipBucket(clientIp(c)));
   const body = await readBody(c);
   const pending = await takeChallenge(c, reqStr(body, "flow_id"), "login");
   const response = webauthnResponse<AuthenticationResponseJSON>(body);
@@ -261,7 +262,7 @@ authRoutes.post("/login/verify", async (c) => {
         counter: pk.counter,
         transports: JSON.parse(pk.transports ?? "[]"),
       },
-      requireUserVerification: false,
+      requireUserVerification: true,
     });
     if (!v.verified) throw fail();
     newCounter = v.authenticationInfo.newCounter;
@@ -314,7 +315,7 @@ authRoutes.post("/passkeys/options", requireAuth, async (c) => {
     userID: utf8(p.userId),
     attestationType: "none",
     excludeCredentials: existing.results.map((r) => ({ id: r.id })),
-    authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+    authenticatorSelection: { residentKey: "required", userVerification: "required" },
   });
   const flowId = await saveChallenge(c, "add", options.challenge, p.userId);
   return c.json({ flow_id: flowId, options });

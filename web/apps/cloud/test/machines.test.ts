@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { importPublicKey, importSeed, publicKeyOf } from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
 import { verifyLinkToken, verifyTicket } from "../src/link/token.ts";
-import { Api, nowSec, pair, pollPair, signUp } from "./helpers/api.ts";
+import { Api, confirmPair, nowSec, pair, pollPair, signUp } from "./helpers/api.ts";
 import vectors from "./vectors/e2e.json";
 
 const cloudKey = () => importPublicKey(vectors.tokens.cloud_key.public);
@@ -58,16 +58,48 @@ describe("pairing", () => {
       org_id: claim.body.org_id,
       cloud_public_key: vectors.tokens.cloud_key.public,
       cloud_url: "https://api.raptr.dev",
+      // Who claimed it, for the machine's owner to confirm.
+      account: { id: expect.any(String), name: "Ada", email: null },
     });
-    // Single use.
-    expect((await pollPair(engine, res.body.pair_id, key)).body.error).toBe("expired_token");
-    // And the code is spent.
+    // The code is spent.
     expect((await ada.api.post("/v1/pair/claim", { code: res.body.code })).body.error).toBe(
       "invalid_code",
     );
+    // Only the machine key confirms.
+    const other = await importSeed(crypto.getRandomValues(new Uint8Array(32)));
+    expect((await confirmPair(engine, res.body.pair_id, other, true)).status).toBe(401);
+    expect((await confirmPair(engine, res.body.pair_id, key, true)).body).toEqual({
+      ok: true,
+      accepted: true,
+    });
+    // Single use.
+    expect((await pollPair(engine, res.body.pair_id, key)).body.error).toBe("expired_token");
+    expect((await ada.api.get("/v1/machines")).body).toHaveLength(1);
 
     const me = await ada.api.get("/v1/me");
     expect(claim.body.org_id).toBe(me.body.org.id);
+  });
+
+  it("a claim the machine's owner declines leaves the account", async () => {
+    const ada = await signUp();
+    const { engine, key, res } = await startPair();
+    await ada.api.post("/v1/pair/claim", { code: res.body.code });
+    expect((await confirmPair(engine, res.body.pair_id, key, false)).body.accepted).toBe(false);
+    expect((await ada.api.get("/v1/machines")).body).toEqual([]);
+    expect((await pollPair(engine, res.body.pair_id, key)).body.error).toBe("expired_token");
+  });
+
+  it("a claim nobody confirms in time leaves the account", async () => {
+    const ada = await signUp();
+    const { engine, key, res } = await startPair();
+    await ada.api.post("/v1/pair/claim", { code: res.body.code });
+    await env.DB.prepare("UPDATE pair_codes SET expires_at = 1 WHERE pair_id = ?")
+      .bind(res.body.pair_id)
+      .run();
+    expect((await confirmPair(engine, res.body.pair_id, key, true)).body.error).toBe(
+      "expired_token",
+    );
+    expect((await ada.api.get("/v1/machines")).body).toEqual([]);
   });
 
   it("polls only with the key that started pairing, and a fresh timestamp", async () => {
@@ -132,6 +164,27 @@ describe("pairing", () => {
     for (let i = 0; i < 10; i++) await ada.api.post("/v1/pair/claim", { code: "AAAA-AAAA" });
     const limited = await ada.api.post("/v1/pair/claim", { code: "AAAA-AAAA" });
     expect(limited.status).toBe(429);
+  });
+
+  it("limits claims per account from any address, and wrong codes from everyone", async () => {
+    const ada = await signUp();
+    let status = 0;
+    for (let i = 0; i < 21; i++) {
+      ada.api.ip = `203.0.113.${i}`;
+      status = (await ada.api.post("/v1/pair/claim", { code: "AAAA-AAAA" })).status;
+    }
+    expect(status).toBe(429);
+
+    // Many accounts guessing together hit the shared cap.
+    const window = Math.floor(nowSec() / 600) * 600;
+    await env.DB.prepare(
+      "INSERT INTO rate_limits (key, window, count) VALUES ('pair-claim-failed:all', ?, 1000) ON CONFLICT (key, window) DO UPDATE SET count = 1000",
+    )
+      .bind(window)
+      .run();
+    const bob = await signUp();
+    expect((await bob.api.post("/v1/pair/claim", { code: "AAAA-AAAA" })).status).toBe(429);
+    await env.DB.prepare("DELETE FROM rate_limits WHERE key = 'pair-claim-failed:all'").run();
   });
 });
 

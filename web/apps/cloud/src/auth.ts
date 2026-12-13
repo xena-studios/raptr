@@ -5,7 +5,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppEnv, Principal } from "./env.ts";
 import { ApiError, hashSecret, newId, newSecret, now } from "./util.ts";
 
-export const SESSION_COOKIE = "raptr_session";
+// `__Host-`: the browser only takes it Secure, from this host, with Path=/ and no Domain.
+export const SESSION_COOKIE = "__Host-raptr_session";
 /** Browser sessions last 30 days. */
 const SESSION_TTL = 30 * 24 * 3600;
 /** last_used_at is written at most this often per device, in seconds. */

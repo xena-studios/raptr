@@ -1,6 +1,6 @@
 // Pairing machines, the machine list, link tokens, and the two WebSockets (engine, client).
 
-import { fromB64url, pairPollMessage, verifyText } from "@raptr/protocol/link";
+import { fromB64url, pairConfirmMessage, pairPollMessage, verifyText } from "@raptr/protocol/link";
 import { type Context, Hono } from "hono";
 import { requireAuth, resolvePrincipal } from "../auth.ts";
 import type { AppEnv, Principal } from "../env.ts";
@@ -16,8 +16,10 @@ import {
   ApiError,
   appOrigins,
   audit,
+  checkLimit,
   clientIp,
   formatCode,
+  ipBucket,
   LIMITS,
   newCode,
   newId,
@@ -109,7 +111,7 @@ export const machineRoutes = new Hono<AppEnv>();
 // --- Pairing ---------------------------------------------------------------------------------
 
 machineRoutes.post("/pair/start", async (c) => {
-  await rateLimit(c.env, LIMITS.pairStart, clientIp(c));
+  await rateLimit(c.env, LIMITS.pairStart, ipBucket(clientIp(c)));
   const body = await readBody(c);
   const machineKey = reqStr(body, "machine_public_key", 100);
   if (!isEd25519Public(machineKey)) {
@@ -147,17 +149,22 @@ machineRoutes.post("/pair/start", async (c) => {
 });
 
 machineRoutes.post("/pair/claim", requireAuth, async (c) => {
-  await rateLimit(c.env, LIMITS.pairClaim, clientIp(c));
   const p = c.get("principal");
+  await rateLimit(c.env, LIMITS.pairClaim, ipBucket(clientIp(c)));
+  await rateLimit(c.env, LIMITS.pairClaimUser, p.userId);
+  await checkLimit(c.env, LIMITS.pairClaimFailed, "all");
   const body = await readBody(c);
   const code = normalizeCode(reqStr(body, "code", 20));
-  const invalid = () =>
-    new ApiError(
+  // A wrong code counts against everyone's guesses together.
+  const invalid = async () => {
+    await rateLimit(c.env, LIMITS.pairClaimFailed, "all");
+    return new ApiError(
       404,
       "invalid_code",
       "That code isn't valid. Check it, or run raptr link again on the machine.",
     );
-  if (!code) throw invalid();
+  };
+  if (!code) throw await invalid();
   const pair = await c.env.DB.prepare(
     "SELECT pair_id, machine_public_key, name, os, arch, version, expires_at, machine_id FROM pair_codes WHERE code = ?",
   )
@@ -172,7 +179,7 @@ machineRoutes.post("/pair/claim", requireAuth, async (c) => {
       expires_at: number;
       machine_id: string | null;
     }>();
-  if (!pair || pair.expires_at <= now() || pair.machine_id) throw invalid();
+  if (!pair || pair.expires_at <= now() || pair.machine_id) throw await invalid();
 
   // Personal use: the user's own org. Step 3 lets an admin pick a team's org.
   const wanted = str(body, "org_id", { max: 64, optional: true });
@@ -189,12 +196,13 @@ machineRoutes.post("/pair/claim", requireAuth, async (c) => {
   const machineId = newId("mch");
   const name = str(body, "name", { max: 100, optional: true }) ?? pair.name;
   const t = now();
+  // The machine's owner now has PAIR_TTL to confirm who claimed it, on the machine.
   const claimed = await c.env.DB.prepare(
-    "UPDATE pair_codes SET machine_id = ?, claimed_by = ? WHERE pair_id = ? AND machine_id IS NULL",
+    "UPDATE pair_codes SET machine_id = ?, claimed_by = ?, expires_at = ? WHERE pair_id = ? AND machine_id IS NULL",
   )
-    .bind(machineId, p.userId, pair.pair_id)
+    .bind(machineId, p.userId, t + PAIR_TTL, pair.pair_id)
     .run();
-  if (claimed.meta.changes !== 1) throw invalid();
+  if (claimed.meta.changes !== 1) throw await invalid();
   await c.env.DB.prepare(
     `INSERT INTO machines (id, org_id, name, os, arch, version, public_key, created_by, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -235,9 +243,12 @@ machineRoutes.post("/pair/claim", requireAuth, async (c) => {
   );
 });
 
-machineRoutes.post("/pair/poll", async (c) => {
-  await rateLimit(c.env, LIMITS.pairPoll, clientIp(c));
-  const body = await readBody(c);
+/** A pairing row, checked against the engine's signature over `message`. */
+async function signedPair(
+  c: Context<AppEnv>,
+  body: Record<string, unknown>,
+  message: (pairId: string, ts: number) => string,
+) {
   const pairId = reqStr(body, "pair_id", 64);
   const ts = body.ts;
   const sig = reqStr(body, "sig", 200);
@@ -245,7 +256,9 @@ machineRoutes.post("/pair/poll", async (c) => {
     throw new ApiError(400, "bad_request", '"ts" must be an integer.');
   const t = now();
   const pair = await c.env.DB.prepare(
-    "SELECT machine_public_key, expires_at, last_polled_at, machine_id FROM pair_codes WHERE pair_id = ?",
+    `SELECT p.machine_public_key, p.expires_at, p.last_polled_at, p.machine_id,
+            u.id AS user_id, u.name AS user_name, u.email AS user_email
+     FROM pair_codes p LEFT JOIN users u ON u.id = p.claimed_by WHERE p.pair_id = ?`,
   )
     .bind(pairId)
     .first<{
@@ -253,14 +266,17 @@ machineRoutes.post("/pair/poll", async (c) => {
       expires_at: number;
       last_polled_at: number | null;
       machine_id: string | null;
+      user_id: string | null;
+      user_name: string | null;
+      user_email: string | null;
     }>();
   if (!pair || pair.expires_at <= t) {
-    if (pair) await c.env.DB.prepare("DELETE FROM pair_codes WHERE pair_id = ?").bind(pairId).run();
+    if (pair) await dropPair(c, pairId, pair.machine_id);
     throw new ApiError(400, "expired_token", "The code expired. Run raptr link again.");
   }
   if (
     Math.abs(t - ts) > SIGNATURE_WINDOW ||
-    !(await verifyText(pair.machine_public_key, pairPollMessage(pairId, ts), sig))
+    !(await verifyText(pair.machine_public_key, message(pairId, ts), sig))
   ) {
     throw new ApiError(
       401,
@@ -268,15 +284,34 @@ machineRoutes.post("/pair/poll", async (c) => {
       "The machine's signature didn't check out (is its clock right?).",
     );
   }
-  if (!pair.machine_id) {
-    const tooSoon = pair.last_polled_at !== null && t - pair.last_polled_at < PAIR_INTERVAL - 1;
-    await c.env.DB.prepare("UPDATE pair_codes SET last_polled_at = ? WHERE pair_id = ?")
-      .bind(t, pairId)
+  return { pairId, t, pair };
+}
+
+/** Forgets a pairing; a machine claimed but never confirmed leaves the account. */
+async function dropPair(c: Context<AppEnv>, pairId: string, machineId: string | null) {
+  await c.env.DB.prepare("DELETE FROM pair_codes WHERE pair_id = ?").bind(pairId).run();
+  if (machineId)
+    await c.env.DB.prepare(
+      "UPDATE machines SET unlinked_at = COALESCE(unlinked_at, ?) WHERE id = ?",
+    )
+      .bind(now(), machineId)
       .run();
+}
+
+machineRoutes.post("/pair/poll", async (c) => {
+  await rateLimit(c.env, LIMITS.pairPoll, ipBucket(clientIp(c)));
+  const body = await readBody(c);
+  const { pairId, t, pair } = await signedPair(c, body, pairPollMessage);
+  const tooSoon = pair.last_polled_at !== null && t - pair.last_polled_at < PAIR_INTERVAL - 1;
+  await c.env.DB.prepare("UPDATE pair_codes SET last_polled_at = ? WHERE pair_id = ?")
+    .bind(t, pairId)
+    .run();
+  if (!pair.machine_id) {
     if (tooSoon) throw new ApiError(400, "slow_down", "Polling too fast.");
     throw new ApiError(400, "authorization_pending", "Waiting for someone to enter the code.");
   }
-  await c.env.DB.prepare("DELETE FROM pair_codes WHERE pair_id = ?").bind(pairId).run();
+  // Claimed: who claimed it, for the machine's owner to confirm (pair/confirm). The row
+  // stays until then, so polling again gives the same answer.
   const machine = await c.env.DB.prepare("SELECT org_id FROM machines WHERE id = ?")
     .bind(pair.machine_id)
     .first<{ org_id: string }>();
@@ -286,7 +321,37 @@ machineRoutes.post("/pair/poll", async (c) => {
     org_id: machine?.org_id,
     cloud_public_key: key.x,
     cloud_url: c.env.CLOUD_URL,
+    account: { id: pair.user_id, name: pair.user_name ?? "", email: pair.user_email },
   });
+});
+
+/** The machine's owner confirms (or declines) the account that claimed its code. */
+machineRoutes.post("/pair/confirm", async (c) => {
+  await rateLimit(c.env, LIMITS.pairPoll, ipBucket(clientIp(c)));
+  const body = await readBody(c);
+  if (typeof body.accept !== "boolean")
+    throw new ApiError(400, "bad_request", '"accept" must be true or false.');
+  const accept = body.accept;
+  const { pairId, pair } = await signedPair(c, body, (id, ts) =>
+    pairConfirmMessage(id, ts, accept),
+  );
+  if (!pair.machine_id)
+    throw new ApiError(400, "authorization_pending", "Nobody has claimed the code yet.");
+  const machine = await c.env.DB.prepare("SELECT org_id FROM machines WHERE id = ?")
+    .bind(pair.machine_id)
+    .first<{ org_id: string }>();
+  if (accept) {
+    await c.env.DB.prepare("DELETE FROM pair_codes WHERE pair_id = ?").bind(pairId).run();
+  } else {
+    await dropPair(c, pairId, pair.machine_id);
+  }
+  await audit(c, {
+    action: accept ? "machine_confirmed" : "machine_declined",
+    userId: pair.user_id,
+    orgId: machine?.org_id ?? null,
+    target: pair.machine_id,
+  });
+  return c.json({ ok: true, accepted: accept });
 });
 
 // --- Machines --------------------------------------------------------------------------------
@@ -454,6 +519,7 @@ machineRoutes.get("/machines/:id/engine", async (c) => {
       "x-raptr-machine": m.id,
       "x-raptr-machine-key": m.public_key,
       "x-raptr-unlinked": m.unlinked_at ? "1" : "0",
+      "x-raptr-ip": ipBucket(clientIp(c)),
     },
   });
 });

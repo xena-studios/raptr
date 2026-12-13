@@ -15,8 +15,11 @@ export const MAX_SESSIONS = 64;
 const AUTH_TIMEOUT = 10_000;
 /** A client must send `open`, and the engine answer it, within this long (ms). */
 const OPEN_TIMEOUT = 30_000;
-/** Engine connections still authenticating, at most; more are closed straight away. */
-const MAX_PENDING_ENGINES = 8;
+/** Engine connections still authenticating, at most, and from one address. Past either,
+ *  the oldest is closed to make room: a real engine authenticates within moments, so
+ *  someone holding sockets without the key can't keep it out. */
+export const MAX_PENDING_ENGINES = 8;
+export const MAX_PENDING_PER_IP = 3;
 
 /** WebSocket close codes on Link sockets. */
 export const Close = {
@@ -41,6 +44,10 @@ interface EngineAttachment {
   authed: boolean;
   unlinked: boolean;
   at: number;
+  /** Where it connected from (for the per-address cap). */
+  ip?: string;
+  /** Closed by the relay (timed out, evicted, failed or replaced); never the engine. */
+  dead?: boolean;
 }
 
 interface ClientAttachment {
@@ -55,6 +62,7 @@ interface ClientAttachment {
 }
 
 type Attachment = EngineAttachment | ClientAttachment;
+type Pending = [WebSocket, EngineAttachment];
 
 const encoder = new TextEncoder();
 
@@ -109,9 +117,7 @@ export class MachineRelay extends DurableObject<Env> {
 
   private async acceptEngine(request: Request): Promise<Response> {
     const { 0: client, 1: server } = new WebSocketPair();
-    const pending = this.ctx
-      .getWebSockets("engine")
-      .filter((ws) => !(ws.deserializeAttachment() as EngineAttachment).authed).length;
+    const ip = request.headers.get("x-raptr-ip") ?? "";
     const att: EngineAttachment = {
       role: "engine",
       machineId: request.headers.get("x-raptr-machine") ?? "",
@@ -120,17 +126,38 @@ export class MachineRelay extends DurableObject<Env> {
       authed: false,
       unlinked: request.headers.get("x-raptr-unlinked") === "1",
       at: Date.now(),
+      ip,
     };
+    // Make room: the oldest waiting connection from this address, then the oldest at all.
+    const pending = this.pendingEngines();
+    const mine = pending.filter(([, a]) => a.ip === ip);
+    if (mine.length >= MAX_PENDING_PER_IP) this.dropEngine(...(mine[0] as Pending));
+    else if (pending.length >= MAX_PENDING_ENGINES) this.dropEngine(...(pending[0] as Pending));
     this.ctx.acceptWebSocket(server, ["engine"]);
     server.serializeAttachment(att);
-    if (pending >= MAX_PENDING_ENGINES) {
-      // Someone is knocking without the key; real engines retry with backoff.
-      close(server, Close.tooManySessions, "too many connections");
-      return new Response(null, { status: 101, webSocket: client });
-    }
     send(server, { t: "nonce", nonce: att.nonce });
     await this.scheduleSweep(att.at + AUTH_TIMEOUT);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Engine connections still authenticating, oldest first. */
+  private pendingEngines(): Pending[] {
+    return this.ctx
+      .getWebSockets("engine")
+      .map((ws): Pending => [ws, ws.deserializeAttachment() as EngineAttachment])
+      .filter(([, a]) => !a.authed && !a.dead)
+      .sort(([, a], [, b]) => a.at - b.at);
+  }
+
+  /** Closes an engine connection the relay is done with; it never counts again. */
+  private dropEngine(
+    ws: WebSocket,
+    att: EngineAttachment,
+    code: number = Close.tooManySessions,
+    reason = "too many connections",
+  ): void {
+    ws.serializeAttachment({ ...att, authed: false, dead: true } satisfies EngineAttachment);
+    close(ws, code, reason);
   }
 
   private async acceptClient(request: Request): Promise<Response> {
@@ -186,9 +213,10 @@ export class MachineRelay extends DurableObject<Env> {
   // --- Lookups -----------------------------------------------------------------------------
 
   private engine(): WebSocket | undefined {
-    return this.ctx
-      .getWebSockets("engine")
-      .find((ws) => (ws.deserializeAttachment() as EngineAttachment).authed);
+    return this.ctx.getWebSockets("engine").find((ws) => {
+      const a = ws.deserializeAttachment() as EngineAttachment;
+      return a.authed && !a.dead;
+    });
   }
 
   private client(session: string): WebSocket | undefined {
@@ -252,6 +280,7 @@ export class MachineRelay extends DurableObject<Env> {
     f: Record<string, unknown>,
     tooLarge: boolean,
   ) {
+    if (att.dead) return;
     if (!att.authed) return this.authEngine(ws, att, f);
     if (f.t === "unlink") return this.engineUnlinked(att);
     const session = typeof f.session === "string" ? f.session : "";
@@ -304,20 +333,21 @@ export class MachineRelay extends DurableObject<Env> {
       typeof f.sig === "string" &&
       (await verifyText(att.key, engineAuthMessage(att.machineId, ts, att.nonce), f.sig));
     if (!ok) {
-      close(ws, Close.unauthorized, "auth failed");
+      this.dropEngine(ws, att, Close.unauthorized, "auth failed");
       return;
     }
     if (att.unlinked) {
       // The machine was unlinked while the engine was away: it forgets its link.
       send(ws, { t: "unlink" });
-      close(ws, Close.unlinked, "unlinked");
+      this.dropEngine(ws, att, Close.unlinked, "unlinked");
       return;
     }
     // One engine per machine: a new connection replaces the old one and its sessions.
+    // The old one is marked dead first, so nothing is ever routed to it again.
     for (const other of this.ctx.getWebSockets("engine")) {
-      if (other !== ws && (other.deserializeAttachment() as EngineAttachment).authed) {
-        close(other, Close.replaced, "replaced by a new connection");
-      }
+      const o = other.deserializeAttachment() as EngineAttachment;
+      if (other !== ws && o.authed)
+        this.dropEngine(other, o, Close.replaced, "replaced by a new connection");
     }
     for (const client of this.liveClients()) {
       this.endClient(client, Close.engineOffline, "engine reconnected", false);
@@ -449,7 +479,12 @@ export class MachineRelay extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets("engine")) {
       const att = ws.deserializeAttachment() as EngineAttachment;
       if (att.authed) send(ws, { t: "unlink" });
-      ws.serializeAttachment({ ...att, authed: false, unlinked: true } satisfies EngineAttachment);
+      ws.serializeAttachment({
+        ...att,
+        authed: false,
+        unlinked: true,
+        dead: true,
+      } satisfies EngineAttachment);
       close(ws, Close.unlinked, "unlinked");
     }
     for (const ws of this.liveClients()) this.endClient(ws, Close.unlinked, "unlinked", false);
@@ -468,8 +503,10 @@ export class MachineRelay extends DurableObject<Env> {
     let next = Number.POSITIVE_INFINITY;
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment;
-      if (att.role === "engine" && !att.authed && !att.unlinked) {
-        if (t >= att.at + AUTH_TIMEOUT) close(ws, Close.unauthorized, "auth timeout");
+      if (att.role === "engine" && !att.authed && !att.dead) {
+        // Unlinked machines too: an engine that never proves its key doesn't linger.
+        if (t >= att.at + AUTH_TIMEOUT)
+          this.dropEngine(ws, att, Close.unauthorized, "auth timeout");
         else next = Math.min(next, att.at + AUTH_TIMEOUT);
       } else if (att.role === "client" && (att.state === "new" || att.state === "opening")) {
         if (t >= att.at + OPEN_TIMEOUT)

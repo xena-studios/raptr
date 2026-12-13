@@ -57,7 +57,84 @@ const SESSION = "c2Vzc2lvbi12ZWN0b3JzMQ";
 const CLOUD_URL = "https://api.raptr.dev";
 const IAT = 1_797_120_000;
 
+/** A P-256 JWK's x and y, from its d (WebCrypto derives them on import of a PKCS#8). */
+async function completeJwk(d: string): Promise<{ d: string; x: string; y: string }> {
+  const raw = Uint8Array.from(atob(d.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+    c.charCodeAt(0),
+  );
+  // PKCS#8 for P-256 without the public key: SEQUENCE { 0, algId, OCTET STRING { ECPrivateKey } }.
+  const der = new Uint8Array([
+    0x30,
+    0x41,
+    0x02,
+    0x01,
+    0x00,
+    0x30,
+    0x13,
+    0x06,
+    0x07,
+    0x2a,
+    0x86,
+    0x48,
+    0xce,
+    0x3d,
+    0x02,
+    0x01,
+    0x06,
+    0x08,
+    0x2a,
+    0x86,
+    0x48,
+    0xce,
+    0x3d,
+    0x03,
+    0x01,
+    0x07,
+    0x04,
+    0x27,
+    0x30,
+    0x25,
+    0x02,
+    0x01,
+    0x01,
+    0x04,
+    0x20,
+    ...raw,
+  ]);
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    der,
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  );
+  const jwk = (await crypto.subtle.exportKey("jwk", key)) as JsonWebKey;
+  return { d, x: jwk.x as string, y: jwk.y as string };
+}
+
+/** The 33-byte compressed form of a raw point. */
+function compressed(raw: string): string {
+  const bytes = Uint8Array.from(atob(raw.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+    c.charCodeAt(0),
+  );
+  const out = new Uint8Array(33);
+  out[0] = ((bytes[64] as number) & 1) === 1 ? 3 : 2;
+  out.set(bytes.subarray(1, 33), 1);
+  return b64url(out);
+}
+
+/** The point with y changed by one: no longer on the curve. */
+function offCurve(raw: string): string {
+  const bytes = Uint8Array.from(atob(raw.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+    c.charCodeAt(0),
+  );
+  bytes[64] = (bytes[64] as number) ^ 1;
+  return b64url(bytes);
+}
+
 export async function generateVectors() {
+  const otherSeed = seed(0x81);
+  const otherKey = await importSeed(otherSeed);
   // --- E2E ---------------------------------------------------------------------------------
   const machineSeed = seed(0x41);
   const machineKey = await importSeed(machineSeed);
@@ -116,13 +193,36 @@ export async function generateVectors() {
     const last = body.at(-1) === "A" ? "B" : "A";
     return body.slice(0, -1) + last;
   };
+  // The first message sealed with a key from another device's static key: only the
+  // token's device can finish the handshake, so the engine's channel can't open it.
+  const otherDevice = await importP256Private(
+    await completeJwk("jlXzCQ5mIUkILlLR4UN_tBnAQ0SEcXQUuiWsfHuRm2U"),
+  );
+  const wrongZ2 = (
+    await clientSecrets(await importP256Private(CLIENT_EPHEMERAL), otherDevice, engineEpk)
+  ).z2;
+  const wrongKey = await deriveKeyBytes(engineSide.z1, wrongZ2, SESSION, MACHINE_ID);
+  const wrongSealed = await (await E2EChannel.create(wrongKey, "client")).seal(
+    script[0]?.plaintext ?? "",
+  );
+  // Base64url that decodes elsewhere but isn't canonical here.
+  const first = c2e[0]?.body ?? "";
+  const withTrailingBits = c2e.map((m) => m.body).find((b) => b.length % 4 !== 0);
+  if (!withTrailingBits) throw new Error("no message with trailing bits to break");
+  const nonCanonical =
+    withTrailingBits.slice(0, -1) +
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".charAt(
+      ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".indexOf(
+        withTrailingBits.at(-1) ?? "A",
+      ) |
+        1) &
+        63,
+    );
 
   // --- Tokens ------------------------------------------------------------------------------
   const cloudSeed = seed(0x01);
   const cloudKey = await importSeed(cloudSeed);
   const cloudPublic = await publicKeyOf(cloudKey);
-  const otherSeed = seed(0x81);
-  const otherKey = await importSeed(otherSeed);
   const claims: LinkClaims = {
     iss: CLOUD_URL,
     aud: MACHINE_ID,
@@ -214,6 +314,35 @@ export async function generateVectors() {
       expect: fail("bad_claims"),
     },
     { name: "not a JWS", token: "not.a.token", now: IAT + 1, expect: fail("malformed") },
+    {
+      name: "iat a float",
+      token: await signJws(cloudKey, LINK_TYP, { ...claims, iat: IAT + 0.5 }),
+      now: IAT + 1,
+      expect: fail("bad_claims"),
+    },
+    {
+      name: "iat a string",
+      token: await signJws(cloudKey, LINK_TYP, { ...claims, iat: String(IAT) }),
+      now: IAT + 1,
+      expect: fail("bad_claims"),
+    },
+    {
+      name: "a claim twice (duplicate JSON keys)",
+      token: await (async () => {
+        const h = b64url(utf8(JSON.stringify({ alg: "EdDSA", typ: LINK_TYP })));
+        const body = JSON.stringify(claims).replace('"aud":', '"aud":"mch_someoneelse","aud":');
+        const p = b64url(utf8(body));
+        return `${h}.${p}.${await signText(cloudKey, `${h}.${p}`)}`;
+      })(),
+      now: IAT + 1,
+      expect: fail("malformed"),
+    },
+    {
+      name: "padded base64url",
+      token: `${good.split(".")[0]}=.${good.split(".")[1]}.${good.split(".")[2]}`,
+      now: IAT + 1,
+      expect: fail("malformed"),
+    },
   ];
 
   // --- Engine signatures -------------------------------------------------------------------
@@ -277,6 +406,56 @@ export async function generateVectors() {
           body: b64url(new Uint8Array(20)),
           error: "malformed",
         },
+        {
+          why: "sealed with a key from another device",
+          receiver: "engine",
+          expect_counter: 0,
+          body: wrongSealed,
+          error: "bad_tag",
+        },
+        {
+          why: "padded base64url",
+          receiver: "engine",
+          expect_counter: 0,
+          body: `${first}${"=".repeat((4 - (first.length % 4)) % 4 || 2)}`,
+          error: "malformed",
+        },
+        {
+          why: "the standard base64 alphabet",
+          receiver: "engine",
+          expect_counter: 0,
+          body: first.replace(/-/g, "+").replace(/_/g, "/").replace(/^./, "+"),
+          error: "malformed",
+        },
+        {
+          why: "non-canonical trailing bits",
+          receiver: "engine",
+          expect_counter: c2e.findIndex((m) => m.body === withTrailingBits),
+          body: nonCanonical,
+          error: "malformed",
+        },
+      ],
+      // The client refuses these engine hellos (bad_engine_signature): a broken
+      // signature, and a hello signed by another machine's key.
+      hello_rejects: [
+        {
+          why: "a broken signature",
+          hello: { e2e: 1, epk: engineEpk, sig: tampered(await signText(machineKey, helloSigned)) },
+          error: "bad_engine_signature",
+        },
+        {
+          why: "signed by another machine's key",
+          hello: { e2e: 1, epk: engineEpk, sig: await signText(otherKey, helloSigned) },
+          error: "bad_engine_signature",
+        },
+      ],
+      // Public keys both sides refuse, as a client epk (engine) or engine epk (client):
+      // only the 65-byte uncompressed point is allowed, and it must be on the curve.
+      bad_keys: [
+        { why: "compressed point", epk: compressed(clientEpk) },
+        { why: "not on the curve", epk: offCurve(clientEpk) },
+        { why: "padded", epk: `${clientEpk}==` },
+        { why: "too short", epk: b64url(new Uint8Array(64)) },
       ],
     },
     tokens: {

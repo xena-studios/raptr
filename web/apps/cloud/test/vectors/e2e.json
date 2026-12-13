@@ -110,6 +110,72 @@
         "expect_counter": 0,
         "body": "AAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "error": "malformed"
+      },
+      {
+        "why": "sealed with a key from another device",
+        "receiver": "engine",
+        "expect_counter": 0,
+        "body": "AQAAAAAAAAAAAAAAY1bdGIMJrBmcVLhXhsgIUY2g2k1x3rfjd9x_NwP4DcQYdQfoM48aOIB5F2vRQGl6tbxZ7NQpGQBuHBxFlB3LdG-V338T",
+        "error": "bad_tag"
+      },
+      {
+        "why": "padded base64url",
+        "receiver": "engine",
+        "expect_counter": 0,
+        "body": "AQAAAAAAAAAAAAAAOJ9ljFUeLAql_0W1XpWQM0sSAJgoJz9AbWSVutPKMDpmG4Eu4-sxa2rPTs7435zOzhWgGDxGlZSj7RF0x4Q3e0VeSqjl==",
+        "error": "malformed"
+      },
+      {
+        "why": "the standard base64 alphabet",
+        "receiver": "engine",
+        "expect_counter": 0,
+        "body": "+QAAAAAAAAAAAAAAOJ9ljFUeLAql/0W1XpWQM0sSAJgoJz9AbWSVutPKMDpmG4Eu4+sxa2rPTs7435zOzhWgGDxGlZSj7RF0x4Q3e0VeSqjl",
+        "error": "malformed"
+      },
+      {
+        "why": "non-canonical trailing bits",
+        "receiver": "engine",
+        "expect_counter": 1,
+        "body": "AQAAAAAAAAAAAAABlGcoD2wKHB60hzAUTk0caTsu_RJD7PPlrCjaLqAHPaJFhqS66pzw5SRDA9gaT2QJN2Dh7uKKUGZi12vuP4kk3vdeDEPBe2j4rXqmxh",
+        "error": "malformed"
+      }
+    ],
+    "hello_rejects": [
+      {
+        "why": "a broken signature",
+        "hello": {
+          "e2e": 1,
+          "epk": "BE6hO_m1xmKbM7-VZqTDsrX_8encMXcFjPSkkWYlj2lqzB_MPKcdxRKVa6p_Ri0fA0OACNuBDMBZtkEpCJ5cQPY",
+          "sig": "l3Sj_BGJN1Oho7voHTh1aKKVpbKzukp14xsTmtrLZcOB9C-SPHJAbfLf11DiYOkG8dmtjQ2FO6lUsnufStMGAA"
+        },
+        "error": "bad_engine_signature"
+      },
+      {
+        "why": "signed by another machine's key",
+        "hello": {
+          "e2e": 1,
+          "epk": "BE6hO_m1xmKbM7-VZqTDsrX_8encMXcFjPSkkWYlj2lqzB_MPKcdxRKVa6p_Ri0fA0OACNuBDMBZtkEpCJ5cQPY",
+          "sig": "gp14JnAwzNU_9zUGg069LPQ4H9nVapDVACrFDdDQ4XQpNpTlUvOCk_V4crBVMxNBnZl4625kTs4DlaoTfFJMAg"
+        },
+        "error": "bad_engine_signature"
+      }
+    ],
+    "bad_keys": [
+      {
+        "why": "compressed point",
+        "epk": "AzOaXFCm6yywxYRL98yQ0rK-otuw2Mndtf3aZ41bBH26"
+      },
+      {
+        "why": "not on the curve",
+        "epk": "BDOaXFCm6yywxYRL98yQ0rK-otuw2Mndtf3aZ41bBH26FekZcbEJeNUSacugX_ne1r0C0kY3wKErWzeaNv2RF6o"
+      },
+      {
+        "why": "padded",
+        "epk": "BDOaXFCm6yywxYRL98yQ0rK-otuw2Mndtf3aZ41bBH26FekZcbEJeNUSacugX_ne1r0C0kY3wKErWzeaNv2RF6s=="
+      },
+      {
+        "why": "too short",
+        "epk": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
       }
     ]
   },
@@ -279,6 +345,42 @@
       {
         "name": "not a JWS",
         "token": "not.a.token",
+        "now": 1797120001,
+        "expect": {
+          "ok": false,
+          "error": "malformed"
+        }
+      },
+      {
+        "name": "iat a float",
+        "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InJhcHRyLWxpbmsifQ.eyJpc3MiOiJodHRwczovL2FwaS5yYXB0ci5kZXYiLCJhdWQiOiJtY2hfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwic3ViIjoidXNyX3ZlY3RvcnN2ZWN0b3JzdmVjdG9ycyIsIm9yZyI6Im9yZ192ZWN0b3JzdmVjdG9yc3ZlY3RvcnMiLCJkZXYiOiJkZXZfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwiZGsiOnsia2lkIjoiRDYwTEs5czVBUjRwTUtQZ1dyOEJqNlNzLUZMM0YtcDAwUTVOekFFZ1E0dyIsInB1YiI6IkJNd1Btc0x0M2hrY3VPajNEZ0Y2anpWU0sxaHFaTTk2c2RZRUNXV19KUjBPblVGalZKYmp6SHpZV2toWF9sSFEwVXBmZjRmWFpMTjAtQTNkN05vWXhfUSJ9LCJwZXJtcyI6WyIqIl0sImlhdCI6MTc5NzEyMDAwMC41LCJleHAiOjE3OTcxMjA2MDAsImp0aSI6InRva192ZWN0b3JzdmVjdG9yc3ZlY3RvcnMiLCJuYW1lIjoiQWRhIiwiZG4iOiJBZGEncyBNYWMifQ.uLO5F4Du_3HF2TKqCT7t6PmRlC0Gjt1xyir2iGdbMBo9Cq8Ud5FsA0ATXGBNjGv_kalt7E0XAiva-o1el8VEBA",
+        "now": 1797120001,
+        "expect": {
+          "ok": false,
+          "error": "bad_claims"
+        }
+      },
+      {
+        "name": "iat a string",
+        "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InJhcHRyLWxpbmsifQ.eyJpc3MiOiJodHRwczovL2FwaS5yYXB0ci5kZXYiLCJhdWQiOiJtY2hfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwic3ViIjoidXNyX3ZlY3RvcnN2ZWN0b3JzdmVjdG9ycyIsIm9yZyI6Im9yZ192ZWN0b3JzdmVjdG9yc3ZlY3RvcnMiLCJkZXYiOiJkZXZfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwiZGsiOnsia2lkIjoiRDYwTEs5czVBUjRwTUtQZ1dyOEJqNlNzLUZMM0YtcDAwUTVOekFFZ1E0dyIsInB1YiI6IkJNd1Btc0x0M2hrY3VPajNEZ0Y2anpWU0sxaHFaTTk2c2RZRUNXV19KUjBPblVGalZKYmp6SHpZV2toWF9sSFEwVXBmZjRmWFpMTjAtQTNkN05vWXhfUSJ9LCJwZXJtcyI6WyIqIl0sImlhdCI6IjE3OTcxMjAwMDAiLCJleHAiOjE3OTcxMjA2MDAsImp0aSI6InRva192ZWN0b3JzdmVjdG9yc3ZlY3RvcnMiLCJuYW1lIjoiQWRhIiwiZG4iOiJBZGEncyBNYWMifQ.1f2cY7kkAp3iDk5cA-W4T-khkt57nTGTKyy7CEl4t1V1PHJsVqqt1xu_SW1URpCfPenyRM-0hCetMtKU5CHRBw",
+        "now": 1797120001,
+        "expect": {
+          "ok": false,
+          "error": "bad_claims"
+        }
+      },
+      {
+        "name": "a claim twice (duplicate JSON keys)",
+        "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InJhcHRyLWxpbmsifQ.eyJpc3MiOiJodHRwczovL2FwaS5yYXB0ci5kZXYiLCJhdWQiOiJtY2hfc29tZW9uZWVsc2UiLCJhdWQiOiJtY2hfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwic3ViIjoidXNyX3ZlY3RvcnN2ZWN0b3JzdmVjdG9ycyIsIm9yZyI6Im9yZ192ZWN0b3JzdmVjdG9yc3ZlY3RvcnMiLCJkZXYiOiJkZXZfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwiZGsiOnsia2lkIjoiRDYwTEs5czVBUjRwTUtQZ1dyOEJqNlNzLUZMM0YtcDAwUTVOekFFZ1E0dyIsInB1YiI6IkJNd1Btc0x0M2hrY3VPajNEZ0Y2anpWU0sxaHFaTTk2c2RZRUNXV19KUjBPblVGalZKYmp6SHpZV2toWF9sSFEwVXBmZjRmWFpMTjAtQTNkN05vWXhfUSJ9LCJwZXJtcyI6WyIqIl0sImlhdCI6MTc5NzEyMDAwMCwiZXhwIjoxNzk3MTIwNjAwLCJqdGkiOiJ0b2tfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwibmFtZSI6IkFkYSIsImRuIjoiQWRhJ3MgTWFjIn0.DzyAwZPpDd2bUaK2JmZuhtIkQlUulGFLaCeDiKUyIiPsU4LLnj76l1v0C2-hXCtmNh-vnTvBUbHGwzV1nAYQBw",
+        "now": 1797120001,
+        "expect": {
+          "ok": false,
+          "error": "malformed"
+        }
+      },
+      {
+        "name": "padded base64url",
+        "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InJhcHRyLWxpbmsifQ=.eyJpc3MiOiJodHRwczovL2FwaS5yYXB0ci5kZXYiLCJhdWQiOiJtY2hfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwic3ViIjoidXNyX3ZlY3RvcnN2ZWN0b3JzdmVjdG9ycyIsIm9yZyI6Im9yZ192ZWN0b3JzdmVjdG9yc3ZlY3RvcnMiLCJkZXYiOiJkZXZfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwiZGsiOnsia2lkIjoiRDYwTEs5czVBUjRwTUtQZ1dyOEJqNlNzLUZMM0YtcDAwUTVOekFFZ1E0dyIsInB1YiI6IkJNd1Btc0x0M2hrY3VPajNEZ0Y2anpWU0sxaHFaTTk2c2RZRUNXV19KUjBPblVGalZKYmp6SHpZV2toWF9sSFEwVXBmZjRmWFpMTjAtQTNkN05vWXhfUSJ9LCJwZXJtcyI6WyIqIl0sImlhdCI6MTc5NzEyMDAwMCwiZXhwIjoxNzk3MTIwNjAwLCJqdGkiOiJ0b2tfdmVjdG9yc3ZlY3RvcnN2ZWN0b3JzIiwibmFtZSI6IkFkYSIsImRuIjoiQWRhJ3MgTWFjIn0.I3jHAt_c_XsPUVAXgZnLUcAfFdw6KsF2C4L_hk8w1OU04KKQM4VkvrfhaSaBpWDPfR16qI7WzOBOyParP32NBA",
         "now": 1797120001,
         "expect": {
           "ok": false,

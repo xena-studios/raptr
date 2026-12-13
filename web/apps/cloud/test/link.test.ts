@@ -178,3 +178,59 @@ describe("e2e handshake", () => {
     ).rejects.toMatchObject({ code: "bad_engine_signature" });
   });
 });
+
+describe("handshakes the vectors refuse", () => {
+  const v = vectors.e2e;
+  const pair = async (k: { d: string; x: string; y: string }) => ({
+    privateKey: await importP256Private(k),
+    publicKey: await crypto.subtle.importKey(
+      "jwk",
+      { kty: "EC", crv: "P-256", x: k.x, y: k.y },
+      { name: "ECDH", namedCurve: "P-256" },
+      true,
+      [],
+    ),
+  });
+
+  it("refuses engine hellos with a broken signature or another machine's", async () => {
+    for (const r of v.hello_rejects) {
+      await expect(
+        clientFinish({
+          reply: r.hello as never,
+          ephemeral: await pair(v.client_ephemeral),
+          devicePrivate: await importP256Private(v.device),
+          machineId: v.machine_id,
+          machinePublicKey: v.machine_key.public,
+          session: v.session,
+        }),
+        r.why,
+      ).rejects.toMatchObject({ code: r.error });
+    }
+  });
+
+  it("refuses compressed, off-curve and malformed public keys on both sides", async () => {
+    const machineKey = await importSeed(fromB64url(v.machine_key.seed));
+    for (const k of v.bad_keys) {
+      await expect(
+        engineAccept({
+          hello: { e2e: 1, epk: k.epk },
+          devicePub: v.device.pub,
+          machineId: v.machine_id,
+          session: v.session,
+          machineKey,
+        }),
+        k.why,
+      ).rejects.toThrow();
+      await expect(
+        engineAccept({
+          hello: v.client_hello as never,
+          devicePub: k.epk,
+          machineId: v.machine_id,
+          session: v.session,
+          machineKey,
+        }),
+        `${k.why} (as the device key)`,
+      ).rejects.toThrow();
+    }
+  });
+});

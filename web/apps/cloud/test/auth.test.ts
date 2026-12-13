@@ -9,7 +9,7 @@ import vectors from "./vectors/e2e.json";
 describe("sign-up and sign-in", () => {
   it("signs up with a passkey, makes a personal org, and starts a session", async () => {
     const ada = await signUp("Ada");
-    expect(ada.api.cookie).toMatch(/^raptr_session=/);
+    expect(ada.api.cookie).toMatch(/^__Host-raptr_session=/);
     const me = await ada.api.get("/v1/me");
     expect(me.status).toBe(200);
     expect(me.body.user).toMatchObject({ id: ada.userId, name: "Ada" });
@@ -103,6 +103,29 @@ describe("sign-up and sign-in", () => {
       response: { ...signedByStranger, id: ada.passkey.id, rawId: ada.passkey.id },
     });
     expect(r4.body.error).toBe("webauthn_failed");
+  });
+
+  it("requires user verification, signing up and signing in", async () => {
+    const api = new Api();
+    const lazy = await Passkey.create();
+    lazy.verified = false;
+    const opts = await api.post("/v1/auth/register/options", { name: "Lazy" });
+    expect(opts.body.options.authenticatorSelection.userVerification).toBe("required");
+    const r = await api.post("/v1/auth/register/verify", {
+      flow_id: opts.body.flow_id,
+      response: await lazy.register(opts.body.options),
+    });
+    expect(r.body.error).toBe("webauthn_failed");
+
+    const ada = await signUp();
+    ada.passkey.verified = false;
+    const login = await api.post("/v1/auth/login/options");
+    expect(login.body.options.userVerification).toBe("required");
+    const r2 = await api.post("/v1/auth/login/verify", {
+      flow_id: login.body.flow_id,
+      response: await ada.passkey.authenticate(login.body.options, ada.userId),
+    });
+    expect(r2.body.error).toBe("webauthn_failed");
   });
 
   it("signs out: the session ends and the device is revoked", async () => {

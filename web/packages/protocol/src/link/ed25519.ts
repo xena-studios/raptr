@@ -136,3 +136,8 @@ export function engineAuthMessage(machineId: string, ts: number, nonce: string):
 export function pairPollMessage(pairId: string, ts: number): string {
   return `raptr-pair-poll\n${pairId}\n${ts}`;
 }
+
+/** What the engine signs on `POST /v1/pair/confirm`: its owner's answer to the claim. */
+export function pairConfirmMessage(pairId: string, ts: number, accept: boolean): string {
+  return `raptr-pair-confirm\n${pairId}\n${ts}\n${accept ? "accept" : "decline"}`;
+}

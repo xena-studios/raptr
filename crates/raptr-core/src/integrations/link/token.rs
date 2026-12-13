@@ -93,10 +93,64 @@ pub struct Expect<'a> {
 
 fn object(part: &str) -> Option<Map<String, Value>> {
     let bytes = b64d(part)?;
-    match serde_json::from_slice(&bytes).ok()? {
-        Value::Object(map) => Some(map),
-        _ => None,
+    let map = match serde_json::from_slice(&bytes).ok()? {
+        Value::Object(map) => map,
+        _ => return None,
+    };
+    // A key twice would read one way here and maybe another elsewhere: refused.
+    if has_duplicate_keys(std::str::from_utf8(&bytes).ok()?) {
+        return None;
     }
+    Some(map)
+}
+
+/// Whether any object in a JSON text (already known to parse) names a key twice.
+pub(crate) fn has_duplicate_keys(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut stack: Vec<Option<std::collections::HashSet<String>>> = Vec::new();
+    let mut expect_key = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                let mut j = i + 1;
+                while j < bytes.len() && bytes[j] != b'"' {
+                    j += if bytes[j] == b'\\' { 2 } else { 1 };
+                }
+                if expect_key {
+                    let Some(raw) = text.get(i..=j) else {
+                        return true;
+                    };
+                    let Ok(key) = serde_json::from_str::<String>(raw) else {
+                        return true;
+                    };
+                    if let Some(Some(keys)) = stack.last_mut()
+                        && !keys.insert(key)
+                    {
+                        return true;
+                    }
+                    expect_key = false;
+                }
+                i = j;
+            }
+            b'{' => {
+                stack.push(Some(Default::default()));
+                expect_key = true;
+            }
+            b'[' => {
+                stack.push(None);
+                expect_key = false;
+            }
+            b'}' | b']' => {
+                stack.pop();
+                expect_key = false;
+            }
+            b',' => expect_key = matches!(stack.last(), Some(Some(_))),
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Checks `token` and returns its claims.

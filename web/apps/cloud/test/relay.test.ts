@@ -95,18 +95,59 @@ describe("engine socket", () => {
     expect((await e.waitClose()).code).toBe(4001);
   });
 
-  it("caps connections that haven't authenticated", async () => {
+  it("makes room for a real engine when sockets without the key pile up", async () => {
     const ada = await signUp();
     const machine = await pair(ada);
+    // Someone knocking from many addresses fills the waiting room…
     const knocking = [];
     for (let i = 0; i < 8; i++) {
-      const s = await mustOpen(`/v1/machines/${machine.id}/engine`);
+      const s = await mustOpen(`/v1/machines/${machine.id}/engine`, {
+        "cf-connecting-ip": `198.51.100.${i}`,
+      });
       await s.next("nonce");
       knocking.push(s);
     }
-    const extra = await mustOpen(`/v1/machines/${machine.id}/engine`);
-    expect((await extra.waitClose()).code).toBe(4008);
+    // …but the real engine still gets in: the oldest knocker goes instead.
+    const real = await connectEngine(machine);
+    expect((await knocking[0]?.waitClose())?.code).toBe(4008);
+    real.send({ t: "ping" });
+    expect(await real.next("pong")).toEqual({ t: "pong" });
+    expect((await ada.api.get("/v1/machines")).body[0].online).toBe(true);
     for (const s of knocking) s.close();
+  });
+
+  it("caps waiting sockets per address (IPv6 by /64)", async () => {
+    const ada = await signUp();
+    const machine = await pair(ada);
+    const open = async (ip: string) => {
+      const s = await mustOpen(`/v1/machines/${machine.id}/engine`, { "cf-connecting-ip": ip });
+      await s.next("nonce");
+      return s;
+    };
+    const first = await open("2001:db8:1:2::1");
+    await open("2001:db8:1:2::2");
+    await open("2001:db8:1:2:aaaa::3");
+    // A fourth from the same /64 pushes out that /64's oldest.
+    const fourth = await open("2001:db8:1:2:ffff:ffff:ffff:ffff");
+    expect((await first.waitClose()).code).toBe(4008);
+    fourth.close();
+  });
+
+  it("times out waiting sockets on an unlinked machine too", async () => {
+    const ada = await signUp();
+    const machine = await pair(ada);
+    await ada.api.del(`/v1/machines/${machine.id}`);
+    const e = await mustOpen(`/v1/machines/${machine.id}/engine`);
+    await e.next("nonce");
+    const stub = env.MACHINE.get(env.MACHINE.idFromName(machine.id));
+    const { runInDurableObject } = await import("cloudflare:test");
+    await runInDurableObject(stub, (_obj, state) => {
+      for (const ws of state.getWebSockets("engine")) {
+        ws.serializeAttachment({ ...ws.deserializeAttachment(), at: 0 });
+      }
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect((await e.waitClose()).code).toBe(4001);
   });
 
   it("is refused for unknown machines, and needs an upgrade", async () => {
@@ -127,6 +168,16 @@ describe("engine socket", () => {
     const { machine, engine } = await setup();
     const second = await connectEngine(machine);
     expect((await engine.waitClose()).code).toBe(4013);
+    // The replaced socket is never routed to again, even before it finishes closing.
+    const stub = env.MACHINE.get(env.MACHINE.idFromName(machine.id));
+    const { runInDurableObject } = await import("cloudflare:test");
+    await runInDurableObject(stub, (_obj, state) => {
+      const live = state
+        .getWebSockets("engine")
+        .map((ws) => ws.deserializeAttachment() as { authed: boolean; dead?: boolean })
+        .filter((a) => a.authed && !a.dead);
+      expect(live).toHaveLength(1);
+    });
     second.send({ t: "ping" });
     await second.next("pong");
   });

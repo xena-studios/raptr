@@ -82,13 +82,50 @@ function decode(token: string): Decoded | null {
   if (parts.length !== 3) return null;
   const [h, p, s] = parts as [string, string, string];
   try {
-    const header = JSON.parse(fromUtf8(fromB64url(h)));
-    const payload = JSON.parse(fromUtf8(fromB64url(p)));
+    const headerText = fromUtf8(fromB64url(h));
+    const payloadText = fromUtf8(fromB64url(p));
+    const header = JSON.parse(headerText);
+    const payload = JSON.parse(payloadText);
     if (!isObject(header) || !isObject(payload)) return null;
+    // A key twice would read one way here and maybe another elsewhere: refused.
+    if (hasDuplicateKeys(headerText) || hasDuplicateKeys(payloadText)) return null;
     return { header, payload, signingInput: `${h}.${p}`, sig: fromB64url(s) };
   } catch {
     return null;
   }
+}
+
+/** Whether any object in a JSON text (already known to parse) names a key twice. */
+export function hasDuplicateKeys(text: string): boolean {
+  const stack: (Set<string> | null)[] = [];
+  let expectKey = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      if (expectKey) {
+        const key = JSON.parse(text.slice(i, j + 1)) as string;
+        const keys = stack.at(-1);
+        if (keys?.has(key)) return true;
+        keys?.add(key);
+        expectKey = false;
+      }
+      i = j;
+    } else if (ch === "{") {
+      stack.push(new Set());
+      expectKey = true;
+    } else if (ch === "[") {
+      stack.push(null);
+      expectKey = false;
+    } else if (ch === "}" || ch === "]") {
+      stack.pop();
+      expectKey = false;
+    } else if (ch === ",") {
+      expectKey = stack.at(-1) instanceof Set;
+    }
+  }
+  return false;
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {

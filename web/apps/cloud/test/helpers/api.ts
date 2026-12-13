@@ -5,6 +5,7 @@ import {
   b64url,
   generateP256,
   importSeed,
+  pairConfirmMessage,
   pairPollMessage,
   publicKeyOf,
   randomBytes,
@@ -54,9 +55,9 @@ export class Api {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const set = res.headers.get("set-cookie");
-    if (set?.startsWith("raptr_session=")) {
+    if (set?.startsWith("__Host-raptr_session=")) {
       const value = set.split(";")[0] as string;
-      this.cookie = value === "raptr_session=" ? undefined : value;
+      this.cookie = value === "__Host-raptr_session=" ? undefined : value;
     }
     const text = await res.text();
     let parsed: Json = text;
@@ -123,6 +124,8 @@ export async function pair(user: User, name = "box"): Promise<Machine> {
   if (claim.status !== 200) throw new Error(`pair/claim: ${JSON.stringify(claim.body)}`);
   const poll = await pollPair(engine, start.body.pair_id, key);
   if (poll.status !== 200) throw new Error(`pair/poll: ${JSON.stringify(poll.body)}`);
+  const confirm = await confirmPair(engine, start.body.pair_id, key, true);
+  if (confirm.status !== 200) throw new Error(`pair/confirm: ${JSON.stringify(confirm.body)}`);
   return { id: poll.body.machine_id, orgId: poll.body.org_id, key, publicKey };
 }
 
@@ -136,6 +139,22 @@ export async function pollPair(
     pair_id: pairId,
     ts,
     sig: await signText(key, pairPollMessage(pairId, ts)),
+  });
+}
+
+/** The machine's owner answers the claim (signed with the machine key). */
+export async function confirmPair(
+  engine: Api,
+  pairId: string,
+  key: CryptoKey,
+  accept: boolean,
+  ts = Math.floor(Date.now() / 1000),
+) {
+  return engine.post("/v1/pair/confirm", {
+    pair_id: pairId,
+    ts,
+    accept,
+    sig: await signText(key, pairConfirmMessage(pairId, ts, accept)),
   });
 }
 

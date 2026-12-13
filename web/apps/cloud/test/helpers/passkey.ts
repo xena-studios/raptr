@@ -32,6 +32,8 @@ export class Passkey {
   private keys: CryptoKeyPair;
   private rawId: Uint8Array<ArrayBuffer>;
   origin: string;
+  /** Whether the authenticator says it verified the user (fingerprint, PIN). */
+  verified = true;
   // Plain fields, not parameter properties, so Node can run this file too (e2e:engine).
   private constructor(keys: CryptoKeyPair, rawId: Uint8Array<ArrayBuffer>, origin: string) {
     this.keys = keys;
@@ -68,7 +70,7 @@ export class Passkey {
     const idLen = new Uint8Array([this.rawId.length >> 8, this.rawId.length & 0xff]);
     const authData = concat(
       await sha256(options.rp.id ?? RP_ID),
-      new Uint8Array([0x45]), // user present, user verified, attested credential data
+      new Uint8Array([this.verified ? 0x45 : 0x41]), // user present, (verified,) attested data
       new Uint8Array(4), // sign count 0
       new Uint8Array(16), // AAGUID
       idLen,
@@ -103,7 +105,11 @@ export class Passkey {
     this.counter++;
     const count = new Uint8Array(4);
     new DataView(count.buffer).setUint32(0, this.counter);
-    const authData = concat(await sha256(options.rpId ?? RP_ID), new Uint8Array([0x05]), count);
+    const authData = concat(
+      await sha256(options.rpId ?? RP_ID),
+      new Uint8Array([this.verified ? 0x05 : 0x01]),
+      count,
+    );
     const clientData = this.clientData("webauthn.get", options.challenge);
     const signed = concat(authData, await sha256(clientData));
     const raw = new Uint8Array(

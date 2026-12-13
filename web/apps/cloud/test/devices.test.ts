@@ -83,6 +83,26 @@ describe("desktop sign-in", () => {
     expect(audit.results).toHaveLength(1);
   });
 
+  it("shows what's asking before it's approved, and answers only once", async () => {
+    const ada = await signUp();
+    const { res } = await startDesktop("Eve's laptop");
+    const look = await ada.api.post("/v1/device/lookup", { user_code: res.body.user_code });
+    expect(look.status).toBe(200);
+    expect(look.body).toMatchObject({ name: "Eve's laptop", created_at: expect.any(Number) });
+    expect("ip" in look.body && "location" in look.body).toBe(true);
+    expect(
+      (await new Api().post("/v1/device/lookup", { user_code: res.body.user_code })).status,
+    ).toBe(401);
+    await ada.api.post("/v1/device/approve", { user_code: res.body.user_code, deny: true });
+    // Answered: no second answer, and no more lookups.
+    expect(
+      (await ada.api.post("/v1/device/approve", { user_code: res.body.user_code })).body.error,
+    ).toBe("invalid_code");
+    expect(
+      (await ada.api.post("/v1/device/lookup", { user_code: res.body.user_code })).body.error,
+    ).toBe("invalid_code");
+  });
+
   it("says access_denied when the user declines", async () => {
     const ada = await signUp();
     const { desktop, res } = await startDesktop();

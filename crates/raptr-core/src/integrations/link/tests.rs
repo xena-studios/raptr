@@ -192,6 +192,73 @@ fn bad_messages_are_refused_as_the_vectors_say() {
 }
 
 #[test]
+fn bad_hellos_and_keys_are_refused_as_the_vectors_say() {
+    let v = vectors();
+    let e = &v["e2e"];
+    let machine_key = ed25519(s(&e["machine_key"], "seed"));
+    let device = p256(&e["device"]);
+    let client = ClientHandshake::with_ephemeral(p256(&e["client_ephemeral"]));
+    for r in e["hello_rejects"].as_array().unwrap() {
+        assert_eq!(
+            client
+                .finish(
+                    &r["hello"],
+                    &device,
+                    s(e, "machine_id"),
+                    &machine_key.verifying_key(),
+                    s(e, "session"),
+                )
+                .err()
+                .map(|e| e.code()),
+            Some(s(r, "error")),
+            "{}",
+            s(r, "why")
+        );
+    }
+    let keys = e["bad_keys"].as_array().unwrap();
+    assert!(keys.len() >= 4);
+    for k in keys {
+        let epk = s(k, "epk");
+        let why = s(k, "why");
+        assert!(
+            e2e::engine_accept(epk, s(&e["device"], "pub"), "m", "s", &machine_key, None).is_err(),
+            "{why} as the client's key"
+        );
+        assert!(
+            e2e::engine_accept(
+                s(&e["client_hello"], "epk"),
+                epk,
+                "m",
+                "s",
+                &machine_key,
+                None
+            )
+            .is_err(),
+            "{why} as the device key"
+        );
+        assert!(e2e::p256_public(epk).is_err(), "{why}");
+    }
+}
+
+#[test]
+fn duplicate_keys_are_spotted() {
+    use super::token::has_duplicate_keys;
+    assert!(!has_duplicate_keys(
+        r#"{"a":1,"b":{"a":2},"c":[{"a":3},{"a":4}]}"#
+    ));
+    assert!(has_duplicate_keys(r#"{"a":1,"a":2}"#));
+    assert!(has_duplicate_keys(r#"{"x":{"k":"v","k":"w"}}"#));
+    assert!(
+        has_duplicate_keys(r#"{"\u0061":1,"a":2}"#),
+        "escapes decoded"
+    );
+    assert!(
+        !has_duplicate_keys(r#"{"a":"\"a\":","b":1}"#),
+        "quotes inside strings"
+    );
+}
+
+#[test]
 fn engine_signatures_match() {
     let v = vectors();
     let key = ed25519(s(&v["e2e"]["machine_key"], "seed"));

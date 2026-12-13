@@ -12,6 +12,7 @@ import {
   clientIp,
   formatCode,
   hashSecret,
+  ipBucket,
   LIMITS,
   newCode,
   newSecret,
@@ -81,7 +82,7 @@ export const deviceRoutes = new Hono<AppEnv>();
 // --- Desktop sign-in (RFC 8628) ------------------------------------------------------------
 
 deviceRoutes.post("/device/code", async (c) => {
-  await rateLimit(c.env, LIMITS.deviceCode, clientIp(c));
+  await rateLimit(c.env, LIMITS.deviceCode, ipBucket(clientIp(c)));
   const body = await readBody(c);
   const name = str(body, "name", { max: 100, optional: true }) ?? "Raptr desktop";
   const pub = str(body, "public_key", { max: 200, optional: true });
@@ -92,10 +93,19 @@ deviceRoutes.post("/device/code", async (c) => {
   for (let attempt = 0; ; attempt++) {
     userCode = newCode();
     const r = await c.env.DB.prepare(
-      `INSERT INTO device_codes (id, user_code, name, public_key, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user_code) DO NOTHING`,
+      `INSERT INTO device_codes (id, user_code, name, public_key, created_at, expires_at, ip, location)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_code) DO NOTHING`,
     )
-      .bind(await hashSecret(deviceCode), userCode, name, pub ?? null, t, t + DEVICE_CODE_TTL)
+      .bind(
+        await hashSecret(deviceCode),
+        userCode,
+        name,
+        pub ?? null,
+        t,
+        t + DEVICE_CODE_TTL,
+        clientIp(c),
+        roughLocation(c),
+      )
       .run();
     if (r.meta.changes === 1) break;
     if (attempt > 5) throw new ApiError(500, "internal", "Couldn't make a code. Try again.");
@@ -111,44 +121,77 @@ deviceRoutes.post("/device/code", async (c) => {
   });
 });
 
-deviceRoutes.post("/device/approve", requireAuth, async (c) => {
-  await rateLimit(c.env, LIMITS.deviceApprove, clientIp(c));
-  const p = c.get("principal");
-  const body = await readBody(c);
-  const code = normalizeCode(reqStr(body, "user_code", 20));
-  const deny = body.deny === true;
+/** Cloudflare's guess at where a request came from: "Lyon, FR", or null. */
+function roughLocation(c: Context<AppEnv>): string | null {
+  const cf = (c.req.raw as { cf?: { city?: unknown; country?: unknown } }).cf;
+  const parts = [cf?.city, cf?.country].filter(
+    (p): p is string => typeof p === "string" && p.length > 0,
+  );
+  return parts.length ? parts.join(", ").slice(0, 100) : null;
+}
+
+interface PendingCode {
+  id: string;
+  name: string;
+  created_at: number;
+  expires_at: number;
+  ip: string | null;
+  location: string | null;
+}
+
+/** A desktop's code that's still waiting for an answer, or 404 invalid_code. */
+async function pendingCode(c: Context<AppEnv>, raw: string): Promise<PendingCode> {
+  const code = normalizeCode(raw);
   const row = code
     ? await c.env.DB.prepare(
-        "SELECT id, name, expires_at, approved_by, denied FROM device_codes WHERE user_code = ?",
+        `SELECT id, name, created_at, expires_at, ip, location FROM device_codes
+         WHERE user_code = ? AND approved_by IS NULL AND denied = 0`,
       )
         .bind(code)
-        .first<{
-          id: string;
-          name: string;
-          expires_at: number;
-          approved_by: string | null;
-          denied: number;
-        }>()
+        .first<PendingCode>()
     : null;
-  if (!row || row.expires_at <= now() || row.approved_by || row.denied) {
+  if (!row || row.expires_at <= now()) {
     throw new ApiError(
       404,
       "invalid_code",
       "That code isn't valid. Check it, or start again on the desktop.",
     );
   }
-  if (deny) {
-    await c.env.DB.prepare("UPDATE device_codes SET denied = 1 WHERE id = ?").bind(row.id).run();
-  } else {
-    await c.env.DB.prepare("UPDATE device_codes SET approved_by = ? WHERE id = ?")
-      .bind(p.userId, row.id)
-      .run();
-  }
+  return row;
+}
+
+/** What's asking to sign in, before it's approved: its name, when and where it started. */
+deviceRoutes.post("/device/lookup", requireAuth, async (c) => {
+  const p = c.get("principal");
+  await rateLimit(c.env, LIMITS.deviceApprove, ipBucket(clientIp(c)));
+  await rateLimit(c.env, LIMITS.deviceApproveUser, p.userId);
+  const body = await readBody(c);
+  const row = await pendingCode(c, reqStr(body, "user_code", 20));
+  return c.json({ name: row.name, created_at: row.created_at, ip: row.ip, location: row.location });
+});
+
+deviceRoutes.post("/device/approve", requireAuth, async (c) => {
+  const p = c.get("principal");
+  await rateLimit(c.env, LIMITS.deviceApprove, ipBucket(clientIp(c)));
+  await rateLimit(c.env, LIMITS.deviceApproveUser, p.userId);
+  const body = await readBody(c);
+  const deny = body.deny === true;
+  const row = await pendingCode(c, reqStr(body, "user_code", 20));
+  // Conditional, so two answers at once can't both win.
+  const answered = await c.env.DB.prepare(
+    deny
+      ? "UPDATE device_codes SET denied = 1 WHERE id = ? AND approved_by IS NULL AND denied = 0"
+      : "UPDATE device_codes SET approved_by = ? WHERE id = ? AND approved_by IS NULL AND denied = 0",
+  )
+    .bind(...(deny ? [row.id] : [p.userId, row.id]))
+    .run();
+  if (answered.meta.changes !== 1)
+    throw new ApiError(404, "invalid_code", "That code was already answered.");
   return c.json({ ok: true, name: row.name, approved: !deny });
 });
 
 deviceRoutes.post("/device/token", async (c) => {
-  await rateLimit(c.env, LIMITS.deviceToken, clientIp(c));
+  await rateLimit(c.env, LIMITS.deviceToken, ipBucket(clientIp(c)));
   const body = await readBody(c);
   const id = await hashSecret(reqStr(body, "device_code", 100));
   const t = now();

@@ -115,6 +115,27 @@ export function clientIp(c: Context<AppEnv>): string {
   return c.req.header("cf-connecting-ip") ?? "unknown";
 }
 
+/**
+ * The address a rate limit counts: IPv4 as it is, IPv6 by its /64 (one home or one
+ * server gets a whole /64, so counting single addresses would be no limit at all).
+ */
+export function ipBucket(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  // An embedded IPv4 tail (::ffff:1.2.3.4) is two groups.
+  const groups = [
+    ...left,
+    ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"),
+    ...right,
+  ];
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
+}
+
 // --- Rate limits ---------------------------------------------------------------------------
 
 export interface Limit {
@@ -130,9 +151,29 @@ export const LIMITS = {
   pairClaim: { bucket: "pair-claim", max: 10, window: 600 },
   pairPoll: { bucket: "pair-poll", max: 600, window: 600 },
   deviceCode: { bucket: "device-code", max: 10, window: 3600 },
-  deviceApprove: { bucket: "device-approve", max: 10, window: 600 },
+  deviceApprove: { bucket: "device-approve", max: 20, window: 600 },
+  /** Per account: claiming codes and approving sign-ins, wherever the tries come from. */
+  pairClaimUser: { bucket: "pair-claim-user", max: 20, window: 600 },
+  deviceApproveUser: { bucket: "device-approve-user", max: 20, window: 600 },
+  /** Wrong pairing codes from everyone together: guessing from many addresses and
+   *  accounts stops here (the alphabet has 31^8 codes, a few hundred live at once). */
+  pairClaimFailed: { bucket: "pair-claim-failed", max: 1000, window: 600 },
   deviceToken: { bucket: "device-token", max: 600, window: 600 },
 } satisfies Record<string, Limit>;
+
+/** Throws 429 if `limit` for `who` is already full, without counting a hit. */
+export async function checkLimit(env: Env, limit: Limit, who: string): Promise<void> {
+  const t = now();
+  const window = Math.floor(t / limit.window) * limit.window;
+  const row = await env.DB.prepare("SELECT count FROM rate_limits WHERE key = ? AND window = ?")
+    .bind(`${limit.bucket}:${who}`, window)
+    .first<{ count: number }>();
+  if ((row?.count ?? 0) >= limit.max) {
+    throw new ApiError(429, "rate_limited", "Too many tries. Wait a little and try again.", {
+      "Retry-After": String(window + limit.window - t),
+    });
+  }
+}
 
 /** Counts one hit against `limit` for `who`; throws 429 once the window is full. */
 export async function rateLimit(env: Env, limit: Limit, who: string): Promise<void> {

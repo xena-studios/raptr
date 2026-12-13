@@ -80,6 +80,35 @@ describe("end-to-end encryption, client side (shared vectors)", () => {
     ).rejects.toMatchObject({ code: "bad_engine_signature" });
   });
 
+  it("refuses the vectors' bad engine hellos and bad keys", async () => {
+    for (const r of v.hello_rejects) {
+      await expect(
+        clientFinish({
+          reply: r.hello,
+          ephemeral: await pair(v.client_ephemeral),
+          devicePrivate: await importP256Private(v.device),
+          machineId: v.machine_id,
+          machinePublicKey: v.machine_key.public,
+          session: v.session,
+        }),
+        r.why,
+      ).rejects.toMatchObject({ code: r.error });
+    }
+    for (const k of v.bad_keys) {
+      await expect(
+        clientFinish({
+          reply: { ...v.engine_hello, epk: k.epk },
+          ephemeral: await pair(v.client_ephemeral),
+          devicePrivate: await importP256Private(v.device),
+          machineId: v.machine_id,
+          machinePublicKey: v.machine_key.public,
+          session: v.session,
+        }),
+        k.why,
+      ).rejects.toThrow();
+    }
+  });
+
   it("rejects replays, reordering, the wrong direction and tampering", async () => {
     const fromEngine = v.messages.filter((x: { dir: string }) => x.dir === "engine_to_client");
     for (const r of v.rejects.filter((x: { receiver: string }) => x.receiver === "client")) {

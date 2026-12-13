@@ -93,6 +93,12 @@ export async function cleanup(env: Env): Promise<void> {
   const t = now();
   const db = env.DB;
   await db.batch([
+    // A machine claimed but never confirmed on the machine leaves the account.
+    db
+      .prepare(
+        "UPDATE machines SET unlinked_at = ? WHERE unlinked_at IS NULL AND id IN (SELECT machine_id FROM pair_codes WHERE expires_at < ? AND machine_id IS NOT NULL)",
+      )
+      .bind(t, t),
     db.prepare("DELETE FROM pair_codes WHERE expires_at < ?").bind(t),
     db.prepare("DELETE FROM device_codes WHERE expires_at < ?").bind(t),
     db.prepare("DELETE FROM challenges WHERE expires_at < ?").bind(t),
