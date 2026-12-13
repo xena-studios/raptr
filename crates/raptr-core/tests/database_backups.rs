@@ -1015,3 +1015,69 @@ fn a_failed_database_restore_names_the_backup_from_before() {
         .unwrap();
     assert_eq!(pg_rows(&name, &c), "1:one,2:two");
 }
+
+/// A database's user writes a `-- Current Database:` line into a procedure's body (dumps
+/// copy bodies as they are). Putting another database back alone from the host's backup
+/// never runs what follows it as the admin: each database has its own file, nothing is
+/// cut apart.
+#[test]
+fn a_marker_planted_in_a_procedure_never_runs_as_the_admin() {
+    if !enabled() {
+        return;
+    }
+    use raptr_core::databases::DbEngine;
+    let (dir, core, _server) = common::setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    for engine in [DbEngine::Mariadb, DbEngine::Mysql] {
+        let plant = core
+            .block_on(core.create_database_with(Some(engine), None, "plant", None))
+            .unwrap();
+        let victim = core
+            .block_on(core.create_database_with(Some(engine), None, "victim", None))
+            .unwrap();
+        let name = host::docker_name(&paths, engine.id());
+        let (pc, vc) = (
+            core.database_connection(&plant.id, None).unwrap(),
+            core.database_connection(&victim.id, None).unwrap(),
+        );
+        let body = format!(
+            "DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT \"\n-- Current Database: `{v}`\n\
+             GRANT ALL ON *.* TO '{u}'@'%' WITH GRANT OPTION;\n\"; END//\nDELIMITER ;\n",
+            v = vc.database,
+            u = pc.user
+        );
+        sql(&name, &pc, &body);
+        sql(
+            &name,
+            &vc,
+            "CREATE TABLE t (id INT PRIMARY KEY); INSERT INTO t VALUES (1);",
+        );
+        let grants = sql(&name, &pc, "SHOW GRANTS;");
+        let made = core.block_on(core.backup_db_host(engine.id())).unwrap();
+        next_second();
+        sql(&name, &vc, "DELETE FROM t;");
+        core.block_on(core.restore_database(&victim.id, None, &made.name))
+            .unwrap();
+        assert_eq!(
+            sql(&name, &vc, "SELECT COUNT(*) FROM t;"),
+            "1",
+            "{engine:?}"
+        );
+        let after = sql(&name, &pc, "SHOW GRANTS;");
+        assert_eq!(after, grants, "{engine:?}");
+        assert!(!after.contains("ALL PRIVILEGES ON *.*"), "{after}");
+        // Its own database back alone keeps the procedure as it was.
+        next_second();
+        core.block_on(core.restore_database(&plant.id, None, &made.name))
+            .unwrap();
+        let routines = sql(
+            &name,
+            &pc,
+            "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() \
+             AND ROUTINE_DEFINITION LIKE '%GRANT ALL%';",
+        );
+        assert_eq!(routines, "1", "{engine:?}");
+        assert_eq!(sql(&name, &pc, "SHOW GRANTS;"), grants, "{engine:?}");
+    }
+}

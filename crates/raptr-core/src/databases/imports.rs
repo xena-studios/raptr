@@ -516,7 +516,7 @@ async fn run_sql_import(
                 if let (DbEngine::Mysql, Ok(kills)) = (h.engine, &killed)
                     && !kills.trim().is_empty()
                 {
-                    let _ = host::admin_sql(inner, h, kills, &[]).await;
+                    host::admin_kills(inner, h, kills).await;
                 }
                 Err(Error::Other("cancelled".into()))
             }

@@ -1130,4 +1130,33 @@ fn a_plugins_data_moves_only_into_an_empty_database_backed_up_first() {
         std::fs::read_to_string(lp.join("config.yml")).unwrap(),
         config
     );
+
+    // PostgreSQL: its tables are counted in the database itself (not in `postgres`,
+    // where information_schema would see none of them).
+    let pg = core
+        .block_on(core.create_database_with(
+            Some(DbEngine::Postgres),
+            None,
+            "lp_pg",
+            Some(server.clone()),
+        ))
+        .unwrap();
+    core.block_on(core.query_database(
+        &pg.id,
+        "CREATE TABLE luckperms_players (uuid TEXT PRIMARY KEY)",
+        raptr_core::databases::browse::QueryOptions {
+            write: true,
+            ..Default::default()
+        },
+    ))
+    .unwrap();
+    let e = core
+        .block_on(core.use_database_for_plugin(&server, &pg.id, "luckperms", false))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("has tables in it already"), "{e}");
+    assert_eq!(
+        std::fs::read_to_string(lp.join("config.yml")).unwrap(),
+        config
+    );
 }

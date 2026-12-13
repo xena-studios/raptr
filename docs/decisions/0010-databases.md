@@ -72,9 +72,11 @@ data across. Backups, blueprints, the AI tools and (later) remote access cover t
   default settings connect without TLS (AdvancedBan's and LiteBans' `useSSL=false`)
   through old drivers (the server's MySQL Connector/J, LiteBans' 8.0.29). Native
   passwords work with every one of them; the live plugin test checks LuckPerms,
-  CoreProtect, Plan and AdvancedBan against MySQL 8.4. Only the 8.4 line, so no major moves: 9.x drops `mysql_native_password`.
+  CoreProtect, Plan and AdvancedBan against MySQL 8.4. Only the 8.4 line, so no major
+  moves: 9.x drops `mysql_native_password`.
   Its client has no `--sandbox`: Raptr runs it with `--skip-commands` and
-  `--skip-system-command` (only `delimiter` and `use` are left, which dumps need), so
+  `--skip-system-command` (only `delimiter`, which dumps need, and `\C` are left; `use`
+  goes to the server as SQL), so
   `system`, `\!`, `source` and `tee` in an imported file or the SQL editor never run.
 - **Networks.** Each host has its own container network (`raptr-db-<host>`), and a
   container server joins the networks of the hosts it's linked to, and no others. So an
@@ -209,6 +211,12 @@ data, its migration steps), like eggs, so adding one is a pull request without c
   `pg_dump -Fc`, and for Valkey `BGSAVE` then `valkey-cli --rdb -` streamed out. Run in
   the host's container, stored in Raptr's backup store with the same chunking, retention
   and destinations as server backups.
+- **One file per database** (as built, 2026-12-12): a MariaDB or MySQL host's backup
+  holds a `db-<database>.sql.gz` each, so one database goes back alone without cutting
+  a file apart (routines' bodies can hold any line, `-- Current Database:` too). An
+  older backup's single `dump.sql.gz` is still read: whole for the host, and for one
+  database only when its markers are the host's databases, each once, in the order
+  Raptr dumps them; otherwise it's refused.
 - **A host's own schedule**: daily by default, keep 7, and "Back up now". Always one
   before an update, a restore, a delete (kept 30 days) and a password-free export.
 - **Lost data noticed.** Each host remembers its volume's identity. If the volume is gone

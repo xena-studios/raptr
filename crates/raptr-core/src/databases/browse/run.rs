@@ -14,8 +14,8 @@
 //!
 //! - **MariaDB** reads the SQL from stdin, with `--sandbox` (no commands that reach
 //!   files or a shell) and `--local-infile=0`. **MySQL**'s client has no sandbox: its own
-//!   commands are off instead (`--skip-commands`, `--skip-system-command`), all but
-//!   `delimiter` and `use`.
+//!   commands are off instead (`--skip-commands`, `--skip-system-command`): only
+//!   `delimiter` and `\C` stay, and `use` goes to the server as SQL.
 //! - **PostgreSQL** gets each statement as its own `-c` argument: `psql` sends a `-c`
 //!   that isn't a backslash command to the server as it is, so its own lexer (and its
 //!   backslash commands, variables and `\gexec`) never sees the SQL. A statement that
@@ -755,7 +755,7 @@ async fn end_connection(inner: &Inner, t: &Target, connection: Option<u64>, app_
     if let (true, None, Ok(kills)) = (t.host.engine.mysql_like(), connection, &ended)
         && !kills.trim().is_empty()
     {
-        let _ = host::admin_sql(inner, &t.host, kills, &[]).await;
+        host::admin_kills(inner, &t.host, kills).await;
     }
     if let Err(e) = ended {
         tracing::warn!("couldn't end a query that ran too long: {e}");

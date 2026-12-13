@@ -447,9 +447,7 @@ pub(crate) async fn remove(inner: &Arc<Inner>, id: &str) -> Result<()> {
                 if h.engine == DbEngine::Mysql {
                     let kill = engines::kill_user_sql(h.engine, &r.user);
                     let kills = host::admin_sql(inner, &h, &kill, &[]).await?;
-                    if !kills.trim().is_empty() {
-                        let _ = host::admin_sql(inner, &h, &kills, &[]).await;
-                    }
+                    host::admin_kills(inner, &h, &kills).await;
                 }
             }
             None => rewrite_users(inner, &h, "remove the read-only user").await?,

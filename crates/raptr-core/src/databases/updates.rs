@@ -589,16 +589,17 @@ pub(crate) async fn check(inner: &Inner, id: &str) -> Result<String> {
             }
             text
         }
-        // `CHECK TABLE` of each table, as the SQL printed them.
+        // `CHECK TABLE` of each table, its name read as hex and quoted by Raptr.
         DbEngine::Mysql if !databases.is_empty() => {
-            let checks = engines::check_sql(h.engine, &databases);
-            let tables = host::admin_sql(inner, &h, &checks, &[])
+            let list = engines::check_sql(h.engine, &databases);
+            let listed = host::admin_sql(inner, &h, &list, &[])
                 .await
                 .map_err(|e| failed(e.to_string()))?;
-            if tables.trim().is_empty() {
+            let checks = engines::check_tables_sql(&listed);
+            if checks.is_empty() {
                 String::new()
             } else {
-                host::admin_sql(inner, &h, &tables, &[])
+                host::admin_sql(inner, &h, &checks, &[])
                     .await
                     .map_err(|e| failed(e.to_string()))?
             }

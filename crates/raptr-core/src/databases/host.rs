@@ -1093,6 +1093,35 @@ pub(crate) async fn admin_sql(
     admin_sql_as(inner, host, sql, hide, &users).await
 }
 
+/// Runs the `KILL`s MariaDB's or MySQL's SQL printed (one a line), every one even when
+/// an earlier connection has closed meanwhile (`Unknown thread id`): the client's
+/// `--force` goes on past errors. Whatever's left is said in the log only.
+pub(crate) async fn admin_kills(inner: &Inner, host: &DbHost, kills: &str) {
+    if kills.trim().is_empty() {
+        return;
+    }
+    let run = async {
+        let docker = docker::connect().await?;
+        let name = docker_name(&inner.paths, &host.id);
+        let mut cmd = engines::admin_command(host.engine);
+        cmd.push("--force".into());
+        db::exec_within(
+            ADMIN_LIMIT,
+            &docker,
+            &name,
+            &cmd,
+            Input::Bytes(kills.as_bytes()),
+            Output::Keep,
+        )
+        .await
+    };
+    match run.await {
+        Ok(out) if out.ok() || out.stderr.contains("1094") => {}
+        Ok(out) => tracing::debug!("ending connections: {}", out.stderr.trim()),
+        Err(e) => tracing::debug!("ending connections: {e}"),
+    }
+}
+
 /// [`admin_sql`], signed in (Valkey) as the first of `users` rather than as the host's
 /// users are saved now (a password that's being changed).
 async fn admin_sql_as(

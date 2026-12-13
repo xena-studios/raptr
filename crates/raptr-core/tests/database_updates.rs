@@ -195,7 +195,8 @@ fn mariadb_patch_update_rollback_major_move_and_go_back() {
         "mariadb",
         &db.id,
         &paths,
-        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT) ENGINE=InnoDB; INSERT INTO t VALUES (1, 'one'), (2, 'two');",
+        "CREATE TABLE t (id INT PRIMARY KEY, v TEXT) ENGINE=InnoDB; INSERT INTO t VALUES (1, 'one'), (2, 'two'); \
+         CREATE TABLE `back\\slash` (id INT); CREATE TABLE `new\nline\ttab` (id INT);",
     );
     let u = core.db_host_updates("mariadb").unwrap();
     assert_eq!(u.running, "11.4.13");
@@ -308,6 +309,15 @@ fn mysql_patch_update_and_rollback() {
         &paths,
         "CREATE TABLE t (id INT PRIMARY KEY, v TEXT) ENGINE=InnoDB; INSERT INTO t VALUES (1, 'one'), (2, 'two');",
     );
+    // Tables whose names hold a backslash, a tab and a line break still check clean.
+    insert(
+        e,
+        &core,
+        "mysql",
+        &db.id,
+        &paths,
+        "CREATE TABLE `back\\slash` (id INT); CREATE TABLE `new\nline\ttab` (id INT);",
+    );
     let u = core.db_host_updates("mysql").unwrap();
     assert_eq!(u.running, "8.4.10");
     assert_eq!(u.patch.as_deref(), Some("8.4.11"));
@@ -334,7 +344,7 @@ fn mysql_patch_update_and_rollback() {
         .unwrap()
         .steps;
     assert!(
-        steps.iter().any(|s| s.ends_with("1 table check clean")),
+        steps.iter().any(|s| s.ends_with("3 tables check clean")),
         "{steps:?}"
     );
     let h = host_of(&core, "mysql");

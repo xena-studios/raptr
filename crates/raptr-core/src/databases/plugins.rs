@@ -1447,15 +1447,14 @@ async fn before_moving(
     let result = async {
         super::host::start_locked(inner, &d.host, &|line| tracing::debug!("{line}")).await?;
         let h = super::host::host(inner, &d.host)?;
-        let sql = format!(
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = {};\n",
-            super::engines::quote_str(&d.name)
-        );
-        let tables: u64 = super::host::admin_sql(inner, &h, &sql, &[])
-            .await?
-            .trim()
-            .parse()
-            .unwrap_or(u64::MAX);
+        let tables: u64 = match super::engines::table_count_sql(h.engine, &d.name) {
+            Some(sql) => super::host::admin_sql(inner, &h, &sql, &[])
+                .await?
+                .trim()
+                .parse()
+                .unwrap_or(u64::MAX),
+            None => 0,
+        };
         if tables > 0 {
             return Err(Error::InvalidState(format!(
                 "{} has tables in it already, and moving {its} data into it would replace \

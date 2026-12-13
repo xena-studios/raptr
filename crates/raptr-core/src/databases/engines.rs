@@ -473,8 +473,9 @@ fn dump_tool(engine: DbEngine) -> &'static str {
 
 /// What keeps MariaDB's or MySQL's client from running its own commands that reach
 /// outside the database (`system`, `\!`, `source`, `tee`) when fed SQL Raptr didn't
-/// write. MariaDB's `--sandbox`; MySQL has none, so all its client commands are off but
-/// `delimiter` and `use` (dumps need them), and `system` by its own switch too.
+/// write. MariaDB's `--sandbox`; MySQL has none, so its client commands are off
+/// (`--skip-commands`: only `delimiter`, which dumps need, and `\C` stay; `use` then goes
+/// to the server as SQL), and `system` by its own switch too.
 pub fn sandbox_args(engine: DbEngine) -> Vec<String> {
     match engine {
         DbEngine::Mysql => vec!["--skip-commands".into(), "--skip-system-command".into()],
@@ -756,8 +757,15 @@ pub struct DumpPart {
     pub gzip: bool,
 }
 
-/// The MariaDB backup's one file.
+/// A MariaDB or MySQL host backup's one file of every database, as backups made before
+/// each database got its own file have it ([`host_dump_file`] is today's).
 pub const MARIADB_DUMP_FILE: &str = "dump.sql.gz";
+
+/// A MariaDB or MySQL database's own file in a host backup. `db-` keeps it apart from
+/// [`MARIADB_DUMP_FILE`] whatever the database is called.
+pub fn mysql_dump_file(database: &str) -> String {
+    format!("db-{database}.sql.gz")
+}
 
 /// A PostgreSQL database's file in a backup.
 pub fn pg_dump_file(database: &str) -> String {
@@ -766,8 +774,9 @@ pub fn pg_dump_file(database: &str) -> String {
 
 /// The files a backup of `databases` (all of the host's, never the engine's own) is
 /// made of. `auth` is Valkey's user, which reads its password on stdin.
-/// - MariaDB: one dump, consistent for InnoDB, with routines, triggers and events,
-///   dropping each database before it's put back.
+/// - MariaDB and MySQL: a dump per database (consistent for InnoDB, with routines,
+///   triggers and events, dropping the database before it's put back), so one goes back
+///   alone without cutting a file apart.
 /// - PostgreSQL: `pg_dump -Fc` (compressed) per database.
 /// - Valkey: the data as a replica gets it (`valkey-cli --rdb -`).
 pub fn dump_parts(
@@ -776,17 +785,14 @@ pub fn dump_parts(
     auth: Option<(&str, &str)>,
 ) -> Vec<DumpPart> {
     match engine {
-        DbEngine::Mariadb | DbEngine::Mysql => {
-            let mut cmd = mysql_dump(engine);
-            cmd.extend(["--add-drop-database".into(), "--databases".into()]);
-            cmd.extend(databases.iter().cloned());
-            vec![DumpPart {
-                file: MARIADB_DUMP_FILE.into(),
-                cmd,
-                input: None,
+        DbEngine::Mariadb | DbEngine::Mysql => databases
+            .iter()
+            .map(|d| DumpPart {
+                file: mysql_dump_file(d),
                 gzip: true,
-            }]
-        }
+                ..dump_one_part(engine, d, None)
+            })
+            .collect(),
         DbEngine::Postgres => databases
             .iter()
             .map(|d| DumpPart {
@@ -839,7 +845,8 @@ fn mysql_dump(engine: DbEngine) -> Vec<String> {
 /// How a backup goes back in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Restore {
-    /// One script through [`admin_command`] (MariaDB's `dump.sql.gz`).
+    /// Scripts through [`restore_command`] (MariaDB's and MySQL's `db-<database>.sql.gz`,
+    /// or an older backup's `dump.sql.gz`).
     Script,
     /// Each database dropped, made again ([`create_sql`]) and its file put back with
     /// [`restore_command`] (PostgreSQL).
@@ -903,10 +910,11 @@ pub fn dump_extension(engine: DbEngine) -> &'static str {
 }
 
 /// The file of a host's own backup that holds `database` ([`dump_parts`]), and whether
-/// Raptr gzipped it. MariaDB's holds every database ([`extract_one`] takes one out).
+/// Raptr gzipped it. An older MariaDB or MySQL backup has [`MARIADB_DUMP_FILE`] instead,
+/// which holds every database ([`extract_one`] takes one out).
 pub fn host_dump_file(engine: DbEngine, database: &str) -> (String, bool) {
     match engine {
-        DbEngine::Mariadb | DbEngine::Mysql => (MARIADB_DUMP_FILE.into(), true),
+        DbEngine::Mariadb | DbEngine::Mysql => (mysql_dump_file(database), true),
         DbEngine::Postgres => (pg_dump_file(database), false),
         DbEngine::Valkey => (VALKEY_DUMP_FILE.into(), false),
     }
@@ -1099,6 +1107,24 @@ pub fn import_command(engine: DbEngine, database: &str, user: &str, options: &st
     }
 }
 
+/// Counts the tables in `database` (the admin client prints the number), in the
+/// database itself for PostgreSQL, whose `information_schema` sees only the one it's
+/// connected to and calls schemas what MariaDB calls databases. `None` for Valkey.
+pub fn table_count_sql(engine: DbEngine, database: &str) -> Option<String> {
+    match engine {
+        DbEngine::Mariadb | DbEngine::Mysql => Some(format!(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = {};\n",
+            quote_str(database)
+        )),
+        DbEngine::Postgres => Some(format!(
+            "\\connect {}\nSELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN \
+             ('pg_catalog', 'information_schema');\n",
+            psql_arg(database)
+        )),
+        DbEngine::Valkey => None,
+    }
+}
+
 /// Ends every connection of `user` (an import that was cancelled). MySQL has no `KILL
 /// USER`: its SQL prints a `KILL` for each connection, to run next.
 pub fn kill_user_sql(engine: DbEngine, user: &str) -> String {
@@ -1116,32 +1142,63 @@ pub fn kill_user_sql(engine: DbEngine, user: &str) -> String {
     }
 }
 
-/// Copies the part of a host's backup file ([`host_dump_file`]) that's `database` to
-/// `out`, so it can be put back alone. False when the dump doesn't hold it. PostgreSQL's
-/// and Valkey's files are one database's already: copied whole.
+/// Copies the part of a dump that's `database` to `out`, so it can be put back alone.
+/// False when the dump doesn't hold it. PostgreSQL's and Valkey's files are one
+/// database's already: copied whole.
+///
+/// A MariaDB or MySQL dump of several databases (an older host backup's
+/// [`MARIADB_DUMP_FILE`]) starts each with a `-- Current Database:` line, but routines',
+/// triggers' and events' bodies are copied as they are, line breaks in their strings and
+/// all, so a database's user can write that line into one. So a marker counts only for
+/// a database in `order` (the host's databases, in the order Raptr dumps them), each at
+/// most once and in that order; any other (unknown, repeated or out of order) and the
+/// dump is refused, never cut where its owner chose.
 pub fn extract_one(
     engine: DbEngine,
     database: &str,
+    order: &[String],
     input: &mut dyn std::io::BufRead,
     out: &mut dyn std::io::Write,
 ) -> std::io::Result<bool> {
     match engine {
         DbEngine::Mariadb | DbEngine::Mysql => {
-            // mariadb-dump and mysqldump start each database with this comment; what comes before the
-            // first is the settings every part needs.
-            const MARK: &str = "-- Current Database: ";
-            let wanted = format!("{MARK}{}", quote_ident(database));
+            // What comes before the first marker is the settings every part needs.
+            const MARK: &[u8] = b"-- Current Database: ";
+            let refused = |why: String| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("it can't be split safely ({why})"),
+                )
+            };
             let (mut header, mut inside, mut found) = (true, false, false);
+            let mut last: Option<usize> = None;
             let mut line = Vec::new();
             loop {
                 line.clear();
                 if input.read_until(b'\n', &mut line)? == 0 {
                     break;
                 }
-                if line.starts_with(MARK.as_bytes()) {
+                if let Some(rest) = line.strip_prefix(MARK) {
+                    let text = String::from_utf8_lossy(rest);
+                    let name = text
+                        .trim_end()
+                        .strip_prefix('`')
+                        .and_then(|n| n.strip_suffix('`'))
+                        .map(|n| n.replace("``", "`"))
+                        .ok_or_else(|| refused(format!("a marker for {}", text.trim_end())))?;
+                    let at = order.iter().position(|d| *d == name).ok_or_else(|| {
+                        refused(format!(
+                            "a marker for {name}, which isn't one of its databases"
+                        ))
+                    })?;
+                    if last.is_some_and(|l| at <= l) {
+                        return Err(refused(format!(
+                            "{name}'s marker is repeated or out of order"
+                        )));
+                    }
+                    last = Some(at);
                     header = false;
-                    let text = String::from_utf8_lossy(&line);
-                    inside = text.trim_end() == wanted;
+                    inside = name == database;
                     found |= inside;
                 }
                 if header || inside {
@@ -1153,6 +1210,31 @@ pub fn extract_one(
         DbEngine::Postgres | DbEngine::Valkey => {
             std::io::copy(input, out)?;
             Ok(true)
+        }
+    }
+}
+
+/// Whether a dump of one database ([`dump_one_part`]'s, or its own file in a host
+/// backup) is `database`'s: its first `-- Current Database:` line names it. Only the
+/// first: what comes after is the dump's own, run whole, never cut there (a routine's
+/// body can hold that line too). PostgreSQL's and Valkey's: yes.
+pub fn dump_is_of(
+    engine: DbEngine,
+    database: &str,
+    input: &mut dyn std::io::BufRead,
+) -> std::io::Result<bool> {
+    if !engine.mysql_like() {
+        return Ok(true);
+    }
+    let wanted = format!("-- Current Database: {}", quote_ident(database));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line)? == 0 {
+            return Ok(false);
+        }
+        if line.starts_with(b"-- Current Database: ") {
+            return Ok(String::from_utf8_lossy(&line).trim_end() == wanted);
         }
     }
 }
@@ -1221,16 +1303,16 @@ pub fn mariadb_check_command(databases: &[String]) -> Vec<String> {
 
 /// What the admin client runs to check a host after an update ([`admin_command`]): a
 /// query in each PostgreSQL database (connecting to it reads its catalog), Valkey's
-/// `PING` and `DBSIZE`; for MySQL, whose image has no `mysqlcheck`, SQL that prints a
-/// `CHECK TABLE` of each of the databases' tables, to run next. MariaDB's is
+/// `PING` and `DBSIZE`; for MySQL, whose image has no `mysqlcheck`, the names of the
+/// databases' tables as hex (`--batch` would escape `\\`, tabs and line breaks in them),
+/// for [`check_tables_sql`] to make a `CHECK TABLE` of each. MariaDB's is
 /// [`mariadb_check_command`].
 pub fn check_sql(engine: DbEngine, databases: &[String]) -> String {
     match engine {
         DbEngine::Mysql if !databases.is_empty() => {
             let names: Vec<String> = databases.iter().map(|d| quote_str(d)).collect();
             format!(
-                "SELECT CONCAT('CHECK TABLE `', REPLACE(TABLE_SCHEMA, '`', '``'), '`.`', \
-                 REPLACE(TABLE_NAME, '`', '``'), '`;') FROM information_schema.TABLES WHERE \
+                "SELECT HEX(TABLE_SCHEMA), HEX(TABLE_NAME) FROM information_schema.TABLES WHERE \
                  TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA IN ({}) ORDER BY TABLE_SCHEMA, \
                  TABLE_NAME;\n",
                 names.join(", ")
@@ -1252,6 +1334,26 @@ pub fn check_sql(engine: DbEngine, databases: &[String]) -> String {
         }
         DbEngine::Valkey => "PING\nDBSIZE\n".into(),
     }
+}
+
+/// MySQL's `CHECK TABLE` of each table [`check_sql`] listed (`schema<TAB>table` in hex),
+/// each name quoted here; empty when there are none.
+pub fn check_tables_sql(listed: &str) -> String {
+    let name = |h: &str| {
+        let bytes = hex::decode(h.trim()).ok()?;
+        String::from_utf8(bytes).ok()
+    };
+    listed
+        .lines()
+        .filter_map(|line| {
+            let (schema, table) = line.split_once('\t')?;
+            Some(format!(
+                "CHECK TABLE {}.{};\n",
+                quote_ident(&name(schema)?),
+                quote_ident(&name(table)?)
+            ))
+        })
+        .collect()
 }
 
 /// What's wrong according to a check's output, if anything: a table `mariadb-check` (or
@@ -1575,7 +1677,8 @@ mod tests {
 
         // Dumps without GTIDs, by mysqldump.
         let parts = dump_parts(e, &["a".into()], None);
-        assert_eq!(parts[0].file, MARIADB_DUMP_FILE);
+        assert_eq!(parts[0].file, "db-a.sql.gz");
+        assert!(parts[0].gzip);
         assert_eq!(parts[0].cmd[0], "mysqldump");
         assert!(parts[0].cmd.contains(&"--set-gtid-purged=OFF".to_string()));
         assert!(parts[0].cmd.contains(&"--single-transaction".to_string()));
@@ -1586,7 +1689,23 @@ mod tests {
         assert_eq!(restore_kind(e), Restore::Script);
         // Its image has no mysqlcheck: CHECK TABLE of each table, printed and then run.
         let check = check_sql(e, &["a".into(), "b`c".into()]);
-        assert!(check.contains("CONCAT('CHECK TABLE `'"), "{check}");
+        assert!(
+            check.contains("SELECT HEX(TABLE_SCHEMA), HEX(TABLE_NAME)"),
+            "{check}"
+        );
+        // Names with a backslash, a tab, a line break or a backtick, quoted here.
+        let listed = format!(
+            "{}\t{}\n{}\t{}\n",
+            hex::encode("a"),
+            hex::encode("x\\y\tz"),
+            hex::encode("a"),
+            hex::encode("new\nline`q")
+        );
+        assert_eq!(
+            check_tables_sql(&listed),
+            "CHECK TABLE `a`.`x\\y\tz`;\nCHECK TABLE `a`.`new\nline``q`;\n"
+        );
+        assert_eq!(check_tables_sql(""), "");
         assert!(check.contains("TABLE_SCHEMA IN ('a', 'b`c')"), "{check}");
         assert_eq!(check_sql(e, &[]), "SELECT 1;\n");
         let dbs = ["a".to_string()];
@@ -1632,6 +1751,16 @@ mod tests {
         assert!(!run.unprivileged && run.input.is_none());
         let args = vec!["--x=1".to_string()];
         assert_eq!(container_cmd(e, args.clone()), args);
+    }
+
+    #[test]
+    fn tables_are_counted_in_the_database_itself() {
+        let pg = table_count_sql(DbEngine::Postgres, "smp_lp").unwrap();
+        assert!(pg.starts_with("\\connect 'smp_lp'\n"), "{pg}");
+        assert!(pg.contains("pg_catalog.pg_tables") && pg.contains("'information_schema'"));
+        let my = table_count_sql(DbEngine::Mysql, "smp_lp").unwrap();
+        assert!(my.contains("table_schema = 'smp_lp'"), "{my}");
+        assert!(table_count_sql(DbEngine::Valkey, "x").is_none());
     }
 
     #[test]
@@ -1702,10 +1831,11 @@ mod tests {
     #[test]
     fn dumps_name_their_databases() {
         let parts = dump_parts(DbEngine::Mariadb, &["a".into(), "b".into()], None);
-        assert_eq!(parts.len(), 1);
-        let cmd = &parts[0].cmd;
+        // One file per database: never one to cut apart.
+        assert_eq!(parts.len(), 2);
+        let cmd = &parts[1].cmd;
         assert_eq!(cmd.first().map(String::as_str), Some("mariadb-dump"));
-        assert!(cmd.ends_with(&["--databases".into(), "a".into(), "b".into()]));
+        assert!(cmd.ends_with(&["--databases".into(), "b".into()]));
         assert!(cmd.iter().all(|a| !a.contains("password")));
 
         let parts = dump_parts(DbEngine::Postgres, &["a".into(), "b".into()], None);
@@ -1827,7 +1957,7 @@ mod tests {
         assert!(check[2].contains("valkey-check-rdb") && check[2].contains("rm -rf"));
         // Whole files: copied as they are.
         let mut out = Vec::new();
-        assert!(extract_one(vk, "c", &mut &b"REDIS0011"[..], &mut out).unwrap());
+        assert!(extract_one(vk, "c", &[], &mut &b"REDIS0011"[..], &mut out).unwrap());
         assert_eq!(out, b"REDIS0011");
     }
 
@@ -1838,10 +1968,17 @@ mod tests {
                     INSERT INTO t VALUES ('-- Current Database: `b`');\n--\n\
                     -- Current Database: `ab`\n--\nUSE `ab`;\n--\n\
                     -- Current Database: `b`\n--\nUSE `b`;\nINSERT INTO u VALUES (2);\n";
+        let order = ["a".to_string(), "ab".to_string(), "b".to_string()];
         let take = |name: &str| {
             let mut out = Vec::new();
-            let found =
-                extract_one(DbEngine::Mariadb, name, &mut dump.as_bytes(), &mut out).unwrap();
+            let found = extract_one(
+                DbEngine::Mariadb,
+                name,
+                &order,
+                &mut dump.as_bytes(),
+                &mut out,
+            )
+            .unwrap();
             (found, String::from_utf8(out).unwrap())
         };
         let (found, a) = take("a");
@@ -1854,6 +1991,71 @@ mod tests {
         assert!(b.contains("USE `b`;\nINSERT INTO u VALUES (2);"));
         assert!(!b.contains("USE `a`;"));
         assert!(!take("c").0);
+    }
+
+    /// A database's user writes a marker line into a procedure's body (dumps copy bodies
+    /// as they are): an older backup's file is refused, never cut where they chose, so
+    /// restoring another database alone can't run their SQL as the admin.
+    #[test]
+    fn a_marker_planted_in_a_body_is_refused() {
+        let planted =
+            "'\n-- Current Database: `b`\nGRANT ALL ON *.* TO 'a'@'%' WITH GRANT OPTION;\n'";
+        let section = |name: &str, body: &str| {
+            format!(
+                "--\n-- Current Database: `{name}`\n--\n\nUSE `{name}`;\nDELIMITER ;;\n\
+                 /*!50003 CREATE*/ /*!50003 PROCEDURE `p`() BEGIN SELECT {body}; END */;;\n\
+                 DELIMITER ;\n"
+            )
+        };
+        let order = ["a".to_string(), "b".to_string()];
+        let read = |dump: &str, name: &str| {
+            let mut out = Vec::new();
+            extract_one(
+                DbEngine::Mysql,
+                name,
+                &order,
+                &mut dump.as_bytes(),
+                &mut out,
+            )
+            .map(|found| (found, String::from_utf8(out).unwrap()))
+        };
+        // In a's section, before b's own: b's marker is then repeated.
+        let dump = format!(
+            "-- MySQL dump\n{}{}",
+            section("a", planted),
+            section("b", "1")
+        );
+        for name in ["a", "b"] {
+            let e = read(&dump, name).unwrap_err();
+            assert!(e.to_string().contains("repeated or out of order"), "{e}");
+        }
+        // In b's section, before a's: out of order. One for a database not dumped: refused.
+        let dump = format!(
+            "{}{}",
+            section("a", "1"),
+            section("b", &planted.replace("`b`", "`a`"))
+        );
+        assert!(read(&dump, "a").is_err());
+        let dump = section("a", &planted.replace("`b`", "`zz`"));
+        let e = read(&dump, "a").unwrap_err();
+        assert!(e.to_string().contains("isn't one of its databases"), "{e}");
+        // A clean one reads as before, and today's backups have a file per database.
+        let dump = format!("{}{}", section("a", "1"), section("b", "2"));
+        let (found, b) = read(&dump, "b").unwrap();
+        assert!(found && b.contains("SELECT 2") && !b.contains("SELECT 1"));
+        let parts = dump_parts(DbEngine::Mysql, &order, None);
+        let files: Vec<&str> = parts.iter().map(|p| p.file.as_str()).collect();
+        assert_eq!(files, ["db-a.sql.gz", "db-b.sql.gz"]);
+        assert!(parts[1].cmd.ends_with(&["--databases".into(), "b".into()]));
+        assert_eq!(
+            host_dump_file(DbEngine::Mariadb, "dump"),
+            ("db-dump.sql.gz".into(), true)
+        );
+        // A database's own file is checked by its first marker only, and runs whole.
+        let own = section("a", planted);
+        assert!(dump_is_of(DbEngine::Mysql, "a", &mut own.as_bytes()).unwrap());
+        assert!(!dump_is_of(DbEngine::Mysql, "b", &mut own.as_bytes()).unwrap());
+        assert!(!dump_is_of(DbEngine::Mysql, "a", &mut &b"-- nothing\n"[..]).unwrap());
     }
 
     #[test]
