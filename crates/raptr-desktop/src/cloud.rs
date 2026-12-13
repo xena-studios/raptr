@@ -177,7 +177,11 @@ impl Cloud {
         body: Option<Value>,
     ) -> Result<Value, CloudFailure> {
         if !path.starts_with("/v1/") || path.contains("..") {
-            return Err(CloudFailure::new(400, "bad_request", "Not a Raptr Cloud path."));
+            return Err(CloudFailure::new(
+                400,
+                "bad_request",
+                "Not a Raptr Cloud path.",
+            ));
         }
         let method = match method {
             "GET" => reqwest::Method::GET,
@@ -505,7 +509,11 @@ async fn session(
     ever_up: &mut bool,
 ) -> Ending {
     let token = match cloud
-        .request("POST", &format!("/v1/machines/{}/token", r.id), Some(json!({})))
+        .request(
+            "POST",
+            &format!("/v1/machines/{}/token", r.id),
+            Some(json!({})),
+        )
         .await
     {
         Ok(t) => t,
@@ -657,9 +665,8 @@ async fn serve(
     r.sync_subscription();
 
     let (renewed_tx, mut renewed) = mpsc::unbounded_channel::<Result<(String, u64), ()>>();
-    let renew_at = |life: u64| {
-        tokio::time::Instant::now() + Duration::from_secs((life * 4 / 5).max(5))
-    };
+    let renew_at =
+        |life: u64| tokio::time::Instant::now() + Duration::from_secs((life * 4 / 5).max(5));
     let renew = tokio::time::sleep_until(renew_at(lifetime));
     tokio::pin!(renew);
     let mut ping = tokio::time::interval(PING_EVERY);
@@ -815,7 +822,11 @@ pub fn cloud_set_url(
     url: String,
 ) -> Result<(), RpcFailure> {
     let url = url.trim().trim_end_matches('/').to_string();
-    let url = if url.is_empty() { DEFAULT_URL.to_string() } else { url };
+    let url = if url.is_empty() {
+        DEFAULT_URL.to_string()
+    } else {
+        url
+    };
     if !(url.starts_with("https://") || url.starts_with("http://"))
         || url.contains(char::is_whitespace)
     {
@@ -960,7 +971,10 @@ pub async fn cloud_sign_out(
     remotes: State<'_, Remotes>,
 ) -> Result<(), CloudFailure> {
     if cloud.signed_in() {
-        match cloud.request("POST", "/v1/auth/logout", Some(json!({}))).await {
+        match cloud
+            .request("POST", "/v1/auth/logout", Some(json!({})))
+            .await
+        {
             Ok(_) => {}
             // Already signed out there; carry on here.
             Err(e) if e.status == 401 => {}
@@ -1012,13 +1026,22 @@ mod tests {
 
     #[test]
     fn closes_read_as_the_web_app_reads_them() {
-        assert!(matches!(close_ending(4003, "", Duration::ZERO), Ending::Stop(_)));
-        assert!(matches!(close_ending(4004, "", Duration::ZERO), Ending::Stop(_)));
+        assert!(matches!(
+            close_ending(4003, "", Duration::ZERO),
+            Ending::Stop(_)
+        ));
+        assert!(matches!(
+            close_ending(4004, "", Duration::ZERO),
+            Ending::Stop(_)
+        ));
         assert!(matches!(
             close_ending(4010, "", Duration::ZERO),
             Ending::Retry { away: true, .. }
         ));
-        assert!(matches!(close_ending(1000, "idle", Duration::ZERO), Ending::Idle));
+        assert!(matches!(
+            close_ending(1000, "idle", Duration::ZERO),
+            Ending::Idle
+        ));
         assert!(matches!(
             close_ending(1006, "", Duration::ZERO),
             Ending::Retry { away: false, .. }

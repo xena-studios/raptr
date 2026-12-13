@@ -157,7 +157,9 @@ impl Remotes {
         let task = r.clone();
         if is_cloud(id) {
             let cloud = self.cloud.clone();
-            tauri::async_runtime::spawn(async move { crate::cloud::supervise(task, cloud, app).await });
+            tauri::async_runtime::spawn(
+                async move { crate::cloud::supervise(task, cloud, app).await },
+            );
         } else {
             let paths = self.paths.clone();
             tauri::async_runtime::spawn(async move { supervise(task, paths, app).await });
