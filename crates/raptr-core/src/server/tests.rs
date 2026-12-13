@@ -71,6 +71,39 @@ fn only_one_install_at_a_time_and_it_can_be_cancelled() {
 }
 
 #[test]
+fn a_leftover_process_must_be_ended_before_restore_delete_or_reinstall() {
+    let (_dir, core) = core_with_server();
+    core.inner.set_state("s", ServerState::Crashed, None);
+    core.inner.mark_leftover("s");
+    for err in [
+        core.inner
+            .claim_stopped("s", "Restoring a backup…", "stop first")
+            .unwrap_err(),
+        core.inner.begin_install("s").unwrap_err(),
+        core.inner.check_no_leftover("s").unwrap_err(),
+    ] {
+        assert!(err.to_string().contains("End it first"), "{err}");
+    }
+    assert!(core.server("s").unwrap().busy.is_none());
+}
+
+#[test]
+fn a_backup_cant_be_deleted_while_a_restore_reads_it() {
+    let (_dir, core) = core_with_server();
+    core.inner
+        .set_busy("s", Some("Restoring a backup…".into()))
+        .unwrap();
+    for err in [
+        core.block_on(core.delete_backup("s", "2026-12-06_21-30-05"))
+            .unwrap_err(),
+        core.block_on(core.delete_backup_from("s", "2026-12-06_21-30-05", None))
+            .unwrap_err(),
+    ] {
+        assert!(err.to_string().contains("Wait until it's done"), "{err}");
+    }
+}
+
+#[test]
 fn deleting_claims_the_server_so_it_cant_start() {
     let (_dir, core) = core_with_server();
     core.inner

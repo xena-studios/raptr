@@ -246,9 +246,7 @@ impl Inner {
                 return Err(Error::InvalidState(format!("Wait until it's done: {busy}")));
             }
             if entry.leftover {
-                return Err(Error::InvalidState(
-                    "An earlier run of this server may still be running. End it first.".into(),
-                ));
+                return Err(Error::InvalidState(super::state::LEFTOVER.into()));
             }
             if !entry.state.can_start() {
                 return Err(Error::InvalidState(format!(

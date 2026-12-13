@@ -324,7 +324,8 @@ impl Core {
         remove_stale_staging(&self.inner.paths);
         self.inner.playit.take_ownership();
         let inner = &self.inner;
-        self.runtime.spawn(crate::schedules::scheduler(inner.clone()));
+        self.runtime
+            .spawn(crate::schedules::scheduler(inner.clone()));
         self.runtime.spawn(blueprint::watcher(inner.clone()));
         self.runtime.spawn(blueprint::dev_watcher(inner.clone()));
         // Database hosts' daily dumps (it does nothing while there are none).
