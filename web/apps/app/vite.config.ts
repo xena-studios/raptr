@@ -16,8 +16,8 @@ export default defineConfig({
   server: { port: 5173, strictPort: true },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: {
-    // The oldest web views Raptr supports: WebView2 (Chromium) and Safari 15 (macOS 12+).
-    target: platform === "windows" ? "chrome105" : "safari15",
+    // The oldest web views Raptr supports: WebView2 (Chromium) and Safari 15.4 (macOS 12.3+).
+    target: platform === "windows" ? "chrome105" : "safari15.4",
     minify: !debug,
     sourcemap: debug,
   },

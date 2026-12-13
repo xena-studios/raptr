@@ -24,7 +24,7 @@ Rules throughout:
 - **Formats freeze at 1.0, not before.** Until then the egg format, the protocol and the
   data folder change freely, with no migrations (0.x, no users). From 1.0 they're
   promises: versioned, with migrations.
-- Supported systems: macOS 12+ (Apple Silicon and Intel), Windows 10 (1809+) and 11,
+- Supported systems: macOS 12.3+ (Apple Silicon and Intel), Windows 10 (1809+) and 11,
   Linux x64 with WebKitGTK 4.1 (Ubuntu 22.04+, Debian 12+, Fedora 38+).
 
 ---

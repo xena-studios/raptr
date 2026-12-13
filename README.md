@@ -38,7 +38,7 @@ Download Raptr from [raptr.dev/download](https://raptr.dev/download/) or the
 
 | | |
 |---|---|
-| macOS 12+ | `raptr-macos-arm64.dmg` (Apple Silicon) or `raptr-macos-x64.dmg` (Intel) |
+| macOS 12.3+ | `raptr-macos-arm64.dmg` (Apple Silicon) or `raptr-macos-x64.dmg` (Intel) |
 | Windows 10 (1809+) / 11 | `raptr-windows-x64-setup.exe` |
 | Linux x64 (Ubuntu 22.04+, Debian 12+, Fedora 38+) | `raptr-linux-x64.deb` or `raptr-linux-x64.AppImage` |
 
