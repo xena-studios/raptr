@@ -3,7 +3,9 @@
 // claims the code, opens a session through the relay, runs the E2E handshake and calls
 // list_servers. Then teams: a second person invited as a viewer is refused power actions by
 // the engine and loses her live session the moment she's removed, and `raptr mcp --cloud`
-// with a viewer service account's API token offers only the tools it may use. Finally
+// with a viewer service account's API token offers only the tools it may use. A status-only
+// guest can't read the computer's files through blueprints, and an operator can't change
+// the files of a server that runs on the computer itself. Finally
 // `raptr unlink` takes the machine off the account.
 //
 // Slow (it starts wrangler), so it runs only with RAPTR_CLOUD_TESTS=1:
@@ -11,7 +13,7 @@
 // RAPTR_BIN names the raptr binary (default: target/debug/raptr), RAPTR_CLOUD_PORT the port
 // (default 5261).
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -159,6 +161,13 @@ console.log("Signed up with a passkey");
 // --- The engine ------------------------------------------------------------------------------
 
 const home = join(tmp, "raptr-home");
+// One server that runs on the computer itself ("native", the default), never installed or
+// started: enough for the engine to know it and refuse what a team member may not do there.
+mkdirSync(join(home, "servers/smp"), { recursive: true });
+writeFileSync(
+  join(home, "servers/smp/raptr.toml"),
+  'name = "smp"\nrecipe = "paper"\nversion = "1.21.4"\n',
+);
 const engineEnv = { ...process.env, RAPTR_HOME: home, RUST_LOG: "raptr_core=info" };
 const serve = spawn(raptr, ["serve"], { detached: true, stdio: "inherit", env: engineEnv });
 children.push(serve);
@@ -323,6 +332,55 @@ const after = await bea.api("GET", "/v1/machines");
 if (after.some((m: { id: string }) => m.id === machine.id))
   fail(`Bea still sees the machine: ${JSON.stringify(after)}`);
 console.log("Removing Bea closed her session at once");
+
+// --- A status-only guest can't read the computer's files through blueprints -----------------
+
+const secret = join(tmp, "secret.toml");
+writeFileSync(secret, 'password = "hunter2-not-for-guests"\nthis is not toml\n');
+const dan = await Person.signUp("Dan");
+const danInvite = await api("POST", `/v1/orgs/${personal.id}/invites`, {
+  role: "guest",
+  grants: [{ machine_id: machine.id, target: "server:smp", permissions: ["status"] }],
+});
+await dan.api("POST", `/v1/invites/${danInvite.token}/accept`);
+const guest = await openSession(dan);
+const guestList = await guest.call("list_servers");
+const seen = (guestList.result ?? []).map((x: { id: string }) => x.id);
+if (seen.join() !== "smp") fail(`a status-only guest's list_servers: ${JSON.stringify(guestList)}`);
+for (const params of [
+  { repo: tmp, path: "secret.toml" },
+  { repo: "/", path: secret.slice(1) },
+  { repo: `file://${tmp}`, path: "secret.toml" },
+]) {
+  const peek = await guest.call("blueprint_servers", params);
+  if (!peek.error) fail(`blueprint_servers on a local folder answered ${JSON.stringify(peek)}`);
+  if (JSON.stringify(peek).includes("hunter2"))
+    fail(`blueprint_servers leaked the file: ${JSON.stringify(peek)}`);
+}
+guest.ws.close();
+console.log("A status-only guest is refused blueprints from folders on the machine");
+
+// --- An operator can't change the files of a server that runs on the computer itself ---------
+
+const cal = await Person.signUp("Cal");
+const calInvite = await api("POST", `/v1/orgs/${personal.id}/invites`, { role: "operator" });
+await cal.api("POST", `/v1/invites/${calInvite.token}/accept`);
+const operator = await openSession(cal);
+const opList = await operator.call("list_servers");
+const smp = (opList.result ?? []).find((x: { id: string }) => x.id === "smp");
+if (smp?.native !== true) fail(`smp should be native: ${JSON.stringify(opList)}`);
+const write = await operator.call("write_file", {
+  id: "smp",
+  path: "plugins/evil.sh",
+  content: "echo hi",
+});
+if (write.error?.code !== -32004 || !write.error.message.includes("runs on the computer itself"))
+  fail(`an operator's write on a native server: ${JSON.stringify(write)}`);
+const canRead = await operator.call("list_files", { id: "smp" });
+if (canRead.error?.code === -32004)
+  fail(`an operator can't even read files: ${JSON.stringify(canRead)}`);
+operator.ws.close();
+console.log("An operator is refused file writes on a native server");
 
 // --- An API token for an AI tool: raptr mcp --cloud, with only its tools --------------------
 
