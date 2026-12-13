@@ -486,8 +486,9 @@ app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
    it; losing or changing it means re-linking every machine):
    `pnpm --filter @raptr/cloud keygen | pnpm --filter @raptr/cloud exec wrangler secret put LINK_SIGNING_KEY`.
 4. Routes: `api.raptr.dev` is the Worker's custom domain (`routes` in `wrangler.jsonc`,
-   created on first deploy); `app.raptr.dev` for the web app's static deploy (step 2's
-   client work).
+   created on first deploy); `app.raptr.dev` is the custom domain of the web app's
+   static-assets Worker `raptr-app` (`web/apps/app/wrangler.jsonc`, deployed from
+   `dist-web/` by the same workflow), attached by hand after its first deploy.
 5. GitHub secrets for `.github/workflows/cloud.yml`: `CLOUDFLARE_API_TOKEN` (a token with
    Workers Scripts, Workers Routes, D1 and Durable Objects edit rights on the account and
    zone) and `CLOUDFLARE_ACCOUNT_ID`. With both set, every push to `main` that touches
@@ -498,7 +499,9 @@ app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
 
 **Self-hosting:** the same steps on your own account and domains. Change `CLOUD_URL`,
 `APP_ORIGIN`, `RP_ID` and `routes` in `wrangler.jsonc`, then set the app's Cloud URL
-setting to yours. Raptr Cloud is AGPL-3.0.
+setting to yours. Build the web app for your Cloud (its CSP names the Cloud origin):
+`VITE_RAPTR_CLOUD_URL=https://cloud.example.com pnpm --filter @raptr/app build:web`, and
+change the name in `web/apps/app/wrangler.jsonc`. Raptr Cloud is AGPL-3.0.
 
 **Locally:** copy `web/apps/cloud/.dev.vars.example` to `.dev.vars`, fill in a key, and run
 `pnpm cloud` (wrangler dev on `http://localhost:8787`, with a local D1:

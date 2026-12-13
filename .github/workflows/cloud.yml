@@ -1,13 +1,18 @@
 name: Cloud deploy
 
-# Deploys Raptr Cloud (web/apps/cloud) to Cloudflare: D1 migrations, then the Worker.
+# Deploys Raptr Cloud (web/apps/cloud) to Cloudflare: D1 migrations, then the Worker; and
+# the web app (web/apps/app's build:web, app.raptr.dev) as static assets.
 # Runs only once the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets exist; until then
 # the gate job says so and the deploy is skipped. Checks and tests run in web.yml.
 # Owner checklist: docs/link-protocol.md, "Deploying".
 on:
   push:
     branches: [main]
-    paths: ["web/apps/cloud/**", ".github/workflows/cloud.yml"]
+    paths:
+      - "web/apps/cloud/**"
+      - "web/apps/app/**"
+      - "web/packages/**"
+      - ".github/workflows/cloud.yml"
   workflow_dispatch:
 
 permissions:
@@ -70,3 +75,8 @@ jobs:
       - name: Deploy the Worker
         working-directory: web/apps/cloud
         run: pnpm exec wrangler deploy
+      - name: Build and deploy the web app (app.raptr.dev)
+        run: |
+          pnpm --filter @raptr/tokens build
+          pnpm --filter @raptr/app build:web
+          pnpm --dir apps/cloud exec wrangler deploy -c ../app/wrangler.jsonc

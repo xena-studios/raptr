@@ -81,8 +81,8 @@ D1). To run your own:
    [docs/link-protocol.md](https://github.com/xena-studios/raptr/blob/main/docs/link-protocol.md#deploying)
    with your own Cloudflare account and domains.
 2. Point each Raptr app at it: **Settings → Raptr Cloud → Advanced → Raptr Cloud's
-   address**. Changing it signs you out of the old one. On a server, `raptr link` takes
-   the address too.
+   address**. Changing it signs you out of the old one. On a server, link it with
+   `raptr link --cloud https://cloud.example.com`.
 3. For the web app, build it for your Cloud, so its security policy allows it:
    `VITE_RAPTR_CLOUD_URL=https://cloud.example.com pnpm --filter @raptr/app build:web`,
    then serve `web/apps/app/dist-web` from your app domain.
