@@ -66,12 +66,34 @@ sessions close, and their next connection carries the new permissions.
 For a server people rely on, turn on **Settings → Protection → Protected** (owners and
 admins see it). Then:
 
-- only owners and admins can force stop, delete, restore a backup, reinstall or change its
-  version;
+- only owners and admins can force stop, delete, restore a backup, reset or delete a
+  world, delete a backup, reinstall, update, change its version or settings values, or
+  link and sync a blueprint;
+- schedules that start, stop, restart or update it are set up by owners and admins;
 - anyone starting, stopping or restarting it through Raptr Cloud says why in a few words,
   and the reason goes in its activity log.
 
 On the machine itself (or over SSH) you're its owner and nothing is asked.
+
+## Run a server you share in a container
+
+A server can run **on the computer itself** or **in a container** (Docker), which you pick
+when you make it. On the computer itself it runs as you, so anyone who can change its
+files or add-ons could run programs as you. So on those servers, only owners and admins
+can change files, install add-ons, change settings values or Java, change the version,
+update, reinstall or sync a blueprint. Everyone else sees: "This server runs on the
+computer itself. Team members who can change its files could run programs as you. Run it
+in a container to share it safely."
+
+They can still start and stop it, use the console, read files and make backups, as their
+role allows. **To share a server with an operator who edits its files, run it in a
+container.** In a container, roles and access work as described above.
+
+## Schedules
+
+A schedule does its steps later, so whoever saves or runs one needs the permission for
+each step: sending commands, starting and stopping, backups, updating. A schedule set up
+by someone keeps running after they leave; turn it off or delete it if you don't want it.
 
 ## Service accounts and API tokens
 
