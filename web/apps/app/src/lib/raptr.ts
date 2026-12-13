@@ -47,18 +47,21 @@ function webPrimary(local: Transport): Machines {
 }
 
 async function load(): Promise<Machines> {
-  if (!usingFake) {
-    if (inDesktop) {
-      // Rust runs every connection, Raptr Cloud's too.
-      const { tauriMachines } = await import("@raptr/protocol/tauri");
-      return tauriMachines();
-    }
-    const backend = await cloudBackend;
-    const cloud = new CloudMachines(backend.source as NonNullable<typeof backend.source>, {
-      appVersion,
-    });
-    return route(webPrimary(webLocal(appVersion)), cloud);
+  if (usingFake) return loadFake();
+  if (inDesktop) {
+    // Rust runs every connection, Raptr Cloud's too.
+    const { tauriMachines } = await import("@raptr/protocol/tauri");
+    return tauriMachines();
   }
+  const backend = await cloudBackend;
+  const cloud = new CloudMachines(backend.source as NonNullable<typeof backend.source>, {
+    appVersion,
+  });
+  return route(webPrimary(webLocal(appVersion)), cloud);
+}
+
+/** The made-up engines and Cloud (dev mode and e2e; never in the web app's build). */
+async function loadFake(): Promise<Machines> {
   const { FakeEngine, FakeMachines } = await import("@raptr/protocol/fake");
   const params = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   // `?machines` starts with the made-up machine "box" already added (dev mode).

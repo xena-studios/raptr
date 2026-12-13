@@ -52,6 +52,7 @@ export function webLocal(version: string): Transport {
             data_dir: "",
             methods: ["hello", "settings_get", "settings_set"],
             machine: { name: "browser", os: "web", arch: "" },
+            link_machine_id: null,
           };
         case "settings_get":
           return { data_dir: "", settings: load() };

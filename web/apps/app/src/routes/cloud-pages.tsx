@@ -8,14 +8,15 @@ import { Link, Navigate, useNavigate, useSearch } from "@tanstack/react-router";
 import { Cloud, Plus, Server } from "lucide-react";
 import type { ReactNode } from "react";
 import { ClaimCodeForm, DeviceApproval, SignIn } from "@/components/cloud";
-import { Loading } from "@/components/empty";
+import { Failed, Loading } from "@/components/empty";
 import { connectionText, MachineDot, openAddMachine } from "@/components/machines";
 import { ScreenHeader } from "@/components/page";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { useCloudMachines, useCloudMe } from "@/lib/cloud";
+import { cloudQ, useCloudMachines, useCloudMe } from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { isUp } from "@/lib/format";
 import { machineFor, useConnection } from "@/lib/machine";
+import { queryClient } from "@/lib/queries";
 
 /** A narrow page with a title, for the account pages. */
 function Page({ title, children }: { title: string; children: ReactNode }) {
@@ -31,9 +32,17 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** Cloud couldn't be asked who's signed in: say so, with a retry. */
+function Unreachable() {
+  const me = useQuery(cloudQ.me(), queryClient);
+  return <Failed error={me.error} retry={() => void me.refetch()} />;
+}
+
 /** Sign in first, then `children`. */
 function SignedIn({ why, children }: { why: string; children: ReactNode }) {
   const me = useCloudMe();
+  const failed = useQuery(cloudQ.me(), queryClient).isError;
+  if (failed) return <Unreachable />;
   if (me === undefined) return <Loading />;
   if (me === null)
     return (
@@ -85,7 +94,14 @@ export function DevicePage() {
 /** The web app's home: the account's machines and their servers, or signing in. */
 export function WebHome() {
   const me = useCloudMe();
+  const failed = useQuery(cloudQ.me(), queryClient).isError;
   const { list, ready } = useCloudMachines();
+  if (failed)
+    return (
+      <Page title="Raptr">
+        <Unreachable />
+      </Page>
+    );
   if (me === undefined || (me && !ready))
     return (
       <div className="p-8">

@@ -67,6 +67,8 @@ export class LineTransport implements Transport {
     done.catch((error: unknown) => {
       // Asked again at the next change (or after a reconnect).
       if (this.asked === key) this.asked = null;
+      // The connection went meanwhile: nothing to say.
+      if (!this.connected()) return;
       console.warn(`couldn't ${filter ? "subscribe to" : "unsubscribe from"} events`, error);
     });
   }

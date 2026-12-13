@@ -14,6 +14,17 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
+/** Opens Settings at a section from the sidebar. (Flags like `?cloud` sit before the
+ *  hash, and the router would read them into a hash's own query, so tests click.) */
+async function openSettings(page: Page, section: string) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Settings" })
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("button", { name: section })
+    .click();
+}
+
 async function signIn(page: Page) {
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Sign in with a passkey" }).click();
@@ -68,23 +79,30 @@ test("revoke another device, then sign out", async ({ page }) => {
   await signIn(page);
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Remove Ada's iPhone" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
-  await expect(settings.getByRole("list", { name: "Devices" }).getByText("Ada's iPhone")).toHaveCount(
-    0,
-  );
+  await page
+    .getByRole("dialog", { name: "Remove Ada's iPhone?" })
+    .getByRole("button", { name: "Remove" })
+    .click();
+  await expect(
+    settings.getByRole("list", { name: "Devices" }).getByText("Ada's iPhone"),
+  ).toHaveCount(0);
   await settings.getByRole("button", { name: "Sign out" }).first().click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
+  await page
+    .getByRole("dialog", { name: "Sign out of Raptr Cloud?" })
+    .getByRole("button", { name: "Sign out" })
+    .click();
   await expect(settings.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("navigation", { name: "Servers" }).getByText("friends-box")).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByRole("navigation", { name: "Servers" }).getByText("friends-box"),
+  ).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
 test("add a machine with a code from Raptr Cloud", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/?cloud#/?settings=machines");
+  await page.goto("/?cloud#/");
+  await openSettings(page, "Machines");
   await page.getByRole("button", { name: "Add a machine" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a machine" });
   await dialog.getByRole("tab", { name: "With a code from Raptr Cloud" }).click();
@@ -107,7 +125,8 @@ test("add a machine with a code from Raptr Cloud", async ({ page }) => {
 
 test("link this computer in one click", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/?cloud#/?settings=cloud");
+  await page.goto("/?cloud#/");
+  await openSettings(page, "Raptr Cloud");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByText("Not linked.")).toBeVisible();
   await settings.getByRole("button", { name: "Link this computer" }).click();
@@ -118,9 +137,12 @@ test("link this computer in one click", async ({ page }) => {
   await expect(nav.getByRole("region", { name: "friends-box" })).toBeVisible();
   await expect(nav.getByRole("region", { name: "studio" })).toHaveCount(0);
   // Unlink.
-  await page.goto("/?cloud#/?settings=cloud");
+  await openSettings(page, "Raptr Cloud");
   await settings.getByRole("button", { name: "Unlink" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Unlink" }).click();
+  await page
+    .getByRole("dialog", { name: "Unlink this computer?" })
+    .getByRole("button", { name: "Unlink" })
+    .click();
   await expect(settings.getByText("Not linked.")).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -195,8 +217,11 @@ test.describe("on a phone", () => {
     await expect(page.getByText("server.properties").first()).toBeVisible();
     await fits(page);
     // Settings, at phone width.
-    await page.goto("/?web&cloud#/?settings=cloud");
-    await expect(page.getByRole("dialog", { name: "Settings" }).getByText("Signed in as Ada")).toBeVisible();
+    await page.getByRole("button", { name: "Show the sidebar" }).click();
+    await openSettings(page, "Raptr Cloud");
+    await expect(
+      page.getByRole("dialog", { name: "Settings" }).getByText("Signed in as Ada"),
+    ).toBeVisible();
     await fits(page);
     expect(errors).toEqual([]);
   });

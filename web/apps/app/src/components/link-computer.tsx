@@ -4,7 +4,7 @@
 // and the engine, polling, finishes on its own (a link_changed event, which lib/live.ts
 // turns into a fresh link_status). The engine's own
 // `raptr link` does the same with the code typed in by hand.
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Link2, Unlink } from "lucide-react";
 import { useState } from "react";
 import { useConfirm } from "@/components/confirm";
@@ -16,19 +16,9 @@ import { message } from "@/lib/errors";
 import { q, queryClient } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
 
-export interface LinkStatus {
-  linked: boolean;
-  machine_id: string | null;
-  cloud_url: string | null;
-  connected: boolean;
-  pending: { code: string; verification_uri_complete: string; expires_at: number } | null;
-}
-
 /** link_status, as this computer's engine answers it. */
-export const linkStatusQuery = () => ({
-  queryKey: ["link-status"],
-  queryFn: () => raptr.call("link_status") as Promise<LinkStatus>,
-});
+export const linkStatusQuery = () =>
+  queryOptions({ queryKey: ["link-status"], queryFn: () => raptr.call("link_status") });
 
 /** Whether this computer's engine can link itself (an engine with the link methods). */
 export function useCanLink(): boolean {
@@ -49,6 +39,7 @@ export function LinkThisComputer() {
     setBusy(true);
     try {
       const started = await raptr.call("link_start", { cloud_url: url ?? null, name: null });
+      if (!started.code) throw new Error(started.error ?? "Raptr Cloud didn't give a code.");
       await claimCode(started.code);
       toast.success("Linked this computer", "Its servers are on your Raptr Cloud account now.");
       void queryClient.invalidateQueries({ queryKey: ["link-status"] });
@@ -89,18 +80,28 @@ export function LinkThisComputer() {
         <div className="min-w-0 flex-1 text-sm">
           {!s ? (
             <span className="text-muted-foreground">Checking…</span>
-          ) : s.linked ? (
+          ) : s.state === "linked" ? (
             <>
               <p className="font-medium">Linked</p>
               <p className="text-xs text-muted-foreground">
-                {s.connected ? "Connected to Raptr Cloud" : "Connecting to Raptr Cloud…"}
+                {s.connection === "connected"
+                  ? "Connected to Raptr Cloud"
+                  : s.connection === "off"
+                    ? "Raptr Cloud is turned off for this computer"
+                    : s.connection === "offline"
+                      ? `Can't reach Raptr Cloud right now${s.error ? ` (${s.error})` : ""}`
+                      : "Connecting to Raptr Cloud…"}
               </p>
             </>
+          ) : s.state === "pairing" ? (
+            <p className="text-muted-foreground">
+              Waiting for the code <span className="font-mono">{s.code}</span> to be claimed…
+            </p>
           ) : (
             <p className="text-muted-foreground">Not linked.</p>
           )}
         </div>
-        {s?.linked ? (
+        {s?.state === "linked" ? (
           <Button variant="outline" size="sm" onClick={() => void unlink()} disabled={busy}>
             <Unlink data-icon="inline-start" /> Unlink
           </Button>

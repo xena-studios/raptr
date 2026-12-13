@@ -40,8 +40,8 @@ function webApp(cloudUrl: string): Plugin {
     enforce: "post",
     transformIndexHtml(html) {
       return html.replace(
-        "<head>",
-        `<head>
+        '<meta charset="UTF-8" />',
+        `<meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="${csp}" />
     <meta name="theme-color" content="#0b0d10" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

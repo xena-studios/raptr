@@ -17,7 +17,7 @@ import {
   wsUrl,
 } from "@raptr/protocol";
 import type { FakeCloud } from "@raptr/protocol/fake";
-import { deviceKeyPair } from "./device-key";
+import { deviceKeyPair, devicePublicKey } from "./device-key";
 import { inDesktop, usingFake, webBuild } from "./mode";
 
 export interface CloudBackend {
@@ -127,43 +127,60 @@ function webSource(api: CloudApi, base: () => string): CloudSessionSource {
   };
 }
 
+/** `?cloud` starts the made-up Cloud signed in (dev mode); e2e signs in through the page.
+ *  Read now, before main.tsx moves a /pair or /device link's query into the hash.
+ *  (`location` is missing in unit tests, which run in Node.) */
+const startSignedIn =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("cloud");
+
 async function load(): Promise<CloudBackend> {
-  if (usingFake) {
-    const { FakeCloud } = await import("@raptr/protocol/fake");
-    const params = new URLSearchParams(location.search);
-    // `?cloud` starts signed in (dev mode); e2e signs in through the page.
-    const fake = new FakeCloud({ signedIn: params.has("cloud") });
-    const source = fake.sessionSource(async () => (await deviceKeyPair()).privateKey);
-    return {
-      kind: "fake",
-      api: fake,
-      url: async () => webUrl(),
-      canSetUrl: true,
-      setUrl: async (url) => write(URL_KEY, url || null),
-      source: { ...source, machineKey: (m) => pinnedKey(fake, m) },
-      fake,
-    };
-  }
-  if (inDesktop) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const api: CloudApi = {
-      async request<T>(method: HttpMethod, path: string, body?: object): Promise<T> {
-        try {
-          return await invoke<T>("cloud_request", { method, path, body: body ?? null });
-        } catch (e) {
-          throw toCloudError(e);
-        }
-      },
-    };
-    return {
-      kind: "desktop",
-      api,
-      url: () => invoke<string>("cloud_url"),
-      canSetUrl: true,
-      setUrl: (url) => invoke("cloud_set_url", { url }),
-      source: null,
-    };
-  }
+  if (usingFake) return loadFake();
+  return inDesktop ? desktopBackend() : webBackend();
+}
+
+/** The made-up Cloud (dev mode and e2e; never in the web app's build). */
+async function loadFake(): Promise<CloudBackend> {
+  const { FakeCloud } = await import("@raptr/protocol/fake");
+  const fake = new FakeCloud();
+  // Signed in already: as if this browser signed in, with its key registered.
+  if (startSignedIn)
+    await fake.request("POST", "/v1/auth/login/verify", {
+      device: { public_key: await devicePublicKey() },
+    });
+  const source = fake.sessionSource(async () => (await deviceKeyPair()).privateKey);
+  return {
+    kind: "fake",
+    api: fake,
+    url: async () => webUrl(),
+    canSetUrl: true,
+    setUrl: async (url) => write(URL_KEY, url || null),
+    source: { ...source, machineKey: (m) => pinnedKey(fake, m) },
+    fake,
+  };
+}
+
+async function desktopBackend(): Promise<CloudBackend> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const api: CloudApi = {
+    async request<T>(method: HttpMethod, path: string, body?: object): Promise<T> {
+      try {
+        return await invoke<T>("cloud_request", { method, path, body: body ?? null });
+      } catch (e) {
+        throw toCloudError(e);
+      }
+    },
+  };
+  return {
+    kind: "desktop",
+    api,
+    url: () => invoke<string>("cloud_url"),
+    canSetUrl: true,
+    setUrl: (url) => invoke("cloud_set_url", { url }),
+    source: null,
+  };
+}
+
+async function webBackend(): Promise<CloudBackend> {
   const base = webUrl();
   const api = httpCloud(base);
   return {

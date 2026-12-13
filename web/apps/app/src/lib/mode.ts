@@ -14,9 +14,11 @@ export const webBuild =
   (import.meta.env.VITE_RAPTR_WEB === "1" || (import.meta.env.DEV && params.has("web")));
 
 /** Running against the made-up test servers (and the made-up Cloud) rather than real ones.
- *  `?fake` forces them. */
+ *  `?fake` forces them. Never in the web app's own build: it ships without them. */
 export const usingFake =
-  params.has("fake") || (!inDesktop && !(webBuild && import.meta.env.VITE_RAPTR_WEB === "1"));
+  import.meta.env.VITE_RAPTR_WEB === "1" && import.meta.env.PROD
+    ? false
+    : params.has("fake") || !inDesktop;
 
 /** This app's version (the web app has no engine to ask). */
 export const appVersion: string = import.meta.env.VITE_RAPTR_VERSION ?? "0.0.0";
