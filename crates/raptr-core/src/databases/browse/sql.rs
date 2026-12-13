@@ -265,15 +265,19 @@ fn end_of_quoted(chars: &[char], at: usize, quote: char, escapes: bool) -> Optio
 }
 
 /// Where a `$tag$` that starts at `at` ends (its last `$`), if it is one (`$1` isn't).
+/// As PostgreSQL reads it: a `$` right after a character of a name (letters, digits,
+/// `_`, `$` and every character outside ASCII, whose bytes are all 0x80 or more) is part
+/// of that name, and a tag is such characters, not starting with a digit.
 fn dollar_tag(chars: &[char], at: usize) -> Option<usize> {
-    if at > 0 && is_word(chars[at - 1]) {
+    let name = |c: char| c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii();
+    if at > 0 && (name(chars[at - 1]) || chars[at - 1] == '$') {
         return None;
     }
     let mut i = at + 1;
     if chars.get(i).is_some_and(|c| c.is_ascii_digit()) {
         return None;
     }
-    while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+    while i < chars.len() && name(chars[i]) {
         i += 1;
     }
     (chars.get(i) == Some(&'$')).then_some(i)
@@ -639,6 +643,24 @@ mod tests {
             ["SELECT a$b, $1", "SELECT 2"]
         );
         assert!(split(P, "SELECT $t$ open $T$").is_err());
+        // A $ after a character outside ASCII is part of a name, never a quote: the
+        // COMMIT here is a statement of its own, and refused when read-only.
+        let sql = "SELECT 1 AS €$a$; COMMIT; SELECT 1 AS €$a$";
+        assert_eq!(
+            texts(P, sql),
+            ["SELECT 1 AS €$a$", "COMMIT", "SELECT 1 AS €$a$"]
+        );
+        assert!(checked(P, sql, false).is_err());
+        assert_eq!(
+            texts(P, "SELECT é$x$; SELECT 2"),
+            ["SELECT é$x$", "SELECT 2"]
+        );
+        // A tag may hold such characters.
+        assert_eq!(
+            texts(P, "SELECT $€$ ; $€$; SELECT 2"),
+            ["SELECT $€$ ; $€$", "SELECT 2"]
+        );
+        assert_eq!(texts(P, "SELECT $é1$;$é1$"), ["SELECT $é1$;$é1$"]);
     }
 
     #[test]
