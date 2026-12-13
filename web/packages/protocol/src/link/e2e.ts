@@ -56,11 +56,11 @@ export async function p256Thumbprint(raw: string): Promise<string> {
 }
 
 async function ecdh(privateKey: CryptoKey, publicKey: CryptoKey): Promise<Uint8Array<ArrayBuffer>> {
-  // workers-types spells the `public` member `$public`; the runtime and the spec say `public`.
+  // Workers types spell the `public` member `$public`; the runtime and the spec say `public`.
   const algorithm = {
     name: "ECDH",
     public: publicKey,
-  } as unknown as SubtleCryptoDeriveKeyAlgorithm;
+  } as unknown as Parameters<typeof crypto.subtle.deriveBits>[0];
   return new Uint8Array(await crypto.subtle.deriveBits(algorithm, privateKey, 256));
 }
 

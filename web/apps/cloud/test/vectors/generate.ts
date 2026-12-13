@@ -1,27 +1,26 @@
 // Builds test/vectors/e2e.json from the reference implementation (src/link). Run by
 // `pnpm --filter @raptr/cloud vectors` (Node) and checked by test/vectors.test.ts (workerd),
 // so the file and the code can't drift. Every input is fixed, so the output is too.
-import { b64url, utf8 } from "../../src/link/b64.ts";
 import {
+  b64url,
   clientSecrets,
   deriveKeyBytes,
   E2E_INFO,
   E2EChannel,
+  engineAuthMessage,
   engineHelloMessage,
   engineSecrets,
   importP256Private,
-  p256Thumbprint,
-} from "../../src/link/e2e.ts";
-import {
-  engineAuthMessage,
   importSeed,
   okpThumbprint,
+  p256Thumbprint,
   pairPollMessage,
   pemFromPkcs8,
   pkcs8FromSeed,
   publicKeyOf,
   signText,
-} from "../../src/link/ed25519.ts";
+  utf8,
+} from "@raptr/protocol/link";
 import { LINK_TYP, type LinkClaims, signJws } from "../../src/link/token.ts";
 
 const seed = (start: number) => Uint8Array.from({ length: 32 }, (_, i) => (start + i) & 0xff);

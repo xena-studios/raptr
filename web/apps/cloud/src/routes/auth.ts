@@ -1,5 +1,6 @@
 // Accounts with passkeys (WebAuthn): sign up, sign in, sign out, more passkeys.
 
+import { b64url, fromB64url, utf8 } from "@raptr/protocol/link";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 import {
   generateAuthenticationOptions,
@@ -10,7 +11,6 @@ import {
 import { type Context, Hono } from "hono";
 import { clearSessionCookie, createDevice, requireAuth, startSession } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
-import { b64url, fromB64url, utf8 } from "../link/b64.ts";
 import {
   ApiError,
   appOrigins,

@@ -1,6 +1,6 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { pemFromPkcs8, pkcs8FromSeed } from "@raptr/protocol/link";
 import { defineConfig } from "vitest/config";
-import { pemFromPkcs8, pkcs8FromSeed } from "./src/link/ed25519.ts";
 import { TEST_SIGNING_SEED } from "./test/helpers/seed.ts";
 
 export default defineConfig(async () => {

@@ -2,8 +2,8 @@
 // real WebSockets, with E2E, revocation, unlinking, limits and timeouts.
 import { runDurableObjectAlarm } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { engineAuthMessage, importPublicKey, importSeed, signText } from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
-import { engineAuthMessage, importPublicKey, importSeed, signText } from "../src/link/ed25519.ts";
 import { MAX_SESSIONS } from "../src/relay.ts";
 import { Api, mustOpen, nowSec, openSocket, pair, signUp } from "./helpers/api.ts";
 import {

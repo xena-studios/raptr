@@ -1,10 +1,10 @@
 // Small shared pieces: errors, request bodies, ids, rate limits, the audit trail and the
 // signing key.
+
+import { b64url, loadSigningKey, randomBytes, type SigningKey, sha256 } from "@raptr/protocol/link";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { AppEnv, Env } from "./env.ts";
-import { b64url, randomBytes, sha256 } from "./link/b64.ts";
-import { loadSigningKey, type SigningKey } from "./link/ed25519.ts";
 
 export class ApiError extends Error {
   constructor(

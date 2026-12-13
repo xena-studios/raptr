@@ -295,6 +295,9 @@ importers:
 
   apps/cloud:
     dependencies:
+      '@raptr/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@simplewebauthn/server':
         specifier: 14.1.0
         version: 14.1.0

@@ -1,9 +1,9 @@
 // Pairing machines, the machine list, link tokens, and the two WebSockets (engine, client).
+
+import { fromB64url, pairPollMessage, verifyText } from "@raptr/protocol/link";
 import { type Context, Hono } from "hono";
 import { requireAuth, resolvePrincipal } from "../auth.ts";
 import type { AppEnv, Principal } from "../env.ts";
-import { fromB64url } from "../link/b64.ts";
-import { pairPollMessage, verifyText } from "../link/ed25519.ts";
 import {
   LINK_TYP,
   type LinkClaims,

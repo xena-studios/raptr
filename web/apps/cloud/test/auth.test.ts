@@ -1,7 +1,7 @@
 // Accounts: passkey sign-up and sign-in, sessions, CSRF, CORS, passkeys, keys and health.
 import { env, exports } from "cloudflare:workers";
+import { generateP256, rawPublic } from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
-import { generateP256, rawPublic } from "../src/link/e2e.ts";
 import { Api, signUp } from "./helpers/api.ts";
 import { ORIGIN, Passkey } from "./helpers/passkey.ts";
 import vectors from "./vectors/e2e.json";

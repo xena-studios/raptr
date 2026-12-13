@@ -1,8 +1,7 @@
 // Link tokens: compact JWS (EdDSA over Ed25519) signed with the Cloud key. The engine is
 // the authority that checks them; the relay checks them too before forwarding.
 // docs/link-protocol.md, "Link tokens", is the contract; keep the two in step.
-import { b64url, fromB64url, fromUtf8, utf8 } from "./b64.ts";
-import { sign, verify } from "./ed25519.ts";
+import { b64url, fromB64url, fromUtf8, sign, utf8, verify } from "@raptr/protocol/link";
 
 export const LINK_TYP = "raptr-link";
 export const TICKET_TYP = "raptr-ticket";

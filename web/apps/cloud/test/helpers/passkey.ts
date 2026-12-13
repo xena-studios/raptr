@@ -1,5 +1,7 @@
 // A software passkey (ES256, "none" attestation) that answers WebAuthn options the way a
 // browser and authenticator would, so the real @simplewebauthn/server checks run in tests.
+
+import { b64url, concat, fromB64url, randomBytes, sha256, utf8 } from "@raptr/protocol/link";
 import type {
   AuthenticationResponseJSON,
   PublicKeyCredentialCreationOptionsJSON,
@@ -7,7 +9,6 @@ import type {
   RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { b64url, concat, fromB64url, randomBytes, sha256, utf8 } from "../../src/link/b64.ts";
 
 export const ORIGIN = "https://app.raptr.dev";
 const RP_ID = "raptr.dev";

@@ -1,7 +1,7 @@
 // Pairing, the machine list, link tokens and tickets.
 import { env } from "cloudflare:workers";
+import { importPublicKey, importSeed, publicKeyOf } from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
-import { importPublicKey, importSeed, publicKeyOf } from "../src/link/ed25519.ts";
 import { verifyLinkToken, verifyTicket } from "../src/link/token.ts";
 import { Api, nowSec, pair, pollPair, signUp } from "./helpers/api.ts";
 import vectors from "./vectors/e2e.json";

@@ -1,20 +1,18 @@
 // The Link crypto (tokens, E2E, engine signatures) against the shared vectors, in workerd.
-import { describe, expect, it } from "vitest";
-import { b64url, fromB64url, utf8 } from "../src/link/b64.ts";
+
 import {
+  b64url,
   clientFinish,
   clientSecrets,
   deriveKeyBytes,
   E2EChannel,
   E2EError,
   engineAccept,
+  engineAuthMessage,
   engineSecrets,
+  fromB64url,
   generateP256,
   importP256Private,
-  rawPublic,
-} from "../src/link/e2e.ts";
-import {
-  engineAuthMessage,
   importPublicKey,
   importSeed,
   loadSigningKey,
@@ -22,8 +20,11 @@ import {
   pemFromPkcs8,
   pkcs8FromSeed,
   publicKeyOf,
+  rawPublic,
+  utf8,
   verifyText,
-} from "../src/link/ed25519.ts";
+} from "@raptr/protocol/link";
+import { describe, expect, it } from "vitest";
 import { verifyLinkToken } from "../src/link/token.ts";
 import vectors from "./vectors/e2e.json";
 import { generateVectors } from "./vectors/generate.ts";

@@ -3,9 +3,8 @@
 // all per-socket state lives in socket attachments, and pings are answered without waking.
 // docs/link-protocol.md, "Engine socket" and "Client socket", is the contract.
 import { DurableObject } from "cloudflare:workers";
+import { b64url, engineAuthMessage, randomBytes, verifyText } from "@raptr/protocol/link";
 import type { Env } from "./env.ts";
-import { b64url, randomBytes } from "./link/b64.ts";
-import { engineAuthMessage, verifyText } from "./link/ed25519.ts";
 import { verifyLinkToken } from "./link/token.ts";
 import { SIGNATURE_WINDOW } from "./routes/machines.ts";
 import { now, signingKey } from "./util.ts";

@@ -1,9 +1,10 @@
 // Devices: the desktop sign-in (device authorization flow), the device list, revoking a
 // device, and each device's E2E key.
+
+import { importP256Public, p256Thumbprint } from "@raptr/protocol/link";
 import { type Context, Hono } from "hono";
 import { createDevice, requireAuth } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
-import { importP256Public, p256Thumbprint } from "../link/e2e.ts";
 import {
   ApiError,
   appOrigins,

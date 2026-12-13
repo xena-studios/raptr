@@ -5,10 +5,11 @@ import {
   clientFinish,
   type E2EChannel,
   engineAccept,
+  engineAuthMessage,
   generateP256,
   rawPublic,
-} from "../../src/link/e2e.ts";
-import { engineAuthMessage, signText } from "../../src/link/ed25519.ts";
+  signText,
+} from "@raptr/protocol/link";
 import { verifyLinkToken } from "../../src/link/token.ts";
 import { type Machine, mustOpen, nowSec, Socket, type User } from "./api.ts";
 

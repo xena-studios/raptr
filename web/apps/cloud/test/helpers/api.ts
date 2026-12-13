@@ -1,9 +1,16 @@
 // Test clients: an HTTP client with a cookie jar, sign-up, pairing, and WebSocket helpers
 // for a fake engine and a fake app.
 import { exports } from "cloudflare:workers";
-import { b64url, randomBytes } from "../../src/link/b64.ts";
-import { generateP256, rawPublic } from "../../src/link/e2e.ts";
-import { importSeed, pairPollMessage, publicKeyOf, signText } from "../../src/link/ed25519.ts";
+import {
+  b64url,
+  generateP256,
+  importSeed,
+  pairPollMessage,
+  publicKeyOf,
+  randomBytes,
+  rawPublic,
+  signText,
+} from "@raptr/protocol/link";
 import { ORIGIN, Passkey } from "./passkey.ts";
 
 export const BASE = "https://api.raptr.dev";

@@ -1,7 +1,7 @@
 // The desktop sign-in (device authorization flow), the device list and revoking.
 import { env } from "cloudflare:workers";
+import { generateP256, rawPublic } from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
-import { generateP256, rawPublic } from "../src/link/e2e.ts";
 import { Api, signUp } from "./helpers/api.ts";
 
 /** Lets the next poll through without slow_down. */
