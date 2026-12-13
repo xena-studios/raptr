@@ -458,6 +458,23 @@ databases = ["lp", "missing", "lp"]
     assert!(err.contains("password") && err.contains("line 3"), "{err}");
 }
 
+/// A file that isn't a blueprint (or a broken one) is never quoted in the error: only
+/// where the problem is, and what.
+#[test]
+fn parse_errors_say_where_without_quoting_the_file() {
+    let passwd = "root:x:0:0:root:/root:/bin/bash\nsteve:hunter2:1000\n";
+    let err = Blueprint::parse(passwd).unwrap_err().to_string();
+    assert!(err.starts_with("line 1, column "), "{err}");
+    assert!(!err.contains("root:x") && !err.contains("hunter2"), "{err}");
+    let err = Blueprint::parse("format = 1\n\nsecret = hunter2 here\n")
+        .unwrap_err()
+        .to_string();
+    assert!(err.starts_with("line 3, column "), "{err}");
+    assert!(!err.contains("hunter2"), "{err}");
+    let err = lock::Lock::parse("[plugins\nkey = \"hunter2\"\n").unwrap_err();
+    assert!(!err.contains("hunter2"), "{err}");
+}
+
 #[test]
 fn databases_never_go_in_the_lock() {
     let text = "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nplugins = [\"core\"]\n[plugins.core]\npath = \"jars/Core.jar\"\n";
