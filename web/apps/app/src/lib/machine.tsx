@@ -9,6 +9,7 @@ import {
   LOCAL_ONLY,
   type Machines,
   type MethodName,
+  PERMISSIONS,
   type RaptrClient,
 } from "@raptr/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -20,6 +21,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { usePerm } from "./caller";
 import { type DbSample, Live, localLive, type Sample } from "./live";
 import {
   q as localQ,
@@ -154,10 +156,13 @@ export function useMachine(): Machine {
 }
 
 /** Whether the screen's machine can do a method: methods that need this computer (open
- *  in your editor, a local file picker) are only for this computer's engine. */
-export function useCan(): (method: MethodName) => boolean {
+ *  in your editor, a local file picker) are only for this computer's engine, and through
+ *  Raptr Cloud only what the person's role and grants allow (on `server`, when given). */
+export function useCan(): (method: MethodName, server?: string) => boolean {
   const { remote } = useMachine();
-  return (method) => !remote || !LOCAL_ONLY.has(method);
+  const can = usePerm();
+  return (method, server) =>
+    (!remote || !LOCAL_ONLY.has(method)) && can(PERMISSIONS[method], server);
 }
 
 /** A server's recent stats; re-renders on each new sample. */

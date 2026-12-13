@@ -8,6 +8,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { usePower } from "@/lib/actions";
+import { useMayGuarded, usePerm } from "@/lib/caller";
+import { cn } from "@/lib/cn";
 import type { ServerState } from "@/lib/types";
 
 type Guarded = "stop" | "restart" | "update";
@@ -32,17 +34,23 @@ export function useAskIfPlaying(online: number | undefined) {
 }
 
 /** Start, or stop and restart (asking first when people are playing); force stop is
- *  tucked away for a server that won't stop. */
+ *  tucked away for a server that won't stop. None of it for someone who may not. */
 export function PowerButtons({
   id,
   state,
   online,
+  guarded: isProtected = false,
 }: {
   id: string;
   state: ServerState;
   online?: number;
+  /** The server is protected. */
+  guarded?: boolean;
 }) {
   const power = usePower(id);
+  const can = usePerm();
+  const mayGuarded = useMayGuarded()({ protected: isProtected });
+  const canKill = can("kill", id) && mayGuarded;
   const ask = useAskIfPlaying(online);
   const pending = power.isPending;
   const off = state === "stopped" || state === "crashed" || state === "install_failed";
@@ -50,6 +58,7 @@ export function PowerButtons({
     if (await ask(action)) power.mutate(action);
   };
 
+  if (!can("power", id)) return null;
   if (state === "installing") {
     return (
       <Button variant="outline" disabled>
@@ -76,39 +85,41 @@ export function PowerButtons({
       <div className="flex">
         <Button
           variant="destructive"
-          className="rounded-r-none"
+          className={cn(canKill && "rounded-r-none")}
           onClick={() => void guarded("stop")}
           disabled={pending || state === "stopping"}
         >
           <Square data-icon="inline-start" /> {state === "stopping" ? "Stopping" : "Stop"}
         </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="destructive"
-                size="icon"
-                className="rounded-l-none border-l border-l-danger/30"
-                aria-label="More ways to stop"
-              />
-            }
-          >
-            <ChevronDown />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-52">
-            <DropdownMenuItem
-              variant="destructive"
-              className="items-start"
-              onClick={() => power.mutate("kill")}
+        {canKill && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="destructive"
+                  size="icon"
+                  className="rounded-l-none border-l border-l-danger/30"
+                  aria-label="More ways to stop"
+                />
+              }
             >
-              <Zap className="mt-0.5" />
-              <span className="flex flex-col">
-                Force stop
-                <span className="text-xs text-muted-foreground">Doesn't save the world</span>
-              </span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+              <ChevronDown />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-52">
+              <DropdownMenuItem
+                variant="destructive"
+                className="items-start"
+                onClick={() => power.mutate("kill")}
+              >
+                <Zap className="mt-0.5" />
+                <span className="flex flex-col">
+                  Force stop
+                  <span className="text-xs text-muted-foreground">Doesn't save the world</span>
+                </span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
     </div>
   );

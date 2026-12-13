@@ -9,6 +9,7 @@ import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import { usePower } from "@/lib/actions";
+import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { terminalText } from "@/lib/format";
@@ -63,6 +64,7 @@ export default function Console({
   className?: string;
 }) {
   const { raptr, live: events } = useMachine();
+  const mayType = usePerm()("console.send", id);
   const box = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const [problem, setProblem] = useState("");
@@ -251,7 +253,13 @@ export default function Console({
         )}
       </div>
 
-      <CommandLine id={id} enabled={canSend} offline={offline} noCommands={noCommands} />
+      {mayType ? (
+        <CommandLine id={id} enabled={canSend} offline={offline} noCommands={noCommands} />
+      ) : (
+        <p className="flex h-11 shrink-0 items-center border-t border-terminal-rule px-3.5 font-mono text-[0.75rem] text-terminal-dim">
+          You can watch this console. Your role can't send commands.
+        </p>
+      )}
     </section>
   );
 
@@ -280,6 +288,7 @@ function CommandLine({
   const { raptr } = useMachine();
   const enabled = running && !noCommands;
   const power = usePower(id);
+  const mayStart = usePerm()("power", id);
   const [command, setCommand] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
@@ -340,7 +349,8 @@ function CommandLine({
             <kbd className="rounded border border-terminal-rule px-1">↵</kbd> send
           </span>
         ) : (
-          offline && (
+          offline &&
+          mayStart && (
             <Button size="sm" onClick={() => power.mutate("start")} disabled={power.isPending}>
               <Play data-icon="inline-start" /> Start
             </Button>

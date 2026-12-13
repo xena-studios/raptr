@@ -11,6 +11,7 @@ import { ScreenHeader } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { useNavigate } from "@/lib/link";
 import { LOCAL, MachineProvider, useMachine } from "@/lib/machine";
@@ -33,9 +34,17 @@ const CATEGORIES = [
   { id: "imported", label: "Imported" },
 ] as const;
 
+/** Machines the person may add servers to: their own, and Cloud machines where they're an
+ *  owner or admin (adding a server is an admin's job). */
+function useAddableMachines() {
+  return useRemoteMachines().filter(
+    (m) => !m.cloud || m.cloud.role === "owner" || m.cloud.role === "admin",
+  );
+}
+
 export function NewServer() {
   const { machine: asked } = useSearch({ from: "/new" });
-  const remotes = useRemoteMachines();
+  const remotes = useAddableMachines();
   // The web app has no engine of its own: a new server goes on one of its machines.
   const machine = asked ?? (webBuild ? remotes[0]?.id : undefined) ?? LOCAL;
   if (webBuild && machine === LOCAL)
@@ -53,7 +62,7 @@ export function NewServer() {
 
 /** Where it goes, when there are machines: this computer or one of them. */
 function MachinePicker() {
-  const remotes = useRemoteMachines();
+  const remotes = useAddableMachines();
   const { id } = useMachine();
   const { mode } = useSearch({ from: "/new" });
   const navigate = useRouterNavigate();
@@ -89,6 +98,17 @@ function MachinePicker() {
 }
 
 function NewServerOn() {
+  const admin = usePerm()("admin");
+  if (!admin)
+    return (
+      <div className="p-8 text-sm text-muted-foreground">
+        Your role on this machine can't add servers. Ask an owner or admin of its organisation.
+      </div>
+    );
+  return <NewServerForm />;
+}
+
+function NewServerForm() {
   const { mode } = useSearch({ from: "/new" });
   const { id: machine } = useMachine();
   const navigate = useNavigate();

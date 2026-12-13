@@ -35,7 +35,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
-import { usePower } from "@/lib/actions";
+import { reasonPrompt, usePower } from "@/lib/actions";
+import { useMayGuarded, useNeedsReason, usePerm } from "@/lib/caller";
 import { message } from "@/lib/errors";
 import { canStart, isUp } from "@/lib/format";
 import { useNavigate } from "@/lib/link";
@@ -107,6 +108,11 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
   const power = usePower(server.id);
   const ask = useAskIfPlaying(server.players?.online);
   const { confirm, prompt } = useConfirm();
+  const may = usePerm();
+  const mayGuarded = useMayGuarded()(server);
+  const mayPower = may("power", server.id);
+  const maySettings = may("settings", server.id);
+  const mayDelete = may("delete", server.id) && mayGuarded;
   const fileManager =
     useQuery({ ...q.tools(), enabled: can("tools_list") }).data?.file_manager ?? "the file manager";
   const id = server.id;
@@ -181,12 +187,12 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
 
   return (
     <>
-      {canStart(server.state) && (
+      {mayPower && canStart(server.state) && (
         <DropdownMenuItem onClick={() => power.mutate("start")}>
           <Play /> Start
         </DropdownMenuItem>
       )}
-      {up && !busy && (
+      {mayPower && up && !busy && (
         <>
           <DropdownMenuItem
             onClick={() => void ask("stop").then((ok) => ok && power.mutate("stop"))}
@@ -200,7 +206,7 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
           </DropdownMenuItem>
         </>
       )}
-      {busy && (
+      {busy && may("kill", server.id) && mayGuarded && (
         <DropdownMenuItem variant="destructive" onClick={() => power.mutate("kill")}>
           <OctagonX /> Force stop
         </DropdownMenuItem>
@@ -209,12 +215,16 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
       <DropdownMenuItem onClick={() => goTo("console")}>
         <Terminal /> Console
       </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => goTo("files")}>
-        <Folder /> Files
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => goTo("backups")}>
-        <Archive /> Backups
-      </DropdownMenuItem>
+      {may("files.read", server.id) && (
+        <DropdownMenuItem onClick={() => goTo("files")}>
+          <Folder /> Files
+        </DropdownMenuItem>
+      )}
+      {may("backups", server.id) && (
+        <DropdownMenuItem onClick={() => goTo("backups")}>
+          <Archive /> Backups
+        </DropdownMenuItem>
+      )}
       {can("open_path") && (
         <>
           <DropdownMenuSeparator />
@@ -229,40 +239,48 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
           </DropdownMenuItem>
         </>
       )}
-      <DropdownMenuSeparator />
-      <DropdownMenuSub>
-        <DropdownMenuSubTrigger>
-          <FolderInput /> Move to group
-        </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent className="min-w-44">
-          {groups.map((g) => (
-            <DropdownMenuItem key={g} onClick={() => void move(g)} disabled={server.group === g}>
-              {server.group === g ? <Check /> : <span className="size-4" />}
-              <span className="truncate">{g}</span>
+      {maySettings && <DropdownMenuSeparator />}
+      {maySettings && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <FolderInput /> Move to group
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="min-w-44">
+            {groups.map((g) => (
+              <DropdownMenuItem key={g} onClick={() => void move(g)} disabled={server.group === g}>
+                {server.group === g ? <Check /> : <span className="size-4" />}
+                <span className="truncate">{g}</span>
+              </DropdownMenuItem>
+            ))}
+            {groups.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem onClick={() => void newGroup()}>
+              <FolderPlus /> New group…
             </DropdownMenuItem>
-          ))}
-          {groups.length > 0 && <DropdownMenuSeparator />}
-          <DropdownMenuItem onClick={() => void newGroup()}>
-            <FolderPlus /> New group…
+            {server.group && (
+              <DropdownMenuItem onClick={() => void move("")}>
+                <FolderMinus /> Remove from group
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
+      {maySettings && (
+        <DropdownMenuItem onClick={() => void rename()}>
+          <Pencil /> Rename…
+        </DropdownMenuItem>
+      )}
+      {mayDelete && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={!canDelete(server)}
+            onClick={() => void remove()}
+          >
+            <Trash2 /> {canDelete(server) ? "Delete…" : "Delete (stop it first)"}
           </DropdownMenuItem>
-          {server.group && (
-            <DropdownMenuItem onClick={() => void move("")}>
-              <FolderMinus /> Remove from group
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
-      <DropdownMenuItem onClick={() => void rename()}>
-        <Pencil /> Rename…
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem
-        variant="destructive"
-        disabled={!canDelete(server)}
-        onClick={() => void remove()}
-      >
-        <Trash2 /> {canDelete(server) ? "Delete…" : "Delete (stop it first)"}
-      </DropdownMenuItem>
+        </>
+      )}
     </>
   );
 }
@@ -281,13 +299,27 @@ export function GroupContextMenu({
   const machine = useMachine();
   const { raptr, q, queryClient } = machine;
   const { confirm, prompt } = useConfirm();
-  const startable = servers.filter((s) => canStart(s.state));
-  const canStop = servers.filter((s) => s.state === "running");
+  const may = usePerm();
+  const needsReason = useNeedsReason();
+  const mayPower = servers.some((s) => may("power", s.id));
+  const maySettings = servers.every((s) => may("settings", s.id));
+  const startable = servers.filter((s) => canStart(s.state) && may("power", s.id));
+  const canStop = servers.filter((s) => s.state === "running" && may("power", s.id));
 
   const all = async (action: "start" | "stop", list: ServerSummary[]) => {
     const failed: string[] = [];
+    // Protected ones through Raptr Cloud: one reason for them all.
+    let reason: string | undefined;
+    if (list.some((s) => needsReason(s))) {
+      reason = (await prompt(reasonPrompt(action, group))) ?? undefined;
+      if (!reason) return;
+    }
     await Promise.all(
-      list.map((s) => raptr.call(action, { id: s.id }).catch(() => failed.push(s.name))),
+      list.map((s) =>
+        raptr
+          .call(action, { id: s.id, ...(reason ? { reason } : {}) })
+          .catch(() => failed.push(s.name)),
+      ),
     );
     refreshServers(machine);
     if (failed.length) toast.error(`Couldn't ${action} ${failed.join(", ")}`);
@@ -337,19 +369,30 @@ export function GroupContextMenu({
     <ContextMenu>
       <ContextMenuTrigger className="block">{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-52">
-        <DropdownMenuItem disabled={!startable.length} onClick={() => void all("start", startable)}>
-          <Play /> Start all
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={!canStop.length} onClick={() => void all("stop", canStop)}>
-          <Square /> Stop all
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void rename()}>
-          <Pencil /> Rename group…
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void ungroup()}>
-          <Ungroup /> Ungroup
-        </DropdownMenuItem>
+        {mayPower && (
+          <>
+            <DropdownMenuItem
+              disabled={!startable.length}
+              onClick={() => void all("start", startable)}
+            >
+              <Play /> Start all
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!canStop.length} onClick={() => void all("stop", canStop)}>
+              <Square /> Stop all
+            </DropdownMenuItem>
+          </>
+        )}
+        {mayPower && maySettings && <DropdownMenuSeparator />}
+        {maySettings && (
+          <>
+            <DropdownMenuItem onClick={() => void rename()}>
+              <Pencil /> Rename group…
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void ungroup()}>
+              <Ungroup /> Ungroup
+            </DropdownMenuItem>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );

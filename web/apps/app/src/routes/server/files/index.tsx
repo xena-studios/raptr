@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
+import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { useNavigate } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
@@ -67,6 +68,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
   const settings = useFileSettings();
   const fileManager = useFileManagerName();
   const { confirm } = useConfirm();
+  const write = usePerm()("files.write", id);
   // Opened from a link (the Config tab's files): that file, or that folder.
   const search = useSearch({ strict: false }) as { file?: string; dir?: string };
   const navigate = useNavigate();
@@ -296,31 +298,33 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
               )}
             </label>
           )}
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button size="sm" variant="outline" />}>
-              <Plus data-icon="inline-start" /> New
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-48">
-              <DropdownMenuItem onClick={() => void actions.create(dir, false)}>
-                <FilePlus /> File
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void actions.create(dir, true)}>
-                <FolderPlus /> Folder
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              {(canPick || machine.remote) && (
-                <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
-                  <Upload /> {machine.remote ? "Upload files…" : "Add files from this computer…"}
+          {write && (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button size="sm" variant="outline" />}>
+                <Plus data-icon="inline-start" /> New
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-48">
+                <DropdownMenuItem onClick={() => void actions.create(dir, false)}>
+                  <FilePlus /> File
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onClick={() => setBring("link")}>
-                <Link2 /> Download from a link…
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setBring("sftp")}>
-                <Server /> Copy from another server (SFTP)…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuItem onClick={() => void actions.create(dir, true)}>
+                  <FolderPlus /> Folder
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {(canPick || machine.remote) && (
+                  <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
+                    <Upload /> {machine.remote ? "Upload files…" : "Add files from this computer…"}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={() => setBring("link")}>
+                  <Link2 /> Download from a link…
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setBring("sftp")}>
+                  <Server /> Copy from another server (SFTP)…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <Tip label="Refresh">
             <button
               type="button"
@@ -396,7 +400,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
               </Suspense>
             ) : (
               <>
-                {selected.size > 0 && (
+                {write && selected.size > 0 && (
                   <SelectionBar
                     count={chosen.length}
                     onMove={() => actions.moveTo(chosen)}

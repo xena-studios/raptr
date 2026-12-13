@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ClipboardCopy,
   Cloud,
+  Download,
   FileText,
   History,
   Network,
@@ -29,13 +30,21 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { message } from "@/lib/errors";
 import { dateTime } from "@/lib/format";
 import { useDebounced } from "@/lib/hooks";
 import { Link } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
+import { saveText } from "@/lib/save";
 import type { ServerDetails } from "@/lib/types";
 import { askAi } from "./diagnosis";
 
@@ -327,6 +336,21 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
       .then(() => toast.success("Copied", `${entries.length} entries`));
   }
 
+  /** The whole log as a file (the engine keeps the newest when it's very long). */
+  async function exportAs(format: "json" | "csv") {
+    try {
+      const r = await raptr.call("activity_export", { id, format });
+      const where = await saveText(r.filename, r.content);
+      if (where === false) return;
+      toast.success(
+        `Saved ${r.count} ${r.count === 1 ? "entry" : "entries"}`,
+        r.truncated ? "The oldest were left out to keep the file small." : (where ?? r.filename),
+      );
+    } catch (e) {
+      toast.error("Couldn't export it", message(e));
+    }
+  }
+
   const counts = summary.data?.counts ?? {};
   const filtered = only != null || needle !== "";
 
@@ -359,6 +383,17 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
           <Button size="sm" variant="ghost" onClick={copyAll} disabled={!entries.length}>
             <ClipboardCopy data-icon="inline-start" /> Copy as text
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button size="sm" variant="ghost" />}>
+              <Download data-icon="inline-start" /> Export
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              <DropdownMenuItem onClick={() => void exportAs("json")}>JSON</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void exportAs("csv")}>
+                CSV (for a spreadsheet)
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         <div className="flex flex-wrap gap-1">
           {[null, ...(Object.keys(KINDS) as Kind[])]
