@@ -19,10 +19,11 @@ import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
+import { copyText } from "@/lib/hooks";
 import { pickPath } from "@/lib/pick";
 import { q } from "@/lib/queries";
 import { raptr } from "@/lib/raptr";
-import { type FileEntry, nameOf, parentOf, refreshFiles, sortEntries } from "./model";
+import { eachOf, type FileEntry, nameOf, parentOf, refreshFiles, sortEntries } from "./model";
 import { setFileSettings, useFileSettings } from "./settings";
 
 type Dialogs =
@@ -38,11 +39,13 @@ export function useFileActions(id: string, onOpened?: (path: string) => void) {
     try {
       const r = await work();
       if (done) toast.success(typeof done === "string" ? done : done(r));
-      refreshFiles(id);
       return r;
     } catch (e) {
       toast.error("That didn't work", message(e));
       return undefined;
+    } finally {
+      // Even after a failure: a move or delete may have done part of it.
+      refreshFiles(id);
     }
   }
 
@@ -108,19 +111,20 @@ export function useFileActions(id: string, onOpened?: (path: string) => void) {
         destructive: true,
       });
       if (!ok) return false;
+      // Each on its own, so one that fails doesn't stop or hide what the others did.
       const done = await run(
-        () =>
-          Promise.all(
-            items.map((f) => raptr.call("delete_file", { id, path: f.path, confirm: true })),
-          ),
+        async () => {
+          await eachOf(items, (f) =>
+            raptr.call("delete_file", { id, path: f.path, confirm: true }),
+          );
+          return true;
+        },
         one ? `${one.name} is in the trash` : `${items.length} items are in the trash`,
       );
       return done !== undefined;
     },
     copyPath: (path: string) =>
-      void navigator.clipboard
-        .writeText(path || ".")
-        .then(() => toast.success("Path copied", path || "the server's folder")),
+      void copyText(path || ".", "Path copied", path || "the server's folder"),
     async addFiles(dir: string) {
       const sources = await pickPath({ multiple: true, title: "Pick files to copy in" });
       if (sources.length) await actions.importPaths(dir, sources);
