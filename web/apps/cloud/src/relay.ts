@@ -254,6 +254,7 @@ export class MachineRelay extends DurableObject<Env> {
     tooLarge: boolean,
   ) {
     if (!att.authed) return this.authEngine(ws, att, f);
+    if (f.t === "unlink") return this.engineUnlinked(att);
     const session = typeof f.session === "string" ? f.session : "";
     const client = session ? this.client(session) : undefined;
     const catt = client?.deserializeAttachment() as ClientAttachment | undefined;
@@ -428,6 +429,21 @@ export class MachineRelay extends DurableObject<Env> {
     }
     const engine = this.engine();
     if (engine) send(engine, { t: "revoke", device });
+  }
+
+  /** The engine unlinked itself (`raptr unlink`): the machine leaves its org's list. */
+  private async engineUnlinked(att: EngineAttachment): Promise<void> {
+    await this.env.DB.prepare(
+      "UPDATE machines SET unlinked_at = COALESCE(unlinked_at, ?), online = 0, last_seen = ? WHERE id = ?",
+    )
+      .bind(now(), now(), att.machineId)
+      .run();
+    await this.env.DB.prepare(
+      "INSERT INTO audit (at, org_id, user_id, device_id, action, target, ip) SELECT ?, org_id, NULL, NULL, 'machine_unlinked', id, NULL FROM machines WHERE id = ?",
+    )
+      .bind(now(), att.machineId)
+      .run();
+    this.unlink();
   }
 
   private unlink(): void {
