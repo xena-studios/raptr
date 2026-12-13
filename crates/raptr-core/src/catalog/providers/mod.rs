@@ -91,9 +91,9 @@ pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(
 }
 
 /// The hash a Maven repository publishes next to `url` (`url.sha256`, else `url.sha1`).
-/// `None` when it publishes neither; a network failure is an error, so a download is
-/// never quietly left unchecked because the hash couldn't be fetched.
-pub(crate) async fn maven_checksum(http: &reqwest::Client, url: &str) -> Result<Option<Checksum>> {
+/// One that publishes neither is an error, like a network failure: a download is never
+/// left unchecked.
+pub(crate) async fn maven_checksum(http: &reqwest::Client, url: &str) -> Result<Checksum> {
     for (ext, make, len) in [
         ("sha256", Checksum::Sha256 as fn(String) -> Checksum, 64),
         ("sha1", Checksum::Sha1 as fn(String) -> Checksum, 40),
@@ -108,9 +108,12 @@ pub(crate) async fn maven_checksum(http: &reqwest::Client, url: &str) -> Result<
                 "{url}.{ext} isn't a {ext} hash; can't verify the download"
             ))
         })?;
-        return Ok(Some(make(hash)));
+        return Ok(make(hash));
     }
-    Ok(None)
+    Err(Error::Other(format!(
+        "{url} has no published hash (.sha256 or .sha1), so Raptr can't check the \
+         download. Try another version."
+    )))
 }
 
 /// A `.sha1`/`.sha256` file: the hex hash, sometimes followed by the file name.
@@ -181,6 +184,31 @@ mod tests {
         assert_eq!(parse_hash_file("<html>not found</html>", 40), None);
         assert_eq!(parse_hash_file(sha1, 64), None);
         assert_eq!(parse_hash_file("", 40), None);
+    }
+
+    /// A Maven file without a published hash isn't downloaded unchecked.
+    #[test]
+    fn a_missing_maven_hash_is_an_error() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let http = reqwest::Client::new();
+        let url = format!("http://{addr}/forge-installer.jar");
+        let error = runtime
+            .block_on(maven_checksum(&http, &url))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("no published hash"), "{error}");
     }
 
     /// Serves `body` once over HTTP on a local port.

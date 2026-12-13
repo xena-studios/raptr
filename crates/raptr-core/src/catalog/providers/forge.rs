@@ -83,7 +83,7 @@ pub async fn forge_resolve(
     let url = format!("{FORGE_MAVEN}/{full}/forge-{full}-installer.jar");
     Ok(Resolved {
         build: Some(format!("Forge {forge}")),
-        checksum: maven_checksum(http, &url).await?,
+        checksum: Some(maven_checksum(http, &url).await?),
         url,
         java_major: Some(mojang::java_major(http, mc).await?),
         jvm_flags: Vec::new(),
@@ -166,7 +166,7 @@ pub async fn neoforge_resolve(
         })?,
     };
     let mut resolved = neoforge_resolved(&version, mojang::java_major(http, mc).await?);
-    resolved.checksum = maven_checksum(http, &resolved.url).await?;
+    resolved.checksum = Some(maven_checksum(http, &resolved.url).await?);
     Ok(resolved)
 }
 
