@@ -48,7 +48,7 @@ pub struct AiTool {
     /// SET UP can do it for the person.
     pub can_set_up: bool,
     /// A word on how it's set up, when it isn't the usual.
-    pub note: Option<&'static str>,
+    pub note: Option<String>,
     format: Format,
 }
 
@@ -67,6 +67,112 @@ pub fn raptr_binary() -> PathBuf {
         .map(|dir| dir.join(&name))
         .filter(|p| p.is_file())
         .unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// What to do when this copy of the app runs from somewhere temporary on macOS.
+pub const MOVE_TO_APPLICATIONS: &str = "Move Raptr to Applications first, then open it from there \
+     and set up again. Right now it runs from a temporary place that macOS removes later.";
+
+/// The `raptr` path to give AI tools: one that's still there tomorrow.
+///
+/// - An AppImage runs from a mount that disappears when it closes, so its `raptr` is
+///   copied to `<data folder>/bin/raptr` (refreshed when it changes) and that copy is
+///   used. Next to it, `raptr-desktop` links to the AppImage, so `raptr mcp` can open
+///   the app; and `~/.local/bin/raptr` links to the copy if there's no `raptr` there.
+/// - On macOS, an app run from the download (App Translocation) or the mounted .dmg
+///   has no lasting path: the person is asked to move it to Applications first.
+pub fn binary_for_tools(data_root: &Path) -> Result<PathBuf> {
+    let appimage = std::env::var_os("APPIMAGE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let local_bin = home().map(|h| h.join(".local/bin"));
+    stable_binary(
+        &raptr_binary(),
+        appimage.as_deref(),
+        data_root,
+        local_bin.as_deref(),
+    )
+}
+
+fn stable_binary(
+    bin: &Path,
+    appimage: Option<&Path>,
+    data_root: &Path,
+    local_bin: Option<&Path>,
+) -> Result<PathBuf> {
+    if cfg!(target_os = "macos") && is_temporary_mac_path(bin) {
+        return Err(Error::Other(MOVE_TO_APPLICATIONS.into()));
+    }
+    let Some(appimage) = appimage.filter(|_| bin.is_absolute()) else {
+        return Ok(bin.to_path_buf());
+    };
+    let dir = data_root.join("bin");
+    let copy = dir.join(bin.file_name().unwrap_or("raptr".as_ref()));
+    copy_if_changed(bin, &copy)
+        .map_err(|e| Error::Other(format!("couldn't copy raptr to {}: {e}", copy.display())))?;
+    #[cfg(unix)]
+    {
+        // Best effort: neither is needed for the AI tools to work.
+        relink(appimage, &dir.join("raptr-desktop"));
+        if let Some(local_bin) = local_bin.filter(|d| d.is_dir()) {
+            let link = local_bin.join("raptr");
+            if link.symlink_metadata().is_err() {
+                let _ = std::os::unix::fs::symlink(&copy, link);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (appimage, local_bin);
+    Ok(copy)
+}
+
+/// Where macOS runs an app it hasn't let settle: a randomised read-only copy (App
+/// Translocation, for an app opened straight from Downloads) or the mounted .dmg (whose
+/// window has the `Applications` link to drag it onto).
+fn is_temporary_mac_path(bin: &Path) -> bool {
+    let text = bin.to_string_lossy();
+    if text.contains("/AppTranslocation/") {
+        return true;
+    }
+    let mut parts = bin.components().skip(1);
+    match (parts.next(), parts.next()) {
+        (Some(volumes), Some(volume)) if volumes.as_os_str() == "Volumes" => Path::new("/Volumes")
+            .join(volume)
+            .join("Applications")
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink()),
+        _ => false,
+    }
+}
+
+/// Copies `from` to `to` unless `to` already has the same bytes, through a temporary
+/// file so a running copy is never half-written.
+fn copy_if_changed(from: &Path, to: &Path) -> std::io::Result<()> {
+    let new = std::fs::read(from)?;
+    if std::fs::read(to).is_ok_and(|old| old == new) {
+        return Ok(());
+    }
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = to.with_extension("new");
+    std::fs::write(&tmp, &new)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+    }
+    std::fs::rename(&tmp, to)
+}
+
+/// Points the symlink `link` at `target`, replacing an older link.
+#[cfg(unix)]
+fn relink(target: &Path, link: &Path) {
+    if std::fs::read_link(link).is_ok_and(|t| t == target) {
+        return;
+    }
+    let _ = std::fs::remove_file(link);
+    let _ = std::os::unix::fs::symlink(target, link);
 }
 
 /// `claude mcp add …` for this copy of the app, to paste into a terminal.
@@ -266,7 +372,8 @@ pub fn statuses(found: &Detected, app: &Path) -> Vec<AiTool> {
                 "t3code" => Some("Uses your Claude Code and Codex setup."),
                 "zed" => Some("Zed's settings often have comments; then add this by hand."),
                 _ => None,
-            },
+            }
+            .map(str::to_string),
             config,
             format,
         })
@@ -503,6 +610,72 @@ pub fn write_config(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outside_an_appimage_the_binary_is_used_where_it_is() {
+        let data = tempfile::tempdir().unwrap();
+        let bin = Path::new("/opt/raptr/raptr");
+        assert_eq!(stable_binary(bin, None, data.path(), None).unwrap(), bin);
+        assert!(!data.path().join("bin").exists());
+    }
+
+    #[test]
+    fn an_appimage_gets_a_lasting_copy_that_follows_updates() {
+        let mount = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let bin = mount.path().join("raptr");
+        let appimage = mount.path().join("Raptr.AppImage");
+        std::fs::write(&bin, b"raptr 1").unwrap();
+        std::fs::write(&appimage, b"appimage").unwrap();
+
+        let local_bin = tempfile::tempdir().unwrap();
+        let copy =
+            stable_binary(&bin, Some(&appimage), data.path(), Some(local_bin.path())).unwrap();
+        assert_eq!(copy, data.path().join("bin/raptr"));
+        assert_eq!(std::fs::read(&copy).unwrap(), b"raptr 1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111, "the copy runs");
+            assert_eq!(
+                std::fs::read_link(data.path().join("bin/raptr-desktop")).unwrap(),
+                appimage
+            );
+            assert_eq!(
+                std::fs::read_link(local_bin.path().join("raptr")).unwrap(),
+                copy,
+                "on the PATH too"
+            );
+        }
+
+        // A newer AppImage: the copy is refreshed.
+        std::fs::write(&bin, b"raptr 2").unwrap();
+        stable_binary(&bin, Some(&appimage), data.path(), Some(local_bin.path())).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"raptr 2");
+
+        // Someone else's raptr in ~/.local/bin is left alone.
+        let theirs = tempfile::tempdir().unwrap();
+        std::fs::write(theirs.path().join("raptr"), b"theirs").unwrap();
+        stable_binary(&bin, Some(&appimage), data.path(), Some(theirs.path())).unwrap();
+        assert_eq!(
+            std::fs::read(theirs.path().join("raptr")).unwrap(),
+            b"theirs"
+        );
+    }
+
+    #[test]
+    fn macos_temporary_places_are_recognised() {
+        assert!(is_temporary_mac_path(Path::new(
+            "/private/var/folders/x/T/AppTranslocation/ABC/d/Raptr.app/Contents/MacOS/raptr"
+        )));
+        assert!(!is_temporary_mac_path(Path::new(
+            "/Applications/Raptr.app/Contents/MacOS/raptr"
+        )));
+        assert!(!is_temporary_mac_path(Path::new(
+            "/Volumes/no-such-raptr-volume/Raptr.app/Contents/MacOS/raptr"
+        )));
+    }
 
     fn entry() -> Value {
         json_entry(Path::new("/Apps/Raptr"), false)
