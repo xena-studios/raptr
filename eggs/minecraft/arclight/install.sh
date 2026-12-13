@@ -88,8 +88,8 @@ grep -qxF -- "$loader" <<<"$loaders" ||
 
 channels=$(get "$api/minecraft/$mc/loaders/$loader" | jq -r '.files[].name') || fail "$unreachable"
 case "$channel" in
-stable) dirs=versions-stable ;;
-beta) dirs=versions-snapshot ;;
+stable) dirs='versions-stable' ;;
+beta) dirs='versions-snapshot' ;;
 *) dirs="versions-stable versions-snapshot" ;;
 esac
 build=""

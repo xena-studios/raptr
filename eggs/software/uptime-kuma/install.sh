@@ -13,8 +13,7 @@ trap 'rm -rf "$work"' EXIT
 rm -rf .raptr-new
 fail() { echo "$1"; exit 1; }
 case "$(uname -m)" in
-    x86_64) arch=amd64 ;;
-    aarch64) arch=arm64 ;;
+    x86_64 | aarch64) ;;
     *) fail "This server's CPU ($(uname -m)) isn't supported." ;;
 esac
 download() {
