@@ -40,8 +40,13 @@ fn host_path(path: &Path) -> String {
 /// Servers never run as root, as on Pterodactyl's Wings (eggs are written for that,
 /// and some servers, like InspIRCd, refuse to start as root). On Linux it's the user
 /// who owns the files, so they don't end up owned by root; Docker Desktop and OrbStack
-/// map ownership themselves, so Wings' own user id does.
+/// map ownership themselves, so Wings' own user id does. Rootless Docker is the
+/// exception: there root in the container *is* the user (any other id would be one of
+/// their subordinate ids, which they can't edit files as), so servers run as root.
 fn container_user() -> String {
+    if rootless_docker() {
+        return "0:0".into();
+    }
     #[cfg(target_os = "linux")]
     {
         // SAFETY: getuid/getgid can't fail.
@@ -238,12 +243,17 @@ pub(super) fn install_container(
 fn host_owner() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
-        Some(container_user())
+        // Rootless Docker: root's files in a container are already the user's.
+        (!rootless_docker()).then(container_user)
     }
     #[cfg(not(target_os = "linux"))]
     {
         None
     }
+}
+
+fn rootless_docker() -> bool {
+    super::engine::current().is_some_and(|e| e.rootless_docker)
 }
 
 /// A one-shot container (as root, on the install image) that gives the server's

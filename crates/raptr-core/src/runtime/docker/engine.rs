@@ -301,6 +301,10 @@ pub struct Engine {
     /// Podman runs containers in the user's own user namespace: files are mapped back
     /// to the user with `keep-id`.
     pub rootless_podman: bool,
+    /// Docker Engine running as the user (rootless mode): root in a container is the
+    /// user, and any other id is one of their subordinate ids, so containers run as
+    /// root and their files are already the user's.
+    pub rootless_docker: bool,
 }
 
 fn open(address: &Address) -> Option<Docker> {
@@ -354,7 +358,7 @@ pub async fn probe(candidate: &Candidate) -> Option<(Docker, Engine)> {
         .and_then(|i| i.security_options.clone())
         .unwrap_or_default()
         .iter()
-        .any(|o| o.contains("rootless"));
+        .any(|o| is_rootless(o));
     let kind = if podman {
         EngineKind::Podman
     } else if os.contains("OrbStack") {
@@ -379,8 +383,15 @@ pub async fn probe(candidate: &Candidate) -> Option<(Docker, Engine)> {
             address: candidate.address.clone(),
             version: version.version.unwrap_or_default(),
             rootless_podman: podman && rootless && cfg!(target_os = "linux"),
+            rootless_docker: !podman && rootless && cfg!(target_os = "linux"),
         },
     ))
+}
+
+/// Whether one of `docker info`'s security options (`name=rootless`) says the engine
+/// runs without root.
+pub(super) fn is_rootless(option: &str) -> bool {
+    option.split(',').any(|part| part.trim() == "name=rootless")
 }
 
 /// The engine picked in Settings → Containers; `None` is automatic.
@@ -443,6 +454,14 @@ pub fn selinux_enforcing() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rootless_engines_are_told_apart() {
+        assert!(is_rootless("name=rootless"));
+        assert!(is_rootless("name=seccomp,profile=builtin,name=rootless"));
+        assert!(!is_rootless("name=seccomp,profile=builtin"));
+        assert!(!is_rootless("name=cgroupns"));
+    }
 
     fn env(os: &'static str) -> Env {
         Env {
