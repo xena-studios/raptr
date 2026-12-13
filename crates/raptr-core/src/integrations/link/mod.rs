@@ -202,6 +202,42 @@ impl Shared {
     }
 }
 
+/// Starts or stops the connection to match link.toml and the `cloud_link` setting.
+fn refresh(shared: &Arc<Shared>) {
+    let linked = matches!(file::load(&shared.paths), Ok(Some(_)));
+    let enabled = crate::storage::settings::load(&shared.paths).cloud_link;
+    let mut state = shared.state();
+    let running = state.runner.as_ref().is_some_and(Runner::running);
+    if linked && enabled && !running {
+        let (commands, receiver) = mpsc::channel(4);
+        let task = shared.runtime.spawn(client::run(shared.clone(), receiver));
+        state.runner = Some(Runner { task, commands });
+        state.connection = Connection::Connecting;
+    } else if (!linked || !enabled) && running {
+        if let Some(runner) = state.runner.take() {
+            runner.task.abort();
+        }
+        state.sessions = 0;
+    } else {
+        return;
+    }
+    drop(state);
+    shared.changed();
+}
+
+/// The control server is going: so is the connection, and any pairing.
+impl Drop for Link {
+    fn drop(&mut self) {
+        let mut state = self.shared.state();
+        if let Some(runner) = state.runner.take() {
+            runner.task.abort();
+        }
+        if let Some(pairing) = state.pairing.take() {
+            pairing.task.abort();
+        }
+    }
+}
+
 impl Link {
     pub(crate) fn new(core: &Core, remote: Remote) -> Link {
         Link {
@@ -216,28 +252,7 @@ impl Link {
 
     /// Starts or stops the connection to match link.toml and the `cloud_link` setting.
     pub(crate) fn refresh(&self) {
-        let linked = matches!(file::load(&self.shared.paths), Ok(Some(_)));
-        let enabled = crate::storage::settings::load(&self.shared.paths).cloud_link;
-        let mut state = self.shared.state();
-        let running = state.runner.as_ref().is_some_and(Runner::running);
-        if linked && enabled && !running {
-            let (commands, receiver) = mpsc::channel(4);
-            let task = self
-                .shared
-                .runtime
-                .spawn(client::run(self.shared.clone(), receiver));
-            state.runner = Some(Runner { task, commands });
-            state.connection = Connection::Connecting;
-        } else if (!linked || !enabled) && running {
-            if let Some(runner) = state.runner.take() {
-                runner.task.abort();
-            }
-            state.sessions = 0;
-        } else {
-            return;
-        }
-        drop(state);
-        self.shared.changed();
+        refresh(&self.shared);
     }
 
     pub(crate) fn status(&self) -> p::LinkStatus {
@@ -547,7 +562,7 @@ async fn poll(shared: Arc<Shared>, mut job: Poll) {
     shared.changed();
     // Linked: connect (the owner's Link is the only one that polls).
     if matches!(file::load(&shared.paths), Ok(Some(_))) {
-        Link { shared }.refresh();
+        refresh(&shared);
     }
 }
 

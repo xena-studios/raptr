@@ -299,6 +299,13 @@ may be waiting to authenticate; more are closed with 4008.
 | `{"t":"close","session","reason"?}` | The engine ends the session (`idle`, `token_expired`, …). |
 | `{"t":"unlink"}` | The machine unlinked itself (`raptr unlink`): Cloud marks it unlinked, as `DELETE /machines/:id` does, and closes everything with 4004. |
 
+The engine's reasons today: `refused` with `bad_token`, `expired`, `revoked`, `forbidden`
+(a token granting no permission) or `too_many_sessions`; `close` with `idle`,
+`token_expired`, `bad_token` (a failed renewal), `revoked`, `e2e_required`, `bad_hello`
+(a first message that isn't a hello), an E2E error (`malformed`, `bad_direction`,
+`bad_counter`, `bad_tag`, `bad_key`), `too_busy` (more than 64 requests queued),
+`too_slow` (its output couldn't leave for 30 s) or `gone`.
+
 A frame for a session the relay doesn't have is answered with
 `{"t":"close","session","reason":"gone"}`. A `close` for an unknown session is ignored by
 both sides.
@@ -405,7 +412,8 @@ LineTransport semantics) or a control message:
 
 - Client → engine `{"t":"renew","token":"<new link token>"}`: sent before `exp` (say at
   80% of the lifetime). The token must name the same `sub`, `dev` and `aud`; the engine
-  swaps in its claims and answers `{"t":"renewed","exp"}`. When `exp` (+60 s) passes
+  swaps in its claims and answers `{"t":"renewed","exp"}` (sealed, like every message).
+  A renewal that fails closes the session (`bad_token`). When `exp` (+60 s) passes
   without a renewal, the engine closes the session with reason `token_expired`.
 
 ### What Cloud can and can't see

@@ -134,3 +134,31 @@ service if there is one, else `raptr serve` in the background). The machine must
 Linux or macOS; a Windows machine can't be reached this way yet. See
 [the command line](/docs/cli/#other-machines), and for the app,
 [your servers on another machine](/docs/other-machines/).
+
+## Through Raptr Cloud
+
+For a machine you can't reach over SSH (behind a router you don't control, or from a
+browser or phone), link it to your Raptr Cloud account. Nothing needs opening: the
+machine dials out.
+
+```sh
+raptr link             # shows a code: enter it in the Raptr app (Add a machine, With a code)
+raptr link status      # linked? connected? how many sessions?
+raptr unlink           # forget the link (Raptr Cloud is told if it's connected)
+```
+
+`raptr serve` must be running: it keeps the connection, and reconnects by itself after a
+network drop or a restart. The link lives in the data folder's `link.toml` (readable by
+you only), with the machine's own key and the Raptr Cloud key it trusts.
+
+Every session is end-to-end encrypted between your device and this machine, so Raptr
+Cloud relays only sealed messages. The machine checks every request itself: a signed
+token from Raptr Cloud says who's asking and what they may do. Things that only make
+sense at the computer itself (opening an editor, reading a local path, linking and
+unlinking) never work through Raptr Cloud.
+
+Two settings in `settings.toml` (changeable only on the machine itself):
+`cloud_link = false` keeps the link but stays offline, and
+`cloud_allow_unencrypted = true` accepts sessions without end-to-end encryption, for
+debugging a self-hosted Raptr Cloud only. Link to a self-hosted one with
+`raptr link --cloud https://cloud.example.com` (or `RAPTR_CLOUD_URL`).

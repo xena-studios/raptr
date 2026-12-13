@@ -961,7 +961,7 @@ impl Remote {
         actor: crate::storage::activity::Actor,
         out: mpsc::Sender<Vec<u8>>,
     ) -> Option<RemoteSession> {
-        let ctx = self.0.upgrade()?;
+        self.0.upgrade()?;
         Some(RemoteSession {
             conn: Conn {
                 authed: true,
@@ -971,7 +971,7 @@ impl Remote {
                 subscription: None,
                 filter: None,
             },
-            ctx,
+            ctx: self.0.clone(),
             subscribed: Arc::default(),
         })
     }
@@ -984,10 +984,11 @@ impl Remote {
     }
 }
 
-/// One session from elsewhere: requests in, replies and events out.
+/// One session from elsewhere: requests in, replies and events out. It doesn't keep the
+/// server alive: once the server is gone, it answers nothing.
 pub(crate) struct RemoteSession {
     conn: Conn,
-    ctx: Arc<Ctx>,
+    ctx: std::sync::Weak<Ctx>,
     subscribed: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -995,7 +996,11 @@ impl RemoteSession {
     /// Answers one request line; the reply goes out after any events before it. False
     /// once nobody reads the session's lines.
     pub(crate) async fn handle(&mut self, line: &[u8]) -> bool {
-        let response = handle_line(line, &self.ctx, &mut self.conn).await;
+        let Some(ctx) = self.ctx.upgrade() else {
+            return false;
+        };
+        let response = handle_line(line, &ctx, &mut self.conn).await;
+        drop(ctx);
         self.subscribed.store(
             self.conn.subscription.is_some(),
             std::sync::atomic::Ordering::Relaxed,
@@ -1017,8 +1022,9 @@ impl RemoteSession {
         self.conn.actor = actor;
         if let Some(filter) = self.conn.filter.clone()
             && self.conn.subscription.is_some()
+            && let Some(ctx) = self.ctx.upgrade()
         {
-            subscribe(&self.ctx, &mut self.conn, filter);
+            subscribe(&ctx, &mut self.conn, filter);
         }
     }
 }

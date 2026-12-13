@@ -29,11 +29,14 @@ function derSignature(raw: Uint8Array): Uint8Array<ArrayBuffer> {
 export class Passkey {
   readonly id: string;
   private counter = 0;
-  private constructor(
-    private keys: CryptoKeyPair,
-    private rawId: Uint8Array<ArrayBuffer>,
-    public origin: string,
-  ) {
+  private keys: CryptoKeyPair;
+  private rawId: Uint8Array<ArrayBuffer>;
+  origin: string;
+  // Plain fields, not parameter properties, so Node can run this file too (e2e:engine).
+  private constructor(keys: CryptoKeyPair, rawId: Uint8Array<ArrayBuffer>, origin: string) {
+    this.keys = keys;
+    this.rawId = rawId;
+    this.origin = origin;
     this.id = b64url(rawId);
   }
 
