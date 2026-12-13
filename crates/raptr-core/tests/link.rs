@@ -42,8 +42,35 @@ enum Seen {
     Engine(Engine),
 }
 
+/// What the fake Cloud's API-token endpoints answer (`GET /v1/machines`,
+/// `POST /v1/machines/:id/token`, the session socket): the service account's token.
+struct Api {
+    /// `rat_<id>.<secret>`: what clients must send, and nothing more.
+    bearer: String,
+    /// The token's P-256 key, registered as its device key.
+    device_pub: String,
+    perms: Value,
+    role: String,
+    /// How far back to date the tokens it mints (seconds).
+    iat_back: i64,
+    /// Client sessions, for the test's relay.
+    clients: mpsc::UnboundedSender<Engine>,
+}
+
+type SharedApi = std::sync::Arc<std::sync::Mutex<Option<Api>>>;
+
 /// A fake Cloud: pair/start, pair/poll (pending once, then claimed) and the engine socket.
 async fn fake_cloud(listener: TcpListener, base: String, seen: mpsc::UnboundedSender<Seen>) {
+    fake_cloud_with(listener, base, seen, SharedApi::default()).await;
+}
+
+/// [`fake_cloud`], with API tokens' endpoints answered as `api` says.
+async fn fake_cloud_with(
+    listener: TcpListener,
+    base: String,
+    seen: mpsc::UnboundedSender<Seen>,
+    api: SharedApi,
+) {
     let mut machine_key: Option<VerifyingKey> = None;
     let mut polls = 0;
     loop {
@@ -76,70 +103,136 @@ async fn fake_cloud(listener: TcpListener, base: String, seen: mpsc::UnboundedSe
             });
             continue;
         }
-        let (path, body, mut stream) = read_http(stream).await;
-        let (status, reply) = match path.as_str() {
-            "/v1/pair/start" => {
-                let raw: [u8; 32] = b64d(body["machine_public_key"].as_str().unwrap())
-                    .unwrap()
-                    .try_into()
-                    .unwrap();
-                let key = VerifyingKey::from_bytes(&raw).unwrap();
-                machine_key = Some(key);
-                let _ = seen.send(Seen::MachineKey(key));
-                assert!(body["name"].is_string() && body["os"].is_string());
-                (
-                    200,
-                    json!({
-                        "pair_id": "pair_test",
-                        "code": "ABCD-EFGH",
-                        "expires_in": 600,
-                        "interval": 1,
-                        "verification_uri_complete": "https://app.raptr.dev/pair?code=ABCD-EFGH",
-                    }),
+        if head.starts_with("GET ") && head.contains("/session") {
+            let api = api.clone();
+            tokio::spawn(async move {
+                let (auth_tx, auth) = std::sync::mpsc::channel();
+                let ws = tokio_tungstenite::accept_hdr_async(
+                    stream,
+                    move |req: &tokio_tungstenite::tungstenite::handshake::server::Request, res| {
+                        let header = req
+                            .headers()
+                            .get("authorization")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_string();
+                        let _ = auth_tx.send(header);
+                        Ok(res)
+                    },
                 )
-            }
-            "/v1/pair/poll" => {
-                let key = machine_key.unwrap();
-                let message = pair_poll_message("pair_test", body["ts"].as_i64().unwrap());
-                let sig = ed25519_dalek::Signature::from_slice(
-                    &b64d(body["sig"].as_str().unwrap()).unwrap(),
-                )
+                .await
                 .unwrap();
-                key.verify(message.as_bytes(), &sig).unwrap();
-                polls += 1;
-                if polls == 1 {
+                let api = api.lock().unwrap();
+                let api = api.as_ref().expect("an API token is set up");
+                assert_eq!(auth.recv().unwrap(), format!("Bearer {}", api.bearer));
+                let _ = api.clients.send(ws);
+            });
+            continue;
+        }
+        let (method, path, auth, body, mut stream) = read_http(stream).await;
+        let api_reply = |what: &str| -> Option<(u16, Value)> {
+            let api = api.lock().unwrap();
+            let api = api.as_ref()?;
+            if auth != format!("Bearer {}", api.bearer) {
+                return Some((401, json!({ "error": "unauthorized", "message": "No." })));
+            }
+            Some(match what {
+                "machines" => (
+                    200,
+                    json!([{
+                        "id": MACHINE, "org_id": "org_test", "name": "Test box",
+                        "public_key": b64e(machine_key.unwrap().as_bytes()),
+                        "online": true, "role": api.role,
+                    }]),
+                ),
+                _ => {
+                    let now = chrono::Utc::now().timestamp() - api.iat_back;
+                    let token = mint(json!({
+                        "iss": base, "aud": MACHINE, "sub": "sva_test", "org": "org_other",
+                        "dev": "apt_test", "dk": { "kid": "kid", "pub": api.device_pub },
+                        "perms": api.perms, "role": api.role,
+                        "iat": now, "exp": now + 600, "jti": format!("tok_{now}_{}", rand_id()),
+                        "name": "Deploy bot", "dn": "CI token",
+                    }));
                     (
-                        400,
-                        json!({ "error": "authorization_pending", "message": "Waiting." }),
+                        200,
+                        json!({ "token": token, "expires_at": now + 600, "expires_in": 600 }),
                     )
-                } else {
+                }
+            })
+        };
+        let found = match (method.as_str(), path.as_str()) {
+            ("GET", "/v1/machines") => api_reply("machines"),
+            ("POST", p) if p == format!("/v1/machines/{MACHINE}/token") => api_reply("token"),
+            _ => None,
+        };
+        let (status, reply) = if let Some(found) = found {
+            found
+        } else {
+            match path.as_str() {
+                "/v1/pair/start" => {
+                    let raw: [u8; 32] = b64d(body["machine_public_key"].as_str().unwrap())
+                        .unwrap()
+                        .try_into()
+                        .unwrap();
+                    let key = VerifyingKey::from_bytes(&raw).unwrap();
+                    machine_key = Some(key);
+                    let _ = seen.send(Seen::MachineKey(key));
+                    assert!(body["name"].is_string() && body["os"].is_string());
                     (
                         200,
                         json!({
-                            "machine_id": MACHINE,
-                            "org_id": "org_test",
-                            "cloud_public_key": b64e(SigningKey::from_bytes(&CLOUD_SEED).verifying_key().as_bytes()),
-                            "cloud_url": base,
-                            "account": { "id": "usr_test", "name": "Ada", "email": "ada@example.com" },
+                            "pair_id": "pair_test",
+                            "code": "ABCD-EFGH",
+                            "expires_in": 600,
+                            "interval": 1,
+                            "verification_uri_complete": "https://app.raptr.dev/pair?code=ABCD-EFGH",
                         }),
                     )
                 }
+                "/v1/pair/poll" => {
+                    let key = machine_key.unwrap();
+                    let message = pair_poll_message("pair_test", body["ts"].as_i64().unwrap());
+                    let sig = ed25519_dalek::Signature::from_slice(
+                        &b64d(body["sig"].as_str().unwrap()).unwrap(),
+                    )
+                    .unwrap();
+                    key.verify(message.as_bytes(), &sig).unwrap();
+                    polls += 1;
+                    if polls == 1 {
+                        (
+                            400,
+                            json!({ "error": "authorization_pending", "message": "Waiting." }),
+                        )
+                    } else {
+                        (
+                            200,
+                            json!({
+                                "machine_id": MACHINE,
+                                "org_id": "org_test",
+                                "cloud_public_key": b64e(SigningKey::from_bytes(&CLOUD_SEED).verifying_key().as_bytes()),
+                                "cloud_url": base,
+                                "account": { "id": "usr_test", "name": "Ada", "email": "ada@example.com" },
+                            }),
+                        )
+                    }
+                }
+                "/v1/pair/confirm" => {
+                    let key = machine_key.unwrap();
+                    let accept = body["accept"].as_bool().unwrap();
+                    let message =
+                        pair_confirm_message("pair_test", body["ts"].as_i64().unwrap(), accept);
+                    let sig = ed25519_dalek::Signature::from_slice(
+                        &b64d(body["sig"].as_str().unwrap()).unwrap(),
+                    )
+                    .unwrap();
+                    key.verify(message.as_bytes(), &sig)
+                        .expect("the answer is signed with the machine key");
+                    let _ = seen.send(Seen::Confirm(accept));
+                    (200, json!({ "ok": true, "accepted": accept }))
+                }
+                _ => (404, json!({ "error": "not_found", "message": "No." })),
             }
-            "/v1/pair/confirm" => {
-                let key = machine_key.unwrap();
-                let accept = body["accept"].as_bool().unwrap();
-                let message =
-                    pair_confirm_message("pair_test", body["ts"].as_i64().unwrap(), accept);
-                let sig = ed25519_dalek::Signature::from_slice(
-                    &b64d(body["sig"].as_str().unwrap()).unwrap(),
-                )
-                .unwrap();
-                key.verify(message.as_bytes(), &sig)
-                    .expect("the answer is signed with the machine key");
-                let _ = seen.send(Seen::Confirm(accept));
-                (200, json!({ "ok": true, "accepted": accept }))
-            }
-            _ => (404, json!({ "error": "not_found", "message": "No." })),
         };
         let text = reply.to_string();
         let response = format!(
@@ -150,14 +243,17 @@ async fn fake_cloud(listener: TcpListener, base: String, seen: mpsc::UnboundedSe
     }
 }
 
-/// One HTTP request: its path and JSON body (checking the CSRF header).
-async fn read_http(stream: TcpStream) -> (String, Value, TcpStream) {
+/// One HTTP request: its method, path, Authorization header and JSON body (checking the
+/// CSRF header on everything but GET).
+async fn read_http(stream: TcpStream) -> (String, String, String, Value, TcpStream) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).await.unwrap();
+    let method = line.split_whitespace().next().unwrap_or("").to_string();
     let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
     let mut length = 0;
     let mut csrf = false;
+    let mut auth = String::new();
     loop {
         let mut header = String::new();
         reader.read_line(&mut header).await.unwrap();
@@ -172,15 +268,36 @@ async fn read_http(stream: TcpStream) -> (String, Value, TcpStream) {
         if lower == "x-raptr: 1" {
             csrf = true;
         }
+        if lower.starts_with("authorization:") {
+            auth = header["authorization:".len()..].trim().to_string();
+        }
     }
-    assert!(csrf, "every POST carries X-Raptr: 1");
+    assert!(csrf || method == "GET", "every POST carries X-Raptr: 1");
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body).await.unwrap();
     (
+        method,
         path,
-        serde_json::from_slice(&body).unwrap(),
+        auth,
+        serde_json::from_slice(&body).unwrap_or(Value::Null),
         reader.into_inner(),
     )
+}
+
+/// A few random characters, for unique token ids.
+fn rand_id() -> String {
+    let mut bytes = [0u8; 6];
+    getrandom::fill(&mut bytes).unwrap();
+    b64e(&bytes)
+}
+
+/// A link token with these claims, signed with the fake Cloud's key.
+fn mint(claims: Value) -> String {
+    let header = b64e(br#"{"alg":"EdDSA","typ":"raptr-link"}"#);
+    let payload = b64e(claims.to_string().as_bytes());
+    let signing = format!("{header}.{payload}");
+    let sig = SigningKey::from_bytes(&CLOUD_SEED).sign(signing.as_bytes());
+    format!("{signing}.{}", b64e(&sig.to_bytes()))
 }
 
 async fn send(ws: &mut Engine, frame: Value) {
@@ -592,4 +709,281 @@ fn a_claim_the_owner_declines_links_nothing() {
             .call("link_confirm", json!({ "accept": true }))
             .is_err()
     );
+}
+
+// Teams: API tokens through the relay -------------------------------------------------
+
+/// The relay, as Cloud's machine object does it: each client socket becomes a session on
+/// the engine socket (`open`, `data`, `close` with a session id), and frames from the
+/// test (`inject`, a revocation) go to the engine as they are.
+async fn relay(
+    mut engine: Engine,
+    mut clients: mpsc::UnboundedReceiver<Engine>,
+    mut inject: mpsc::UnboundedReceiver<Value>,
+) {
+    let (to_engine, mut from_clients) = mpsc::unbounded_channel::<Value>();
+    let mut sessions: std::collections::HashMap<String, mpsc::UnboundedSender<Value>> =
+        Default::default();
+    let mut count = 0;
+    loop {
+        tokio::select! {
+            Some(client) = clients.recv() => {
+                count += 1;
+                let id = format!("c{count}");
+                let (tx, rx) = mpsc::unbounded_channel();
+                sessions.insert(id.clone(), tx);
+                tokio::spawn(relay_client(client, id, to_engine.clone(), rx));
+            }
+            Some(frame) = from_clients.recv() => send(&mut engine, frame).await,
+            Some(frame) = inject.recv() => send(&mut engine, frame).await,
+            message = engine.next() => match message {
+                Some(Ok(Message::Text(text))) => {
+                    let frame: Value = serde_json::from_str(&text).unwrap();
+                    if frame["t"] == "ping" {
+                        send(&mut engine, json!({ "t": "pong" })).await;
+                    } else if let Some(tx) = frame["session"].as_str().and_then(|s| sessions.get(s)) {
+                        let _ = tx.send(frame);
+                    }
+                }
+                Some(Ok(_)) => {}
+                _ => return,
+            },
+        }
+    }
+}
+
+async fn relay_client(
+    client: Engine,
+    id: String,
+    to_engine: mpsc::UnboundedSender<Value>,
+    mut from_engine: mpsc::UnboundedReceiver<Value>,
+) {
+    let (mut sink, mut stream) = client.split();
+    loop {
+        tokio::select! {
+            message = stream.next() => match message {
+                Some(Ok(Message::Text(text))) => {
+                    let mut frame: Value = serde_json::from_str(&text).unwrap();
+                    if frame["t"] == "ping" {
+                        let _ = sink.send(Message::text(json!({ "t": "pong" }).to_string())).await;
+                        continue;
+                    }
+                    frame["session"] = json!(id);
+                    let _ = to_engine.send(frame);
+                }
+                Some(Ok(_)) => {}
+                _ => {
+                    let _ = to_engine.send(json!({ "t": "close", "session": id }));
+                    return;
+                }
+            },
+            Some(frame) = from_engine.recv() => {
+                let end = frame["t"] == "close" || frame["t"] == "refused";
+                let _ = sink.send(Message::text(frame.to_string())).await;
+                if end {
+                    let _ = sink.close().await;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// A service account's API token through Cloud (`Client::connect_cloud`, what `raptr mcp
+/// --cloud` uses): a viewer sees status but can't power; the tools it would be offered are
+/// only those; an operator needs a reason on a protected server, which the activity log
+/// records with its role; and revoking the account closes its session and refuses its
+/// older tokens.
+#[test]
+fn api_tokens_get_their_teams_permissions() {
+    use raptr_core::integrations::control::ControlError;
+    use raptr_core::integrations::link::session::ApiToken;
+
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (seen_tx, mut seen) = mpsc::unbounded_channel();
+    let api = SharedApi::default();
+    rt.spawn(fake_cloud_with(
+        listener,
+        base.clone(),
+        seen_tx,
+        api.clone(),
+    ));
+    let _server = Server::start(&core, None).unwrap();
+    let mut owner = Client::connect(&paths).unwrap();
+    owner
+        .call("link_start", json!({ "cloud_url": base }))
+        .unwrap();
+    let _ = rt.block_on(seen.recv());
+    confirm(&mut owner);
+    let _ = rt.block_on(seen.recv());
+    wait_status(&mut owner, |s| s["connection"] == "connected");
+    let Some(Seen::Engine(ws)) = rt.block_on(seen.recv()) else {
+        panic!("the engine connects")
+    };
+    let (clients_tx, clients) = mpsc::unbounded_channel();
+    let (inject, injected) = mpsc::unbounded_channel();
+    rt.spawn(relay(ws, clients, injected));
+    // Owners can call themselves anything; hello says so.
+    assert_eq!(owner.caller().kind, raptr_core::protocol::CallerKind::Owner);
+    owner
+        .call(
+            "server_settings_set",
+            json!({ "id": id, "protected": true }),
+        )
+        .unwrap();
+
+    let key = p256_generate();
+    let text = format!("rat_apt_test.c2VjcmV0.{}", b64e(&key.to_bytes()));
+    let set_api = |perms: Value, role: &str, iat_back: i64| {
+        *api.lock().unwrap() = Some(Api {
+            bearer: "rat_apt_test.c2VjcmV0".into(),
+            device_pub: p256_raw(&key.public_key()),
+            perms,
+            role: role.into(),
+            iat_back,
+            clients: clients_tx.clone(),
+        });
+    };
+    let connect = || {
+        Client::connect_cloud(
+            &base,
+            ApiToken::parse(&text).unwrap(),
+            "test box",
+            Some("mcp"),
+        )
+    };
+
+    // A viewer: status and console, nothing else.
+    set_api(
+        json!({ "machine": ["status", "console.read"] }),
+        "viewer",
+        0,
+    );
+    let mut viewer = connect().unwrap();
+    let caller = viewer.caller();
+    assert_eq!(caller.kind, raptr_core::protocol::CallerKind::Link);
+    assert_eq!(caller.role.as_deref(), Some("viewer"));
+    assert_eq!(caller.name.as_deref(), Some("Deploy bot"));
+    let servers = viewer.list_servers().unwrap();
+    assert_eq!(servers[0]["id"], id, "{servers}");
+    assert_eq!(servers[0]["protected"], true);
+    match viewer.start(&id) {
+        Err(ControlError::Remote { code, .. }) => assert_eq!(code, -32004),
+        other => panic!("{other:?}"),
+    }
+    let tools: Vec<&str> = raptr_core::protocol::METHODS
+        .iter()
+        .filter(|m| m.tool && caller.may_call(m))
+        .map(|m| m.name)
+        .collect();
+    assert!(tools.contains(&"list_servers") && tools.contains(&"console_tail"));
+    assert!(!tools.contains(&"start") && !tools.contains(&"create_server"));
+    drop(viewer);
+
+    // A guest granted another server sees none of this one.
+    set_api(
+        json!({ "servers": { "elsewhere": ["status"] } }),
+        "guest",
+        0,
+    );
+    let mut guest = connect().unwrap();
+    assert_eq!(guest.list_servers().unwrap(), json!([]));
+    drop(guest);
+
+    // An operator on a protected server: power needs a reason, kill isn't theirs.
+    set_api(
+        json!({ "machine": ["status", "console.read", "power", "files.read"] }),
+        "operator",
+        0,
+    );
+    let mut operator = connect().unwrap();
+    match operator.start(&id) {
+        Err(ControlError::Remote { code, message }) => {
+            assert_eq!(code, -32005);
+            assert!(message.contains("say why"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    operator
+        .call(
+            "start",
+            json!({ "id": id, "reason": "Testing the new build" }),
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while operator.server_status(&id).unwrap()["state"] != "running" {
+        assert!(Instant::now() < deadline, "it didn't start");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let entries = operator
+        .call("activity_list", json!({ "id": id, "kinds": ["power"] }))
+        .unwrap();
+    let started = &entries[0];
+    assert_eq!(started["text"], "Started", "{entries}");
+    assert_eq!(started["detail"], "Reason: Testing the new build");
+    assert_eq!(
+        started["by"],
+        "Deploy bot (operator) via Raptr Cloud (CI token)"
+    );
+    match operator.call("kill", json!({ "id": id, "reason": "x" })) {
+        Err(ControlError::Remote { code, .. }) => assert_eq!(code, -32004),
+        other => panic!("{other:?}"),
+    }
+    operator
+        .call("stop", json!({ "id": id, "reason": "Done testing" }))
+        .unwrap();
+    let export = operator
+        .call("activity_export", json!({ "id": id, "format": "csv" }))
+        .unwrap();
+    assert!(
+        export["content"]
+            .as_str()
+            .unwrap()
+            .contains("Reason: Testing the new build"),
+        "{export}"
+    );
+
+    // Revoking the service account (a role change, a removal) closes its session, and
+    // its tokens from before then are refused.
+    set_api(json!({ "machine": ["status"] }), "operator", 30);
+    inject
+        .send(json!({ "t": "revoke", "user": "sva_test" }))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let ended = loop {
+        match operator.list_servers() {
+            Err(e) => break e,
+            Ok(_) => {
+                assert!(Instant::now() < deadline, "the session stayed open");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    };
+    assert!(ended.to_string().contains("revoked"), "{ended}");
+    match connect() {
+        Err(ControlError::Cloud(why)) => assert!(why.contains("revoked"), "{why}"),
+        Err(e) => panic!("{e}"),
+        Ok(_) => panic!("an older token was accepted"),
+    }
+    // A token issued after it works (the new permissions).
+    set_api(json!({ "machine": ["status"] }), "viewer", -2);
+    let again = connect().unwrap();
+    assert_eq!(again.caller().perms.machine.len(), 1);
+
+    // A token Cloud doesn't take, and a machine that isn't there, say so.
+    match Client::connect_cloud(&base, ApiToken::parse(&text).unwrap(), "nope", None) {
+        Err(ControlError::Cloud(why)) => assert!(why.contains("Test box (mch_"), "{why}"),
+        other => panic!("{:?}", other.err()),
+    }
+    let wrong = format!("rat_apt_test.d3Jvbmc.{}", b64e(&key.to_bytes()));
+    match Client::connect_cloud(&base, ApiToken::parse(&wrong).unwrap(), "Test box", None) {
+        Err(ControlError::Cloud(why)) => {
+            assert!(why.contains("didn't accept this API token"), "{why}")
+        }
+        other => panic!("{:?}", other.err()),
+    }
 }

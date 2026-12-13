@@ -15,6 +15,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use raptr_core::integrations::control::{Client, ControlError};
+use raptr_core::integrations::link::session::ApiToken;
 use raptr_core::protocol;
 use raptr_core::storage::paths::Paths;
 use serde_json::{Value, json};
@@ -89,8 +90,69 @@ pub fn run_remote(target: raptr_core::protocol::SshTarget) -> i32 {
     0
 }
 
-/// Whether this MCP server drives another machine (`--machine`).
+/// Runs the MCP server for a machine through Raptr Cloud (`--cloud`), signed in with an
+/// API token from `token_file` or `RAPTR_CLOUD_TOKEN`. The tools offered are only what
+/// the token may do there (the engine's `hello` says), and the engine checks every call
+/// anyway. Returns the exit code: 2 when the token can't be read.
+pub fn run_cloud(machine: &str, token_file: Option<&str>, cloud_url: Option<&str>) -> i32 {
+    let text = match token_file {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) => {
+                eprintln!("raptr mcp: couldn't read the API token file {path}: {e}");
+                return 2;
+            }
+        },
+        None => match std::env::var("RAPTR_CLOUD_TOKEN") {
+            Ok(text) if !text.trim().is_empty() => text,
+            _ => {
+                eprintln!(
+                    "raptr mcp: --cloud needs an API token: --token-file <path>, or set                      RAPTR_CLOUD_TOKEN. Make one in Raptr Cloud (Organisations, Service                      accounts)."
+                );
+                return 2;
+            }
+        },
+    };
+    if let Err(e) = ApiToken::parse(&text) {
+        eprintln!("raptr mcp: {e}");
+        return 2;
+    }
+    let url = cloud_url
+        .map(str::to_string)
+        .or_else(|| std::env::var("RAPTR_CLOUD_URL").ok())
+        .unwrap_or_else(|| raptr_core::integrations::link::DEFAULT_CLOUD_URL.to_string());
+    REMOTE.store(true, std::sync::atomic::Ordering::Relaxed);
+    CLOUD.store(true, std::sync::atomic::Ordering::Relaxed);
+    let machine = machine.to_string();
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    serve(stdin.lock(), stdout.lock(), |_| {
+        let token = ApiToken::parse(&text).map_err(ControlError::Cloud)?;
+        Client::connect_cloud(&url, token, &machine, Some(AS))
+    });
+    0
+}
+
+/// Whether this MCP server drives another machine (`--machine`, `--cloud`).
 pub(crate) static REMOTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether it's through Raptr Cloud (`--cloud`), where the tools are what the token may do.
+pub(crate) static CLOUD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What the caller may do, when that limits the tools: through Raptr Cloud, from the
+/// engine's `hello` (connecting first). `None`: everything (this computer, SSH).
+fn scope(
+    client: &mut Option<Client>,
+    connect: &mut impl FnMut(bool) -> Result<Client, ControlError>,
+) -> Result<Option<protocol::CallerInfo>, ControlError> {
+    if !CLOUD.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(None);
+    }
+    if client.is_none() {
+        *client = Some(connect(false)?);
+    }
+    Ok(client.as_ref().map(Client::caller))
+}
 
 /// Connects to the owner, starting one in the background if nothing is listening.
 fn connect_or_launch(paths: &Paths) -> Result<Client, ControlError> {
@@ -203,7 +265,10 @@ fn handle(
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools() })),
+        "tools/list" => match scope(client, connect) {
+            Ok(caller) => Ok(json!({ "tools": tools(caller.as_ref()) })),
+            Err(e) => Err((-32603, e.to_string())),
+        },
         "tools/call" => Ok(call_tool(&params, client, connect)),
         "resources/list" => resources(client, connect),
         "resources/templates/list" => Ok(json!({
@@ -259,8 +324,16 @@ fn call_tool(
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return tool_error("missing tool name");
     };
-    if !is_tool(name) {
-        return tool_error(&format!("no tool called {name}"));
+    let caller = match scope(client, connect) {
+        Ok(caller) => caller,
+        Err(e) => return tool_error(&e.to_string()),
+    };
+    if !is_tool(name, caller.as_ref()) {
+        return tool_error(&if caller.is_some() && is_tool(name, None) {
+            format!("{name} isn't allowed with this API token")
+        } else {
+            format!("no tool called {name}")
+        });
     }
     let args = match params.get("arguments") {
         None | Some(Value::Null) => json!({}),
@@ -344,7 +417,7 @@ mod tests {
 
     #[test]
     fn tools_come_from_the_protocol() {
-        let list = tools();
+        let list = tools(None);
         let expected = raptr_core::protocol::METHODS
             .iter()
             .filter(|m| m.tool)
@@ -353,7 +426,7 @@ mod tests {
         assert!(list.len() > 60, "{}", list.len());
         for tool in &list {
             let name = tool["name"].as_str().unwrap();
-            assert!(is_tool(name), "{name}");
+            assert!(is_tool(name, None), "{name}");
             assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
         }
         let delete = list.iter().find(|t| t["name"] == "delete_server").unwrap();
@@ -362,7 +435,49 @@ mod tests {
             delete["inputSchema"]["properties"]["confirm"]["const"],
             true
         );
-        assert!(!is_tool("hello"));
+        assert!(!is_tool("hello", None));
+    }
+
+    /// Through Raptr Cloud, the tools are what the API token may do: a viewer gets no
+    /// power tools, an operator no admin ones, and nobody gets this computer's.
+    #[test]
+    fn a_tokens_tools_are_what_it_may_do() {
+        use raptr_core::protocol::{CallerInfo, CallerKind, CallerPerms, Permission as P};
+        let caller = |machine: &[P]| CallerInfo {
+            kind: CallerKind::Link,
+            perms: CallerPerms {
+                machine: machine.to_vec(),
+                ..CallerPerms::default()
+            },
+            role: None,
+            name: None,
+        };
+        let names = |c: &CallerInfo| -> Vec<String> {
+            tools(Some(c))
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let viewer = caller(&[P::Status, P::ConsoleRead]);
+        let listed = names(&viewer);
+        assert!(listed.contains(&"list_servers".to_string()));
+        assert!(listed.contains(&"console_tail".to_string()));
+        assert!(!listed.contains(&"start".to_string()));
+        assert!(!is_tool("start", Some(&viewer)));
+        assert!(is_tool("start", None));
+        let operator = caller(&[P::Status, P::Power, P::FilesWrite]);
+        assert!(is_tool("start", Some(&operator)));
+        assert!(!is_tool("create_server", Some(&operator)));
+        assert!(!is_tool("kill", Some(&operator)));
+        let admin = caller(&P::ALL);
+        assert!(is_tool("create_server", Some(&admin)));
+        assert!(!is_tool("import_server", Some(&admin)), "local_only");
+        // Grants on one server offer that server's tools too.
+        let mut guest = caller(&[]);
+        guest.perms.servers.insert("smp".into(), vec![P::Power]);
+        assert!(is_tool("stop", Some(&guest)));
+        assert!(!is_tool("list_servers", Some(&guest)));
+        assert!(names(&caller(&[])).is_empty());
     }
 
     /// What players and plugins write reaches the model fenced off as data, and the
