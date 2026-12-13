@@ -326,3 +326,41 @@ fn ai_tools_ask_before_data_leaves_and_cant_pack_passwords() {
     assert!(rotate(Actor::Ai, true).contains("no database"));
     assert!(rotate(Actor::You, false).contains("no database"));
 }
+
+#[cfg(unix)]
+#[test]
+fn long_data_folders_get_a_short_private_socket_folder() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let long = dir.path().join("x".repeat(120));
+    std::fs::create_dir_all(&long).unwrap();
+    let paths = Paths::at(long.clone());
+    let socket = socket_path(&paths);
+    assert!(
+        socket.as_os_str().len() <= MAX_SOCKET_PATH,
+        "{}",
+        socket.display()
+    );
+    assert!(!socket.starts_with(&long));
+    // The same for every client, and different for another data folder.
+    assert_eq!(socket_path(&Paths::at(long.clone())), socket);
+    let other = dir.path().join("y".repeat(120));
+    std::fs::create_dir_all(&other).unwrap();
+    assert_ne!(socket_path(&Paths::at(other)), socket);
+    // In $XDG_RUNTIME_DIR when there is one, else /tmp.
+    let runtime = tempfile::tempdir().unwrap();
+    assert!(short_socket_dir(&long, Some(runtime.path())).starts_with(runtime.path()));
+    assert!(short_socket_dir(&long, None).starts_with("/tmp"));
+    // Its folder is made for this user alone; one made by someone else is refused.
+    let folder = short_socket_dir(&long, Some(runtime.path()));
+    let socket = folder.join(SOCKET_FILE);
+    socket_folder(&paths, &socket).unwrap();
+    let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(socket_folder(&paths, &socket).is_err());
+    // A short data folder keeps its socket inside.
+    let short = Paths::at(dir.path().to_path_buf());
+    assert_eq!(socket_path(&short), dir.path().join(SOCKET_FILE));
+}

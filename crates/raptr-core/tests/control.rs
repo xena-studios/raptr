@@ -595,3 +595,35 @@ fn ai_tools_must_ask_before_risky_methods() {
     assert!(err.contains(&shown.display().to_string()), "{err}");
     assert!(!err.contains(&dir.path().display().to_string()), "{err}");
 }
+
+/// A data folder whose path is too long for a socket still gets one, in a private
+/// folder named for it, and clients find it there.
+#[cfg(unix)]
+#[test]
+fn a_long_data_folder_still_gets_a_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir
+        .path()
+        .join("a-data-folder-whose-path-is-much-too-long-for-a-unix-socket")
+        .join("because-macos-only-allows-104-bytes-and-linux-108");
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = Paths::at(root.clone());
+    let core = raptr_core::Core::new(paths.clone()).unwrap();
+    assert!(matches!(
+        Client::connect(&paths),
+        Err(ControlError::NotRunning(_))
+    ));
+    let server = Server::start(&core, None).unwrap();
+    assert!(!root.join("control.sock").exists());
+    let mut client = Client::connect(&paths).unwrap();
+    assert_eq!(client.hello["app"], "raptr");
+    assert!(client.call("list_servers", json!({})).is_ok());
+    // Found the same way by another client.
+    assert!(Client::connect(&Paths::at(root.clone())).is_ok());
+    assert!(matches!(
+        Server::start(&core, None),
+        Err(StartError::AlreadyRunning)
+    ));
+    drop(client);
+    drop(server);
+}

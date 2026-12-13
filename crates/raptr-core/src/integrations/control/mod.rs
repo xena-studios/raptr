@@ -239,6 +239,13 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.endpoint);
+        // The private folder a long data folder's socket was in (when it's empty).
+        #[cfg(unix)]
+        if let Some(folder) = self.endpoint.parent()
+            && folder != self.ctx.core.paths().root()
+        {
+            let _ = std::fs::remove_dir(folder);
+        }
     }
 }
 
@@ -300,13 +307,7 @@ fn bind(paths: &Paths) -> Result<Bound, StartError> {
     let io = |e: std::io::Error| StartError::Io(e.to_string());
     std::fs::create_dir_all(paths.root()).map_err(io)?;
     let path = socket_path(paths);
-    // macOS allows 104 bytes in a socket path, Linux 108.
-    if path.as_os_str().len() > 100 {
-        return Err(StartError::Io(format!(
-            "the data folder's path is too long for a socket ({}); set RAPTR_HOME to a shorter one",
-            path.display()
-        )));
-    }
+    socket_folder(paths, &path).map_err(|e| StartError::Io(e.to_string()))?;
     if path.exists() {
         if UnixStream::connect(&path).is_ok() {
             return Err(StartError::AlreadyRunning);
@@ -368,9 +369,49 @@ fn random_token() -> String {
     out
 }
 
+/// The longest socket path that works everywhere: macOS allows 104 bytes, Linux 108.
+#[cfg(unix)]
+const MAX_SOCKET_PATH: usize = 100;
+
+/// Where the socket is: `<data>/control.sock`, or, when that path is too long for a
+/// socket, `control.sock` in a folder only this user can open, in `$XDG_RUNTIME_DIR`
+/// (or `/tmp`), named by a hash of the data folder so every client finds it.
 #[cfg(unix)]
 fn socket_path(paths: &Paths) -> PathBuf {
-    paths.root().join(SOCKET_FILE)
+    let path = paths.root().join(SOCKET_FILE);
+    if path.as_os_str().len() <= MAX_SOCKET_PATH {
+        return path;
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    short_socket_dir(paths.root(), runtime.as_deref()).join(SOCKET_FILE)
+}
+
+/// [`socket_path`]'s folder for a data folder whose own path is too long.
+#[cfg(unix)]
+fn short_socket_dir(root: &std::path::Path, runtime_dir: Option<&std::path::Path>) -> PathBuf {
+    use sha2::{Digest as _, Sha256};
+    // The same folder however the data folder was named (a relative path, a symlink).
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let hash = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    let name: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let base = runtime_dir
+        .filter(|d| d.is_absolute() && d.is_dir())
+        .map(std::path::Path::to_path_buf)
+        .filter(|d| d.as_os_str().len() + 40 <= MAX_SOCKET_PATH)
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join(format!("raptr-{name}"))
+}
+
+/// Makes the socket's folder when it isn't the data folder, and checks it's this
+/// user's own and closed to others (`/tmp` is shared with every user).
+#[cfg(unix)]
+fn socket_folder(paths: &Paths, socket: &std::path::Path) -> crate::Result<()> {
+    match socket.parent() {
+        Some(folder) if folder != paths.root() => {
+            crate::storage::paths::private_folder(folder, paths.root())
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(unix)]
