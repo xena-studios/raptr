@@ -1,10 +1,10 @@
 //! The database browser's methods (decision 0010, stage 3): tables, rows, SQL, running
-//! queries, Valkey keys and read-only users.
+//! queries, Valkey keys, MongoDB documents and finds, and read-only users.
 
 use serde_json::Value;
 
 use crate::Core;
-use crate::databases::browse::{Page, QueryOptions};
+use crate::databases::browse::{DocumentPage, FindOptions, Page, QueryOptions};
 use crate::protocol as p;
 
 use super::methods::{confirm, confirm_if_ai, parse, reply};
@@ -23,6 +23,10 @@ pub const METHODS: &[&str] = &[
     "database_key",
     "database_key_set",
     "database_key_delete",
+    "database_documents",
+    "database_document_save",
+    "database_document_delete",
+    "database_find",
     "database_reader",
     "database_reader_add",
     "database_reader_password",
@@ -166,6 +170,72 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             )?;
             core.delete_database_key(&q.id, &q.key).await?;
             done("Deleted.")
+        }
+        "database_documents" => {
+            let q: p::DatabaseDocumentsQuery = parse(params)?;
+            let page = DocumentPage {
+                filter: q.filter.filter(|s| !s.trim().is_empty()),
+                sort: q.sort.filter(|s| !s.trim().is_empty()),
+                offset: q.offset.unwrap_or(0),
+                limit: q.limit,
+            };
+            reply(
+                core.database_documents(&q.id, &q.collection, page, q.as_reader)
+                    .await?,
+            )
+        }
+        "database_document_save" => {
+            let q: p::DatabaseDocumentSave = parse(params)?;
+            let what = if q.document_id.is_some() {
+                format!(
+                    "This changes a document of {} in the database {}.",
+                    q.collection, q.id
+                )
+            } else {
+                format!(
+                    "This adds a document to {} in the database {}.",
+                    q.collection, q.id
+                )
+            };
+            confirm_if_ai(q.confirm, &what)?;
+            let added = q.document_id.is_none();
+            let document_id = core
+                .save_database_document(&q.id, &q.collection, q.document_id, &q.document)
+                .await?;
+            reply(p::DbDocumentSaved {
+                message: if added { "Added." } else { "Saved." }.into(),
+                document_id,
+            })
+        }
+        "database_document_delete" => {
+            let q: p::DatabaseDocumentDelete = parse(params)?;
+            confirm(
+                q.confirm,
+                &format!(
+                    "This deletes a document of {} in the database {}.",
+                    q.collection, q.id
+                ),
+            )?;
+            core.delete_database_document(&q.id, &q.collection, &q.document_id)
+                .await?;
+            done("Deleted.")
+        }
+        "database_find" => {
+            let q: p::DatabaseFind = parse(params)?;
+            let options = FindOptions {
+                filter: q.filter.filter(|s| !s.trim().is_empty()),
+                projection: q.projection.filter(|s| !s.trim().is_empty()),
+                sort: q.sort.filter(|s| !s.trim().is_empty()),
+                pipeline: q.pipeline.filter(|s| !s.trim().is_empty()),
+                limit: q.limit,
+                offset: q.offset.unwrap_or(0),
+                as_reader: q.as_reader,
+                timeout_secs: q.timeout_secs,
+            };
+            reply(
+                core.find_database_documents(&q.id, &q.collection, options)
+                    .await?,
+            )
         }
         "database_reader" => {
             let q: p::DatabaseId = parse(params)?;

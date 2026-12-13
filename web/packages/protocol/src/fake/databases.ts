@@ -1,4 +1,4 @@
-// The fake engine's databases: MariaDB, MySQL, PostgreSQL and Valkey hosts in made-up
+// The fake engine's databases: MariaDB, MySQL, PostgreSQL, Valkey and MongoDB hosts in made-up
 // containers, their databases, links to servers, passwords, logs and backups, all in
 // memory. Like the real one, each Valkey database gets a host of its own.
 
@@ -80,6 +80,28 @@ const ENGINES: Record<
     lines: [
       { line: "8.1", releases: ["8.1.10", "8.1.11"] },
       { line: "9.1", releases: ["9.1.2", "9.1.3"] },
+    ],
+  },
+  mongodb: {
+    name: "MongoDB",
+    version: "8.0",
+    port: 27017,
+    firstPort: 19017,
+    memory: 512,
+    scheme: "mongodb",
+    variables: [
+      "DB_HOST",
+      "DB_PORT",
+      "DB_NAME",
+      "DB_USER",
+      "DB_PASSWORD",
+      "DATABASE_URL",
+      "MONGODB_URI",
+    ],
+    ready: "Waiting for connections",
+    lines: [
+      { line: "8.0", releases: ["8.0.34", "8.0.38"] },
+      { line: "9.0", releases: ["9.0.4", "9.0.8"] },
     ],
   },
 };
@@ -235,7 +257,14 @@ const PLUGINS: Pick<
   Result<"database_plugins">[number],
   "id" | "name" | "can_move_data" | "notes" | "engines"
 >[] = [
-  { id: "luckperms", name: "LuckPerms", can_move_data: true, notes: null, engines: SQL },
+  // LuckPerms takes MongoDB too.
+  {
+    id: "luckperms",
+    name: "LuckPerms",
+    can_move_data: true,
+    notes: null,
+    engines: [...SQL, "mongodb"],
+  },
   {
     id: "coreprotect",
     name: "CoreProtect",
@@ -305,6 +334,9 @@ const RESERVED = [
   "healthcheck",
   "default",
 ];
+
+/** MongoDB's own databases: reserved for MongoDB databases only. */
+const MONGODB_RESERVED = ["admin", "local", "config"];
 
 /** A blueprint database's name: `network_luckperms`. */
 function dbName(blueprint: string, label: string): string {
@@ -1198,7 +1230,12 @@ export class FakeDatabases {
     const lower = label.toLowerCase();
     if (server) this.world.server(server);
     const name = server ? `${server}_${lower}` : lower;
-    if (RESERVED.includes(name) || name.startsWith("pg_"))
+    const wanted = host ? this.host(host).engine : (engine ?? "mariadb");
+    if (
+      RESERVED.includes(name) ||
+      name.startsWith("pg_") ||
+      (wanted === "mongodb" && MONGODB_RESERVED.includes(name))
+    )
       throw failed(`"${name}" is a name the database engines keep for themselves. Choose another.`);
     if (server && this.list({ server }).some((d) => d.links.some((l) => l.label === lower)))
       throw failed(`This server already has a database called ${lower}.`);
@@ -1280,10 +1317,11 @@ export class FakeDatabases {
       if (link) {
         const prefix = link.label.toUpperCase();
         variables = spec.variables.map((k) => `${prefix}_${k}`);
-        // The first of its kind (SQL, or Valkey) also gets them unprefixed.
-        const kind = (e: Engine) => ENGINES[e].variables[0];
-        if (links.find((l) => kind(l.engine) === kind(h.engine))?.id === id)
-          variables.push(...spec.variables);
+        // The first of its family (SQL, Valkey or MongoDB) also gets them unprefixed:
+        // MongoDB only MONGODB_URI, since its DB_* names are an SQL database's.
+        const family = (e: Engine) => (e === "valkey" || e === "mongodb" ? e : "sql");
+        if (links.find((l) => family(l.engine) === family(h.engine))?.id === id)
+          variables.push(...(h.engine === "mongodb" ? ["MONGODB_URI"] : spec.variables));
       }
     }
     const at = `${d.user}@${address}:${port}`;
@@ -1292,7 +1330,12 @@ export class FakeDatabases {
       port,
       database: d.name,
       user: d.user,
-      url: h.engine === "valkey" ? `redis://${at}` : `${spec.scheme}://${at}/${d.name}`,
+      url:
+        h.engine === "valkey"
+          ? `redis://${at}`
+          : h.engine === "mongodb"
+            ? `mongodb://${at}/${d.name}?authSource=${d.name}`
+            : `${spec.scheme}://${at}/${d.name}`,
       variables,
     };
   }
@@ -1419,11 +1462,19 @@ export class FakeDatabases {
     };
   }
 
-  /** Valkey's files are its snapshots (.rdb); the others' are SQL (exported gzipped). */
+  /** Valkey's files are its snapshots (.rdb); MongoDB's mongodump archives (exported
+   *  gzipped) or a collection's JSON; the others' are SQL (exported gzipped). */
   private files(d: FakeDatabase): { ext: string; takes: RegExp; pick: string } {
-    return this.host(d.host).engine === "valkey"
-      ? { ext: ".rdb", takes: /\.rdb$/i, pick: "Choose a .rdb file to import." }
-      : { ext: ".sql.gz", takes: /\.(sql|sql\.gz|gz)$/i, pick: "Pick a .sql or .sql.gz file." };
+    const engine = this.host(d.host).engine;
+    if (engine === "valkey")
+      return { ext: ".rdb", takes: /\.rdb$/i, pick: "Choose a .rdb file to import." };
+    if (engine === "mongodb")
+      return {
+        ext: ".archive.gz",
+        takes: /\.(archive|archive\.gz|json|json\.gz|gz)$/i,
+        pick: "Pick a mongodump archive (.archive or .archive.gz) or a collection's documents as JSON (.json or .json.gz).",
+      };
+    return { ext: ".sql.gz", takes: /\.(sql|sql\.gz|gz)$/i, pick: "Pick a .sql or .sql.gz file." };
   }
 
   import({ id, file, confirm }: Params<"database_import">): Result<"database_import"> {
@@ -1580,6 +1631,17 @@ function remoteConnection(
       command: tls
         ? `psql "host=${address} port=${port} user=${user} dbname=${database} sslmode=verify-full sslrootcert=${caFile}"`
         : `psql "host=${address} port=${port} user=${user} dbname=${database}"`,
+    };
+  if (engine === "mongodb")
+    return {
+      database,
+      user,
+      url: tls
+        ? `mongodb://${user}@${at}:${port}/${database}?authSource=${database}&tls=true&tlsCAFile=${caFile}`
+        : `mongodb://${user}@${at}:${port}/${database}?authSource=${database}`,
+      command: tls
+        ? `mongosh "mongodb://${at}:${port}/${database}?authSource=${database}" --tls --tlsCAFile ${caFile} --username ${user}`
+        : `mongosh "mongodb://${at}:${port}/${database}?authSource=${database}" --username ${user}`,
     };
   return {
     database,

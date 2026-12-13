@@ -27,6 +27,10 @@ fn sql_engine(t: &Target) -> Result<DbEngine> {
         DbEngine::Valkey => Err(Error::InvalidState(
             "Valkey has keys, not tables: browse its keys instead.".into(),
         )),
+        DbEngine::Mongodb => Err(Error::InvalidState(
+            "MongoDB has collections of documents, not tables: browse its documents instead."
+                .into(),
+        )),
         e => Ok(e),
     }
 }
@@ -78,6 +82,9 @@ fn number(value: Option<String>) -> Option<u64> {
 }
 
 pub(crate) async fn tables(inner: &Arc<Inner>, t: &Target) -> Result<Vec<DbTable>> {
+    if super::documents::is_mongo(t) {
+        return super::documents::collections(inner, t).await;
+    }
     let engine = sql_engine(t)?;
     let statement = match engine {
         DbEngine::Mariadb | DbEngine::Mysql => {

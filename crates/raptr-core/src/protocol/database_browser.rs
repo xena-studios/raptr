@@ -1,6 +1,6 @@
 //! The database browser (decision 0010, stage 3): tables, rows and structure, the SQL
-//! editor and running queries for MariaDB, MySQL and PostgreSQL, keys for Valkey, and each
-//! database's read-only user.
+//! editor and running queries for MariaDB, MySQL and PostgreSQL, keys for Valkey,
+//! collections, documents and finds for MongoDB, and each database's read-only user.
 
 use std::collections::BTreeMap;
 
@@ -453,6 +453,148 @@ pub struct DatabaseKeyDelete {
     pub confirm: bool,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseDocumentsQuery {
+    /// The database's id, from databases_list (MongoDB).
+    pub id: String,
+    /// The collection's name, from database_tables.
+    pub collection: String,
+    /// Only the documents that match this filter: a JSON object in MongoDB's extended
+    /// JSON (`{"name": "Steve"}`, `{"age": {"$gt": 18}}`). Empty: all of them.
+    #[serde(default)]
+    pub filter: Option<String>,
+    /// Sort by this JSON object (`{"_id": -1}`). Empty: by `_id`.
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// Documents to skip (default 0).
+    #[serde(default)]
+    pub offset: Option<u64>,
+    /// How many documents (default 50, at most 500).
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// Run as the database's read-only user instead of its own user.
+    #[serde(default)]
+    pub as_reader: bool,
+}
+
+/// A MongoDB document, as extended JSON.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbDocument {
+    /// Its `_id` in canonical extended JSON (`{"$oid": "…"}`, `{"$numberInt": "1"}`):
+    /// pass it back as document_id to change or delete it. Empty when it has none (an
+    /// aggregation's result).
+    pub id: Option<String>,
+    /// The document in relaxed extended JSON, indented, for reading.
+    pub json: String,
+    /// The document in canonical extended JSON (every type kept exactly), for editing:
+    /// send it back changed to database_document_save. Empty when cut.
+    pub canonical: Option<String>,
+    /// Too big to show whole (cut short, and not editable here).
+    pub cut: bool,
+}
+
+/// A page of a collection's documents.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbDocuments {
+    pub documents: Vec<DbDocument>,
+    pub offset: u64,
+    /// There are more documents after these.
+    pub more: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseDocumentSave {
+    /// The database's id, from databases_list (MongoDB).
+    pub id: String,
+    /// The collection's name, from database_tables (a new one is made for a new
+    /// document).
+    pub collection: String,
+    /// The document to replace, by its `_id` in canonical extended JSON (a document's id
+    /// from database_documents); empty to add a new document.
+    #[serde(default)]
+    pub document_id: Option<String>,
+    /// The whole document as an extended JSON object. Replacing, its `_id` (if given)
+    /// must be the same; adding, MongoDB makes one when it has none.
+    pub document: String,
+    /// Must be true when an AI tool calls this: it changes data. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DbDocumentSaved {
+    /// What happened: "Saved.", "Added."
+    pub message: String,
+    /// The document's `_id` in canonical extended JSON.
+    pub document_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseDocumentDelete {
+    /// The database's id, from databases_list (MongoDB).
+    pub id: String,
+    /// The collection's name, from database_tables.
+    pub collection: String,
+    /// The document's `_id` in canonical extended JSON, from database_documents.
+    pub document_id: String,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseFind {
+    /// The database's id, from databases_list (MongoDB).
+    pub id: String,
+    /// The collection to look in, from database_tables.
+    pub collection: String,
+    /// A find's filter: a JSON object in extended JSON (`{"age": {"$gt": 18}}`).
+    #[serde(default)]
+    pub filter: Option<String>,
+    /// A find's projection: which fields to return (`{"name": 1, "_id": 0}`).
+    #[serde(default)]
+    pub projection: Option<String>,
+    /// A find's sort (`{"age": -1}`).
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// An aggregation pipeline instead of a find: a JSON array of stages
+    /// (`[{"$group": {"_id": "$type", "n": {"$sum": 1}}}]`). Stages that write ($out,
+    /// $merge) are refused: finds are read-only.
+    #[serde(default)]
+    pub pipeline: Option<String>,
+    /// The most documents to return (default 500, at most 5000).
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// Documents to skip: how many were returned already, for the next page of a find
+    /// (or pipeline) that had more (default 0).
+    #[serde(default)]
+    pub offset: Option<u64>,
+    /// Run as the database's read-only user that was added (database_reader_add); it
+    /// runs read-only either way.
+    #[serde(default)]
+    pub as_reader: bool,
+    /// Stop it after this many seconds (default 30, at most 300).
+    #[serde(default)]
+    pub timeout_secs: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DbFindOutcome {
+    pub documents: Vec<DbDocument>,
+    /// There are more after these: ask for them with offset.
+    pub more: bool,
+    /// Where these start among all it found (0 for the first page).
+    pub offset: u64,
+    /// The user it ran as (a read-only one: finds can't change anything).
+    pub user: String,
+    pub elapsed_ms: u64,
+}
+
 /// A database's read-only user and how to reach the database as it from this computer,
 /// without its password (database_reader_password has it).
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -461,8 +603,8 @@ pub struct DatabaseReader {
     pub host: String,
     pub port: u16,
     pub database: String,
-    /// `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
-    /// without the password.
+    /// `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`,
+    /// `mongodb://…`), without the password.
     pub url: String,
     /// RFC 3339.
     pub created: String,

@@ -1,6 +1,8 @@
 //! Import and export: a `.sql` / `.sql.gz` file run into a database, or a database saved
 //! to a `.sql.gz` file, as background jobs with progress and cancel ([`super::jobs`]).
 //! MariaDB, MySQL and PostgreSQL (plain SQL, as `pg_dump` writes it without owners).
+//! MongoDB's file is a mongodump archive (put into the database whatever database it was
+//! dumped from) or a collection's documents as JSON, exported as a `.archive.gz`.
 //! Valkey's data isn't SQL: its file is a snapshot (`.rdb`, what `BGSAVE` writes),
 //! exported as its user (`valkey-cli --rdb`, as `nobody`), and imported in place of all
 //! its data: its first bytes must say it's one (`REDIS`/`VALKEY` and a version), Valkey's
@@ -112,7 +114,8 @@ pub(crate) fn checked_import_file(file: &str, engine: DbEngine) -> Result<(PathB
         .map_err(Error::io("read", &path))?;
     let gzipped = head.starts_with(&[0x1f, 0x8b]);
     match engine {
-        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => {}
+        // MongoDB's files are told apart by their names ([`checked_mongo_import_file`]).
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres | DbEngine::Mongodb => {}
         DbEngine::Valkey => {
             if !engines::is_valkey_snapshot(&head) {
                 return Err(Error::InvalidState(format!(
@@ -124,6 +127,91 @@ pub(crate) fn checked_import_file(file: &str, engine: DbEngine) -> Result<(PathB
         }
     }
     Ok((path, meta.len(), gzipped))
+}
+
+/// What a MongoDB import file holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MongoFile {
+    /// A mongodump archive.
+    Archive,
+    /// A collection's documents as extended JSON, named after it (`players.json`).
+    Json { collection: String },
+}
+
+/// A file to import into a MongoDB database: absolute, there, and `.archive`,
+/// `.archive.gz`, `.json` or `.json.gz` (`.gz` for an archive). Whether it's gzipped is
+/// told by its first bytes.
+pub(crate) fn checked_mongo_import_file(file: &str) -> Result<(PathBuf, u64, bool, MongoFile)> {
+    let path = PathBuf::from(file.trim());
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let gz = strip_suffix_ignoring_case(&name, ".gz");
+    let stem = gz.unwrap_or(&name);
+    let json = strip_suffix_ignoring_case(stem, ".json");
+    let kind = if strip_suffix_ignoring_case(stem, ".archive").is_some()
+        || (gz.is_some() && json.is_none())
+    {
+        MongoFile::Archive
+    } else if let Some(base) = json {
+        // The collection keeps the name's own case (and letters).
+        let collection = super::browse::documents::checked_collection(base)?;
+        MongoFile::Json { collection }
+    } else {
+        return Err(Error::InvalidState(
+            "Choose a mongodump archive (.archive or .archive.gz) or a collection's documents (.json or .json.gz) to import."
+                .into(),
+        ));
+    };
+    if !path.is_absolute() {
+        return Err(Error::InvalidState(
+            "Give the file's full path (starting at the top of the disk).".into(),
+        ));
+    }
+    let meta = std::fs::metadata(&path)
+        .map_err(|_| Error::InvalidState(format!("There's no file at {}.", path.display())))?;
+    if !meta.is_file() {
+        return Err(Error::InvalidState(format!(
+            "{} isn't a file.",
+            path.display()
+        )));
+    }
+    let mut magic = [0u8; 2];
+    let gzipped = std::fs::File::open(&path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok()
+        && magic == [0x1f, 0x8b];
+    Ok((path, meta.len(), gzipped, kind))
+}
+
+/// `name` without `suffix` (ASCII, matched in any case) at its end. Cut on the name
+/// itself, never on a lowercase copy (which can be longer or shorter: `K`, `İ`).
+fn strip_suffix_ignoring_case<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    let at = name.len().checked_sub(suffix.len())?;
+    (name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(suffix)).then(|| &name[..at])
+}
+
+/// Whether a JSON file is an array of documents (its first character that isn't space is
+/// `[`), not one per line.
+fn json_array(path: &Path, gzipped: bool) -> Result<bool> {
+    let file = std::fs::File::open(path).map_err(Error::io("open", path))?;
+    let mut input: Box<dyn Read> = if gzipped {
+        Box::new(GzDecoder::new(BufReader::new(file)))
+    } else {
+        Box::new(BufReader::new(file))
+    };
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = input.read(&mut buf).map_err(Error::io("read", path))?;
+        if n == 0 {
+            return Ok(false);
+        }
+        if let Some(b) = buf[..n].iter().find(|b| !b.is_ascii_whitespace()) {
+            // A byte order mark, then the text.
+            return Ok(*b == b'[' || buf[..n].starts_with(b"\xef\xbb\xbf["));
+        }
+    }
 }
 
 /// Where an export goes: `<name>-<date><ext>` in a folder (with " (2)" when that's
@@ -243,7 +331,13 @@ async fn run_until_cancelled(
 pub(crate) fn start_import(inner: &Arc<Inner>, id: &str, file: &str) -> Result<u64> {
     let d = database(inner, id)?;
     let engine = host::host(inner, &d.host)?.engine;
-    let (path, total, gzipped) = checked_import_file(file, engine)?;
+    let (path, total, gzipped, mongo) = if engine == super::DbEngine::Mongodb {
+        let (path, total, gzipped, kind) = checked_mongo_import_file(file)?;
+        (path, total, gzipped, Some(kind))
+    } else {
+        let (path, total, gzipped) = checked_import_file(file, engine)?;
+        (path, total, gzipped, None)
+    };
     host::require_stopped(
         &host::running_of(inner, &users_of(inner, id)),
         "import into it",
@@ -257,7 +351,7 @@ pub(crate) fn start_import(inner: &Arc<Inner>, id: &str, file: &str) -> Result<u
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let (state, note) = import(&inner, &d, &path, gzipped, &job).await;
+        let (state, note) = import(&inner, &d, &path, gzipped, mongo.as_ref(), &job).await;
         let text = match state {
             DatabaseJobState::Done => format!("Imported {file_name} into the database {}", d.name),
             DatabaseJobState::Cancelled => {
@@ -282,11 +376,12 @@ async fn import(
     d: &Database,
     path: &Path,
     gzipped: bool,
+    mongo: Option<&MongoFile>,
     job: &Job,
 ) -> (DatabaseJobState, Option<String>) {
     let lock = inner.dbs.host_lock(&d.host);
     let guard = lock.lock().await;
-    let ended = import_locked(inner, d, path, gzipped, job).await;
+    let ended = import_locked(inner, d, path, gzipped, mongo, job).await;
     let _ = host::refresh_sizes(inner, &d.host).await;
     drop(guard);
     host::release(inner, &d.host);
@@ -298,6 +393,7 @@ async fn import_locked(
     d: &Database,
     path: &Path,
     gzipped: bool,
+    mongo: Option<&MongoFile>,
     job: &Job,
 ) -> (DatabaseJobState, Option<String>) {
     let failed = |e: Error| (DatabaseJobState::Failed, Some(e.to_string()));
@@ -332,7 +428,7 @@ async fn import_locked(
         return (DatabaseJobState::Cancelled, None);
     }
     job.step("Importing…");
-    let ran = run_import(inner, &h, d, path, gzipped, job).await;
+    let ran = run_import(inner, &h, d, path, gzipped, mongo, job).await;
     let (state, why) = match ran {
         Ok(()) => return (DatabaseJobState::Done, None),
         Err(_) if job.cancelled() => (DatabaseJobState::Cancelled, None),
@@ -362,19 +458,25 @@ async fn import_locked(
     (state, Some(note))
 }
 
-/// Puts the file into the database: SQL run as its user, or Valkey's snapshot in place
-/// of its data. An error when it failed or was cancelled.
+/// Puts the file into the database: SQL run as its user, MongoDB's archive or JSON put in
+/// by its tools as its user, or Valkey's snapshot in place of its data. An error when it
+/// failed or was cancelled.
 async fn run_import(
     inner: &Arc<Inner>,
     h: &DbHost,
     d: &Database,
     path: &Path,
     gzipped: bool,
+    mongo: Option<&MongoFile>,
     job: &Job,
 ) -> Result<()> {
     match h.engine {
         DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => {
-            run_sql_import(inner, h, d, path, gzipped, job).await
+            run_sql_import(inner, h, d, path, gzipped, None, job).await
+        }
+        DbEngine::Mongodb => {
+            let kind = mongo.cloned().unwrap_or(MongoFile::Archive);
+            run_sql_import(inner, h, d, path, gzipped, Some(&kind), job).await
         }
         DbEngine::Valkey => run_snapshot_import(inner, h, path, job).await,
     }
@@ -449,14 +551,16 @@ async fn run_snapshot_import(inner: &Arc<Inner>, h: &DbHost, path: &Path, job: &
     host::restart_with(inner, h, &users, &files).await
 }
 
-/// Streams the file into the database as its user. An error when it failed or was
-/// cancelled (then every connection of the user is ended).
+/// Streams the file into the database as its user (MongoDB's with `mongorestore`, or
+/// `mongoimport` for a collection's JSON). An error when it failed or was cancelled (then
+/// every connection of the user is ended).
 async fn run_sql_import(
     inner: &Arc<Inner>,
     h: &DbHost,
     d: &Database,
     path: &Path,
     gzipped: bool,
+    mongo: Option<&MongoFile>,
     job: &Job,
 ) -> Result<()> {
     let password = secrets::require(&inner.paths, &password_key(&d.id))?;
@@ -496,12 +600,17 @@ async fn run_sql_import(
         } else {
             Box::new(BufReader::new(counted))
         };
-        let cmd = engines::import_command(
-            h.engine,
-            &d.name,
-            &d.user,
-            &format!("{folder}/{options_file}"),
-        );
+        let options_path = format!("{folder}/{options_file}");
+        let cmd = match mongo {
+            Some(MongoFile::Json { collection }) => engines::mongo_json_import_command(
+                &d.name,
+                collection,
+                &d.user,
+                &options_path,
+                json_array(path, gzipped)?,
+            ),
+            _ => engines::import_command(h.engine, &d.name, &d.user, &options_path),
+        };
         let mut sink = std::io::sink();
         let run = db::exec_as(
             &docker,
@@ -701,6 +810,66 @@ mod tests {
             e.to_string().contains("isn't a Valkey or Redis snapshot"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn mongodb_import_files_are_archives_or_a_collections_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, body: &[u8]| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, body).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(b"\x6d\xe2\x99\x81").unwrap();
+        let gz = enc.finish().unwrap();
+        let (_, _, gzipped, kind) =
+            checked_mongo_import_file(&file("shop.archive.gz", &gz)).unwrap();
+        assert!(gzipped && kind == MongoFile::Archive);
+        let (_, _, gzipped, kind) =
+            checked_mongo_import_file(&file("shop.archive", b"\x6d\xe2\x99\x81")).unwrap();
+        assert!(!gzipped && kind == MongoFile::Archive);
+        let players = file("Players.json", b"  [{\"_id\": 1}]");
+        let (path, _, gzipped, kind) = checked_mongo_import_file(&players).unwrap();
+        assert_eq!(
+            kind,
+            MongoFile::Json {
+                collection: "Players".into()
+            }
+        );
+        assert!(json_array(&path, gzipped).unwrap());
+        let lines = file("bans.json", b"{\"_id\": 1}\n{\"_id\": 2}\n");
+        assert!(!json_array(Path::new(&lines), false).unwrap());
+        // Names whose lowercase is another length: cut on the name itself.
+        for (named, collection) in [
+            ("\u{212a}.json", "\u{212a}"),
+            ("\u{130}x.json", "\u{130}x"),
+            ("\u{130}x.JSON.GZ", "\u{130}x"),
+            ("Players.Json", "Players"),
+        ] {
+            let (_, _, _, kind) = checked_mongo_import_file(&file(named, b"[]")).unwrap();
+            assert_eq!(
+                kind,
+                MongoFile::Json {
+                    collection: collection.into()
+                },
+                "{named}"
+            );
+        }
+        assert_eq!(strip_suffix_ignoring_case("é", ".json"), None);
+        assert_eq!(strip_suffix_ignoring_case("a\u{130}", "\u{130}"), Some("a"));
+        for bad in ["dump.sql", "system.users.json", "notes.txt"] {
+            assert!(
+                checked_mongo_import_file(&file(bad, b"x")).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(checked_mongo_import_file("shop.archive").is_err());
+        let folder = dir.path().to_string_lossy().into_owned();
+        let out = export_target("shop", &folder, "2026-12-12_10-00-00", ".archive.gz").unwrap();
+        assert_eq!(out, dir.path().join("shop-2026-12-12_10-00-00.archive.gz"));
+        let wrong = dir.path().join("mine.sql.gz");
+        assert!(export_target("shop", &wrong.to_string_lossy(), "x", ".archive.gz").is_err());
     }
 
     #[test]

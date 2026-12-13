@@ -48,10 +48,10 @@ pub struct Blueprint {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Database {
-    /// The engine: `mariadb` (the default), `mysql`, `postgres` or `valkey`, as far as
-    /// this Raptr runs them.
+    /// The engine: `mariadb` (the default), `mysql`, `postgres`, `valkey` or `mongodb`, as
+    /// far as this Raptr runs them.
     #[serde(default)]
-    #[schemars(extend("enum" = ["mariadb", "mysql", "postgres", "valkey"]))]
+    #[schemars(extend("enum" = ["mariadb", "mysql", "postgres", "valkey", "mongodb"]))]
     pub engine: Option<String>,
     /// Plugins Raptr sets up to use it on the servers that list it (`luckperms`), as
     /// "Use for LuckPerms" does.
@@ -456,7 +456,7 @@ impl Blueprint {
                 problem(
                     format!("{at}.engine"),
                     format!(
-                        "{:?} isn't an engine this Raptr runs (mariadb, mysql, postgres or valkey)",
+                        "{:?} isn't an engine this Raptr runs (mariadb, mysql, postgres, valkey or mongodb)",
                         database.engine.as_deref().unwrap_or_default()
                     ),
                 );

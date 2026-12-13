@@ -61,6 +61,7 @@ fn engine(e: DbEngine) -> p::DbEngine {
         DbEngine::Mysql => p::DbEngine::Mysql,
         DbEngine::Postgres => p::DbEngine::Postgres,
         DbEngine::Valkey => p::DbEngine::Valkey,
+        DbEngine::Mongodb => p::DbEngine::Mongodb,
     }
 }
 
@@ -70,6 +71,7 @@ fn from_protocol(e: p::DbEngine) -> DbEngine {
         p::DbEngine::Mysql => DbEngine::Mysql,
         p::DbEngine::Postgres => DbEngine::Postgres,
         p::DbEngine::Valkey => DbEngine::Valkey,
+        p::DbEngine::Mongodb => DbEngine::Mongodb,
     }
 }
 

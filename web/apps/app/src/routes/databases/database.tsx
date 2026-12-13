@@ -1,6 +1,6 @@
 // One database's page: browsing it (tables, SQL and running queries for MariaDB, MySQL and
-// PostgreSQL; keys for Valkey), as its own user or its read-only user, and that
-// read-only user.
+// PostgreSQL; keys for Valkey; collections, documents and read-only finds for MongoDB),
+// as its own user or its read-only user, and that read-only user.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { useState } from "react";
@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { bytes } from "@/lib/format";
 import { q } from "@/lib/queries";
 import { RunningQueries, SqlEditor, TablesBrowser, TabRow } from "./browse";
+import { DocumentsBrowser } from "./documents";
 import { KeysBrowser } from "./keys";
 import { ReaderSection, readerQuery } from "./reader";
 import { type Database, engineInfo, HostBadge, HostNotice } from "./shared";
@@ -92,7 +93,9 @@ function Browse({ db }: { db: Database }) {
       description={
         db.engine === "valkey"
           ? "Its keys and their values. It starts its host if it isn't running."
-          : "Its tables and rows, and SQL. Rows are edited by their primary key. It starts its host if it isn't running."
+          : db.engine === "mongodb"
+            ? "Its collections and documents, and finds that only read. Documents are edited one at a time, by their _id. It starts its host if it isn't running."
+            : "Its tables and rows, and SQL. Rows are edited by their primary key. It starts its host if it isn't running."
       }
       actions={
         reader.data && (
@@ -106,6 +109,8 @@ function Browse({ db }: { db: Database }) {
     >
       {db.engine === "valkey" ? (
         <KeysBrowser db={db} asReader={reading} />
+      ) : db.engine === "mongodb" ? (
+        <DocumentsBrowser db={db} asReader={reading} />
       ) : (
         <div className="flex flex-col gap-4">
           <TabRow

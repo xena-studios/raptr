@@ -4,7 +4,10 @@
 //!   update to 11.4.14", kept), stop, the container made again on the new image with the
 //!   same volume (MariaDB upgrades its own files, `MARIADB_AUTO_UPGRADE`), start, wait
 //!   until it answers and check it (MariaDB `mariadb-check` and MySQL `CHECK TABLE` of
-//!   every table, PostgreSQL a query in each database, Valkey `PING` and `DBSIZE`). Otherwise back to the old image,
+//!   every table, PostgreSQL a query in each database, Valkey `PING` and `DBSIZE`, MongoDB
+//!   `validate` of every collection and its feature compatibility version: a patch keeps
+//!   it, and a major move sets the new version up on a new volume, which starts with its
+//!   own). Otherwise back to the old image,
 //!   and when the new version changed the volume (or the old one doesn't check clean on
 //!   it), the dump goes back in. Like a major move, it needs every linked server
 //!   stopped: what they wrote during it would be lost if the dump goes back in.
@@ -644,6 +647,17 @@ pub(crate) async fn check(inner: &Inner, id: &str) -> Result<String> {
     if let Some(problem) = engines::check_problem(h.engine, &databases, &output) {
         return Err(failed(problem));
     }
+    // Its data is the version it runs: a patch never changes it, and a major move's new
+    // volume starts at the new one (data that says otherwise didn't go across right).
+    if h.engine == DbEngine::Mongodb
+        && let Some(fcv) = engines::mongo_fcv(&output)
+        && fcv != h.version
+    {
+        return Err(failed(format!(
+            "its feature compatibility version is {fcv}, not {}",
+            h.version
+        )));
+    }
     Ok(match h.engine {
         DbEngine::Mariadb | DbEngine::Mysql => {
             let tables = output
@@ -659,6 +673,21 @@ pub(crate) async fn check(inner: &Inner, id: &str) -> Result<String> {
             let keys = output.lines().last().unwrap_or("0").trim().to_string();
             let s = if keys == "1" { "" } else { "s" };
             format!("it answers, with {keys} key{s}")
+        }
+        DbEngine::Mongodb => {
+            let collections: u64 = output
+                .lines()
+                .filter_map(|l| {
+                    l.trim()
+                        .strip_prefix("db\t")?
+                        .rsplit('\t')
+                        .next()?
+                        .parse::<u64>()
+                        .ok()
+                })
+                .sum();
+            let s = if collections == 1 { "" } else { "s" };
+            format!("{collections} collection{s} check clean")
         }
     })
 }

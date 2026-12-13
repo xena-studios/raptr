@@ -45,6 +45,7 @@ pub fn to_protocol(b: &BackupInfo, locations: Vec<String>) -> p::Backup {
                 crate::databases::DbEngine::Mysql => p::DbEngine::Mysql,
                 crate::databases::DbEngine::Postgres => p::DbEngine::Postgres,
                 crate::databases::DbEngine::Valkey => p::DbEngine::Valkey,
+                crate::databases::DbEngine::Mongodb => p::DbEngine::Mongodb,
             },
             skipped: d.skipped.clone(),
         })

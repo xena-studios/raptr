@@ -397,7 +397,13 @@ databases = ["luckperms", "stats", "plan", "logs", "cache"]
 format = 1
 [databases.Luck-Perms]
 [databases.cache]
+engine = "cassandra"
+[databases.docs]
 engine = "mongodb"
+plugins = ["luckperms"]
+[databases.bans]
+engine = "mongodb"
+plugins = ["litebans"]
 [databases.redis]
 engine = "valkey"
 plugins = ["luckperms"]
@@ -424,11 +430,19 @@ databases = ["lp", "missing", "lp"]
         );
     };
     has("databases.Luck-Perms: database names are like luckperms");
-    has("databases.cache.engine: \"mongodb\" isn't an engine this Raptr runs");
+    has("databases.cache.engine: \"cassandra\" isn't an engine this Raptr runs");
+    // LuckPerms takes MongoDB; other plugins don't.
+    has(
+        "databases.bans.plugins: LiteBans works with MariaDB, MySQL or PostgreSQL databases, not MongoDB",
+    );
+    assert!(
+        !problems.iter().any(|p| p.contains("databases.docs")),
+        "{problems:#?}"
+    );
     has("databases.lp.plugins: Raptr can't set up \"nope\" for a database (it knows luckperms");
     has("databases.lp.plugins: \"luckperms\" is listed twice");
     has(
-        "databases.redis.plugins: LuckPerms works with MariaDB, MySQL or PostgreSQL databases, not Valkey",
+        "databases.redis.plugins: LuckPerms works with MariaDB, MySQL, PostgreSQL or MongoDB databases, not Valkey",
     );
     has(
         "databases.blocks.plugins: CoreProtect works with MariaDB or MySQL databases, not PostgreSQL",
@@ -528,4 +542,44 @@ fn the_published_blueprint_schema_is_current() {
         saved == current,
         "schemas/raptr-blueprint.schema.json is out of date: run RAPTR_WRITE_SCHEMA=1 cargo test -p raptr-core schema"
     );
+}
+
+/// The schema offers every engine Raptr runs for `[databases.<label>] engine`, so an
+/// editor checking a blueprint against it takes each one.
+#[test]
+fn the_schema_offers_every_engine() {
+    fn find_engine_enum(v: &serde_json::Value) -> Option<Vec<String>> {
+        match v {
+            serde_json::Value::Object(map) => {
+                if let Some(list) = map
+                    .get("engine")
+                    .and_then(|e| e.get("enum"))
+                    .and_then(|e| e.as_array())
+                {
+                    return Some(
+                        list.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect(),
+                    );
+                }
+                map.values().find_map(find_engine_enum)
+            }
+            serde_json::Value::Array(items) => items.iter().find_map(find_engine_enum),
+            _ => None,
+        }
+    }
+    let schema: serde_json::Value = serde_json::from_str(&schema()).unwrap();
+    let offered = find_engine_enum(&schema).expect("the engine's list");
+    for engine in [
+        crate::databases::DbEngine::Mariadb,
+        crate::databases::DbEngine::Mysql,
+        crate::databases::DbEngine::Postgres,
+        crate::databases::DbEngine::Valkey,
+        crate::databases::DbEngine::Mongodb,
+    ] {
+        assert!(
+            offered.iter().any(|e| e == engine.id()),
+            "{engine:?}: {offered:?}"
+        );
+    }
 }

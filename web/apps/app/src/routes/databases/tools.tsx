@@ -1,8 +1,8 @@
 // One database's own tools, on its host's page and a server's Databases tab: browse it
 // (its own page), put it back
-// from any backup that holds it, run a .sql file into it (Valkey: load a .rdb), save it
-// to one, and follow the
-// imports and exports under way (with a way to stop them).
+// from any backup that holds it, run a .sql file into it (Valkey: load a .rdb; MongoDB: a
+// mongodump archive or a collection's JSON), save it to one, and follow the imports and
+// exports under way (with a way to stop them).
 import type { DatabaseJobsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -198,7 +198,8 @@ function RestoreDialog({
   );
 }
 
-/** What an engine's import and export files are: SQL, or Valkey's snapshots. */
+/** What an engine's import and export files are: SQL, Valkey's snapshots, or MongoDB's
+ *  mongodump archives (and a collection's JSON in). */
 function fileKind(db: Database) {
   if (db.engine === "valkey")
     return {
@@ -208,6 +209,17 @@ function fileKind(db: Database) {
       importSays: `It replaces all of ${db.name}'s keys. Valkey checks the file first, its host is backed up first, and if it doesn't load it's put back as it was.`,
       exportSays: "Its keys, saved as a .rdb snapshot. Nothing there is replaced.",
       placeholder: "/path/to/dump.rdb",
+    };
+  if (db.engine === "mongodb")
+    return {
+      ext: ".archive.gz",
+      filter: { name: "mongodump archive or JSON", extensions: ["archive", "json", "gz"] },
+      importHelp:
+        "A mongodump archive (.archive or .archive.gz), or a collection's documents as .json or .json.gz (one per line, or an array). JSON goes into a collection named after the file.",
+      importSays: `The file's documents go in ${db.name}, as its own user. Its host is backed up first, and if the file fails it's put back as it was.`,
+      exportSays:
+        "Its collections and documents, saved as a mongodump archive (.archive.gz). Nothing there is replaced.",
+      placeholder: "/path/to/dump.archive.gz",
     };
   return {
     ext: ".sql.gz",
@@ -219,8 +231,9 @@ function fileKind(db: Database) {
   };
 }
 
-/** Import from a .sql file (Valkey: .rdb), or export to a folder or a .sql.gz (.rdb)
- *  file: a path, picked on the desktop or typed in a browser. */
+/** Import from a .sql file (Valkey: .rdb; MongoDB: a mongodump archive or JSON), or export
+ *  to a folder or a .sql.gz (.rdb, .archive.gz) file: a path, picked on the desktop or
+ *  typed in a browser. */
 function PathDialog({
   db,
   kind,

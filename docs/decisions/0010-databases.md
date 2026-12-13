@@ -51,13 +51,13 @@ data across. Backups, blueprints, the AI tools and (later) remote access cover t
 | | Native game server (on this computer) | Container game server |
 | --- | --- | --- |
 | Reaches the host at | `127.0.0.1:<port>` | `db-<host>:<engine port>` on that host's network |
-| Port | Raptr's own range (13306+ MariaDB, 14306+ MySQL, 15432+, 16379+), published on 127.0.0.1 only | not published for it |
+| Port | Raptr's own range (13306+ MariaDB, 14306+ MySQL, 15432+, 16379+, 19017+ MongoDB), published on 127.0.0.1 only | not published for it |
 
 - **Engines and versions.** MariaDB 11.4 LTS first (what Minecraft plugins want). Then
   PostgreSQL 17 and Valkey 8 (Valkey rather than Redis: same protocol, BSD licence).
   Official images, pinned by their multi-arch index digest in a versions table like the
   yolks', with the patch releases Raptr has tested. MySQL 8.4 and MongoDB only if asked
-  for. MariaDB starts with `utf8mb4` / `utf8mb4_unicode_ci` and the default
+  for (MongoDB was: see "MongoDB" below). MariaDB starts with `utf8mb4` / `utf8mb4_unicode_ci` and the default
   authentication old Java drivers (bundled in plugins) understand; tested against the
   MySQL Connector/J and MariaDB Connector/J versions popular plugins ship.
 - **MySQL 8.4 LTS** (as built, 2026-12-12), for plugins and apps that want MySQL itself.
@@ -394,6 +394,98 @@ records database actions, never passwords or query text.
   icanhazip.com, ifconfig.me and Cloudflare's trace, asked in turn over IPv4 until two
   agree, with bare requests; not asked offline, and off with a setting.
 
+### MongoDB
+
+As built (asked for after stage 3): MongoDB is a fifth engine, `mongodb`, with
+collections of documents instead of tables. Everything a host and a database do works
+for it; what differs is below.
+
+- **Image.** The official `mongo` image, 8.0 (8.0.34 and 8.0.38 tested, 8.0.38 for new
+  hosts) and 9.0 for a major move, pinned by multi-arch index digest in the versions
+  table like the others. Its licence is the SSPL (MariaDB's is the GPL, PostgreSQL's its
+  own, Valkey's BSD); Raptr runs the image as published and doesn't bundle it.
+- **Host.** Port 19017+ on this computer (27017 inside), 39017+ for other computers:
+  ranges no other engine's search reaches (MariaDB 13306+, MySQL 14306+, PostgreSQL
+  15432+, Valkey 16379+ and its TLS 17379+, each up to 1000 ports; other computers 33306+,
+  34306+, 35432+ and 36379+, up to 100);
+  512 MB by default, WiredTiger's cache half of what's left after 256 MB (at least its
+  0.25 GB), `--maxConns` sized like MariaDB's connections, `--auth` always, 60 seconds to
+  stop. No server-side JavaScript (`--noscripting`: `$where`, `$function`, `$accumulator`,
+  mapReduce), so nothing, not even a read-only find, can run code or take more memory than
+  the host has; existing hosts get it at their next start. Its volume holds `/data/db`.
+- **Admin.** Not the image's `MONGO_INITDB_*` setup: Raptr makes `root` in `admin` itself,
+  through MongoDB's localhost exception, the first time its own commands run in the
+  container, then restricts it to signing in from inside the container
+  (`authenticationRestrictions`, `clientSource` 127.0.0.1 and ::1), so the network can't
+  use it. Its password is in a script `mongosh` loads (`/etc/raptr/root.js`) and a config
+  file the database tools read (`/etc/raptr/tools.yaml`), both 0600 and root's. Raptr's
+  admin work is JavaScript fed to `mongosh` on stdin, every value in it a JSON string
+  (never code), and readiness is `db.adminCommand({ping: 1}).ok`. `mongosh` keeps no logs
+  and sends no telemetry (`/etc/mongosh.conf`).
+- **Databases and users.** Each database's user lives in that database, so `authSource`
+  is the database itself, and has `readWrite` and `dbAdmin` on it and nothing else.
+  Names `admin`, `local` and `config` are MongoDB's own (refused for MongoDB databases
+  only). Sizes are `dbStats`' storage and index sizes. Deleting a database drops its
+  users first (dropping a database leaves them).
+- **Linked servers.** `…_DB_HOST`, `…_DB_PORT`, `…_DB_NAME`, `…_DB_USER`,
+  `…_DB_PASSWORD`, `…_DATABASE_URL` and `…_MONGODB_URI`, the URL being
+  `mongodb://user:password@host:port/<database>?authSource=<database>`; the same
+  `{{db.<label>.*}}` templates and networks as the others. A server's first MongoDB
+  database also gets `MONGODB_URI` unprefixed; the unprefixed `DB_*` and `DATABASE_URL`
+  stay its first SQL database's, whatever order they were linked in.
+- **Backups.** `mongodump --archive --gzip` of each database alone (its collections,
+  indexes and views, never its users), a file per database as MariaDB's and MySQL's now
+  are: `<database>.archive` in a host's backups and
+  `.raptr-databases/<host>/<database>.archive` in a server's. Put back with
+  `mongorestore --drop` after the database is dropped (its file read through first),
+  with `--nsFrom '$db$.$coll$' --nsTo '<database>.$coll$'` so a dump goes into the
+  database it's restored to whatever its name was, and never into `admin`, `local` or
+  `config`; then the users with their saved passwords.
+- **Import and export.** A mongodump archive (`.archive`, `.archive.gz`) goes in with
+  `mongorestore` as the database's own user (its rights reach no other database), the
+  archive's collections replacing those of the same name, from a client running as
+  `nobody` signed in with a file made for the job; a collection's documents as extended
+  JSON (`.json`, `.json.gz`: one per line or an array, the collection named after the
+  file) with `mongoimport`. An export is a `.archive.gz`.
+- **Browser.** A database's collections (and views), a page of documents as extended
+  JSON (relaxed to read; canonical, every type exact, to edit), one document replaced,
+  added or deleted by its `_id`, and finds: a filter, projection, sort and limit, or an
+  aggregation pipeline. Finds always run as the database's read-only user (made, not
+  shown, when it has none), so they can't change anything whatever they say; `$out` and
+  `$merge` are refused before they run, for a clear message. What the person typed is
+  only ever a JSON string given to `EJSON.parse` in Raptr's script, never JavaScript:
+  shell syntax is refused ("write it as extended JSON"), and so are `$where`, `$function`,
+  `$accumulator` and `$code` anywhere in it. A document is found by `{_id: {$eq: …}}`, so
+  an `_id` that looks like an operator is only ever a value. Running operations (and Kill)
+  are `$currentOp`'s for the database's two users. Methods `database_documents`,
+  `database_document_save` (`ask_first`), `database_document_delete` (destructive),
+  `database_find` (read-only); `database_tables` lists collections. CLI:
+  `raptr db find <db> <collection> [<filter>] [--projection …] [--sort …] [--pipeline …]`.
+  Finds page like the SQL editor's results: each says where its documents start and
+  whether there are more, and `offset` asks for the next page (a find's `skip`, a
+  pipeline's `$skip` before its `$limit`; finds are read-only, so running one again is
+  safe).
+- **Read-only users** (`<user>_ro`): a user in the database with its `read` role.
+- **Updates.** A patch keeps the volume and its feature compatibility version; a major
+  move (8.0 → 9.0) is the same dump-and-restore into a new volume as the others, so the
+  new version starts at its own feature compatibility version and nothing needs
+  `setFeatureCompatibilityVersion`. The check after either validates every collection and
+  needs the feature compatibility version to be the host's version line. Patch updates
+  are journaled like the others': one cut short is finished with that check (or rolled
+  back) before the host next starts.
+- **Other computers.** MongoDB has no STARTTLS and one port, so it runs with
+  `--tlsMode preferTLS` (its certificate and key in one file): linked servers keep
+  connecting in plain on that port, as with the other engines, and Raptr's forwarder
+  passes a connection from another computer only if its first bytes are a TLS
+  ClientHello record (`0x16 0x03`, handshake type 1) that `mongod` wouldn't take for a
+  plaintext message (whose length can end in `0x16`; bytes 8 to 11, its `responseTo`,
+  must not be 0 or -1), closing anything else (the protocol has no way to say why first). A new
+  certificate is read with `rotateCertificates`.
+- **Use for a plugin.** LuckPerms works with MongoDB too (`mongodb: { storage-method:
+  MongoDB }` in its `engines` in `plugins-db.yaml`; it signs in to the database itself,
+  as Raptr's users do). No other plugin does.
+- **Not SQL.** No `DELIMITER` lines or run comments, no SQL editor: finds instead.
+
 ## Stages
 
 1. **MariaDB for Minecraft.** MariaDB hosts (create, start, stop, delete, logs,
@@ -411,7 +503,8 @@ records database actions, never passwords or query text.
    backups and restoring one alone; import and export; `[databases]` in blueprints.
 3. **Browser, updates, reach.** The browser; patch and major updates with rollback;
    metrics and alerts (down, disk, connections); LAN or internet access with an
-   allowlist and TLS (a per-host CA); read-only users; MySQL and MongoDB if wanted.
+   allowlist and TLS (a per-host CA); read-only users; MySQL and MongoDB if wanted
+   (MongoDB is built: see "MongoDB").
 
 ## Answers (2026-12-12)
 

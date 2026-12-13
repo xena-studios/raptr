@@ -10,7 +10,9 @@
 //!   and when one address tries too often;
 //! - when TLS is required, refuses it unless it starts TLS (PostgreSQL's `SSLRequest`
 //!   or direct TLS; MariaDB's and MySQL's TLS request packet after the server's
-//!   greeting; Valkey's own TLS-only port), so a password never crosses the network in plain;
+//!   greeting; Valkey's own TLS-only port; MongoDB's TLS ClientHello from the first byte,
+//!   which has no request to start it: anything else is closed), so a password never
+//!   crosses the network in plain;
 //! - passes the bytes both ways to `127.0.0.1:<host port>` and nothing more. TLS is the
 //!   database's own, end to end, with the host's certificate (see `tls`).
 //!
@@ -155,7 +157,7 @@ pub fn first_port(engine: DbEngine) -> u16 {
 }
 
 /// The range for Valkey's TLS port on 127.0.0.1.
-fn first_tls_port() -> u16 {
+pub(crate) fn first_tls_port() -> u16 {
     engines::spec(DbEngine::Valkey).first_port + 1000
 }
 
@@ -804,7 +806,37 @@ async fn starts_tls(
             Ok(None)
         }
         DbEngine::Valkey => connect_to(target).await.map(Some),
+        // TLS from the first byte or nothing: MongoDB's protocol has no way to ask for it
+        // later, nor to say why before the client's first message, so it's just closed.
+        DbEngine::Mongodb => {
+            let mut first = [0u8; MONGO_HELLO_PEEK];
+            client.read_exact(&mut first).await?;
+            if !mongo_tls_hello(&first) {
+                return Ok(None);
+            }
+            let mut upstream = connect_to(target).await?;
+            upstream.write_all(&first).await?;
+            Ok(Some(upstream))
+        }
     }
+}
+
+/// How much of a MongoDB client's first bytes is read before deciding.
+const MONGO_HELLO_PEEK: usize = 12;
+
+/// Whether a MongoDB client's first bytes start TLS: a TLS record holding a ClientHello
+/// (`0x16`, version `0x03 …`, handshake type 1), and not what `mongod` itself takes for
+/// a plaintext message. Its wire messages start with their length (little-endian), so
+/// a length ending in `0x16` must never pass for TLS: `mongod` reads bytes 8 to 11 as
+/// the message's `responseTo` and treats 0 and -1 as plaintext, which a ClientHello
+/// never has there (its version bytes, `0x03 0x0n`).
+pub(crate) fn mongo_tls_hello(first: &[u8; MONGO_HELLO_PEEK]) -> bool {
+    let response_to = i32::from_le_bytes([first[8], first[9], first[10], first[11]]);
+    first[0] == TLS_HANDSHAKE
+        && first[1] == 0x03
+        && first[5] == 0x01
+        && response_to != 0
+        && response_to != -1
 }
 
 /// PostgreSQL's `ErrorResponse`: FATAL, "invalid authorization specification".
@@ -1140,6 +1172,23 @@ impl StartTls {
             (engines::TLS_CA_FILE, self.cert.ca.as_bytes(), 0o644),
         ]
     }
+
+    /// [`StartTls::files`] as `engine` takes them: MongoDB also wants its certificate and
+    /// key in one file.
+    pub(crate) fn files_for(&self, engine: DbEngine) -> Vec<(&'static str, Vec<u8>, u32)> {
+        let mut files: Vec<(&'static str, Vec<u8>, u32)> = self
+            .files()
+            .iter()
+            .map(|(f, b, m)| (*f, b.to_vec(), *m))
+            .collect();
+        if engine == DbEngine::Mongodb {
+            let mut pem = self.cert.cert.trim_end().to_string();
+            pem.push('\n');
+            pem.push_str(&self.cert.key);
+            files.push((engines::TLS_PEM_FILE, pem.into_bytes(), 0o600));
+        }
+        files
+    }
 }
 
 /// A port for Valkey's TLS on 127.0.0.1: the one it had if still free, else the next.
@@ -1210,12 +1259,14 @@ async fn load_tls(inner: &Arc<Inner>, h: &DbHost) -> Result<Option<String>> {
         return Ok(None);
     };
     let start = StartTls::for_start(inner, h)?.expect("it has its CA");
+    let files = start.files_for(h.engine);
+    let files: Vec<(&str, &[u8], u32)> = files.iter().map(|(f, b, m)| (*f, &b[..], *m)).collect();
     crate::runtime::docker::db::put_owned_files(
         &docker,
         &name,
         engines::TLS_DIR,
         engines::ENGINE_UID,
-        &start.files(),
+        &files,
     )
     .await?;
     host::admin_sql(inner, h, sql, &[]).await?;
@@ -1382,6 +1433,21 @@ pub fn remote_connection(
         (DbEngine::Valkey, false) => (
             format!("redis://{user}@{at}:{port}"),
             format!("valkey-cli -h {address} -p {port} --user {user} --askpass"),
+        ),
+        (DbEngine::Mongodb, true) => (
+            format!(
+                "mongodb://{user}@{at}:{port}/{database}?authSource={database}&tls=true&tlsCAFile={ca_file}"
+            ),
+            format!(
+                "mongosh \"mongodb://{at}:{port}/{database}?authSource={database}\" --tls \
+                 --tlsCAFile {ca_file} --username {user}"
+            ),
+        ),
+        (DbEngine::Mongodb, false) => (
+            format!("mongodb://{user}@{at}:{port}/{database}?authSource={database}"),
+            format!(
+                "mongosh \"mongodb://{at}:{port}/{database}?authSource={database}\" --username {user}"
+            ),
         ),
     };
     RemoteConnection {

@@ -7,9 +7,12 @@ import { Link } from "@tanstack/react-router";
 import {
   Box,
   Copy,
+  Database as DatabaseIcon,
   Eye,
   EyeOff,
+  FileBraces,
   KeyRound,
+  type LucideIcon,
   Play,
   RotateCcw,
   RotateCw,
@@ -40,6 +43,10 @@ interface EngineInfo {
   for: string;
   memory: number;
   memoryChoices: number[];
+  /** Its picture in lists: a database, or MongoDB's documents. */
+  icon: LucideIcon;
+  /** It has documents in collections, not tables (MongoDB). */
+  documents?: boolean;
 }
 
 const ENGINE_INFO: Record<Engine, EngineInfo> = {
@@ -48,32 +55,46 @@ const ENGINE_INFO: Record<Engine, EngineInfo> = {
     for: "what most plugins want (MySQL-compatible)",
     memory: 512,
     memoryChoices: [256, 512, 1024, 2048, 4096],
+    icon: DatabaseIcon,
   },
   mysql: {
     name: "MySQL",
     for: "for plugins and apps that need MySQL itself",
     memory: 512,
     memoryChoices: [256, 512, 1024, 2048, 4096],
+    icon: DatabaseIcon,
   },
   postgres: {
     name: "PostgreSQL",
     for: "for apps, bots and plugins that ask for it",
     memory: 512,
     memoryChoices: [256, 512, 1024, 2048, 4096],
+    icon: DatabaseIcon,
   },
   valkey: {
     name: "Valkey",
     for: "Redis-compatible, for caches and messaging between servers",
     memory: 128,
     memoryChoices: [64, 128, 256, 512, 1024],
+    icon: DatabaseIcon,
+  },
+  mongodb: {
+    name: "MongoDB",
+    for: "documents instead of tables, for apps, bots and plugins that ask for it",
+    memory: 512,
+    memoryChoices: [256, 512, 1024, 2048, 4096],
+    icon: FileBraces,
+    documents: true,
   },
 };
 
 /** The engines, in the order they're offered: MariaDB first (what plugins want). */
-export const ENGINES = (["mariadb", "mysql", "postgres", "valkey"] as const).map((id) => ({
-  id,
-  ...ENGINE_INFO[id],
-}));
+export const ENGINES = (["mariadb", "mysql", "postgres", "valkey", "mongodb"] as const).map(
+  (id) => ({
+    id,
+    ...ENGINE_INFO[id],
+  }),
+);
 
 export function engineInfo(id: Engine): EngineInfo {
   return ENGINE_INFO[id];

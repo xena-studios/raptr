@@ -13,7 +13,8 @@
 #                `format` is how Raptr edits it (`yaml`: in place, keeping comments and
 #                other settings; anything else isn't written yet), and `command` the
 #                plugin's console command on that platform.
-#   engines      The database engines it works with (`mariadb`, `mysql`, `postgres`),
+#   engines      The database engines it works with (`mariadb`, `mysql`, `postgres`,
+#                `mongodb`),
 #                each with the keys that differ for it (`storage-method: MySQL`); `{}`
 #                when none do. Only these are offered for it, and a database of another
 #                engine is refused. Its keys are written first, then `set`'s.
@@ -58,6 +59,8 @@ plugins:
       mariadb: { storage-method: MariaDB }
       mysql: { storage-method: MySQL }
       postgres: { storage-method: PostgreSQL }
+      # Its MongoDB storage signs in to the database itself (Raptr's users' authSource).
+      mongodb: { storage-method: MongoDB }
     set:
       data.address: "{host}:{port}"
       data.database: "{database}"

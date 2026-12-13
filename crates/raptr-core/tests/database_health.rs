@@ -1,6 +1,6 @@
 //! Database hosts' numbers, events and doctor checks in a real container engine
 //! (decision 0010, stage 3). Runs only with `RAPTR_DOCKER_TESTS=1`: it pulls MariaDB,
-//! MySQL, PostgreSQL and Valkey and starts containers. Everything it makes is labelled with its
+//! MySQL, PostgreSQL, Valkey and MongoDB and starts containers. Everything it makes is labelled with its
 //! own data folder's scope and removed at the end, even on failure.
 
 mod common;
@@ -92,6 +92,7 @@ fn metrics_events_and_doctor_on_real_hosts() {
         (DbEngine::Postgres, "Plan"),
         (DbEngine::Mysql, "CoreProtect"),
         (DbEngine::Valkey, "cache"),
+        (DbEngine::Mongodb, "docs"),
     ] {
         let db = core
             .block_on(core.create_database_with(Some(engine), None, label, Some(server.clone())))
@@ -147,6 +148,8 @@ fn metrics_events_and_doctor_on_real_hosts() {
                 assert_eq!(c.max, h.memory_mb / 5)
             }
             DbEngine::Valkey => assert!(c.max > 0, "{c:?}"),
+            // What it has room for, from `--maxConns`.
+            DbEngine::Mongodb => assert_eq!(c.max, h.memory_mb / 5),
         }
         if h.engine == DbEngine::Mariadb {
             assert!(c.current >= 1, "the held connection: {c:?}");

@@ -474,3 +474,140 @@ fn valkey_from_other_computers() {
     let view = core.block_on(core.db_host_reach(id)).unwrap();
     assert!(view.refused >= 1);
 }
+
+#[test]
+fn mongodb_from_other_computers() {
+    if !wanted() {
+        return;
+    }
+    let (dir, core) = common::setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    let db = core
+        .block_on(core.create_database_with(Some(DbEngine::Mongodb), None, "docs", None))
+        .unwrap();
+    let id = "mongodb";
+    let c = core.database_connection(&db.id, None).unwrap();
+    let name = host::docker_name(&paths, id);
+    let said = open(&core, id, &LOCAL);
+    assert!(said.contains("restarted to turn TLS on"), "{said}");
+    let port = reach_port(&core, id);
+    assert!(port >= 39017);
+    only_on_loopback(&name);
+    put_ca(&core, id, &name);
+
+    // The URI (with the password) goes in on stdin, never as an argument.
+    let ping = |host: &str, port: u16, tls: bool| {
+        let mut uri = format!(
+            "mongodb://{}:{}@{host}:{port}/docs?authSource=docs&serverSelectionTimeoutMS=5000",
+            c.user, c.password
+        );
+        if tls {
+            uri.push_str(&format!("&tls=true&tlsCAFile={CA}"));
+        }
+        let script = format!(
+            "try {{ print(connect({}).runCommand({{ ping: 1 }}).ok); }} catch (e) {{ print(\"refused: \" + e.message); }}\n",
+            serde_json::to_string(&uri).unwrap()
+        );
+        let mut child = Command::new("docker")
+            .args([
+                "exec",
+                "-i",
+                "-e",
+                "HOME=/tmp",
+                &name,
+                "mongosh",
+                "--quiet",
+                "--norc",
+                "--nodb",
+                "/dev/stdin",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        text(&child.wait_with_output().unwrap())
+    };
+    let out = ping(OTHER, port, true);
+    assert_eq!(out.trim(), "1", "{out}");
+    // Without TLS from the first byte the forwarder lets nothing through.
+    let out = ping(OTHER, port, false);
+    assert!(out.contains("refused"), "{out}");
+    // A plaintext message whose length ends in 0x16 (278 bytes), the TLS record type,
+    // is still plaintext: refused, with no answer from the database.
+    let refused_before = core.block_on(core.db_host_reach(id)).unwrap().refused;
+    let mut hello = Vec::new();
+    for (key, value) in [("$db", "admin"), ("pad", &"x".repeat(216)[..])] {
+        hello.push(0x02);
+        hello.extend_from_slice(key.as_bytes());
+        hello.push(0);
+        hello.extend_from_slice(&(i32::try_from(value.len()).unwrap() + 1).to_le_bytes());
+        hello.extend_from_slice(value.as_bytes());
+        hello.push(0);
+    }
+    let mut doc = vec![0x10];
+    doc.extend_from_slice(b"hello\0");
+    doc.extend_from_slice(&1i32.to_le_bytes());
+    doc.extend(hello);
+    doc.push(0);
+    let mut bson = (i32::try_from(doc.len()).unwrap() + 4)
+        .to_le_bytes()
+        .to_vec();
+    bson.extend(doc);
+    let mut message = Vec::new();
+    let total = 16 + 4 + 1 + bson.len();
+    assert_eq!(total, 278);
+    message.extend_from_slice(&i32::try_from(total).unwrap().to_le_bytes());
+    message.extend_from_slice(&1i32.to_le_bytes()); // requestID
+    message.extend_from_slice(&0i32.to_le_bytes()); // responseTo
+    message.extend_from_slice(&2013i32.to_le_bytes()); // OP_MSG
+    message.extend_from_slice(&0u32.to_le_bytes()); // flagBits
+    message.push(0); // a body section
+    message.extend(bson);
+    assert_eq!(message[0], 0x16);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    stream.write_all(&message).unwrap();
+    let mut answer = [0u8; 64];
+    let read = std::io::Read::read(&mut stream, &mut answer);
+    assert!(
+        matches!(read, Ok(0))
+            || read
+                .as_ref()
+                .is_err_and(|e| e.kind() != std::io::ErrorKind::WouldBlock
+                    && e.kind() != std::io::ErrorKind::TimedOut),
+        "the database answered plaintext: {read:?}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let view = core.block_on(core.db_host_reach(id)).unwrap();
+    assert!(
+        view.refused > refused_before,
+        "{} {refused_before}",
+        view.refused
+    );
+
+    // The linked servers' way in is unchanged: plain, on its own port.
+    let out = ping("127.0.0.1", 27017, false);
+    assert_eq!(out.trim(), "1", "{out}");
+    let view = core.block_on(core.db_host_reach(id)).unwrap();
+    assert!(view.refused >= 1);
+    assert!(
+        view.connections[0].url.contains("tls=true&tlsCAFile="),
+        "{:?}",
+        view.connections
+    );
+
+    // Not on the list: refused.
+    open(&core, id, &["10.255.255.254"]);
+    let out = ping(OTHER, port, true);
+    assert!(out.contains("refused"), "{out}");
+}

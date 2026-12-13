@@ -1,5 +1,5 @@
 //! Databases (decision 0010): database hosts Raptr runs in containers (MariaDB, MySQL,
-//! PostgreSQL and Valkey),
+//! PostgreSQL, Valkey and MongoDB),
 //! the databases in them (each with its own user), and their links to the servers that
 //! use them.
 //!
@@ -56,6 +56,8 @@ pub enum DbEngine {
     Postgres,
     /// Redis-compatible: one keyspace, so one database per host.
     Valkey,
+    /// A document database: collections of documents, not tables.
+    Mongodb,
 }
 
 impl DbEngine {
@@ -65,6 +67,7 @@ impl DbEngine {
             DbEngine::Mysql => "MySQL",
             DbEngine::Postgres => "PostgreSQL",
             DbEngine::Valkey => "Valkey",
+            DbEngine::Mongodb => "MongoDB",
         }
     }
 
@@ -75,6 +78,7 @@ impl DbEngine {
             DbEngine::Mysql => "mysql",
             DbEngine::Postgres => "postgres",
             DbEngine::Valkey => "valkey",
+            DbEngine::Mongodb => "mongodb",
         }
     }
 
@@ -84,13 +88,14 @@ impl DbEngine {
         matches!(self, DbEngine::Mariadb | DbEngine::Mysql)
     }
 
-    /// The engine called `id` ([`DbEngine::id`]; `postgresql` and `redis` too).
+    /// The engine called `id` ([`DbEngine::id`]; `postgresql`, `redis` and `mongo` too).
     pub fn from_id(id: &str) -> Option<DbEngine> {
         match id.trim().to_lowercase().as_str() {
             "mariadb" => Some(DbEngine::Mariadb),
             "mysql" => Some(DbEngine::Mysql),
             "postgres" | "postgresql" => Some(DbEngine::Postgres),
             "valkey" | "redis" => Some(DbEngine::Valkey),
+            "mongodb" | "mongo" => Some(DbEngine::Mongodb),
             _ => None,
         }
     }
@@ -103,6 +108,7 @@ impl From<DbEngine> for crate::protocol::DbEngine {
             DbEngine::Mysql => crate::protocol::DbEngine::Mysql,
             DbEngine::Postgres => crate::protocol::DbEngine::Postgres,
             DbEngine::Valkey => crate::protocol::DbEngine::Valkey,
+            DbEngine::Mongodb => crate::protocol::DbEngine::Mongodb,
         }
     }
 }
@@ -129,7 +135,7 @@ pub struct DbHost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<Previous>,
     /// Published on 127.0.0.1 only, from Raptr's range (13306+ for MariaDB, 14306+ for
-    /// MySQL, 15432+ for PostgreSQL, 16379+ for Valkey).
+    /// MySQL, 15432+ for PostgreSQL, 16379+ for Valkey, 19017+ for MongoDB).
     pub port: u16,
     pub memory_mb: u32,
     /// Don't stop it after its last linked server stops.
@@ -264,7 +270,8 @@ pub struct Connection {
 impl Connection {
     /// `mysql://user:password@host:port/database` (MariaDB and MySQL), `postgres://…`
     /// (PostgreSQL), `redis://user:password@host:port` (Valkey, which has no database
-    /// names).
+    /// names), `mongodb://user:password@host:port/database?authSource=database` (MongoDB:
+    /// each database's users live in that database).
     pub fn url(&self, engine: DbEngine) -> String {
         self.url_with(engine, Some(&self.password))
     }
@@ -284,6 +291,7 @@ impl Connection {
             DbEngine::Mariadb | DbEngine::Mysql => format!("mysql://{at}/{}", self.database),
             DbEngine::Postgres => format!("postgres://{at}/{}", self.database),
             DbEngine::Valkey => format!("redis://{at}"),
+            DbEngine::Mongodb => format!("mongodb://{at}/{db}?authSource={db}", db = self.database),
         }
     }
 }
@@ -309,7 +317,8 @@ pub fn checked_name(text: &str, max: usize) -> crate::Result<String> {
 }
 
 /// Names the engines keep for themselves (their own databases and users, Valkey's
-/// `default` user), never a database's or its user's: `pg_` is PostgreSQL's too.
+/// `default` user, MongoDB's `admin`, `local` and `config`), never a database's or its
+/// user's: `pg_` is PostgreSQL's too.
 const RESERVED: &[&str] = &[
     "mysql",
     "sys",
@@ -325,9 +334,19 @@ const RESERVED: &[&str] = &[
     "default",
 ];
 
+/// MongoDB's own databases: never a MongoDB database's name (other engines' databases
+/// may be called so).
+const MONGODB_RESERVED: &[&str] = &["admin", "local", "config"];
+
 /// Whether `name` (checked, lowercase) is one an engine keeps for itself.
 pub fn reserved_name(name: &str) -> bool {
     RESERVED.contains(&name) || name.starts_with("pg_")
+}
+
+/// [`reserved_name`], and the names `engine` keeps besides (MongoDB's `admin`, `local`
+/// and `config`).
+pub fn reserved_name_for(engine: DbEngine, name: &str) -> bool {
+    reserved_name(name) || (engine == DbEngine::Mongodb && MONGODB_RESERVED.contains(&name))
 }
 
 #[cfg(test)]
@@ -348,9 +367,23 @@ mod tests {
             "default",
         ] {
             assert!(reserved_name(name), "{name}");
+            assert!(reserved_name_for(DbEngine::Mongodb, name), "{name}");
         }
         for name in ["luckperms", "mysql_data", "pgdata", "postgres2", "system"] {
             assert!(!reserved_name(name), "{name}");
+        }
+        // MongoDB's own databases are its alone to keep.
+        for name in ["admin", "local", "config"] {
+            assert!(reserved_name_for(DbEngine::Mongodb, name), "{name}");
+            assert!(!reserved_name(name), "{name}");
+            for other in [
+                DbEngine::Mariadb,
+                DbEngine::Mysql,
+                DbEngine::Postgres,
+                DbEngine::Valkey,
+            ] {
+                assert!(!reserved_name_for(other, name), "{other:?} {name}");
+            }
         }
     }
 
@@ -385,6 +418,10 @@ mod tests {
             "redis://survival_luckperms:pw@127.0.0.1:13306"
         );
         assert_eq!(
+            c.url(DbEngine::Mongodb),
+            "mongodb://survival_luckperms:pw@127.0.0.1:13306/survival_luckperms?authSource=survival_luckperms"
+        );
+        assert_eq!(
             c.url_without_password(DbEngine::Postgres),
             "postgres://survival_luckperms@127.0.0.1:13306/survival_luckperms"
         );
@@ -397,11 +434,13 @@ mod tests {
             DbEngine::Mysql,
             DbEngine::Postgres,
             DbEngine::Valkey,
+            DbEngine::Mongodb,
         ] {
             assert_eq!(DbEngine::from_id(e.id()), Some(e));
         }
         assert_eq!(DbEngine::from_id("PostgreSQL"), Some(DbEngine::Postgres));
         assert_eq!(DbEngine::from_id("MySQL"), Some(DbEngine::Mysql));
-        assert_eq!(DbEngine::from_id("mongo"), None);
+        assert_eq!(DbEngine::from_id("mongo"), Some(DbEngine::Mongodb));
+        assert_eq!(DbEngine::from_id("cassandra"), None);
     }
 }

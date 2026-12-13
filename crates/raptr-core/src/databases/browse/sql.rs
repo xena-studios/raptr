@@ -42,7 +42,8 @@ pub struct Statement {
 pub fn runs_comments(engine: DbEngine) -> bool {
     match engine {
         DbEngine::Mariadb | DbEngine::Mysql => true,
-        DbEngine::Postgres | DbEngine::Valkey => false,
+        // MongoDB has no SQL: its finds are JSON.
+        DbEngine::Postgres | DbEngine::Valkey | DbEngine::Mongodb => false,
     }
 }
 
@@ -50,7 +51,8 @@ pub fn runs_comments(engine: DbEngine) -> bool {
 pub fn has_delimiter_lines(engine: DbEngine) -> bool {
     match engine {
         DbEngine::Mariadb | DbEngine::Mysql => true,
-        DbEngine::Postgres | DbEngine::Valkey => false,
+        // MongoDB has no SQL: its finds are JSON.
+        DbEngine::Postgres | DbEngine::Valkey | DbEngine::Mongodb => false,
     }
 }
 

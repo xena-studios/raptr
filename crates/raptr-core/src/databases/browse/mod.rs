@@ -1,6 +1,6 @@
 //! The database browser (decision 0010, stage 3): a database's tables, rows and
 //! structure, the SQL editor and running queries (MariaDB, MySQL, PostgreSQL), its keys
-//! (Valkey), and its read-only user.
+//! (Valkey), its collections, documents and finds (MongoDB), and its read-only user.
 //!
 //! Everything runs as the database's own user or its read-only user, never the admin
 //! (except listing and stopping the queries of those two users), by a client that runs
@@ -12,8 +12,10 @@
 //! - `run`: signing in and running, with a time limit and an output cap.
 //! - `tables`: tables, rows, row changes by primary key, the SQL editor, running queries.
 //! - `keys`: Valkey's keys.
+//! - `documents`: MongoDB's collections and documents, and finds.
 //! - `readers`: read-only users.
 
+pub mod documents;
 pub mod keys;
 pub mod output;
 pub mod readers;
@@ -26,9 +28,11 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
+pub use documents::{DocumentPage, FindOptions};
+
 use crate::protocol::{
-    DatabaseReader, DbKeyValue, DbKeys, DbQueryOutcome, DbRowFilter, DbRows, DbRunningQuery,
-    DbTable, DbTableStructure,
+    DatabaseReader, DbDocuments, DbFindOutcome, DbKeyValue, DbKeys, DbQueryOutcome, DbRowFilter,
+    DbRows, DbRunningQuery, DbTable, DbTableStructure,
 };
 use crate::{Core, Result};
 
@@ -213,6 +217,9 @@ impl Core {
         id: &str,
     ) -> impl Future<Output = Result<Vec<DbRunningQuery>>> + 'static {
         self.browse(id, false, |inner, t| async move {
+            if documents::is_mongo(&t) {
+                return documents::running(&inner, &t).await;
+            }
             tables::running(&inner, &t).await
         })
     }
@@ -225,6 +232,9 @@ impl Core {
     ) -> impl Future<Output = Result<()>> + 'static {
         let process = process.to_string();
         self.browse(id, false, move |inner, t| async move {
+            if documents::is_mongo(&t) {
+                return documents::kill(&inner, &t, &process).await;
+            }
             tables::kill(&inner, &t, &process).await
         })
     }
@@ -281,6 +291,79 @@ impl Core {
         let key = key.to_string();
         self.browse(id, false, move |_, t| async move {
             keys::delete(&t, &key).await
+        })
+    }
+
+    /// A page of a MongoDB collection's documents, read-only.
+    pub fn database_documents(
+        &self,
+        id: &str,
+        collection: &str,
+        page: DocumentPage,
+        as_reader: bool,
+    ) -> impl Future<Output = Result<DbDocuments>> + 'static {
+        let collection = collection.to_string();
+        self.browse(id, as_reader, move |inner, t| async move {
+            documents::documents(&inner, &t, &collection, &page).await
+        })
+    }
+
+    /// Replaces one MongoDB document by its `_id` (canonical extended JSON), or adds one
+    /// (no `_id`); the document's `_id`.
+    pub fn save_database_document(
+        &self,
+        id: &str,
+        collection: &str,
+        document_id: Option<String>,
+        document: &str,
+    ) -> impl Future<Output = Result<String>> + 'static {
+        let (collection, document) = (collection.to_string(), document.to_string());
+        self.browse(id, false, move |inner, t| async move {
+            documents::save(&inner, &t, &collection, document_id.as_deref(), &document).await
+        })
+    }
+
+    /// Deletes one MongoDB document by its `_id`.
+    pub fn delete_database_document(
+        &self,
+        id: &str,
+        collection: &str,
+        document_id: &str,
+    ) -> impl Future<Output = Result<()>> + 'static {
+        let (collection, document_id) = (collection.to_string(), document_id.to_string());
+        self.browse(id, false, move |inner, t| async move {
+            documents::delete(&inner, &t, &collection, &document_id).await
+        })
+    }
+
+    /// A find or aggregation in a MongoDB collection, always as a read-only user (the one
+    /// that was added with `as_reader`, else one made, not shown, for finds), with a time
+    /// limit and a cap on the documents.
+    pub fn find_database_documents(
+        &self,
+        id: &str,
+        collection: &str,
+        options: FindOptions,
+    ) -> impl Future<Output = Result<DbFindOutcome>> + 'static {
+        let collection = collection.to_string();
+        let who = if options.as_reader {
+            run::As::Reader
+        } else {
+            run::As::ReadOnly
+        };
+        self.browse(id, who, move |inner, t| async move {
+            let timeout = options
+                .timeout_secs
+                .unwrap_or(QUERY_TIMEOUT)
+                .clamp(1, QUERY_TIMEOUT_MAX);
+            documents::find(
+                &inner,
+                &t,
+                &collection,
+                &options,
+                Duration::from_secs(u64::from(timeout)),
+            )
+            .await
         })
     }
 

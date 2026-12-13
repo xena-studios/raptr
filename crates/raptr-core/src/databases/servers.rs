@@ -1,8 +1,9 @@
 //! What a linked server gets at each start: its hosts running (via `host`), environment
 //! variables (`LUCKPERMS_DB_HOST`…, and the unprefixed `DB_HOST`… for its first SQL
 //! database unless its egg declares them; Valkey's are `CACHE_REDIS_HOST`… and
-//! `REDIS_HOST`…), `{{db.<label>.<key>}}` in templates, and, in a container, its hosts'
-//! networks.
+//! `REDIS_HOST`…; MongoDB's are `DOCS_DB_HOST`… with `DOCS_MONGODB_URI`, and only
+//! `MONGODB_URI` unprefixed, for its first MongoDB database), `{{db.<label>.<key>}}` in
+//! templates, and, in a container, its hosts' networks.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -169,6 +170,16 @@ fn variables(engine: DbEngine) -> &'static [(&'static str, Value)] {
             ("REDIS_PASSWORD", Value::Password),
             ("REDIS_URL", Value::Url),
         ],
+        // Its drivers take a URI (with `authSource`), most often as MONGODB_URI.
+        DbEngine::Mongodb => &[
+            ("DB_HOST", Value::Host),
+            ("DB_PORT", Value::Port),
+            ("DB_NAME", Value::Name),
+            ("DB_USER", Value::User),
+            ("DB_PASSWORD", Value::Password),
+            ("DATABASE_URL", Value::Url),
+            ("MONGODB_URI", Value::Url),
+        ],
     }
 }
 
@@ -181,16 +192,43 @@ pub fn variable_for(engine: DbEngine, key: &str) -> Option<&'static str> {
         .map(|(name, _)| *name)
 }
 
+/// The kinds of database whose first link gets unprefixed variables of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Sql,
+    Valkey,
+    Mongodb,
+}
+
+fn family(engine: DbEngine) -> Family {
+    match engine {
+        DbEngine::Mariadb | DbEngine::Mysql | DbEngine::Postgres => Family::Sql,
+        DbEngine::Valkey => Family::Valkey,
+        DbEngine::Mongodb => Family::Mongodb,
+    }
+}
+
+/// The unprefixed variables the first database of an engine's family gets: all of its
+/// own for SQL and Valkey; for MongoDB only `MONGODB_URI`, since its `DB_*` names are an
+/// SQL database's (which keep them, whatever the order of the links).
+fn unprefixed_variables(engine: DbEngine) -> &'static [(&'static str, Value)] {
+    match family(engine) {
+        Family::Mongodb => &[("MONGODB_URI", Value::Url)],
+        Family::Sql | Family::Valkey => variables(engine),
+    }
+}
+
 /// Which of `engines` (a server's links', in order) get the unprefixed variables: the
-/// first SQL database, and the first Valkey one (their names don't clash).
+/// first SQL database, the first Valkey one and the first MongoDB one (their unprefixed
+/// names don't clash).
 fn unprefixed(engines: &[DbEngine]) -> Vec<bool> {
-    let mut seen: Vec<&'static str> = Vec::new();
+    let mut seen: Vec<Family> = Vec::new();
     engines
         .iter()
         .map(|e| {
-            let first = variables(*e)[0].0;
-            let new = !seen.contains(&first);
-            seen.push(first);
+            let f = family(*e);
+            let new = !seen.contains(&f);
+            seen.push(f);
             new
         })
         .collect()
@@ -233,7 +271,7 @@ impl Value {
 }
 
 /// The variables for each link (`LUCKPERMS_DB_HOST`…), and for the first of its kind
-/// also the unprefixed `DB_HOST`… (`REDIS_HOST`…), leaving out any the server's egg
+/// also the unprefixed `DB_HOST`… (`REDIS_HOST`…, `MONGODB_URI`), leaving out any the server's egg
 /// declares (`declared`). Callers never let these replace a variable the server already
 /// has.
 pub(crate) fn env_for(linked: &[Linked], declared: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
@@ -245,7 +283,7 @@ pub(crate) fn env_for(linked: &[Linked], declared: &dyn Fn(&str) -> bool) -> Vec
             env.push((format!("{prefix}_{suffix}"), value.of(link)));
         }
         if first {
-            for (name, value) in variables(link.engine) {
+            for (name, value) in unprefixed_variables(link.engine) {
                 if !declared(name) {
                     env.push((name.to_string(), value.of(link)));
                 }
@@ -306,7 +344,7 @@ pub fn variable_names(core: &Core, server: &str, database: &str) -> Vec<String> 
         .collect();
     if unprefixed(&engines)[i] {
         names.extend(
-            variables(engine)
+            unprefixed_variables(engine)
                 .iter()
                 .map(|(name, _)| *name)
                 .filter(|name| !declared(name))
@@ -460,6 +498,47 @@ mod tests {
             unprefixed(&[DbEngine::Valkey, DbEngine::Postgres, DbEngine::Mariadb]),
             [true, true, false]
         );
+    }
+
+    #[test]
+    fn mongodb_first_leaves_the_unprefixed_db_variables_to_sql() {
+        let mut docs = of(DbEngine::Mongodb, "docs", 19017);
+        docs.connection.port = 19017;
+        let links = [
+            docs,
+            linked("luckperms", 13306),
+            of(DbEngine::Mongodb, "more", 19018),
+        ];
+        let env = env_for(&links, &|_| false);
+        // The SQL database's, though it's linked second.
+        assert_eq!(get(&env, "DB_PORT"), Some("13306"));
+        assert_eq!(env.iter().filter(|(k, _)| k == "DB_PORT").count(), 1);
+        assert!(get(&env, "DATABASE_URL").unwrap().starts_with("mysql://"));
+        // The first MongoDB database's URI, unprefixed, and its own prefixed names.
+        let uri = get(&env, "MONGODB_URI").unwrap();
+        assert!(
+            uri.starts_with("mongodb://") && uri.contains(":19017/"),
+            "{uri}"
+        );
+        assert_eq!(env.iter().filter(|(k, _)| k == "MONGODB_URI").count(), 1);
+        assert_eq!(get(&env, "DOCS_DB_PORT"), Some("19017"));
+        assert!(get(&env, "DOCS_MONGODB_URI").is_some());
+        assert!(get(&env, "MORE_MONGODB_URI").unwrap().contains(":19018/"));
+        assert_eq!(env.len(), 7 + 1 + 6 + 6 + 7);
+        assert_eq!(
+            unprefixed(&[DbEngine::Mongodb, DbEngine::Mariadb, DbEngine::Mongodb]),
+            [true, true, false]
+        );
+        // A MongoDB database linked after an SQL one still gets MONGODB_URI.
+        let env = env_for(
+            &[
+                linked("luckperms", 13306),
+                of(DbEngine::Mongodb, "docs", 19017),
+            ],
+            &|_| false,
+        );
+        assert_eq!(get(&env, "DB_PORT"), Some("13306"));
+        assert!(get(&env, "MONGODB_URI").is_some());
     }
 }
 

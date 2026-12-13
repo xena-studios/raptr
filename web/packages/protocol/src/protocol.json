@@ -3767,7 +3767,7 @@
       }
     },
     "db_hosts_list": {
-      "description": "The database hosts Raptr runs (MariaDB, MySQL, PostgreSQL or Valkey, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
+      "description": "The database hosts Raptr runs (MariaDB, MySQL, PostgreSQL, Valkey or MongoDB, each in a container), with their engine, state, port on this computer, memory and how many databases each holds.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -3786,13 +3786,14 @@
               "type": "string"
             },
             "engine": {
-              "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+              "description": "A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database\nper host) or MongoDB (documents, not tables).",
               "type": "string",
               "enum": [
                 "mariadb",
                 "mysql",
                 "postgres",
-                "valkey"
+                "valkey",
+                "mongodb"
               ]
             },
             "version": {
@@ -3915,7 +3916,7 @@
       }
     },
     "db_host_create": {
-      "description": "Make a database host (MariaDB, MySQL, PostgreSQL or Valkey in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
+      "description": "Make a database host (MariaDB, MySQL, PostgreSQL, Valkey or MongoDB in a container, reachable only from this computer and the servers linked to it). database_create makes one by itself when there's none, so this is rarely needed.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -3930,18 +3931,19 @@
             "default": null
           },
           "engine": {
-            "description": "mariadb (the default), mysql, postgres or valkey. A Valkey host holds one database.",
+            "description": "mariadb (the default), mysql, postgres, valkey or mongodb. A Valkey host holds one\ndatabase.",
             "type": "string",
             "enum": [
               "mariadb",
               "mysql",
               "postgres",
-              "valkey"
+              "valkey",
+              "mongodb"
             ],
             "default": "mariadb"
           },
           "memory_mb": {
-            "description": "Defaults to the engine's (512 for MariaDB, MySQL and PostgreSQL, 128 for Valkey).",
+            "description": "Defaults to the engine's (512 for MariaDB, MySQL, PostgreSQL and MongoDB, 128 for\nValkey).",
             "type": [
               "integer",
               "null"
@@ -3951,7 +3953,7 @@
             "default": null
           },
           "version": {
-            "description": "A version (\"11.4\", \"11.8\", \"17\", \"18\", \"8.1\", \"9.1\") or one of its tested\nreleases; defaults to the engine's first version, newest release.",
+            "description": "A version (\"11.4\", \"11.8\", \"17\", \"18\", \"8.1\", \"9.1\", \"8.0\") or one of its tested\nreleases; defaults to the engine's first version, newest release.",
             "type": [
               "string",
               "null"
@@ -3986,13 +3988,14 @@
             "type": "string"
           },
           "engine": {
-            "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+            "description": "A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database\nper host) or MongoDB (documents, not tables).",
             "type": "string",
             "enum": [
               "mariadb",
               "mysql",
               "postgres",
-              "valkey"
+              "valkey",
+              "mongodb"
             ]
           },
           "version": {
@@ -4456,7 +4459,7 @@
                   "type": "string"
                 },
                 "url": {
-                  "description": "For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,\n`jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.",
+                  "description": "For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,\n`jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`, `mongodb://…?tls=true&…`.",
                   "type": "string"
                 },
                 "command": {
@@ -4569,7 +4572,7 @@
             "default": null
           },
           "port": {
-            "description": "The port other computers connect to. Empty: the current one, or the next free one\nfrom Raptr's range (33306+ for MariaDB, 34306+ for MySQL, 35432+ for PostgreSQL,\n36379+ for Valkey).",
+            "description": "The port other computers connect to. Empty: the current one, or the next free one\nfrom Raptr's range (33306+ for MariaDB, 34306+ for MySQL, 35432+ for PostgreSQL,\n36379+ for Valkey, 39017+ for MongoDB).",
             "type": [
               "integer",
               "null"
@@ -4761,7 +4764,7 @@
                       "type": "string"
                     },
                     "url": {
-                      "description": "For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,\n`jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.",
+                      "description": "For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,\n`jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`, `mongodb://…?tls=true&…`.",
                       "type": "string"
                     },
                     "command": {
@@ -4969,13 +4972,14 @@
                     "type": "string"
                   },
                   "engine": {
-                    "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+                    "description": "A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database\nper host) or MongoDB (documents, not tables).",
                     "type": "string",
                     "enum": [
                       "mariadb",
                       "mysql",
                       "postgres",
-                      "valkey"
+                      "valkey",
+                      "mongodb"
                     ]
                   },
                   "skipped": {
@@ -5104,13 +5108,14 @@
                   "type": "string"
                 },
                 "engine": {
-                  "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+                  "description": "A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database\nper host) or MongoDB (documents, not tables).",
                   "type": "string",
                   "enum": [
                     "mariadb",
                     "mysql",
                     "postgres",
-                    "valkey"
+                    "valkey",
+                    "mongodb"
                   ]
                 },
                 "skipped": {
@@ -5454,13 +5459,14 @@
               "type": "string"
             },
             "engine": {
-              "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+              "description": "A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database\nper host) or MongoDB (documents, not tables).",
               "type": "string",
               "enum": [
                 "mariadb",
                 "mysql",
                 "postgres",
-                "valkey"
+                "valkey",
+                "mongodb"
               ]
             },
             "name": {
@@ -5532,7 +5538,7 @@
       }
     },
     "database_create": {
-      "description": "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB, MySQL and PostgreSQL, LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), mysql, postgres or valkey; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
+      "description": "Make a database with its own user and link it to a server: the server gets its address and password as environment variables (LABEL_DB_* for MariaDB, MySQL, PostgreSQL and MongoDB, with LABEL_MONGODB_URI for MongoDB; LABEL_REDIS_* for Valkey) and {{db.<label>.*}} in templates from its next start. engine picks mariadb (the default), mysql, postgres, valkey or mongodb; its host is made the first time, and each Valkey database gets a small host of its own. database_use_plugin puts it in a plugin's settings.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -5551,7 +5557,7 @@
             "default": null
           },
           "engine": {
-            "description": "Which engine when no host is given: mariadb (the default), mysql, postgres or\nvalkey.",
+            "description": "Which engine when no host is given: mariadb (the default), mysql, postgres, valkey\nor mongodb.",
             "type": [
               "string",
               "null"
@@ -5561,6 +5567,7 @@
               "mysql",
               "postgres",
               "valkey",
+              "mongodb",
               null
             ],
             "default": null
@@ -5603,13 +5610,14 @@
             "type": "string"
           },
           "engine": {
-            "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+            "description": "A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database\nper host) or MongoDB (documents, not tables).",
             "type": "string",
             "enum": [
               "mariadb",
               "mysql",
               "postgres",
-              "valkey"
+              "valkey",
+              "mongodb"
             ]
           },
           "name": {
@@ -5836,7 +5844,7 @@
             "type": "string"
           },
           "url": {
-            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),\nwithout the password.",
+            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`,\n`mongodb://user@host:port/database?authSource=database`), without the password.",
             "type": "string"
           },
           "variables": {
@@ -5967,13 +5975,14 @@
               "description": "The engines Raptr can set it up for (a database of another engine is refused).",
               "type": "array",
               "items": {
-                "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+                "description": "A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database\nper host) or MongoDB (documents, not tables).",
                 "type": "string",
                 "enum": [
                   "mariadb",
                   "mysql",
                   "postgres",
-                  "valkey"
+                  "valkey",
+                  "mongodb"
                 ]
               }
             },
@@ -6163,7 +6172,7 @@
       }
     },
     "database_import": {
-      "description": "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. For Valkey the file is a .rdb snapshot that replaces all its data (checked by Valkey first). Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
+      "description": "Run a .sql or .sql.gz file on this computer into a database, as the database's own user (so it can't touch anything else), in the background. For Valkey the file is a .rdb snapshot that replaces all its data (checked by Valkey first); for MongoDB a mongodump .archive or .archive.gz, or a collection's documents as .json. Its host is backed up first, the servers using it must be stopped, and if the file fails or the job is cancelled the database is put back as it was. Returns a job: follow it with database_jobs. Destructive: ask the user first.",
       "readOnly": false,
       "destructive": true,
       "params": {
@@ -6179,7 +6188,7 @@
             "type": "string"
           },
           "file": {
-            "description": "A .sql or .sql.gz file on this computer (absolute path); for Valkey, a .rdb\nsnapshot, which replaces all its data.",
+            "description": "A .sql or .sql.gz file on this computer (absolute path); for Valkey, a .rdb\nsnapshot, which replaces all its data. MongoDB: a mongodump archive (.archive,\n.archive.gz) or a collection's documents as JSON (.json, .json.gz: one per line, or\nan array), named after the collection.",
             "type": "string"
           },
           "confirm": {
@@ -6206,7 +6215,7 @@
       }
     },
     "database_export": {
-      "description": "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Valkey's is a .rdb snapshot of its keys. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
+      "description": "Save a database to a .sql.gz file on this computer, in the background: its tables, data, routines, triggers and events, never other databases, users or passwords. Valkey's is a .rdb snapshot of its keys, MongoDB's a mongodump .archive.gz. Returns a job: follow it with database_jobs. Its data leaves the database: ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "params": {
@@ -6222,7 +6231,7 @@
             "type": "string"
           },
           "to": {
-            "description": "A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in (Valkey:\n`.rdb`), or a new file's path ending in .sql.gz (.rdb). Nothing there is replaced.",
+            "description": "A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in (Valkey:\n`.rdb`, MongoDB: `.archive.gz`, a mongodump archive), or a new file's path ending in\n.sql.gz (.rdb, .archive.gz). Nothing there is replaced.",
             "type": "string"
           },
           "confirm": {
@@ -6651,7 +6660,7 @@
       }
     },
     "database_tables": {
-      "description": "The tables and views in a MariaDB, MySQL or PostgreSQL database, with the engine's estimate of their rows and their size.",
+      "description": "The tables and views in a MariaDB, MySQL or PostgreSQL database (a MongoDB database's collections and views), with the engine's estimate of their rows (documents) and their size.",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -7425,7 +7434,7 @@
       }
     },
     "database_queries": {
-      "description": "The connections of a database's users and the queries they're running now (MariaDB, MySQL or PostgreSQL).",
+      "description": "The connections of a database's users and the queries they're running now (MariaDB, MySQL or PostgreSQL; MongoDB: their operations).",
       "readOnly": true,
       "destructive": false,
       "params": {
@@ -7889,6 +7898,389 @@
         "type": "object"
       }
     },
+    "database_documents": {
+      "description": "A page of a MongoDB collection's documents (50 by default) as extended JSON, optionally filtered and sorted, read-only. Each has its _id for database_document_save and database_document_delete.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "collection"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (MongoDB).",
+            "type": "string"
+          },
+          "collection": {
+            "description": "The collection's name, from database_tables.",
+            "type": "string"
+          },
+          "filter": {
+            "description": "Only the documents that match this filter: a JSON object in MongoDB's extended\nJSON (`{\"name\": \"Steve\"}`, `{\"age\": {\"$gt\": 18}}`). Empty: all of them.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "sort": {
+            "description": "Sort by this JSON object (`{\"_id\": -1}`). Empty: by `_id`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "offset": {
+            "description": "Documents to skip (default 0).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "limit": {
+            "description": "How many documents (default 50, at most 500).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user instead of its own user.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "documents",
+          "offset",
+          "more"
+        ],
+        "properties": {
+          "documents": {
+            "type": "array",
+            "items": {
+              "description": "A MongoDB document, as extended JSON.",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "Its `_id` in canonical extended JSON (`{\"$oid\": \"…\"}`, `{\"$numberInt\": \"1\"}`):\npass it back as document_id to change or delete it. Empty when it has none (an\naggregation's result).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "json": {
+                  "description": "The document in relaxed extended JSON, indented, for reading.",
+                  "type": "string"
+                },
+                "canonical": {
+                  "description": "The document in canonical extended JSON (every type kept exactly), for editing:\nsend it back changed to database_document_save. Empty when cut.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "cut": {
+                  "description": "Too big to show whole (cut short, and not editable here).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "json",
+                "canonical",
+                "cut"
+              ]
+            }
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "more": {
+            "description": "There are more documents after these.",
+            "type": "boolean"
+          }
+        },
+        "description": "A page of a collection's documents.",
+        "type": "object"
+      }
+    },
+    "database_document_save": {
+      "description": "Replace one document of a MongoDB collection by its _id, or add one (without document_id). Ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "collection",
+          "document"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (MongoDB).",
+            "type": "string"
+          },
+          "collection": {
+            "description": "The collection's name, from database_tables (a new one is made for a new\ndocument).",
+            "type": "string"
+          },
+          "document_id": {
+            "description": "The document to replace, by its `_id` in canonical extended JSON (a document's id\nfrom database_documents); empty to add a new document.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "document": {
+            "description": "The whole document as an extended JSON object. Replacing, its `_id` (if given)\nmust be the same; adding, MongoDB makes one when it has none.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this: it changes data. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message",
+          "document_id"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened: \"Saved.\", \"Added.\"",
+            "type": "string"
+          },
+          "document_id": {
+            "description": "The document's `_id` in canonical extended JSON.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_document_delete": {
+      "description": "Delete one document of a MongoDB collection by its _id. Destructive: ask the user first.",
+      "readOnly": false,
+      "destructive": true,
+      "params": {
+        "required": [
+          "id",
+          "collection",
+          "document_id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (MongoDB).",
+            "type": "string"
+          },
+          "collection": {
+            "description": "The collection's name, from database_tables.",
+            "type": "string"
+          },
+          "document_id": {
+            "description": "The document's `_id` in canonical extended JSON, from database_documents.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "description": "What happened, in a sentence.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "database_find": {
+      "description": "Look for documents in a MongoDB collection: a find (filter, projection, sort, limit) or an aggregation pipeline, written as extended JSON. Always read-only: it runs as the database's read-only user, so it can't change anything.",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "required": [
+          "id",
+          "collection"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The database's id, from databases_list (MongoDB).",
+            "type": "string"
+          },
+          "collection": {
+            "description": "The collection to look in, from database_tables.",
+            "type": "string"
+          },
+          "filter": {
+            "description": "A find's filter: a JSON object in extended JSON (`{\"age\": {\"$gt\": 18}}`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "projection": {
+            "description": "A find's projection: which fields to return (`{\"name\": 1, \"_id\": 0}`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "sort": {
+            "description": "A find's sort (`{\"age\": -1}`).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "pipeline": {
+            "description": "An aggregation pipeline instead of a find: a JSON array of stages\n(`[{\"$group\": {\"_id\": \"$type\", \"n\": {\"$sum\": 1}}}]`). Stages that write ($out,\n$merge) are refused: finds are read-only.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "limit": {
+            "description": "The most documents to return (default 500, at most 5000).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "offset": {
+            "description": "Documents to skip: how many were returned already, for the next page of a find\n(or pipeline) that had more (default 0).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          },
+          "as_reader": {
+            "description": "Run as the database's read-only user that was added (database_reader_add); it\nruns read-only either way.",
+            "type": "boolean",
+            "default": false
+          },
+          "timeout_secs": {
+            "description": "Stop it after this many seconds (default 30, at most 300).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "documents",
+          "more",
+          "offset",
+          "user",
+          "elapsed_ms"
+        ],
+        "properties": {
+          "documents": {
+            "type": "array",
+            "items": {
+              "description": "A MongoDB document, as extended JSON.",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "Its `_id` in canonical extended JSON (`{\"$oid\": \"…\"}`, `{\"$numberInt\": \"1\"}`):\npass it back as document_id to change or delete it. Empty when it has none (an\naggregation's result).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "json": {
+                  "description": "The document in relaxed extended JSON, indented, for reading.",
+                  "type": "string"
+                },
+                "canonical": {
+                  "description": "The document in canonical extended JSON (every type kept exactly), for editing:\nsend it back changed to database_document_save. Empty when cut.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "cut": {
+                  "description": "Too big to show whole (cut short, and not editable here).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "json",
+                "canonical",
+                "cut"
+              ]
+            }
+          },
+          "more": {
+            "description": "There are more after these: ask for them with offset.",
+            "type": "boolean"
+          },
+          "offset": {
+            "description": "Where these start among all it found (0 for the first page).",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "user": {
+            "description": "The user it ran as (a read-only one: finds can't change anything).",
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
     "database_reader": {
       "description": "A database's read-only user (for a dashboard or a report) and how to reach the database as it from this computer, if it has one. Without its password.",
       "readOnly": true,
@@ -7932,7 +8324,7 @@
             "type": "string"
           },
           "url": {
-            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),\nwithout the password.",
+            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`,\n`mongodb://…`), without the password.",
             "type": "string"
           },
           "created": {
@@ -7990,7 +8382,7 @@
             "type": "string"
           },
           "url": {
-            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),\nwithout the password.",
+            "description": "`mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`,\n`mongodb://…`), without the password.",
             "type": "string"
           },
           "created": {
@@ -8193,13 +8585,14 @@
                     "type": "string"
                   },
                   "engine": {
-                    "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+                    "description": "A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database\nper host) or MongoDB (documents, not tables).",
                     "type": "string",
                     "enum": [
                       "mariadb",
                       "mysql",
                       "postgres",
-                      "valkey"
+                      "valkey",
+                      "mongodb"
                     ]
                   },
                   "skipped": {
@@ -8336,13 +8729,14 @@
                   "type": "string"
                 },
                 "engine": {
-                  "description": "A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one\ndatabase per host).",
+                  "description": "A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database\nper host) or MongoDB (documents, not tables).",
                   "type": "string",
                   "enum": [
                     "mariadb",
                     "mysql",
                     "postgres",
-                    "valkey"
+                    "valkey",
+                    "mongodb"
                   ]
                 },
                 "skipped": {

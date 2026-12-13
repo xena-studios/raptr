@@ -3,7 +3,7 @@ import { ENGINES, enginesList } from "./shared";
 
 describe("engines", () => {
   it("offers MySQL after MariaDB", () => {
-    expect(ENGINES.map((e) => e.id)).toEqual(["mariadb", "mysql", "postgres", "valkey"]);
+    expect(ENGINES.map((e) => e.id)).toEqual(["mariadb", "mysql", "postgres", "valkey", "mongodb"]);
     expect(ENGINES.find((e) => e.id === "mysql")).toMatchObject({ name: "MySQL", memory: 512 });
   });
 
@@ -11,5 +11,8 @@ describe("engines", () => {
     expect(enginesList(["mariadb", "mysql", "postgres"])).toBe("MariaDB, MySQL or PostgreSQL");
     expect(enginesList(["mariadb", "mysql"])).toBe("MariaDB or MySQL");
     expect(enginesList(["postgres"])).toBe("PostgreSQL");
+    expect(enginesList(["mariadb", "mysql", "postgres", "mongodb"])).toBe(
+      "MariaDB, MySQL, PostgreSQL or MongoDB",
+    );
   });
 });

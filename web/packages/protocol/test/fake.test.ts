@@ -328,6 +328,217 @@ describe("the fake engine", () => {
     expect(after.some((h) => h.id === "valkey-smp-cache")).toBe(false);
   });
 
+  it("makes a MongoDB database, with its URL, variables and files", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const db = await raptr.call("database_create", {
+      label: "shop",
+      server: "smp",
+      engine: "mongodb",
+    });
+    expect(db).toMatchObject({ id: "mongodb/smp_shop", engine: "mongodb" });
+    const host = (await raptr.call("db_hosts_list")).find((h) => h.id === "mongodb");
+    expect(host).toMatchObject({ port: 19017, memory_mb: 512, version: "8.0", release: "8.0.38" });
+    const conn = await raptr.call("database_connection", { id: db.id, server: "smp" });
+    expect(conn.url).toBe("mongodb://smp_shop@127.0.0.1:19017/smp_shop?authSource=smp_shop");
+    expect(conn.variables).toEqual(
+      expect.arrayContaining(["SHOP_DB_HOST", "SHOP_DATABASE_URL", "SHOP_MONGODB_URI"]),
+    );
+    // The first MongoDB database gets MONGODB_URI unprefixed; the unprefixed DB_ ones
+    // stay an SQL database's.
+    expect(conn.variables).toContain("MONGODB_URI");
+    expect(conn.variables).not.toContain("DB_HOST");
+    expect(conn.variables).not.toContain("DATABASE_URL");
+    const reserved = await raptr
+      .call("database_create", { label: "admin", engine: "mongodb" })
+      .catch((e) => e);
+    expect((reserved as RpcError).message).toMatch(/keep for themselves/);
+    // Only MongoDB keeps it: a MariaDB database may be called admin.
+    const maria = await raptr.call("database_create", { label: "admin", engine: "mariadb" });
+    expect(maria).toMatchObject({ name: "admin", engine: "mariadb" });
+    const updates = await raptr.call("db_host_updates", { id: "mongodb" });
+    expect(updates.majors).toEqual(["9.0"]);
+
+    await raptr.call("stop", { id: "smp" });
+    for (
+      let i = 0;
+      i < 100 && (await raptr.call("server_status", { id: "smp" })).state !== "stopped";
+      i++
+    )
+      await settle();
+    const sql = await raptr
+      .call("database_import", { id: db.id, file: "/tmp/dump.sql", confirm: true })
+      .catch((e) => e);
+    expect((sql as RpcError).message).toMatch(/mongodump archive/);
+    await raptr.call("database_import", { id: db.id, file: "/tmp/players.json", confirm: true });
+    await raptr.call("database_export", { id: db.id, to: "/tmp/exports" });
+    const jobs = await raptr.call("database_jobs", { id: db.id });
+    expect(jobs.some((j) => /\/tmp\/exports\/smp_shop-[\d-]+\.archive\.gz$/.test(j.file))).toBe(
+      true,
+    );
+
+    const reach = await raptr.call("db_host_reach_set", {
+      id: "mongodb",
+      mode: "lan",
+      allow: [{ address: "192.168.1.0/24", note: "" }],
+      confirm: true,
+    });
+    expect(reach.reach.port).toBe(39017);
+    const c = reach.reach.connections[0];
+    expect(c?.url).toMatch(
+      /^mongodb:\/\/smp_shop@.*:39017\/smp_shop\?authSource=smp_shop&tls=true&tlsCAFile=/,
+    );
+    expect(c?.command).toMatch(
+      /^mongosh "mongodb:\/\/.*" --tls --tlsCAFile .* --username smp_shop$/,
+    );
+  });
+
+  it("browses, edits and finds a MongoDB database's documents", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const { id } = await raptr.call("database_create", { label: "docs", engine: "mongodb" });
+    const collections = await raptr.call("database_tables", { id });
+    expect(collections.map((c) => [c.name, c.kind])).toEqual([
+      ["events", "table"],
+      ["players", "table"],
+      ["rich_players", "view"],
+      ["settings", "table"],
+    ]);
+    expect(collections.find((c) => c.name === "players")?.rows_estimate).toBe(3);
+    const refused = await raptr.call("database_rows", { id, table: "players" }).catch((e) => e);
+    expect((refused as RpcError).message).toMatch(/not tables/);
+
+    const page = await raptr.call("database_documents", {
+      id,
+      collection: "players",
+      sort: '{"coins": -1}',
+      limit: 2,
+    });
+    expect(page.more).toBe(true);
+    expect(JSON.parse(page.documents[0]?.json ?? "{}").name).toBe("jeb_");
+    const notch = (
+      await raptr.call("database_documents", {
+        id,
+        collection: "players",
+        filter: '{"name": "Notch"}',
+      })
+    ).documents[0];
+    expect(notch?.canonical).toContain('"$numberInt": "120"');
+    const bad = await raptr
+      .call("database_documents", { id, collection: "players", filter: "{name: 'Notch'}" })
+      .catch((e) => e);
+    expect((bad as RpcError).message).toMatch(/The filter isn't JSON .*double quotes/);
+    const big = await raptr.call("database_documents", { id, collection: "events" });
+    expect(big.documents[0]).toMatchObject({ cut: true, canonical: null });
+
+    // Edited by its _id, which can't change.
+    const changed = JSON.parse(notch?.canonical ?? "{}");
+    changed.coins = { $numberInt: "999" };
+    const saved = await raptr.call("database_document_save", {
+      id,
+      collection: "players",
+      document_id: notch?.id,
+      document: JSON.stringify(changed),
+      confirm: true,
+    });
+    expect(saved).toMatchObject({ message: "Saved.", document_id: notch?.id });
+    const moved = await raptr
+      .call("database_document_save", {
+        id,
+        collection: "players",
+        document_id: notch?.id,
+        document: '{"_id": 5, "name": "x"}',
+      })
+      .catch((e) => e);
+    expect((moved as RpcError).message).toMatch(/_id can't be changed/);
+    const added = await raptr.call("database_document_save", {
+      id,
+      collection: "players",
+      document: '{"name": "Alex", "coins": 7}',
+      confirm: true,
+    });
+    expect(added.message).toBe("Added.");
+    expect(added.document_id).toMatch(/\$oid/);
+    const view = await raptr
+      .call("database_document_save", { id, collection: "rich_players", document: "{}" })
+      .catch((e) => e);
+    expect((view as RpcError).message).toMatch(/is a view/);
+
+    // Finds are read-only, as a read-only user.
+    const found = await raptr.call("database_find", {
+      id,
+      collection: "players",
+      filter: '{"coins": {"$gt": 500}}',
+      projection: '{"name": 1, "_id": 0}',
+      sort: '{"name": 1}',
+    });
+    expect(found.user).toBe("docs_ro");
+    expect(found.documents.map((d) => JSON.parse(d.json))).toEqual([
+      { name: "Dinnerbone" },
+      { name: "Notch" },
+      { name: "jeb_" },
+    ]);
+    expect(found).toMatchObject({ offset: 0, more: false });
+
+    // A page at a time: skip what came before, and more says there's another.
+    const first = await raptr.call("database_find", {
+      id,
+      collection: "players",
+      filter: '{"coins": {"$gt": 500}}',
+      sort: '{"name": 1}',
+      limit: 2,
+    });
+    expect(first).toMatchObject({ offset: 0, more: true });
+    expect(first.documents.map((d) => JSON.parse(d.json).name)).toEqual(["Dinnerbone", "Notch"]);
+    const next = await raptr.call("database_find", {
+      id,
+      collection: "players",
+      filter: '{"coins": {"$gt": 500}}',
+      sort: '{"name": 1}',
+      limit: 2,
+      offset: 2,
+    });
+    expect(next).toMatchObject({ offset: 2, more: false });
+    expect(next.documents.map((d) => JSON.parse(d.json).name)).toEqual(["jeb_"]);
+    const piped = await raptr.call("database_find", {
+      id,
+      collection: "players",
+      pipeline: '[{"$match": {"coins": {"$gt": 500}}}, {"$sort": {"name": 1}}]',
+      limit: 1,
+      offset: 1,
+    });
+    expect(piped).toMatchObject({ offset: 1, more: true });
+    expect(JSON.parse(piped.documents[0]?.json ?? "{}").name).toBe("Notch");
+    const counted = await raptr.call("database_find", {
+      id,
+      collection: "players",
+      pipeline: '[{"$match": {"rank": "default"}}, {"$count": "n"}]',
+    });
+    expect(JSON.parse(counted.documents[0]?.json ?? "{}")).toEqual({ n: 2 });
+    const out = await raptr
+      .call("database_find", { id, collection: "players", pipeline: '[{"$out": "copy"}]' })
+      .catch((e) => e);
+    expect((out as RpcError).message).toMatch(/read-only/);
+
+    const asked = await raptr
+      .call("database_document_delete", {
+        id,
+        collection: "players",
+        document_id: added.document_id,
+      })
+      .catch((e) => e);
+    expect((asked as RpcError).needsConfirm).toBe(true);
+    await raptr.call("database_document_delete", {
+      id,
+      collection: "players",
+      document_id: added.document_id,
+      confirm: true,
+    });
+    expect((await raptr.call("database_tables", { id }))[1]?.rows_estimate).toBe(3);
+    const ops = await raptr.call("database_queries", { id });
+    expect(ops[0]?.query).toMatch(/"find"/);
+  });
+
   it("makes MySQL databases like MariaDB's, and sets plugins up only for their engines", async () => {
     engine = new FakeEngine({ speed: 0 });
     const raptr = new RaptrClient(engine);
@@ -361,7 +572,7 @@ describe("the fake engine", () => {
     // Each plugin says which engines it works with.
     const plugins = await raptr.call("database_plugins", { server: "smp" });
     const engines = Object.fromEntries(plugins.map((p) => [p.id, p.engines]));
-    expect(engines.luckperms).toEqual(["mariadb", "mysql", "postgres"]);
+    expect(engines.luckperms).toEqual(["mariadb", "mysql", "postgres", "mongodb"]);
     expect(engines.litebans).toEqual(["mariadb", "mysql", "postgres"]);
     expect(engines.coreprotect).toEqual(["mariadb", "mysql"]);
     expect(engines.plan).toEqual(["mariadb", "mysql"]);

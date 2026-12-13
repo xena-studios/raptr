@@ -619,7 +619,7 @@ fn a_switch_needs_a_link_and_the_plugin() {
         core.block_on(core.use_database_for_plugin("s", "mariadb/s_luckperms", "luckperms", false));
     let e = e.unwrap_err().to_string();
     assert!(
-        e.contains("LuckPerms works with MariaDB, MySQL or PostgreSQL databases")
+        e.contains("LuckPerms works with MariaDB, MySQL, PostgreSQL or MongoDB databases")
             && e.contains("a Valkey one"),
         "{e}"
     );
@@ -1498,8 +1498,12 @@ fn each_engine_gets_its_own_driver() {
     }
     for id in ["luckperms", "litebans"] {
         assert!(supports(id, DbEngine::Postgres), "{id}");
-        assert_eq!(engines_in_words(id), "MariaDB, MySQL or PostgreSQL");
     }
+    assert_eq!(engines_in_words("litebans"), "MariaDB, MySQL or PostgreSQL");
+    assert_eq!(
+        engines_in_words("luckperms"),
+        "MariaDB, MySQL, PostgreSQL or MongoDB"
+    );
 }
 
 #[test]
@@ -1541,7 +1545,8 @@ fn a_mysql_database_is_used_for_a_plugin() {
         [
             crate::protocol::DbEngine::Mariadb,
             crate::protocol::DbEngine::Mysql,
-            crate::protocol::DbEngine::Postgres
+            crate::protocol::DbEngine::Postgres,
+            crate::protocol::DbEngine::Mongodb
         ]
     );
     let folder = core.inner.paths.server("s");
@@ -1566,5 +1571,59 @@ fn templates_keep_the_engines_driver() {
     )
     .unwrap();
     assert_eq!(parsed(&t, "storage-method"), "MySQL");
+    assert_eq!(parsed(&t, "data.password"), "{{db.lp.password}}");
+}
+
+#[test]
+fn luckperms_takes_a_mongodb_database_and_no_other_plugin_does() {
+    let (_dir, core) = core_with_link(&[]);
+    let paths = core.inner.paths.clone();
+    core.inner
+        .dbs
+        .modify(&paths, |s| {
+            s.hosts.push(crate::databases::DbHost {
+                id: "mariadb".into(),
+                name: "MongoDB".into(),
+                engine: DbEngine::Mongodb,
+                version: "8.0".into(),
+                port: 19017,
+                ..crate::databases::DbHost::test()
+            });
+            s.databases.push(crate::databases::Database {
+                id: "mariadb/s_luckperms".into(),
+                host: "mariadb".into(),
+                name: "s_luckperms".into(),
+                user: "s_luckperms".into(),
+                created: String::new(),
+            });
+            Ok(())
+        })
+        .unwrap();
+    super::super::secrets::set(
+        &paths,
+        &super::super::dumps::password_key("mariadb/s_luckperms"),
+        "LpPass123",
+    )
+    .unwrap();
+    let folder = core.inner.paths.server("s");
+    let settings = folder.join("plugins/LuckPerms/config.yml");
+    connect(&core.inner, "s", "mariadb/s_luckperms", "luckperms").unwrap();
+    let text = std::fs::read_to_string(&settings).unwrap();
+    assert_eq!(parsed(&text, "storage-method"), "MongoDB");
+    assert_eq!(parsed(&text, "data.address"), "127.0.0.1:19017");
+    assert_eq!(parsed(&text, "data.database"), "s_luckperms");
+    for p in catalog().iter().filter(|p| p.id != "luckperms") {
+        assert!(!supports(&p.id, DbEngine::Mongodb), "{}", p.id);
+    }
+    // Saved as a blueprint, it keeps its MongoDB storage.
+    let t = templated(
+        "luckperms",
+        DbEngine::Mongodb,
+        "plugins/LuckPerms/config.yml",
+        &text,
+        "lp",
+    )
+    .unwrap();
+    assert_eq!(parsed(&t, "storage-method"), "MongoDB");
     assert_eq!(parsed(&t, "data.password"), "{{db.lp.password}}");
 }

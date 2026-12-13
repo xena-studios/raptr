@@ -1,6 +1,6 @@
 //! "Use for a plugin" against real plugins on a real Paper server (decision 0010): Raptr
 //! runs Paper in a container, the plugins make their own settings and data on a first
-//! start, and then Raptr connects each to a MariaDB, MySQL or PostgreSQL database
+//! start, and then Raptr connects each to a MariaDB, MySQL, PostgreSQL or MongoDB database
 //! through the same code path as the Databases tab (moving LuckPerms' and Plan's data
 //! across with their own commands), starts the server, and the test reads the console
 //! and the database to see each plugin connected and made its tables.
@@ -399,7 +399,7 @@ fn plugins_on(engine: DbEngine) {
             eprintln!("{plugin} on {engine:?}: {said}");
         } else {
             let e = said.unwrap_err().to_string();
-            assert!(e.contains("works with MariaDB or MySQL"), "{plugin}: {e}");
+            assert!(e.contains("works with MariaDB"), "{plugin}: {e}");
         }
     }
 
@@ -444,6 +444,7 @@ fn plugins_on(engine: DbEngine) {
     let provider = match engine {
         DbEngine::Mysql => "[MYSQL]",
         DbEngine::Postgres => "[POSTGRESQL]",
+        DbEngine::Mongodb => "[MONGODB]",
         _ => "[MARIADB]",
     };
     assert!(
@@ -467,19 +468,41 @@ fn plugins_on(engine: DbEngine) {
         )
     };
     let lp = tables("luckperms");
-    for t in [
-        "luckperms_groups",
-        "luckperms_user_permissions",
-        "luckperms_players",
-    ] {
-        assert!(lp.contains(&t.to_string()), "{engine:?}: {lp:?}");
+    if engine == DbEngine::Mongodb {
+        // LuckPerms' collections (no prefix by default), the group moved in by its _id.
+        for t in ["groups", "users", "uuid"] {
+            assert!(lp.contains(&t.to_string()), "{engine:?}: {lp:?}");
+        }
+        let found = core
+            .block_on(core.find_database_documents(
+                &databases["luckperms"],
+                "groups",
+                raptr_core::databases::browse::FindOptions {
+                    filter: Some("{\"_id\": \"raptrtest\"}".into()),
+                    ..Default::default()
+                },
+            ))
+            .unwrap();
+        assert_eq!(
+            found.documents.len(),
+            1,
+            "LuckPerms' group didn't move to MongoDB"
+        );
+    } else {
+        for t in [
+            "luckperms_groups",
+            "luckperms_user_permissions",
+            "luckperms_players",
+        ] {
+            assert!(lp.contains(&t.to_string()), "{engine:?}: {lp:?}");
+        }
+        let groups = first_value(
+            &core,
+            &databases["luckperms"],
+            "SELECT COUNT(*) FROM luckperms_groups WHERE name = 'raptrtest'",
+        );
+        assert_eq!(groups, "1", "LuckPerms' group didn't move to {engine:?}");
     }
-    let groups = first_value(
-        &core,
-        &databases["luckperms"],
-        "SELECT COUNT(*) FROM luckperms_groups WHERE name = 'raptrtest'",
-    );
-    assert_eq!(groups, "1", "LuckPerms' group didn't move to {engine:?}");
     if works("coreprotect") {
         let co = tables("coreprotect");
         for t in ["co_block", "co_user", "co_world"] {
@@ -525,6 +548,13 @@ fn real_plugins_on_mariadb() {
 fn real_plugins_on_mysql() {
     if wanted() {
         plugins_on(DbEngine::Mysql);
+    }
+}
+
+#[test]
+fn real_plugins_on_mongodb() {
+    if wanted() {
+        plugins_on(DbEngine::Mongodb);
     }
 }
 

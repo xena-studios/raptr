@@ -4,8 +4,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A database engine: MariaDB, MySQL, PostgreSQL or Valkey (Redis-compatible, one
-/// database per host).
+/// A database engine: MariaDB, MySQL, PostgreSQL, Valkey (Redis-compatible, one database
+/// per host) or MongoDB (documents, not tables).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DbEngine {
@@ -14,6 +14,7 @@ pub enum DbEngine {
     Mysql,
     Postgres,
     Valkey,
+    Mongodb,
 }
 
 /// What a database host is doing.
@@ -102,13 +103,15 @@ pub struct DbHostCreate {
     /// A name; defaults to the engine's ("MariaDB").
     #[serde(default)]
     pub name: Option<String>,
-    /// mariadb (the default), mysql, postgres or valkey. A Valkey host holds one database.
+    /// mariadb (the default), mysql, postgres, valkey or mongodb. A Valkey host holds one
+    /// database.
     #[serde(default)]
     pub engine: DbEngine,
-    /// Defaults to the engine's (512 for MariaDB, MySQL and PostgreSQL, 128 for Valkey).
+    /// Defaults to the engine's (512 for MariaDB, MySQL, PostgreSQL and MongoDB, 128 for
+    /// Valkey).
     #[serde(default)]
     pub memory_mb: Option<u32>,
-    /// A version ("11.4", "11.8", "17", "18", "8.1", "9.1") or one of its tested
+    /// A version ("11.4", "11.8", "17", "18", "8.1", "9.1", "8.0") or one of its tested
     /// releases; defaults to the engine's first version, newest release.
     #[serde(default)]
     pub version: Option<String>,
@@ -179,8 +182,8 @@ pub struct DatabaseCreate {
     /// valkey, a host of its own).
     #[serde(default)]
     pub host: Option<String>,
-    /// Which engine when no host is given: mariadb (the default), mysql, postgres or
-    /// valkey.
+    /// Which engine when no host is given: mariadb (the default), mysql, postgres, valkey
+    /// or mongodb.
     #[serde(default)]
     pub engine: Option<DbEngine>,
     /// What it's for: "luckperms". Letters, digits and _.
@@ -246,8 +249,8 @@ pub struct DatabaseConnection {
     pub port: u16,
     pub database: String,
     pub user: String,
-    /// `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`),
-    /// without the password.
+    /// `mysql://user@host:port/database` (`postgres://…`, `redis://user@host:port`,
+    /// `mongodb://user@host:port/database?authSource=database`), without the password.
     pub url: String,
     /// The environment variables the server gets (when asked for a server).
     pub variables: Vec<String>,
@@ -475,7 +478,9 @@ pub struct DatabaseImport {
     /// The database's id, from databases_list.
     pub id: String,
     /// A .sql or .sql.gz file on this computer (absolute path); for Valkey, a .rdb
-    /// snapshot, which replaces all its data.
+    /// snapshot, which replaces all its data. MongoDB: a mongodump archive (.archive,
+    /// .archive.gz) or a collection's documents as JSON (.json, .json.gz: one per line, or
+    /// an array), named after the collection.
     pub file: String,
     /// Must be true: the file's SQL runs in the database. Ask the user first.
     #[serde(default)]
@@ -489,7 +494,8 @@ pub struct DatabaseExport {
     /// The database's id, from databases_list.
     pub id: String,
     /// A folder on this computer (absolute path) to save `<name>-<date>.sql.gz` in (Valkey:
-    /// `.rdb`), or a new file's path ending in .sql.gz (.rdb). Nothing there is replaced.
+    /// `.rdb`, MongoDB: `.archive.gz`, a mongodump archive), or a new file's path ending in
+    /// .sql.gz (.rdb, .archive.gz). Nothing there is replaced.
     pub to: String,
     /// AI tools: must be true (the database's data is written to a file on this
     /// computer, which could be a server's folder). Ask the user first.
@@ -593,7 +599,7 @@ pub struct DbHostReachSet {
     pub allow: Option<Vec<DbAllowEntry>>,
     /// The port other computers connect to. Empty: the current one, or the next free one
     /// from Raptr's range (33306+ for MariaDB, 34306+ for MySQL, 35432+ for PostgreSQL,
-    /// 36379+ for Valkey).
+    /// 36379+ for Valkey, 39017+ for MongoDB).
     #[serde(default)]
     pub port: Option<u16>,
     /// Refuse connections that don't use TLS (the default). Always on for internet.
@@ -622,7 +628,7 @@ pub struct DbRemoteConnection {
     pub database: String,
     pub user: String,
     /// For apps and plugins: `postgres://…?sslmode=verify-full&sslrootcert=…`,
-    /// `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`.
+    /// `jdbc:mariadb://…?sslMode=verify-full`, `rediss://…`, `mongodb://…?tls=true&…`.
     pub url: String,
     /// The engine's own client, asking for the password.
     pub command: String,

@@ -93,7 +93,26 @@ pub(crate) fn admin_key(host: &str) -> String {
 
 /// The first port from `first` that isn't `taken` (by other hosts) and is `free`.
 pub(crate) fn pick_port(first: u16, taken: &[u16], free: impl Fn(u16) -> bool) -> Option<u16> {
-    (first..first.saturating_add(1000)).find(|p| !taken.contains(p) && free(*p))
+    port_range(first).find(|p| !taken.contains(p) && free(*p))
+}
+
+/// The ports searched from `first`: up to 1000, stopping short of the next engine's
+/// range (PostgreSQL's 15432+ would otherwise reach Valkey's 16379), so no two engines'
+/// hosts are ever given ports from each other's ranges.
+pub(crate) fn port_range(first: u16) -> std::ops::Range<u16> {
+    let end = [
+        super::DbEngine::Mariadb,
+        super::DbEngine::Mysql,
+        super::DbEngine::Postgres,
+        super::DbEngine::Valkey,
+        super::DbEngine::Mongodb,
+    ]
+    .into_iter()
+    .map(|e| engines::spec(e).first_port)
+    .chain([super::reach::first_tls_port()])
+    .filter(|p| *p > first)
+    .fold(first.saturating_add(1000), u16::min);
+    first..end
 }
 
 fn unknown(host: &str) -> Error {
@@ -785,14 +804,11 @@ async fn start_container(
             };
             db::create(docker, &make(init, port, tls_port)).await?;
             if let Some(tls) = &tls {
-                db::put_owned_files(
-                    docker,
-                    &name,
-                    engines::TLS_DIR,
-                    engines::ENGINE_UID,
-                    &tls.files(),
-                )
-                .await?;
+                let files = tls.files_for(host.engine);
+                let files: Vec<(&str, &[u8], u32)> =
+                    files.iter().map(|(f, b, m)| (*f, &b[..], *m)).collect();
+                db::put_owned_files(docker, &name, engines::TLS_DIR, engines::ENGINE_UID, &files)
+                    .await?;
             }
             if !secret_files.is_empty() {
                 db::put_files(
@@ -1355,6 +1371,10 @@ mod tests {
         assert_eq!(pick_port(13306, &[13306, 13307], |_| true), Some(13308));
         assert_eq!(pick_port(13306, &[13307], |p| p != 13306), Some(13308));
         assert_eq!(pick_port(13306, &[], |_| false), None);
+        // Never into the next engine's range.
+        assert_eq!(port_range(15432), 15432..16379);
+        assert_eq!(port_range(13306), 13306..14306);
+        assert_eq!(port_range(19017), 19017..20017);
     }
 
     #[test]

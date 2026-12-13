@@ -381,8 +381,16 @@ pub(crate) async fn create_database(
         inner.config(s)?;
         check_link(&inner.dbs.snapshot(), "", s, &label)?;
     }
-    let spec = engines::spec(engine_for(inner, host_id.as_deref(), engine)?);
+    let engine_of_host = engine_for(inner, host_id.as_deref(), engine)?;
+    let spec = engines::spec(engine_of_host);
     let name = database_name(server.as_deref(), &label, spec.max_name)?;
+    if super::reserved_name_for(engine_of_host, &name) {
+        return Err(Error::InvalidState(format!(
+            "\"{name}\" is a name the database engines keep for themselves ({} does). \
+             Choose another.",
+            engine_of_host.name()
+        )));
+    }
     let host_id = host_for(inner, host_id, engine, &name).await?;
 
     let (guard, host) = running(inner, &host_id).await?;

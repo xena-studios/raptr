@@ -23,6 +23,7 @@ const READS: Record<Database["engine"], string> = {
   postgres:
     "It can connect to this database and read its tables, including ones made later, and nothing else.",
   valkey: "It can run Valkey's read commands on every key, and nothing that changes them.",
+  mongodb: "It can read every collection of this database and nothing else.",
 };
 
 export function ReaderSection({ db }: { db: Database }) {
