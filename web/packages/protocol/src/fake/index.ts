@@ -448,6 +448,7 @@ const CHAT = [
   "[Server thread/INFO]: Alex has made the advancement [Stone Age]",
 ];
 
+export { FAKE_CLOUD_CODES, FakeCloud, type FakeCloudOptions } from "./cloud";
 export { FAKE_SSH_HOSTS, FakeMachines, type FakeMachinesOptions } from "./machines";
 
 export interface FakeOptions {
@@ -455,7 +456,7 @@ export interface FakeOptions {
   speed?: number;
   /** Which made-up servers it starts with: this computer's (the default), the machine
    *  "box"'s, or none (a machine Raptr was just installed on). */
-  seed?: "local" | "box" | "empty";
+  seed?: "local" | "box" | "cloud" | "empty";
   /** The computer's name, in `hello`. */
   hostname?: string;
   /** Raptr's version, in `hello`. */
@@ -502,6 +503,18 @@ export class FakeEngine implements Transport {
     if (options.seed === "empty") return;
     if (options.seed === "box") {
       this.seedBox();
+      return;
+    }
+    if (options.seed === "cloud") {
+      this.add(
+        "friends",
+        "Friends SMP",
+        "minecraft/paper",
+        "Minecraft: Java Edition",
+        "1.21.4",
+        25565,
+      );
+      this.boot("friends");
       return;
     }
     this.add("smp", "Survival SMP", "minecraft/paper", "Minecraft: Java Edition", "1.21.4", 25565);

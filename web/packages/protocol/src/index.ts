@@ -4,9 +4,27 @@
 // use), typed from the engine's own schema (src/gen/protocol.ts, generated from
 // protocol.json). Which transport carries them is decided once, at startup: Tauri on the
 // desktop (`@raptr/protocol/tauri`), the fake engine in a browser
-// (`@raptr/protocol/fake`), WebSocket through Raptr Cloud later (`LineTransport`).
+// (`@raptr/protocol/fake`), or Raptr Cloud's relay in the browser build (`CloudSession`,
+// the `websocket` transport, with end-to-end encryption).
 
 export { RaptrClient } from "./client";
+export {
+  type CloudApi,
+  type CloudDevice,
+  CloudError,
+  type CloudMachine,
+  type CloudMe,
+  type CloudToken,
+  DEFAULT_CLOUD_URL,
+  type DeviceCode,
+  type HttpMethod,
+  httpCloud,
+  isCloudMachine,
+  looksLikeCode,
+  normalizeCode,
+  toCloudError,
+  wsUrl,
+} from "./cloud";
 export { type Compat, compatible, parseVersion } from "./compat";
 export * from "./gen/protocol";
 export { LineTransport } from "./jsonrpc";
@@ -19,3 +37,12 @@ export {
   type Machines,
 } from "./machines";
 export { ErrorCode, RpcError, type Transport, toRpcError, type Unsubscribe } from "./transport";
+export {
+  CloseCode,
+  CloudMachines,
+  CloudSession,
+  type CloudSessionOptions,
+  type CloudSessionSource,
+  MAX_PLAINTEXT,
+  type WebSocketLike,
+} from "./websocket";
