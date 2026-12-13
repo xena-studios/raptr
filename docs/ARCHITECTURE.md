@@ -46,7 +46,7 @@ the `raptr` command, and Windows and macOS file names ignore case.
 | `catalog/` | Kinds of server: `recipe`, `eggs`, `library` (also which entries can run on this CPU), `configfile`, `presets` (read from `presets/`), `detect` (what kind of server an imported folder holds), and `providers/` (versions and downloads per game). |
 | `storage/` | On disk: `paths`, `store` (each server's `raptr.toml`), `files/` (paths kept inside the server's folder, archives, downloads), `trash`, `backup/`, `activity`, `settings`. |
 | `minecraft/` | `ping` and `motd`, `properties`, `modrinth` (add-ons), `modpack` (`.mrpack`), `players` (whitelist, ops, bans, console replies) and `worlds`. |
-| `integrations/` | `control/` (the control API: `methods`, `game` for players and worlds, `console` capture, the blocking `client`), `agent_guide` (`AGENTS.md` and `CLAUDE.md` in each server folder), `tools` (finding editors, terminals and AI assistants (Claude Code, Codex, Gemini CLI), opening paths in them, "Ask AI"), `ai_tools` (adding `raptr mcp` to AI tools' configs), `playit/` (share online), `network` (UPnP), `alerts` (webhooks), `updates` (the servers an app update stopped, started again after; the update itself is Tauri's updater in `raptr-desktop`). |
+| `integrations/` | `control/` (the control API: `methods`, `game` for players and worlds, `console` capture, the blocking `client`), `agent_guide` (`AGENTS.md` and `CLAUDE.md` in each server folder), `tools` (finding editors, terminals and AI assistants (Claude Code, Codex, Gemini CLI), opening paths in them, "Ask AI"), `ai_tools` (adding `raptr mcp` to AI tools' configs), `link/` (Raptr Cloud: pairing, `link.toml`, the engine socket, link tokens and E2E), `playit/` (share online), `network` (UPnP), `alerts` (webhooks), `updates` (the servers an app update stopped, started again after; the update itself is Tauri's updater in `raptr-desktop`). |
 | `schedules/` | Multi-step schedules (the daily restart and automatic backups are schedules too) and the one scheduler loop (`run.rs`): schedules once a minute, old trash hourly. |
 | `crash.rs` | Raptr's own crashes: the panic hook that writes `<data>/crashes/`, and reading the last one back. |
 | `fuzzing.rs` | What the fuzz targets in `fuzz/` call (feature `fuzzing`); not an API. |
@@ -197,8 +197,20 @@ touches the owner's. The `hello` reply says `"window": true` for the app.
 - **Who may call what.** Every method in `protocol::METHODS` names a `Permission`
   (decision 0005's, plus `admin`) and says whether it's `local_only` (it needs the
   computer you sit at). Each connection has a `control::Caller`; `authorize` checks it
-  before dispatch. Today every caller is the `Owner` (the socket, an SSH proxy, the
-  app's window); later callers only add a kind.
+  before dispatch. The `Owner` (the socket, an SSH proxy, the app's window) may do
+  everything; a `Link` caller (Raptr Cloud) holds its link token's `perms` and is
+  refused every `local_only` method. `Caller::may_see` filters each subscriber's events.
+- **Raptr Cloud** (decision 0011, step 2; [the Link protocol](link-protocol.md)).
+  `integrations/link/` pairs (`link_start`: a code from Cloud, then a signed poll) and
+  saves `<data>/link.toml` (0600: the machine's Ed25519 key, the pinned Cloud key).
+  While linked, the owner (`control::Server::start` calls `Link::refresh`) keeps one
+  outbound WebSocket (`client.rs`: tokio-tungstenite with rustls and ring, signed auth,
+  ping, jittered backoff). Each relayed session is checked (`token.rs`), handshaken and
+  sealed (`e2e.rs`: P-256, HKDF-SHA256, AES-256-GCM), and runs as a
+  `control::RemoteSession`: the same request handling and subscriptions as a socket
+  connection, with a `Caller::Link` and `Actor::Cloud` for the activity log. The socket
+  loop owns all session state; each session has a worker (its requests, in order) and a
+  pump (sealing its output into a bounded queue).
 - Settings → AI tools registers `"<the raptr next to the app>" mcp` under the name
   `raptr` (`integrations/ai_tools.rs`). From an AppImage that's a copy in the data
   folder's `bin/` (the mount goes away); a Mac app not yet in Applications is asked to
@@ -225,6 +237,7 @@ crashes/               Raptr's own crash reports
 tmp/                   downloads and uploads in progress, staged uploads (a day)
 settings.toml          app settings
 machines.toml          machines reached over SSH (0600)
+link.toml              this machine's link to Raptr Cloud: its key and the pinned Cloud key (0600)
 control.sock | control.json
 ```
 
