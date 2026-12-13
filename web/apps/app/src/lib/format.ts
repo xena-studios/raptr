@@ -84,3 +84,22 @@ export function gameLine(s: Pick<ServerSummary, "game" | "version">): string {
 export function playerCount(p: { online: number; max: number }): string {
   return p.max > 0 ? `${p.online}/${p.max}` : `${p.online}`;
 }
+
+/** A terminal's text from its rows: a row the terminal wrapped joins the one before it,
+ *  so a long line copies as one line. */
+export function terminalText(
+  length: number,
+  row: (
+    i: number,
+  ) => { isWrapped: boolean; translateToString(trimRight?: boolean): string } | undefined,
+): string {
+  const lines: string[] = [];
+  for (let i = 0; i < length; i++) {
+    const line = row(i);
+    // Spaces at the end of a row that goes on in the next are part of the line.
+    const text = line?.translateToString(!row(i + 1)?.isWrapped) ?? "";
+    if (line?.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  return lines.join("\n").trimEnd();
+}

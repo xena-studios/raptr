@@ -52,6 +52,14 @@ test("group servers from the sidebar's right-click menu", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a menu-bar command that opened the window is carried out", async ({ page }) => {
+  // The desktop app opens a closed window at ?menu=<command> (menu.rs).
+  await page.goto("/?menu=new#/");
+  await page.waitForURL(/#\/new/);
+  // Taken out of the address, so a reload doesn't do it again.
+  expect(new URL(page.url()).search).toBe("");
+});
+
 test("hide the sidebar, and go back and forward", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/");
@@ -368,6 +376,78 @@ test("edit and save a file", async ({ page }) => {
   await page.keyboard.type("# edited\n");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Saved server.properties")).toBeVisible();
+});
+
+/** Last time's unsaved changes to server.properties, based on the file as of `base`. */
+async function seedDraft(page: Page, base: string) {
+  await page.addInitScript((base) => {
+    // Only on the first load: the app rewrites it as it goes.
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
+    localStorage.setItem("raptr.files", JSON.stringify({ autoSave: true }));
+    localStorage.setItem(
+      "raptr.draft:smp:server.properties",
+      JSON.stringify({ text: "# from last time\nmotd=Old draft\n", at: Date.now(), base }),
+    );
+  }, base);
+}
+
+test("files: last time's changes come back, unsaved until looked at, and can be dropped", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  // Based on the file as it is (the fake engine's files date from 2026-12-07 10:00).
+  await seedDraft(page, "2026-12-07T10:00:00.000Z");
+  await page.goto("/#/servers/smp/files");
+  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
+  const lines = page.locator(".monaco-editor .view-lines");
+  await expect(page.getByText("Your unsaved changes from last time are back.")).toBeVisible();
+  await expect(lines).toContainText("Old draft");
+  await expect(page.getByText(/changed on disk/)).toHaveCount(0);
+  // Auto-save is on, but a draft nobody has looked at isn't saved by itself.
+  await page.waitForTimeout(2000);
+  await expect(page.getByText("Unsaved", { exact: true })).toBeVisible();
+
+  // Dropped: the file as it is, and nothing left to bring back.
+  await page.getByRole("button", { name: "Discard them" }).click();
+  await expect(lines).not.toContainText("Old draft");
+  await expect(lines).toContainText("accepts-transfers=false");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close the file" }).click();
+  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
+  await expect(lines).toContainText("accepts-transfers=false");
+  await expect(page.getByText("Your unsaved changes from last time are back.")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("files: the last keys typed are kept when the page changes straight away", async ({
+  page,
+}) => {
+  await page.goto("/#/servers/smp/files");
+  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
+  await page.locator(".monaco-editor .view-lines").click();
+  await page.keyboard.type("# typed just now\n");
+  await page.getByRole("link", { name: "Console" }).click();
+  await expect(page.locator(".xterm")).toBeVisible();
+  await page.getByRole("link", { name: "Files" }).click();
+  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
+  await expect(page.getByText("Your unsaved changes from last time are back.")).toBeVisible();
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText("# typed just now");
+});
+
+test("files: last time's changes to a file that changed since are a conflict", async ({ page }) => {
+  // Based on an older version of the file.
+  await seedDraft(page, "2026-12-01T10:00:00.000Z");
+  await page.goto("/#/servers/smp/files");
+  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
+  await expect(page.getByText("Your unsaved changes from last time are back.")).toBeVisible();
+  await expect(page.getByText(/changed on disk since these changes were made/)).toBeVisible();
+  // Saving by hand doesn't overwrite the newer file either.
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved server.properties")).toHaveCount(0);
+  await page.getByRole("button", { name: "Load theirs" }).click();
+  await expect(page.locator(".monaco-editor .view-lines")).not.toContainText("Old draft");
+  await expect(page.getByText(/changed on disk/)).toHaveCount(0);
 });
 
 test("files: preview an image, download from a link, check an SFTP host", async ({ page }) => {
@@ -813,7 +893,9 @@ test("databases: a Valkey database's keys", async ({ page }) => {
   await expect(exporting).toContainText("saved as a .rdb snapshot");
   await exporting.getByLabel("Folder or file", { exact: true }).fill("/tmp/exports");
   await exporting.getByRole("button", { name: "Export", exact: true }).click();
-  await expect(page.getByText(/\/tmp\/exports\/smp_cache-.*\.rdb/)).toBeVisible();
+  // In the list of jobs (the toast when it's done names the file too).
+  const jobs = page.getByRole("list", { name: "Imports and exports" });
+  await expect(jobs.getByText(/\/tmp\/exports\/smp_cache-.*\.rdb/)).toBeVisible();
   await expect(page.getByText("Exported smp_cache")).toBeVisible({ timeout: 10_000 });
 
   await page.getByRole("button", { name: "Browse smp_cache" }).click();

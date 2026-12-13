@@ -10752,6 +10752,32 @@
         "type": "object"
       }
     },
+    "unsubscribe": {
+      "description": "Stop receiving events on this connection (subscribe again to start).",
+      "readOnly": true,
+      "destructive": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "subscribed",
+          "method"
+        ],
+        "properties": {
+          "subscribed": {
+            "type": "boolean"
+          },
+          "method": {
+            "description": "Events arrive as `{\"jsonrpc\": \"2.0\", \"method\": \"event\", \"params\": <event>}`.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
     "world_seed": {
       "description": "Set the seed (level-seed) for worlds made from now on; existing worlds don't change. Empty for random.",
       "readOnly": false,

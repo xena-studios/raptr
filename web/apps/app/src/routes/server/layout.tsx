@@ -6,8 +6,8 @@ import { Copy } from "lucide-react";
 import { Failed, Loading } from "@/components/empty";
 import { PowerButtons } from "@/components/power";
 import { StateLabel } from "@/components/state";
-import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { copyText } from "@/lib/hooks";
 import { q } from "@/lib/queries";
 import { inDesktop } from "@/lib/raptr";
 import { serverLine } from "@/lib/servers";
@@ -88,11 +88,7 @@ function Address({ address }: { address: string }) {
       type="button"
       className="inline-flex items-center gap-1 font-mono text-xs text-foreground/80 hover:text-foreground"
       title="Copy the address"
-      onClick={() => {
-        void navigator.clipboard
-          .writeText(address)
-          .then(() => toast.success("Address copied", address));
-      }}
+      onClick={() => void copyText(address, "Address copied", address)}
     >
       {address}
       <Copy className="size-3" />

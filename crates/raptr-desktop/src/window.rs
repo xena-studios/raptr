@@ -2,7 +2,7 @@
 //! all, so a Raptr that only runs servers in the background costs the engine and the tray
 //! and nothing more.
 
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const MAIN: &str = "main";
@@ -54,15 +54,31 @@ pub fn open_url(url: &str) {
 
 /// Opens the main window, or brings it forward if it's open.
 pub fn show_main(app: &AppHandle) {
+    open_main(app, None);
+}
+
+/// Opens the main window for a menu command, or brings it forward. Returns whether it was
+/// open already. A window made for it starts with the command in its address
+/// (`?menu=new`), which the screen carries out once it's ready, since an event sent now
+/// would come before anything listens.
+pub fn show_main_for(app: &AppHandle, command: &str) -> bool {
+    open_main(app, Some(command))
+}
+
+fn open_main(app: &AppHandle, command: Option<&str>) -> bool {
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
-        return;
+        return true;
     }
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+    let page = match command {
+        Some(command) => format!("index.html?menu={command}"),
+        None => "index.html".into(),
+    };
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App(page.into()))
         .title(match flavor() {
             Some(Flavor::Dev) => "Raptr Dev",
             Some(Flavor::Beta) => "Raptr Beta",
@@ -82,7 +98,17 @@ pub fn show_main(app: &AppHandle) {
             }
             NewWindowResponse::Deny
         })
+        // A reload (or any new page) starts over with no listeners: end the old page's
+        // event subscriptions, or the engine keeps feeding them.
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                crate::engine::drop_subscriptions(&window.state::<crate::engine::Engine>());
+            }
+        })
         .visible(true);
+    // WebView2's own keys (F5 and Ctrl+R reload, Ctrl+P print, Ctrl+F find) aren't Raptr's.
+    #[cfg(windows)]
+    let builder = builder.browser_accelerator_keys(false);
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
@@ -102,6 +128,7 @@ pub fn show_main(app: &AppHandle) {
         }
         Err(e) => tracing::error!("couldn't open the window: {e}"),
     }
+    false
 }
 
 /// The window is gone: nothing listens to events any more, and on macOS Raptr leaves the

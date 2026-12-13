@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
+import { terminalText } from "@/lib/format";
 import { copyText } from "@/lib/hooks";
 import { onConsole, onLagged } from "@/lib/live";
 import { raptr } from "@/lib/raptr";
@@ -258,10 +259,10 @@ export default function Console({
     const t = term.current;
     if (!t) return;
     const b = t.buffer.active;
-    const lines: string[] = [];
-    for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? "");
-    const text = lines.join("\n").trimEnd();
-    void copyText(text, "Console copied");
+    void copyText(
+      terminalText(b.length, (i) => b.getLine(i)),
+      "Console copied",
+    );
   }
 }
 

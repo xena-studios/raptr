@@ -45,7 +45,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
         for server in servers {
             let state = state_word(server.state).replace('_', " ");
-            let label = format!("{} — {state}", server.config.name);
+            let label = format!("{} — {state}", escape_mnemonic(&server.config.name));
             menu.append(&MenuItem::with_id(
                 app,
                 format!("server:{}", server.config.id),
@@ -66,6 +66,12 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
+/// A menu label shows `&` as a mnemonic marker (Windows, Linux) or drops it (macOS);
+/// doubled, it's an `&` everywhere.
+fn escape_mnemonic(text: &str) -> String {
+    text.replace('&', "&&")
+}
+
 fn on_menu(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
         "open" => crate::window::show_main(app),
@@ -83,5 +89,16 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_mnemonic;
+
+    #[test]
+    fn ampersands_in_names_stay() {
+        assert_eq!(escape_mnemonic("Tom & Jerry's SMP"), "Tom && Jerry's SMP");
+        assert_eq!(escape_mnemonic("Survival"), "Survival");
     }
 }

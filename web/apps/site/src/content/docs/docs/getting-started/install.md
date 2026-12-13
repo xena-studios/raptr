@@ -10,7 +10,7 @@ Get the installer for your computer from the [download page](/download/).
 
 ## macOS
 
-Raptr runs on macOS 12 (Monterey) or later, on Apple Silicon (M1 and newer) and Intel Macs. Pick
+Raptr runs on macOS 12.3 (Monterey) or later, on Apple Silicon (M1 and newer) and Intel Macs. Pick
 the `.dmg` that matches your Mac: if you're not sure, open the Apple menu → **About This Mac** and
 look for "Chip: Apple M…" (Apple Silicon) or "Processor: Intel".
 

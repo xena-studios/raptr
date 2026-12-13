@@ -173,7 +173,10 @@ pub fn on_event(app: &AppHandle, event: &MenuEvent) {
         "source" => crate::window::open_url(SOURCE),
         // updates, settings, new, text-*, sidebar, back, forward: the screen handles them.
         other => {
-            crate::window::show_main(app);
+            // A window opened for it gets the command in its address instead.
+            if !crate::window::show_main_for(app, other) {
+                return;
+            }
             if let Some(window) = app.get_webview_window(crate::window::MAIN) {
                 let detail = serde_json::to_string(other).unwrap_or_default();
                 let _ = window.eval(format!(

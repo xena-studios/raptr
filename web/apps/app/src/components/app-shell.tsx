@@ -6,6 +6,7 @@ import { CrashNotice } from "@/components/crash-notice";
 import { SettingsModal } from "@/components/settings-modal";
 import { Sidebar } from "@/components/sidebar";
 import { Tip } from "@/components/tip";
+import { toast } from "@/components/ui/toast";
 import {
   isMac,
   modKey,
@@ -15,6 +16,8 @@ import {
   useControlsLeft,
   useSidebarOpen,
 } from "@/lib/chrome";
+import { message } from "@/lib/errors";
+import { onServerDeleted } from "@/lib/live";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr } from "@/lib/raptr";
 import { sidebarOrder } from "@/lib/servers";
@@ -31,6 +34,7 @@ export function AppShell() {
     Number(settings?.text_size ?? 16),
   );
   useShortcuts();
+  useLeaveDeleted();
 
   const open = useSidebarOpen();
   const left = useControlsLeft();
@@ -55,6 +59,21 @@ export function AppShell() {
       <SidebarToggle />
       <SettingsModal />
     </div>
+  );
+}
+
+/** The open server was deleted (from the CLI or an AI tool, say): back to the overview. */
+function useLeaveDeleted() {
+  const router = useRouter();
+  useEffect(
+    () =>
+      onServerDeleted((id) => {
+        const open = router.state.matches.some(
+          (m) => m.routeId === "/servers/$id" && (m.params as { id?: string }).id === id,
+        );
+        if (open) void router.navigate({ to: "/" });
+      }),
+    [router],
   );
 }
 
@@ -102,7 +121,8 @@ function useShortcuts() {
       if (clamped === size) return;
       void raptr
         .call("settings_set", { text_size: clamped })
-        .then((r) => queryClient.setQueryData(q.settings().queryKey, r));
+        .then((r) => queryClient.setQueryData(q.settings().queryKey, r))
+        .catch((e: unknown) => toast.error("Couldn't change the text size", message(e)));
     };
     const onMenu = (e: Event) => {
       switch ((e as CustomEvent<string>).detail) {
@@ -178,9 +198,25 @@ function useShortcuts() {
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("raptr:menu", onMenu);
+    // A menu command that opened the window comes in its address (menu.rs), once the
+    // settings (the text size) are known.
+    if (settings) {
+      const pending = takeMenuCommand();
+      if (pending) onMenu(new CustomEvent("raptr:menu", { detail: pending }));
+    }
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("raptr:menu", onMenu);
     };
-  }, [navigate, router, servers, size]);
+  }, [navigate, router, servers, settings, size]);
+}
+
+/** The `?menu=` command the window was opened with, taken out of the address. */
+function takeMenuCommand(): string | null {
+  const url = new URL(window.location.href);
+  const command = url.searchParams.get("menu");
+  if (command === null) return null;
+  url.searchParams.delete("menu");
+  window.history.replaceState(window.history.state, "", url);
+  return command;
 }

@@ -26,7 +26,7 @@ Rules throughout:
   change freely. The **data folder** doesn't: from 0.1 people have real servers
   in it, so every change to stored state comes with a migration and a test. From 1.0 all
   of them are promises: versioned, with migrations.
-- Supported systems: macOS 12+ (Apple Silicon and Intel), Windows 10 (1809+) and 11,
+- Supported systems: macOS 12.3+ (Apple Silicon and Intel), Windows 10 (1809+) and 11,
   Linux x64 with WebKitGTK 4.1 (Ubuntu 22.04+, Debian 12+, Fedora 38+).
 
 ---

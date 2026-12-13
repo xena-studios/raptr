@@ -927,11 +927,7 @@ function CopyCrashReport() {
     <Button
       variant="outline"
       className="self-start"
-      onClick={() =>
-        void navigator.clipboard
-          .writeText(report.text)
-          .then(() => toast.success("Report copied", "Paste it into a GitHub issue."))
-      }
+      onClick={() => void copyText(report.text, "Report copied", "Paste it into a GitHub issue.")}
     >
       <Copy data-icon="inline-start" /> Copy the last crash report
     </Button>

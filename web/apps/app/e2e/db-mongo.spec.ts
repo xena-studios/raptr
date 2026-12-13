@@ -65,7 +65,8 @@ test("databases: browse a MongoDB database's documents, edit one and find", asyn
   const errors = watchErrors(page);
   await makeShop(page);
   await page.getByRole("button", { name: "Browse smp_shop" }).click();
-  await expect(page.getByRole("heading", { name: /smp_shop/ })).toBeVisible();
+  // The page's title, not the "Made smp_shop" toast that may still be showing.
+  await expect(page.getByRole("heading", { level: 1, name: /smp_shop/ })).toBeVisible();
 
   // Its collections, a view among them.
   const collections = page.getByRole("list", { name: "Collections" });

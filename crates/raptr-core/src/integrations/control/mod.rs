@@ -716,6 +716,18 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
         });
         return reply(id, result);
     }
+    if method == "unsubscribe" {
+        let result = methods::parse::<proto::NoParams>(&params).map(|_| {
+            if let Some(old) = conn.subscription.take() {
+                old.abort();
+            }
+            json!(proto::Subscribed {
+                subscribed: false,
+                method: "event".into(),
+            })
+        });
+        return reply(id, result);
+    }
     reply(id, call_as(ctx, conn.actor, method, &params).await)
 }
 
