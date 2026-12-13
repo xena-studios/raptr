@@ -5,10 +5,11 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 
 ## [Unreleased]
 
-## [1.0.0]
+## [0.1.0]
 
-The first release: the desktop app (Tauri and React) around the engine, the `raptr`
-command, and raptr.dev. [Release notes](docs/releases/v1.0.0.md).
+The first release, a beta (Raptr stays at 0.x until 1.0): the desktop app (Tauri and
+React) around the engine, the `raptr` command, and raptr.dev. [Release
+notes](docs/releases/v0.1.0.md).
 
 ### Added
 - **The desktop app:** a sidebar of servers, the server page (console, files, players,
@@ -31,5 +32,5 @@ command, and raptr.dev. [Release notes](docs/releases/v1.0.0.md).
 - **Quality:** Playwright flows and axe checks on the fake engine, contract tests against
   a real engine, fuzzed egg parsing, and measured [performance budgets](docs/PERFORMANCE.md).
 
-[Unreleased]: https://github.com/xena-studios/raptr/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/xena-studios/raptr/releases/tag/v1.0.0
+[Unreleased]: https://github.com/xena-studios/raptr/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/xena-studios/raptr/releases/tag/v0.1.0

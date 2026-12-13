@@ -4309,7 +4309,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-cli"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4323,7 +4323,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-core"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "argon2",
  "async-channel",
@@ -4378,7 +4378,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-desktop"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "objc2",
  "objc2-app-kit",
@@ -4401,7 +4401,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-relay"
-version = "1.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "raw-window-handle"

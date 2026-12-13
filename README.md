@@ -6,8 +6,9 @@ touching your router, and first-class control from the AI tools you already use:
 Cursor, VS Code, Zed and more.
 Fast, light and open source.
 
-> **Status:** on the way to 1.0. The engine and the `raptr` command work today; the
-> desktop app is being built on Tauri and React. See the [roadmap](docs/ROADMAP.md).
+> **Status:** heading for the first release, `0.1.0`, a beta: the desktop app, the engine
+> and the `raptr` command, your servers on other machines (SSH and Raptr Cloud, with the
+> web and phone app) and teams. See the [roadmap](docs/ROADMAP.md).
 
 ## What it does
 - **Make a server in a couple of clicks:** Minecraft (Paper, Purpur, Folia, Fabric, Forge,

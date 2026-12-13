@@ -6,7 +6,7 @@ description: How Raptr updates itself, the stable and beta channels, and the cra
 ## Updates
 
 Raptr looks for a new version when it opens and every 12 hours, with one request to
-GitHub. When there is one, the sidebar says so ("Update to 1.0.1"). Nothing installs
+GitHub. When there is one, the sidebar says so ("Update to 0.1.1"). Nothing installs
 until you press it.
 
 **Settings → General → Updates** has the switches:

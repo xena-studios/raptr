@@ -38,15 +38,14 @@ telemetry: your servers, worlds and settings stay on your computer. The code is 
 
 ## What's next
 
-- **Raptr 1.0** for Mac, Windows and Linux, with sharing through playit.gg, and this
-  website. That's what we're finishing now.
-- **Release 2:** your servers on any machine you own, controlled from the desktop, the web
-  and your phone, plus teams. This is **Raptr Cloud**, and it's optional.
-- **Release 3:** our own public addresses, like `yourserver.raptr.games`, so sharing
+- **Raptr 0.1**, a beta, for Mac, Windows and Linux: sharing through playit.gg, your
+  servers on any machine you own (over SSH, or from the web and your phone through
+  **Raptr Cloud**, which is optional), and teams. That's what we're finishing now.
+- **Later:** our own public addresses, like `yourserver.raptr.games`, so sharing
   doesn't need a third party at all.
 
 The [roadmap](https://github.com/xena-studios/raptr/blob/main/docs/ROADMAP.md) has the
-details. Until 1.0 lands, the [docs](/docs/) show what's coming, and the
+details. Until 0.1 lands, the [docs](/docs/) show what's coming, and the
 [download page](/download/) will light up the moment it's out.
 
 See you on the server.

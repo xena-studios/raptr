@@ -72,13 +72,13 @@ other apps and Pterodactyl backups import the same way: see
 
 ## Can I manage my servers from my phone?
 
-Not yet. Remote access from the web and your phone, and teams, come with Raptr Cloud in
-a later release.
+Not yet. Raptr 0.1 brings servers on your other machines (over SSH), the web and phone
+app with Raptr Cloud, and teams.
 
 ## What's Raptr Cloud?
 
-Optional hosted services, coming after 1.0: remote access to your servers from anywhere,
-teams, and public addresses of our own (`yourserver.raptr.games`). The app keeps working
+Optional hosted services: remote access to your servers from anywhere and teams (in 0.1),
+and later public addresses of our own (`yourserver.raptr.games`). The app keeps working
 without it.
 
 ## Where do I report a bug?
