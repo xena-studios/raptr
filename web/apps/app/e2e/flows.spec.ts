@@ -52,6 +52,14 @@ test("group servers from the sidebar's right-click menu", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a menu-bar command that opened the window is carried out", async ({ page }) => {
+  // The desktop app opens a closed window at ?menu=<command> (menu.rs).
+  await page.goto("/?menu=new#/");
+  await page.waitForURL(/#\/new/);
+  // Taken out of the address, so a reload doesn't do it again.
+  expect(new URL(page.url()).search).toBe("");
+});
+
 test("hide the sidebar, and go back and forward", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/");

@@ -198,9 +198,25 @@ function useShortcuts() {
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("raptr:menu", onMenu);
+    // A menu command that opened the window comes in its address (menu.rs), once the
+    // settings (the text size) are known.
+    if (settings) {
+      const pending = takeMenuCommand();
+      if (pending) onMenu(new CustomEvent("raptr:menu", { detail: pending }));
+    }
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("raptr:menu", onMenu);
     };
-  }, [navigate, router, servers, size]);
+  }, [navigate, router, servers, settings, size]);
+}
+
+/** The `?menu=` command the window was opened with, taken out of the address. */
+function takeMenuCommand(): string | null {
+  const url = new URL(window.location.href);
+  const command = url.searchParams.get("menu");
+  if (command === null) return null;
+  url.searchParams.delete("menu");
+  window.history.replaceState(window.history.state, "", url);
+  return command;
 }
