@@ -6,7 +6,7 @@
 //! in the repo (`path`) is pinned by the commit itself.
 
 use std::collections::BTreeMap;
-use std::io::Read as _;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -611,6 +611,36 @@ struct WorkflowRun {
     id: u64,
     #[serde(default)]
     head_sha: String,
+    #[serde(default)]
+    head_branch: Option<String>,
+    #[serde(default)]
+    event: String,
+    #[serde(default)]
+    head_repository: Option<RunRepo>,
+}
+
+#[derive(Deserialize)]
+struct RunRepo {
+    #[serde(default)]
+    full_name: String,
+}
+
+#[derive(Deserialize)]
+struct RepoInfo {
+    default_branch: String,
+}
+
+impl WorkflowRun {
+    /// A run of a push to the repo itself (never a pull request, which anyone with a
+    /// fork can open), on `branch` when it's given.
+    fn trusted(&self, repo: &str, branch: Option<&str>) -> bool {
+        self.event == "push"
+            && self
+                .head_repository
+                .as_ref()
+                .is_none_or(|r| r.full_name.eq_ignore_ascii_case(repo))
+            && branch.is_none_or(|b| self.head_branch.as_deref() == Some(b))
+    }
 }
 
 #[derive(Deserialize)]
@@ -630,8 +660,10 @@ struct Artifact {
     digest: Option<String>,
 }
 
-/// An Actions artifact: from the run for the blueprint's own commit when the plugin is
-/// built in the same repo, otherwise from the newest successful run that has it.
+/// An Actions artifact: from a push run for the blueprint's own commit when the plugin
+/// is built in the same repo, otherwise from the newest successful push run on the
+/// repo's default branch that has it. Runs for pull requests and other branches are
+/// never used: anyone can open a pull request from a fork.
 async fn github_artifact(
     http: &reqwest::Client,
     repo: &str,
@@ -647,18 +679,40 @@ async fn github_artifact(
         ));
     };
     let same_repo = at.filter(|c| c.repo.eq_ignore_ascii_case(repo));
-    let mut url = format!("{GITHUB}/repos/{repo}/actions/runs?status=success&per_page=15");
-    if let Some(c) = same_repo {
-        url.push_str(&format!("&head_sha={}", c.sha));
+    let mut url =
+        format!("{GITHUB}/repos/{repo}/actions/runs?status=success&event=push&per_page=15");
+    let branch = match same_repo {
+        Some(c) => {
+            url.push_str(&format!("&head_sha={}", c.sha));
+            None
+        }
+        None => {
+            let info: RepoInfo = github_get(http, &format!("{GITHUB}/repos/{repo}"), Some(token))
+                .send()
+                .await
+                .map_err(offline("GitHub"))?
+                .error_for_status()?
+                .json()
+                .await?;
+            Some(info.default_branch)
+        }
+    };
+    let mut runs_req = github_get(http, &url, Some(token));
+    if let Some(b) = &branch {
+        runs_req = runs_req.query(&[("branch", b)]);
     }
-    let runs: WorkflowRuns = github_get(http, &url, Some(token))
+    let runs: WorkflowRuns = runs_req
         .send()
         .await
         .map_err(offline("GitHub"))?
         .error_for_status()?
         .json()
         .await?;
-    for run in &runs.workflow_runs {
+    for run in runs
+        .workflow_runs
+        .iter()
+        .filter(|r| r.trusted(repo, branch.as_deref()))
+    {
         let list: Artifacts = github_get(
             http,
             &format!("{GITHUB}/repos/{repo}/actions/runs/{}/artifacts", run.id),
@@ -700,21 +754,83 @@ async fn github_artifact(
             "No successful Actions run for {} has an artifact {name:?} (it may still be building, or have expired).",
             &c.sha[..c.sha.len().min(7)]
         ),
-        None => format!("No recent successful Actions run in {repo} has an artifact {name:?}."),
+        None => format!(
+            "No recent successful Actions run on {repo}'s {} branch has an artifact {name:?}.",
+            branch.as_deref().unwrap_or("default")
+        ),
     }))
 }
 
 // ---- Downloading ----
 
+/// The GitHub API address a private pin downloads from, rebuilt from the repo the
+/// blueprint names and the pin's asset or artifact id. The pin's own URL is never
+/// trusted with a sign-in: it comes from the repo's files.
+fn github_download(pin_url: &str, repo: &str) -> Result<String> {
+    let bad = || {
+        Error::InvalidState(format!(
+            "The lock's download for {repo} isn't one of {repo}'s GitHub releases or Actions artifacts."
+        ))
+    };
+    let rest = pin_url
+        .strip_prefix(&format!("{GITHUB}/repos/"))
+        .ok_or_else(bad)?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let (owner, name, tail) = match parts.as_slice() {
+        [owner, name, tail @ ..] => (*owner, *name, tail),
+        _ => return Err(bad()),
+    };
+    if !format!("{owner}/{name}").eq_ignore_ascii_case(repo) {
+        return Err(bad());
+    }
+    let (owner, name) = repo.split_once('/').ok_or_else(bad)?;
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    let id = |s: &str| !s.is_empty() && s.len() <= 20 && s.chars().all(|c| c.is_ascii_digit());
+    if !plain(owner) || !plain(name) {
+        return Err(bad());
+    }
+    match tail {
+        ["releases", "assets", n] if id(n) => {
+            Ok(format!("{GITHUB}/repos/{owner}/{name}/releases/assets/{n}"))
+        }
+        ["actions", "artifacts", n, "zip"] if id(n) => Ok(format!(
+            "{GITHUB}/repos/{owner}/{name}/actions/artifacts/{n}/zip"
+        )),
+        _ => Err(bad()),
+    }
+}
+
 /// Downloads a pin into `cache` (once: files are kept by their hash) and returns the
 /// file to install: the download itself, or the jar `inside` it. A file whose hash
-/// doesn't match is never kept.
+/// doesn't match is never kept. `github` is the repo of a `github` plugin: only its
+/// pins download with the GitHub sign-in, and only from GitHub's API.
 pub async fn fetch(
     http: &reqwest::Client,
     pin: &Pin,
+    github: Option<&str>,
     token: Option<&str>,
     cache: &Path,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, Pin)> {
+    let mut pin = pin.clone();
+    if !pin.url.starts_with("https://") {
+        return Err(Error::InvalidState(format!(
+            "{} isn't an https:// address, so it isn't downloaded.",
+            pin.url
+        )));
+    }
+    let authed = match (pin.private, github) {
+        (false, _) => None,
+        (true, Some(repo)) => Some(github_download(&pin.url, repo)?),
+        (true, None) => {
+            return Err(Error::InvalidState(
+                "Only a plugin from github downloads with the GitHub sign-in.".into(),
+            ));
+        }
+    };
     tokio::fs::create_dir_all(cache)
         .await
         .map_err(Error::io("create folder", cache))?;
@@ -736,10 +852,11 @@ pub async fn fetch(
                 std::process::id(),
                 rand_suffix()
             ));
-            let req = if pin.private {
-                github_get(http, &pin.url, token).header("Accept", "application/octet-stream")
-            } else {
-                http.get(&pin.url)
+            let req = match &authed {
+                Some(url) => {
+                    github_get(http, url, token).header("Accept", "application/octet-stream")
+                }
+                None => http.get(&pin.url),
             };
             let result = save(req, &part, pin.checksum().as_ref(), &pin.url).await;
             let sha256 = match result {
@@ -749,6 +866,10 @@ pub async fn fetch(
                     return Err(e);
                 }
             };
+            if pin.checksum().is_none() {
+                // Kept with the sync, so rolling back gets this exact file.
+                pin.sha256 = Some(sha256.clone());
+            }
             let dest = cached.unwrap_or_else(|| cache.join(format!("sha256-{sha256}")));
             tokio::fs::rename(&part, &dest)
                 .await
@@ -756,8 +877,9 @@ pub async fn fetch(
             dest
         }
     };
-    match &pin.inside {
-        None => Ok(download),
+    let inside = pin.inside.clone();
+    match &inside {
+        None => Ok((download, pin)),
         Some(inside) => {
             let out = cache.join(format!(
                 "{}-{}",
@@ -765,13 +887,13 @@ pub async fn fetch(
                 inside.replace(['/', '\\'], "_")
             ));
             if out.is_file() {
-                return Ok(out);
+                return Ok((out, pin));
             }
             let (from, to, inside) = (download.clone(), out.clone(), inside.clone());
             tokio::task::spawn_blocking(move || extract_one(&from, &inside, &to))
                 .await
                 .map_err(|e| Error::Other(e.to_string()))??;
-            Ok(out)
+            Ok((out, pin))
         }
     }
 }
@@ -823,6 +945,26 @@ async fn save(
     Ok(got256)
 }
 
+/// The most a jar taken out of an archive may be: far more than any plugin or server
+/// jar, far less than a zip bomb.
+const MAX_INSIDE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Reads one archive entry, refusing one bigger than [`MAX_INSIDE_BYTES`].
+fn read_capped(entry: impl Read, inside: &str, archive: &Path) -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    entry
+        .take(MAX_INSIDE_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(Error::io("read", archive))?;
+    if buf.len() as u64 > MAX_INSIDE_BYTES {
+        return Err(Error::InvalidState(format!(
+            "{inside} in the download is bigger than {} MB, so it isn't taken out.",
+            MAX_INSIDE_BYTES / 1024 / 1024
+        )));
+    }
+    Ok(buf)
+}
+
 /// Takes the file `inside` out of a `.zip` or `.tar.gz`: by its path in the archive,
 /// or by its name anywhere in it.
 fn extract_one(archive: &Path, inside: &str, to: &Path) -> Result<()> {
@@ -845,30 +987,22 @@ fn extract_one(archive: &Path, inside: &str, to: &Path) -> Result<()> {
             })
             .find(|n| matches(n))
             .ok_or_else(|| Error::InvalidState(format!("There's no {inside} in the download.")))?;
-        let mut entry = zip
+        let entry = zip
             .by_name(&name)
             .map_err(|e| Error::Other(e.to_string()))?;
-        let mut buf = Vec::new();
-        entry
-            .read_to_end(&mut buf)
-            .map_err(Error::io("read", archive))?;
-        buf
+        read_capped(entry, inside, archive)?
     } else if n >= 2 && head[..2] == [0x1f, 0x8b] {
         let file = std::fs::File::open(archive).map_err(Error::io("open", archive))?;
         let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
         let mut found = None;
         for entry in tar.entries().map_err(Error::io("read", archive))? {
-            let mut entry = entry.map_err(Error::io("read", archive))?;
+            let entry = entry.map_err(Error::io("read", archive))?;
             let path = entry
                 .path()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
             if entry.header().entry_type().is_file() && matches(&path) {
-                let mut buf = Vec::new();
-                entry
-                    .read_to_end(&mut buf)
-                    .map_err(Error::io("read", archive))?;
-                found = Some(buf);
+                found = Some(read_capped(entry, inside, archive)?);
                 break;
             }
         }
@@ -934,6 +1068,105 @@ mod tests {
             lock.get("game", "luckperms", "modrinth luckperms 6")
                 .is_none()
         );
+    }
+
+    fn pin(url: &str, private: bool) -> Pin {
+        Pin {
+            wants: "x".into(),
+            version: None,
+            file: "a.jar".into(),
+            url: url.into(),
+            sha512: None,
+            sha256: Some("00".into()),
+            inside: None,
+            private,
+        }
+    }
+
+    #[test]
+    fn the_github_sign_in_only_goes_to_githubs_api_for_the_plugins_repo() {
+        // Rebuilt from the repo and the id, whatever else the lock says.
+        assert_eq!(
+            github_download(
+                "https://api.github.com/repos/Me/Mine/releases/assets/123",
+                "me/mine"
+            )
+            .unwrap(),
+            "https://api.github.com/repos/me/mine/releases/assets/123"
+        );
+        assert_eq!(
+            github_download(
+                "https://api.github.com/repos/me/mine/actions/artifacts/9/zip",
+                "me/mine"
+            )
+            .unwrap(),
+            "https://api.github.com/repos/me/mine/actions/artifacts/9/zip"
+        );
+        for bad in [
+            "https://evil.example/repos/me/mine/releases/assets/123",
+            "http://api.github.com/repos/me/mine/releases/assets/123",
+            "https://api.github.com/repos/someone/else/releases/assets/123",
+            "https://api.github.com/repos/me/mine/releases/assets/123/../../x",
+            "https://api.github.com/repos/me/mine/releases/assets/12a",
+            "https://api.github.com.evil.example/repos/me/mine/releases/assets/1",
+        ] {
+            assert!(github_download(bad, "me/mine").is_err(), "{bad}");
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let http = reqwest::Client::new();
+        // Never over http, and a private pin only for a github plugin.
+        let err = rt
+            .block_on(fetch(
+                &http,
+                &pin("http://x.example/a.jar", false),
+                None,
+                None,
+                dir.path(),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("https"), "{err}");
+        let err = rt
+            .block_on(fetch(
+                &http,
+                &pin("https://evil.example/a.jar", true),
+                None,
+                Some("token"),
+                dir.path(),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("github"), "{err}");
+        let err = rt
+            .block_on(fetch(
+                &http,
+                &pin("https://evil.example/a.jar", true),
+                Some("me/mine"),
+                Some("token"),
+                dir.path(),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("isn't one of"), "{err}");
+    }
+
+    #[test]
+    fn only_pushes_to_the_repo_itself_give_artifacts() {
+        let run = |event: &str, branch: &str, repo: &str| WorkflowRun {
+            id: 1,
+            head_sha: "abc".into(),
+            head_branch: Some(branch.into()),
+            event: event.into(),
+            head_repository: Some(RunRepo {
+                full_name: repo.into(),
+            }),
+        };
+        assert!(run("push", "main", "me/mine").trusted("me/mine", Some("main")));
+        assert!(run("push", "dev", "me/mine").trusted("me/mine", None));
+        assert!(!run("pull_request", "main", "me/mine").trusted("me/mine", Some("main")));
+        assert!(!run("push", "feature", "me/mine").trusted("me/mine", Some("main")));
+        assert!(!run("push", "main", "fork/mine").trusted("me/mine", Some("main")));
     }
 
     #[test]

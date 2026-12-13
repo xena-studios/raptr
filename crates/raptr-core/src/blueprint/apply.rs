@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 
-use super::format::{Blueprint, Files, Format, Source, glob_match, is_settings};
+use super::format::{Blueprint, Files, Format, Source, glob_match, is_settings, plain_relative};
 use super::lock::{self, Fit, Lock};
 use super::merge;
 use super::template;
@@ -38,12 +38,16 @@ pub struct State {
     /// `once` commands waiting for the server to run: their SHA-256 and the commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub once_pending: Option<(String, Vec<String>)>,
+    /// A sync done while the server was stopped, still to be checked at its next start:
+    /// the commit and the `check` lines to wait for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_pending: Option<(String, Vec<String>)>,
     /// The blueprint's databases this server uses: label → database id
     /// (`luckperms` → `mariadb/anchoredsmp_luckperms`). Its network's servers share them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub databases: BTreeMap<String, String>,
-    /// Files filled in with a database's password (`{{db.luckperms.password}}`): never
-    /// saved back into a blueprint.
+    /// Files filled in with a database's password (`{{db.luckperms.password}}`) or one
+    /// of the server's secrets (`${DB_PASSWORD}`): never saved back into a blueprint.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub secret_files: BTreeSet<String>,
 }
@@ -78,6 +82,10 @@ pub struct Options<'a> {
     pub take: BTreeSet<String>,
     /// The values `.tmpl` files are filled in with; `None` leaves them for later.
     pub values: Option<Values<'a>>,
+    /// Plugins looked up at an earlier sync (a `github` plugin's file), by name: used
+    /// again while the blueprint still asks for the same, so rolling back gets the same
+    /// files.
+    pub known: BTreeMap<String, lock::Pin>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -148,6 +156,9 @@ pub struct Plan {
     pub notes: Vec<String>,
     /// What [`State`] becomes once it's applied.
     pub state: State,
+    /// Plugins looked up now rather than taken from the lock (`github`), by name, with
+    /// the hash of the file each gave: kept with the release.
+    pub resolved: BTreeMap<String, lock::Pin>,
     writes: Vec<(String, Content)>,
     deletes: Vec<String>,
 }
@@ -219,7 +230,7 @@ fn add_files(
         notes,
     } = b;
     for entry in files.copy.list() {
-        let src = root.join(&entry.file);
+        let src = inside_repo(root, &entry.file)?;
         if src.is_dir() {
             for item in walkdir::WalkDir::new(&src)
                 .follow_links(false)
@@ -262,8 +273,9 @@ fn add_files(
             .format
             .or_else(|| Format::of(&m.into))
             .ok_or_else(|| Error::InvalidState(format!("Can't tell {}'s format.", m.into)))?;
-        let overlay = std::fs::read_to_string(root.join(&m.file))
-            .map_err(Error::io("read", root.join(&m.file)))?;
+        let overlay_path = inside_repo(root, &m.file)?;
+        let overlay =
+            std::fs::read_to_string(&overlay_path).map_err(Error::io("read", &overlay_path))?;
         let base = match desired.get(&m.into) {
             Some(d) => Some(d.content.read()?),
             None => current(folder, &m.into),
@@ -298,7 +310,7 @@ fn add_files(
         )?;
     }
     for entry in files.seed.list() {
-        let src = root.join(&entry.file);
+        let src = inside_repo(root, &entry.file)?;
         let mut items = Vec::new();
         if src.is_dir() {
             for item in walkdir::WalkDir::new(&src).follow_links(false) {
@@ -357,6 +369,77 @@ fn put(
     Ok(())
 }
 
+/// A plugin's file name on the server: one name, no folders, not Raptr's settings.
+fn plain_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', '\0'])
+        && !is_settings(name)
+}
+
+/// A pin that's fit to install: a lockable plugin's has a checksum, and a `url`
+/// plugin's is the file the blueprint names by its SHA-512.
+fn check_pin(
+    name: &str,
+    plugin: &super::format::Plugin,
+    source: &Source<'_>,
+    pin: &lock::Pin,
+    lockable: bool,
+) -> Result<()> {
+    if lockable && pin.checksum().is_none() {
+        return Err(Error::InvalidState(format!(
+            "{name} has no checksum in {}, so it isn't installed. Run `raptr blueprint lock` again.",
+            lock::LOCK_FILE
+        )));
+    }
+    if let Source::Url(_) = source {
+        let same = match (&pin.sha512, &plugin.sha512) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        };
+        if !same {
+            return Err(Error::InvalidState(format!(
+                "{name}'s sha512 in {} isn't the one in the blueprint.",
+                lock::LOCK_FILE
+            )));
+        }
+    }
+    if !plain_file_name(&pin.file) {
+        return Err(Error::InvalidState(format!(
+            "{name}'s file name in the lock isn't a plain file name."
+        )));
+    }
+    if let Some(inside) = &pin.inside
+        && (!plain_relative(inside) || !plain_file_name(&file_name(inside)))
+    {
+        return Err(Error::InvalidState(format!(
+            "{name}'s `inside` isn't a path in the archive."
+        )));
+    }
+    Ok(())
+}
+
+/// A file or folder of the repo, as a real path that's still inside it: a symlinked
+/// folder partway down (in a folder on this computer) can't lead out.
+pub fn inside_repo(root: &Path, rel: &str) -> Result<PathBuf> {
+    let outside = || {
+        Error::InvalidState(format!(
+            "{rel} leads outside the blueprint's repo (through a link), so it isn't used."
+        ))
+    };
+    if !plain_relative(rel) {
+        return Err(outside());
+    }
+    let real_root = root.canonicalize().map_err(Error::io("open", root))?;
+    let path = root.join(rel);
+    let real = path.canonicalize().map_err(Error::io("open", &path))?;
+    if !real.starts_with(&real_root) {
+        return Err(outside());
+    }
+    Ok(real)
+}
+
 /// Works out a sync of `target` from the blueprint in `root`: downloads and checks
 /// every plugin, computes every file, and compares it all with the folder.
 pub async fn plan(
@@ -394,6 +477,7 @@ pub async fn plan(
     } = building;
 
     // Plugins: from the repo, the lock, or looked up now.
+    let mut resolved = BTreeMap::new();
     for name in &server.plugins {
         let plugin = blueprint
             .plugins
@@ -408,7 +492,7 @@ pub async fn plan(
             .dev
             .as_ref()
             .filter(|_| opts.dev)
-            .map(|d| root.join(d))
+            .and_then(|d| inside_repo(root, d).ok())
             .filter(|p| p.is_file());
         let (content, own_name, version) = match plugin.source().map_err(Error::InvalidState)? {
             _ if dev_build.is_some() => {
@@ -420,40 +504,68 @@ pub async fn plan(
                     .into_owned();
                 (Content::File(path), name, Some("your build".to_string()))
             }
-            Source::Path(path) => (Content::File(root.join(path)), file_name(path), None),
-            _ => {
+            Source::Path(path) => (
+                Content::File(inside_repo(root, path)?),
+                file_name(path),
+                None,
+            ),
+            source => {
                 let wants = lock::wants(plugin, &target.fit);
+                let lockable = lock::lockable(plugin);
                 let pin = match lock.get(target.name, name, &wants) {
-                    Some(pin) => pin.clone(),
-                    None if opts.locked && lock::lockable(plugin) => {
+                    Some(pin) if lockable => pin.clone(),
+                    _ if lockable && opts.locked => {
                         return Err(Error::InvalidState(format!(
                             "{}'s {name} isn't in {} as the blueprint asks for it. Run `raptr blueprint lock`.",
                             target.name,
                             lock::LOCK_FILE
                         )));
                     }
-                    None => lock::resolve(
-                        http,
-                        plugin,
-                        &target.fit,
-                        opts.github_token.as_deref(),
-                        opts.commit.as_ref(),
-                    )
-                    .await
-                    .map_err(|e| Error::InvalidState(format!("{name}: {e}")))?,
+                    _ => match opts.known.get(name).filter(|p| p.wants == wants) {
+                        Some(pin) => pin.clone(),
+                        None => lock::resolve(
+                            http,
+                            plugin,
+                            &target.fit,
+                            opts.github_token.as_deref(),
+                            opts.commit.as_ref(),
+                        )
+                        .await
+                        .map_err(|e| Error::InvalidState(format!("{name}: {e}")))?,
+                    },
                 };
-                let path = lock::fetch(http, &pin, opts.github_token.as_deref(), &opts.cache)
-                    .await
-                    .map_err(|e| Error::InvalidState(format!("{name}: {e}")))?;
+                check_pin(name, plugin, &source, &pin, lockable)?;
+                let github = match source {
+                    Source::GitHub(repo) => Some(repo),
+                    _ => None,
+                };
+                let (path, pin) = lock::fetch(
+                    http,
+                    &pin,
+                    github,
+                    opts.github_token.as_deref(),
+                    &opts.cache,
+                )
+                .await
+                .map_err(|e| Error::InvalidState(format!("{name}: {e}")))?;
                 let own = pin
                     .inside
                     .as_deref()
                     .map(file_name)
                     .unwrap_or_else(|| pin.file.clone());
-                (Content::File(path), own, pin.version.clone())
+                let version = pin.version.clone();
+                if !lockable {
+                    resolved.insert(name.clone(), pin);
+                }
+                (Content::File(path), own, version)
             }
         };
         let file = plugin.file.clone().unwrap_or(own_name);
+        if !plain_file_name(&file) {
+            return Err(Error::InvalidState(format!(
+                "{name}'s file name {file:?} isn't a plain file name."
+            )));
+        }
         let rel = join(&dir, &file);
         for pattern in &plugin.replaces {
             let Ok(entries) = std::fs::read_dir(folder.join(&dir)) else {
@@ -492,10 +604,12 @@ pub async fn plan(
             let text = String::from_utf8(content.read()?)
                 .map_err(|_| Error::InvalidState(format!("{rel} isn't a text file.")))?;
             let filled_name = rel.trim_end_matches(".tmpl").to_string();
-            if template::names(&text)
-                .iter()
-                .any(|n| n.starts_with("db.") && (n.ends_with(".password") || n.ends_with(".url")))
-            {
+            // A file filled in with a password or a secret is never saved back into a
+            // blueprint.
+            if template::names(&text).iter().any(|n| {
+                (n.starts_with("db.") && (n.ends_with(".password") || n.ends_with(".url")))
+                    || server.secrets.contains(n)
+            }) {
                 secret_files.insert(filled_name);
             }
             match template::render(&text, values) {
@@ -532,6 +646,7 @@ pub async fn plan(
         removed,
         once_done: old.once_done.clone(),
         once_pending: old.once_pending.clone(),
+        check_pending: old.check_pending.clone(),
         databases: old.databases.clone(),
         secret_files: if opts.values.is_some() {
             secret_files
@@ -617,13 +732,14 @@ pub async fn plan(
         changes,
         notes,
         state,
+        resolved,
         writes,
         deletes,
     })
 }
 
 /// The undo folder's list: each path, and whether it was there before.
-const UNDO_LIST: &str = "undo.json";
+pub const UNDO_LIST: &str = "undo.json";
 
 /// Writes a plan into `folder`. With `undo`, what's replaced or removed is copied
 /// there first, so [`undo`] can put it back.
@@ -689,4 +805,78 @@ pub fn undo(folder: &Path, undo: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blueprint::format::Plugin;
+
+    fn pin(file: &str) -> lock::Pin {
+        lock::Pin {
+            wants: "x".into(),
+            version: None,
+            file: file.into(),
+            url: "https://cdn.example/a.jar".into(),
+            sha512: None,
+            sha256: Some("00".into()),
+            inside: None,
+            private: false,
+        }
+    }
+
+    #[test]
+    fn a_pin_has_to_be_checked_and_named_plainly() {
+        let modrinth = Plugin {
+            modrinth: Some("via".into()),
+            ..Default::default()
+        };
+        let source = modrinth.source().unwrap();
+        assert!(check_pin("via", &modrinth, &source, &pin("Via.jar"), true).is_ok());
+        // A lockable plugin with no checksum isn't installed.
+        let mut bare = pin("Via.jar");
+        bare.sha256 = None;
+        assert!(check_pin("via", &modrinth, &source, &bare, true).is_err());
+        // A file name from the lock can't be a path, or Raptr's settings.
+        for bad in ["../x.jar", "a/b.jar", "raptr.toml", "..", ""] {
+            assert!(
+                check_pin("via", &modrinth, &source, &pin(bad), true).is_err(),
+                "{bad}"
+            );
+        }
+        let mut inside = pin("a.zip");
+        inside.inside = Some("../../raptr.toml".into());
+        assert!(check_pin("via", &modrinth, &source, &inside, true).is_err());
+
+        // A url plugin's file is the one the blueprint names by its hash.
+        let url = Plugin {
+            url: Some("https://cdn.example/a.jar".into()),
+            sha512: Some("ab".repeat(64)),
+            ..Default::default()
+        };
+        let source = url.source().unwrap();
+        let mut same = pin("a.jar");
+        same.sha512 = Some("AB".repeat(64));
+        assert!(check_pin("a", &url, &source, &same, true).is_ok());
+        let mut other = pin("a.jar");
+        other.sha512 = Some("cd".repeat(64));
+        assert!(check_pin("a", &url, &source, &other, true).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_folder_partway_down_cant_lead_out_of_the_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(repo.join("files")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("id_rsa"), "key").unwrap();
+        std::fs::write(repo.join("files/a.txt"), "a").unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join("files/link")).unwrap();
+        assert!(inside_repo(&repo, "files/a.txt").is_ok());
+        assert!(inside_repo(&repo, "files/link/id_rsa").is_err());
+        assert!(inside_repo(&repo, "files/link").is_err());
+        assert!(inside_repo(&repo, "../outside/id_rsa").is_err());
+    }
 }
