@@ -189,8 +189,14 @@ pub struct Mapping {
 
 /// The router's port forwards (UPnP), as it lists them.
 pub async fn mappings() -> Result<Vec<Mapping>> {
-    use igd_next::GetGenericPortMappingEntryError as E;
     let gateway = search_gateway(options()).await.map_err(no_router)?;
+    list_mappings(&gateway).await
+}
+
+type Gateway = igd_next::aio::Gateway<igd_next::aio::tokio::Tokio>;
+
+async fn list_mappings(gateway: &Gateway) -> Result<Vec<Mapping>> {
+    use igd_next::GetGenericPortMappingEntryError as E;
     let mut out = Vec::new();
     // Routers list them by index until the index runs out; some never say it ran out.
     for index in 0..1024u32 {
@@ -354,34 +360,150 @@ fn protocols(protocol: Protocol) -> &'static [PortMappingProtocol] {
     }
 }
 
-/// Forwards `port` on the router to this computer, for an hour.
+/// The forwards made by this Raptr and not taken away yet, so quitting can take them
+/// away (see [`unforward_all`]).
+static ACTIVE: std::sync::Mutex<Vec<(u16, Protocol)>> = std::sync::Mutex::new(Vec::new());
+
+/// What Raptr's own forwards are called on the router ("Raptr: My SMP").
+const DESCRIPTION_PREFIX: &str = "Raptr:";
+
+/// This computer's address on the router's network: the one the system would send to
+/// the router from. Unlike [`lan_ip`] (the default route's), it's right when a VPN
+/// takes the default route.
+fn local_ip_towards(gateway: SocketAddr) -> Option<IpAddr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect(gateway).ok()?; // sends nothing
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
+/// Forwards `port` on the router to this computer, for an hour (for good, on routers
+/// that only take forwards for good).
 pub async fn forward(port: u16, protocol: Protocol, description: &str) -> Result<()> {
+    use igd_next::AddPortError;
     let gateway = search_gateway(options()).await.map_err(no_router)?;
-    let local = match lan_ip() {
-        Some(ip) => ip,
-        None => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-    };
+    let local = local_ip_towards(gateway.addr).ok_or_else(|| {
+        Error::Other(
+            "Couldn't tell this computer's address on the router's network, so nothing was forwarded."
+                .into(),
+        )
+    })?;
     for p in protocols(protocol) {
-        gateway
-            .add_port(
-                *p,
-                port,
-                SocketAddr::new(local, port),
-                LEASE_SECS,
-                description,
-            )
-            .await
+        let to = SocketAddr::new(local, port);
+        let mut added = gateway
+            .add_port(*p, port, to, LEASE_SECS, description)
+            .await;
+        // Error 725: this router only takes forwards with no time limit.
+        if matches!(added, Err(AddPortError::OnlyPermanentLeasesSupported)) {
+            added = gateway.add_port(*p, port, to, 0, description).await;
+        }
+        added
             .map_err(|e| Error::Other(format!("The router refused to forward port {port}: {e}")))?;
+    }
+    let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if !active.contains(&(port, protocol)) {
+        active.push((port, protocol));
     }
     Ok(())
 }
 
+/// Whether a router forward is one Raptr made to this computer (`local`), so Raptr may
+/// take it away. Another device's forward of the same port is never touched.
+fn ours(m: &Mapping, local: IpAddr) -> bool {
+    m.description.starts_with(DESCRIPTION_PREFIX)
+        && m.internal_client.trim().parse::<IpAddr>().ok() == Some(local)
+}
+
+fn mapping_protocol(p: PortMappingProtocol) -> &'static str {
+    match p {
+        PortMappingProtocol::TCP => "tcp",
+        PortMappingProtocol::UDP => "udp",
+    }
+}
+
+/// Takes away Raptr's forward of `port` to this computer, if the router has one.
 pub async fn unforward(port: u16, protocol: Protocol) {
-    if let Ok(gateway) = search_gateway(options()).await {
-        for p in protocols(protocol) {
+    remove_mapping(port, protocol).await;
+    // Only once it's gone: quitting meanwhile still takes it away.
+    ACTIVE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|f| *f != (port, protocol));
+}
+
+async fn remove_mapping(port: u16, protocol: Protocol) {
+    let Ok(gateway) = search_gateway(options()).await else {
+        return;
+    };
+    let Some(local) = local_ip_towards(gateway.addr) else {
+        return;
+    };
+    let Ok(list) = list_mappings(&gateway).await else {
+        return;
+    };
+    for p in protocols(protocol) {
+        let name = mapping_protocol(*p);
+        if list
+            .iter()
+            .any(|m| m.external_port == port && m.protocol == name && ours(m, local))
+        {
             let _ = gateway.remove_port(*p, port).await;
         }
     }
+}
+
+/// Takes away every forward this Raptr made, waiting at most `limit`. For quitting.
+pub async fn unforward_all(limit: Duration) {
+    let active: Vec<(u16, Protocol)> = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if active.is_empty() {
+        return;
+    }
+    let _ = tokio::time::timeout(limit, async {
+        for (port, protocol) in active {
+            unforward(port, protocol).await;
+        }
+    })
+    .await;
+}
+
+/// Takes away Raptr's forwards to this computer left from before (Raptr was closed
+/// without taking them away): those whose port nothing here is listening on. A port
+/// that's in use (a server of another Raptr, a database's container) is left alone.
+pub async fn clean_stale() {
+    // Once per run: a throwaway Raptr (Save as blueprint's defaults) doesn't do it again.
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let Ok(gateway) = search_gateway(options()).await else {
+        return;
+    };
+    let Some(local) = local_ip_towards(gateway.addr) else {
+        return;
+    };
+    let Ok(list) = list_mappings(&gateway).await else {
+        return;
+    };
+    for m in stale(&list, local, bindable) {
+        let p = if m.protocol == "udp" {
+            PortMappingProtocol::UDP
+        } else {
+            PortMappingProtocol::TCP
+        };
+        let _ = gateway.remove_port(p, m.external_port).await;
+    }
+}
+
+/// The forwards in `list` that [`clean_stale`] takes away; `free` says whether TCP and
+/// UDP are free on a port here.
+fn stale(list: &[Mapping], local: IpAddr, free: impl Fn(u16) -> (bool, bool)) -> Vec<&Mapping> {
+    list.iter()
+        .filter(|m| ours(m, local))
+        .filter(|m| {
+            let (tcp, udp) = free(m.internal_port);
+            if m.protocol == "udp" { udp } else { tcp }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -463,6 +585,43 @@ mod tests {
             Some(Firewall::BlockAll)
         );
         assert_eq!(parse_firewall("something else", ""), None);
+    }
+
+    #[test]
+    fn only_raptrs_own_forwards_to_this_computer_are_taken_away() {
+        let local: IpAddr = "192.168.1.20".parse().unwrap();
+        let m = |port: u16, protocol: &'static str, client: &str, description: &str| Mapping {
+            external_port: port,
+            protocol,
+            internal_client: client.into(),
+            internal_port: port,
+            description: description.into(),
+            lease_secs: 0,
+            enabled: true,
+        };
+        let list = vec![
+            m(25565, "tcp", "192.168.1.20", "Raptr: My SMP"),
+            m(25566, "tcp", "192.168.1.31", "Raptr: My SMP"), // another computer's
+            m(25567, "tcp", "192.168.1.20", "Steam"),         // not Raptr's
+            m(19132, "udp", "192.168.1.20", "Raptr: Bedrock"),
+            m(25568, "tcp", "192.168.1.20", "Raptr: Running"), // still in use here
+        ];
+        assert!(ours(&list[0], local));
+        assert!(!ours(&list[1], local));
+        assert!(!ours(&list[2], local));
+        let free = |port: u16| (port != 25568, true);
+        let gone: Vec<u16> = stale(&list, local, free)
+            .iter()
+            .map(|m| m.external_port)
+            .collect();
+        assert_eq!(gone, vec![25565, 19132]);
+    }
+
+    #[test]
+    fn the_address_towards_a_router_is_never_unspecified() {
+        let ip = local_ip_towards("127.0.0.1:1900".parse().unwrap());
+        // Loopback isn't an address on the router's network.
+        assert_eq!(ip, None);
     }
 
     #[test]
