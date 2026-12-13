@@ -1152,7 +1152,7 @@ pub static METHODS: &[Method] = &[
         "The router's internet address (via UPnP), and whether the provider shares it (CGNAT), which stops port forwarding.",
     )
     .read_only()
-    .needs(Permission::Status),
+    .needs(Permission::Admin),
     method::<ShareServer, Done>(
         "playit_share",
         "Give a server a playit.gg address anyone on the internet can join, without port forwarding. Needs a linked playit.gg account. Ask the user first and pass confirm.",
@@ -1178,7 +1178,7 @@ pub static METHODS: &[Method] = &[
         "The port forwards the router has (via UPnP): which go to this computer and which Raptr server each is for.",
     )
     .read_only()
-    .needs(Permission::Status),
+    .needs(Permission::Admin),
     method::<ShareServer, Done>(
         "upnp_forward",
         "Forward a running server's ports on the router now (via UPnP), without restarting it. This opens it to the internet: ask the user first and pass confirm.",
@@ -1262,7 +1262,7 @@ pub static METHODS: &[Method] = &[
         "Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes.",
     )
     .read_only()
-    .needs(Permission::Status),
+    .needs(Permission::Admin),
     method::<NoParams, Option<CrashReport>>(
         "crash_report",
         "Raptr's newest crash report, if it has one (unseen means Raptr closed unexpectedly last time). Nothing is sent anywhere.",

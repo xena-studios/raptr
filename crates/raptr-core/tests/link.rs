@@ -587,6 +587,50 @@ fn pairs_connects_and_relays_an_encrypted_session() {
             next(&mut ws).await,
             json!({ "t": "refused", "session": "s7", "reason": "revoked" })
         );
+        // With Cloud's time: only tokens issued until then are refused, so a token
+        // issued after it works, and replays (the relay sends recent ones again after a
+        // reconnect) change nothing.
+        let now = chrono::Utc::now().timestamp();
+        let fresh = token(&base, &device_pub, "dev_d", json!(["status"]), 600);
+        send(
+            &mut ws,
+            json!({ "t": "revoke", "device": "dev_d", "at": now - 60 }),
+        )
+        .await;
+        send(
+            &mut ws,
+            json!({ "t": "open", "session": "s8", "token": fresh.clone() }),
+        )
+        .await;
+        assert_eq!(next(&mut ws).await["t"], "opened");
+        send(
+            &mut ws,
+            json!({ "t": "revoke", "device": "dev_d", "at": now - 60 }),
+        )
+        .await;
+        send(
+            &mut ws,
+            json!({ "t": "revoke", "device": "dev_d", "at": now + 5 }),
+        )
+        .await;
+        assert_eq!(
+            next(&mut ws).await,
+            json!({ "t": "close", "session": "s8", "reason": "revoked" })
+        );
+        send(
+            &mut ws,
+            json!({ "t": "revoke", "device": "dev_d", "at": now - 60 }),
+        )
+        .await;
+        send(
+            &mut ws,
+            json!({ "t": "open", "session": "s9", "token": fresh }),
+        )
+        .await;
+        assert_eq!(
+            next(&mut ws).await,
+            json!({ "t": "refused", "session": "s9", "reason": "revoked" })
+        );
         // Data for a session the engine doesn't have.
         send(
             &mut ws,

@@ -191,7 +191,13 @@ pub(super) async fn dispatch(
                 // The desktop app has a window; `raptr serve` and `raptr run` don't.
                 window: ctx.on_show.is_some(),
                 pid: std::process::id(),
-                data_dir: core.paths().root().display().to_string(),
+                // Where the data folder is says who the computer's user is: not for
+                // Raptr Cloud callers.
+                data_dir: if caller.is_local() {
+                    core.paths().root().display().to_string()
+                } else {
+                    String::new()
+                },
                 methods: method_names(),
                 machine: crate::integrations::machines::this_machine(),
                 link_machine_id: crate::integrations::link::file::load(core.paths())
@@ -694,7 +700,9 @@ pub(super) async fn dispatch(
             }
             result
         }
-        m if super::manage::METHODS.contains(&m) => super::manage::dispatch(core, m, params).await,
+        m if super::manage::METHODS.contains(&m) => {
+            super::manage::dispatch(core, caller, m, params).await
+        }
         m if super::databases::METHODS.contains(&m) => {
             super::databases::dispatch(core, m, params).await
         }
@@ -739,6 +747,11 @@ pub(super) async fn dispatch(
             }
             Ok(peers)
         }
+        // A blueprint that's trusted syncs into a server on this computer by itself:
+        // trusting one is for callers trusted with what runs here.
+        "blueprint_link" => {
+            super::blueprints::dispatch(core, method, &untrusted_unless_admin(caller, params)).await
+        }
         m if super::blueprints::METHODS.contains(&m) => {
             super::blueprints::dispatch(core, m, params).await
         }
@@ -773,6 +786,21 @@ async fn scoped_checks(
     };
     let core = &ctx.core;
     let forbidden = |message: &str| Err(RpcError::new(RpcError::FORBIDDEN, message));
+    // A blueprint from Raptr Cloud comes from a Git address: a folder (or a file://
+    // address) would read this computer's files.
+    if matches!(
+        method,
+        "blueprint_servers" | "blueprint_link" | "blueprint_create"
+    ) && !caller.is_local()
+    {
+        let repo = params.get("repo").and_then(Value::as_str).unwrap_or("");
+        if !crate::server::blueprint::is_remote_repo(repo) {
+            return forbidden(
+                "Through Raptr Cloud, a blueprint comes from a Git address (https://… or \
+                 git@…), not a folder on the computer.",
+            );
+        }
+    }
     match method {
         // Protecting a server, and its group (which group grants follow), decide who may
         // do what to it.
@@ -784,6 +812,51 @@ async fn scoped_checks(
         {
             forbidden(
                 "changing whether a server is protected, or its group, needs the admin permission",
+            )
+        }
+        // A schedule runs its steps later as the server's own job, so whoever saves,
+        // runs or turns one on needs each step's own permission now.
+        "schedule_save" => {
+            let q: p::ScheduleSave = parse(params)?;
+            let steps = super::manage::steps_of(&q.schedule.steps);
+            schedule_steps(core, caller, &q.id, &steps)
+        }
+        "schedule_run" | "schedule_set_enabled" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or("");
+            let wanted = params.get("schedule").and_then(Value::as_str).unwrap_or("");
+            if method == "schedule_set_enabled"
+                && params.get("enabled").and_then(Value::as_bool) != Some(true)
+            {
+                return Ok(());
+            }
+            let Some(schedule) = core
+                .schedules(id)
+                .ok()
+                .and_then(|list| list.into_iter().find(|s| s.id == wanted))
+            else {
+                return Ok(());
+            };
+            schedule_steps(core, caller, id, &schedule.steps)
+        }
+        // Applying a diagnosis' fix that restores a backup is a restore.
+        "apply_fix" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or("");
+            let restores = core.server(id).is_some_and(|s| {
+                s.diagnosis
+                    .as_ref()
+                    .and_then(|d| d.fix.as_ref())
+                    .is_some_and(|f| {
+                        matches!(f, crate::server::diagnose::Fix::RestoreBackup { .. })
+                    })
+            });
+            if !restores {
+                return Ok(());
+            }
+            super::authorize(
+                caller,
+                "backup_restore",
+                &serde_json::json!({ "id": id }),
+                &|s| core.access_of(s),
             )
         }
         "blueprint_promote" => {
@@ -810,16 +883,87 @@ async fn scoped_checks(
                         "you aren't allowed to power every server of this network ({peer})"
                     ));
                 }
-                if core.access_of(&peer).is_some_and(|a| a.1) {
+                let access = core.access_of(&peer).unwrap_or_default();
+                if access.protected {
                     return forbidden(&format!(
                         "{peer} is protected: start, stop or restart its servers one at a time"
                     ));
+                }
+                if sync && access.native && !caller.is_machine_admin() {
+                    return forbidden(super::NATIVE_REFUSED);
                 }
             }
             Ok(())
         }
         _ => Ok(()),
     }
+}
+
+/// `blueprint_link`'s params, with `trusted` off for callers without machine-wide
+/// `admin`: a trusted blueprint syncs new commits into a server by itself.
+pub(super) fn untrusted_unless_admin(caller: &super::Caller, params: &Value) -> Value {
+    let mut params = params.clone();
+    if !caller.is_machine_admin()
+        && let Some(fields) = params.as_object_mut()
+    {
+        fields.insert("trusted".into(), Value::Bool(false));
+    }
+    params
+}
+
+/// Refuses a schedule's steps on server `id` that `caller` couldn't do now themselves:
+/// commands and messages need `console.send`, power steps `power`, backups `backups`, an
+/// update `settings`. On a protected server, power and update steps need `protected`
+/// (owners and admins): nobody is there to give a reason when it runs. An update on a
+/// server that runs on the computer itself needs machine-wide `admin` (as
+/// `update_server` does).
+fn schedule_steps(
+    core: &Core,
+    caller: &super::Caller,
+    id: &str,
+    steps: &[crate::schedules::Step],
+) -> Result<(), RpcError> {
+    use crate::schedules::Step;
+    let Some(perms) = caller.perms() else {
+        return Ok(());
+    };
+    let access = core.access_of(id).unwrap_or_default();
+    for step in steps {
+        let needed = match step {
+            Step::Command { .. } | Step::Say { .. } | Step::Warn { .. } => {
+                p::Permission::ConsoleSend
+            }
+            Step::Restart | Step::Stop | Step::Start => p::Permission::Power,
+            Step::Backup => p::Permission::Backups,
+            Step::UpdateServer => p::Permission::Settings,
+            Step::Wait { .. } | Step::WaitForEmpty { .. } => continue,
+        };
+        if !caller.allows_on(core, needed, id) {
+            return Err(RpcError::new(
+                RpcError::FORBIDDEN,
+                format!(
+                    "you aren't allowed to schedule that (a {} step needs the {} permission)",
+                    step.label().to_lowercase(),
+                    needed.name()
+                ),
+            ));
+        }
+        let powers = matches!(
+            step,
+            Step::Restart | Step::Stop | Step::Start | Step::UpdateServer
+        );
+        if powers && access.protected && !perms.protected {
+            return Err(RpcError::new(
+                RpcError::FORBIDDEN,
+                "This server is protected: only owners and admins can schedule starts, stops, \
+                 restarts and updates.",
+            ));
+        }
+        if matches!(step, Step::UpdateServer) && access.native && !caller.is_machine_admin() {
+            return Err(RpcError::new(RpcError::FORBIDDEN, super::NATIVE_REFUSED));
+        }
+    }
+    Ok(())
 }
 
 /// A path to import from, for a caller who isn't the machine's own user: only a file
@@ -869,6 +1013,7 @@ pub fn summary(core: &Core, s: &ServerInfo) -> p::ServerSummary {
         }),
         group: s.config.group.clone(),
         protected: s.config.protected,
+        native: s.config.backend == crate::BackendKind::Native,
     }
 }
 

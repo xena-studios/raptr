@@ -41,6 +41,9 @@ pub struct Login {
     pub password: Option<String>,
     pub private_key: Option<String>,
     pub passphrase: Option<String>,
+    /// Only public addresses may be reached (a Raptr Cloud caller's import), as
+    /// `files_pull` does: not this computer or its network.
+    pub public_only: bool,
 }
 
 impl std::fmt::Debug for Login {
@@ -181,14 +184,43 @@ fn preferred() -> russh::Preferred {
     }
 }
 
+/// Where to connect: the host's addresses, all public when `public_only` (then the
+/// connection goes to exactly the address checked, so a second lookup can't move it).
+async fn addresses(host: &str, port: u16, public_only: bool) -> Result<Vec<std::net::SocketAddr>> {
+    let name = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((name.as_str(), port))
+        .await
+        .map_err(|_| Error::InvalidState(format!("Couldn't find {host}.")))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(Error::InvalidState(format!("Couldn't find {host}.")));
+    }
+    if public_only && addrs.iter().any(|a| !super::is_public_ip(a.ip())) {
+        return Err(Error::InvalidState(
+            "That address is on the computer or a private network. Through Raptr Cloud, only \
+             public addresses can be imported from."
+                .into(),
+        ));
+    }
+    Ok(addrs)
+}
+
 async fn connect(
     host: &str,
     port: u16,
     expected: Option<&str>,
+    public_only: bool,
 ) -> (
     Result<russh::client::Handle<Client>, String>,
     Option<HostKey>,
 ) {
+    let addrs = match addresses(host, port, public_only).await {
+        Ok(addrs) => addrs,
+        Err(e) => return (Err(e.to_string()), None),
+    };
     let seen = Arc::new(Mutex::new(None));
     let client = Client {
         seen: seen.clone(),
@@ -201,7 +233,7 @@ async fn connect(
     });
     let result = tokio::time::timeout(
         CONNECT_TIMEOUT,
-        russh::client::connect(config, (host, port), client),
+        russh::client::connect(config, addrs.as_slice(), client),
     )
     .await;
     let result = match result {
@@ -214,10 +246,13 @@ async fn connect(
 }
 
 /// Connects without signing in, to show the server's key to the person first.
-pub async fn host_key(host: &str, port: u16) -> Result<HostKey> {
+pub async fn host_key(host: &str, port: u16, public_only: bool) -> Result<HostKey> {
     check_host(host, port)?;
     let host = host.trim();
-    match connect(host, port, None).await {
+    if public_only {
+        addresses(host, port, true).await?;
+    }
+    match connect(host, port, None, public_only).await {
         (_, Some(key)) => Ok(key),
         (Err(why), None) => Err(unreachable(host, port, why)),
         (Ok(_), None) => Err(unreachable(host, port, "it sent no key")),
@@ -233,7 +268,10 @@ async fn open(
     russh_sftp::client::SftpSession,
 )> {
     let host = login.host.trim();
-    let (handle, seen) = connect(host, login.port, Some(fingerprint)).await;
+    if login.public_only {
+        addresses(host, login.port, true).await?;
+    }
+    let (handle, seen) = connect(host, login.port, Some(fingerprint), login.public_only).await;
     let mut handle = match (handle, seen) {
         (Ok(handle), _) => handle,
         (Err(_), Some(seen)) if !same_fingerprint(fingerprint, &seen.fingerprint) => {

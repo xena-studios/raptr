@@ -125,9 +125,10 @@ impl Core {
         &self,
         host: &str,
         port: u16,
+        public_only: bool,
     ) -> impl Future<Output = Result<sftp::HostKey>> + 'static {
         let host = host.to_string();
-        self.spawn(async move { sftp::host_key(&host, port).await })
+        self.spawn(async move { sftp::host_key(&host, port, public_only).await })
     }
 
     /// Starts copying `remote_path` (a file or folder) from another computer over SFTP

@@ -24,6 +24,11 @@ levels of access, and an audit trail.
 - **Prod safety:** protected servers (kill/delete/restore/version change for Admins only,
   a reason note on power actions); audit log of who/what/when/device/path (app, web, CLI,
   AI), viewable and exportable; optional maintenance windows; approvals later.
+- **Share a server in a container.** A server that runs on the computer itself runs as
+  the computer's user, so whoever changes its files, add-ons or what it runs could run
+  programs as them. Through Raptr Cloud, only people with `admin` on the whole machine
+  may do those things on such a server; on a server in a container the usual
+  permissions apply. (As built in step 3 of [0011](0011-beta-and-remote-machines.md).)
 - **Service accounts and API tokens** for AI agents and CI, with the same scoped
   permissions; MCP works against remote org machines with exactly those rights.
 - **E2E with teams:** per-device keys signed when a member joins; the engine encrypts each

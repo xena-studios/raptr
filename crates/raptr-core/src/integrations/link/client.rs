@@ -51,11 +51,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const SWEEP_EVERY: Duration = Duration::from_secs(15);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
-/// A revoked device's new sessions are refused this long (its tokens' longest life).
-const REVOKED_FOR: i64 = 600;
-/// How long a revoked user's older tokens are refused: their longest life, plus the
-/// clock leeway.
-const REVOKED_USER_FOR: i64 = 660;
+/// How long a revocation is kept (by this computer's clock), so tokens issued before it
+/// are refused while any could still be valid: their longest life, plus the clock
+/// leeway.
+const REVOKED_FOR: i64 = 660;
 /// Requests queued for a session's worker; a client that pipelines more is cut off.
 const INBOUND_QUEUE: usize = 64;
 /// Lines queued for a session's pump (like a socket connection's).
@@ -281,6 +280,15 @@ async fn connect_and_serve(
 
 // Serving sessions -----------------------------------------------------------------------
 
+/// Records a revocation of `key` at `at`, keeping the latest `at` (a replay or an older
+/// frame never moves it back) and forgetting it [`REVOKED_FOR`] from now.
+fn remember(map: &mut HashMap<String, Revoked>, key: &str, at: i64) {
+    let until = now() + REVOKED_FOR;
+    let entry = map.entry(key.to_string()).or_insert(Revoked { at, until });
+    entry.at = entry.at.max(at);
+    entry.until = entry.until.max(until);
+}
+
 struct Serve {
     shared: Arc<Shared>,
     machine_id: String,
@@ -290,16 +298,31 @@ struct Serve {
     machine_key: SigningKey,
     cloud_key: VerifyingKey,
     sessions: HashMap<String, Session>,
-    /// Devices whose new sessions are refused, until when.
-    revoked: HashMap<String, i64>,
-    /// Users whose tokens issued until then are refused: when they were revoked.
-    revoked_users: HashMap<String, i64>,
+    /// Devices whose tokens issued until then are refused.
+    revoked: HashMap<String, Revoked>,
+    /// Users whose tokens issued until then are refused.
+    revoked_users: HashMap<String, Revoked>,
     /// Frames to send once this turn of the loop is done.
     outbox: Vec<String>,
     /// Sessions' sealed messages, for the socket.
     frames_tx: mpsc::Sender<String>,
     /// Sessions that must close (their pump gave up), and why.
     closes_tx: mpsc::UnboundedSender<(String, &'static str)>,
+}
+
+/// A revocation: tokens issued at or before `at` (Cloud's clock, as their `iat` is) are
+/// refused, until `until` (this computer's clock, only for forgetting it).
+#[derive(Debug, Clone, Copy)]
+struct Revoked {
+    at: i64,
+    until: i64,
+}
+
+impl Revoked {
+    /// Whether a token issued at `iat` is refused.
+    fn refuses(entry: Option<&Revoked>, iat: i64) -> bool {
+        entry.is_some_and(|r| iat <= r.at)
+    }
 }
 
 struct Session {
@@ -421,10 +444,14 @@ impl Serve {
             "close" => {
                 self.sessions.remove(session);
             }
-            "revoke" => match f["user"].as_str() {
-                Some(user) => self.revoke_user(user),
-                None => self.revoke(f["device"].as_str().unwrap_or("")),
-            },
+            // `at` is Cloud's time of the revocation (an older relay sends none: now).
+            "revoke" => {
+                let at = f["at"].as_i64().unwrap_or_else(now);
+                match f["user"].as_str() {
+                    Some(user) => self.revoke_user(user, at),
+                    None => self.revoke(f["device"].as_str().unwrap_or(""), at),
+                }
+            }
             "unlink" => return Some(Outcome::Unlinked),
             // pong, and frames newer Clouds may add.
             _ => {}
@@ -476,11 +503,7 @@ impl Serve {
                 return self.refuse(session, "bad_token");
             }
         };
-        if self
-            .revoked
-            .get(&claims.dev)
-            .is_some_and(|until| now() < *until)
-        {
+        if self.device_revoked(&claims) {
             return self.refuse(session, "revoked");
         }
         // Not "revoked": the client should get a fresh token and come back with its new rights.
@@ -634,6 +657,7 @@ impl Serve {
     /// A renewed token for a long session: same user, device and machine.
     fn renew(&mut self, id: &str, token: &str) {
         let checked = self.check(token);
+        let device_revoked = checked.as_ref().is_ok_and(|c| self.device_revoked(c));
         let revoked = checked.as_ref().is_ok_and(|c| self.user_revoked(c));
         let Some(session) = self.sessions.get_mut(id) else {
             return;
@@ -642,6 +666,9 @@ impl Serve {
             Ok(c) if c.sub == session.claims.sub && c.dev == session.claims.dev => c,
             _ => return self.close(id, "bad_token"),
         };
+        if device_revoked {
+            return self.close(id, "revoked");
+        }
         if revoked {
             return self.close(id, "access_changed");
         }
@@ -661,15 +688,18 @@ impl Serve {
         }
     }
 
-    fn revoke(&mut self, device: &str) {
+    /// A revoked device (a signed-out browser, a revoked API token): its sessions whose
+    /// token was issued at or before `at` close, and such tokens are refused. Saying it
+    /// again (the relay replays recent revocations after reconnecting) changes nothing.
+    fn revoke(&mut self, device: &str, at: i64) {
         if device.is_empty() {
             return;
         }
-        self.revoked.insert(device.to_string(), now() + REVOKED_FOR);
+        remember(&mut self.revoked, device, at);
         let gone: Vec<String> = self
             .sessions
             .iter()
-            .filter(|(_, s)| s.claims.dev == device)
+            .filter(|(_, s)| s.claims.dev == device && s.claims.iat <= at)
             .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
@@ -678,17 +708,17 @@ impl Serve {
     }
 
     /// A user removed from the org, or whose role or grants changed: their sessions
-    /// close (a client reconnects with a fresh token), and tokens issued until now are
-    /// refused while any could still be valid.
-    fn revoke_user(&mut self, user: &str) {
+    /// whose token was issued at or before `at` close (a client reconnects with a fresh
+    /// token), and such tokens are refused while any could still be valid. Idempotent.
+    fn revoke_user(&mut self, user: &str, at: i64) {
         if user.is_empty() {
             return;
         }
-        self.revoked_users.insert(user.to_string(), now());
+        remember(&mut self.revoked_users, user, at);
         let gone: Vec<String> = self
             .sessions
             .iter()
-            .filter(|(_, s)| s.claims.sub == user)
+            .filter(|(_, s)| s.claims.sub == user && s.claims.iat <= at)
             .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
@@ -698,17 +728,19 @@ impl Serve {
 
     /// Whether the token was issued before its user was revoked.
     fn user_revoked(&self, claims: &Claims) -> bool {
-        self.revoked_users
-            .get(&claims.sub)
-            .is_some_and(|at| claims.iat <= *at)
+        Revoked::refuses(self.revoked_users.get(&claims.sub), claims.iat)
+    }
+
+    /// Whether the token was issued before its device was revoked.
+    fn device_revoked(&self, claims: &Claims) -> bool {
+        Revoked::refuses(self.revoked.get(&claims.dev), claims.iat)
     }
 
     /// Closes sessions whose token ran out, and idle ones.
     fn sweep(&mut self) {
         let t = now();
-        self.revoked.retain(|_, until| t < *until);
-        self.revoked_users
-            .retain(|_, at| t < *at + REVOKED_USER_FOR);
+        self.revoked.retain(|_, r| t < r.until);
+        self.revoked_users.retain(|_, r| t < r.until);
         let mut ending = Vec::new();
         for (id, s) in &self.sessions {
             if t >= s.claims.exp + token::LEEWAY {
@@ -830,6 +862,26 @@ mod tests {
         assert_eq!(fitted["error"]["code"], -32000);
         let event = json!({ "jsonrpc": "2.0", "method": "event", "params": { "line": big } });
         assert!(fit(event.to_string().into_bytes()).is_none());
+    }
+
+    /// Revocations compare Cloud's time with the token's `iat` (both Cloud's clock), keep
+    /// the latest, and say nothing new when replayed.
+    #[test]
+    fn revocations_use_clouds_time_and_replays_change_nothing() {
+        let mut map = HashMap::new();
+        remember(&mut map, "usr_1", 1_000);
+        assert!(Revoked::refuses(map.get("usr_1"), 1_000));
+        assert!(Revoked::refuses(map.get("usr_1"), 900));
+        assert!(!Revoked::refuses(map.get("usr_1"), 1_001));
+        // A replay, and an older frame arriving late, don't move it back.
+        remember(&mut map, "usr_1", 1_000);
+        remember(&mut map, "usr_1", 500);
+        assert_eq!(map["usr_1"].at, 1_000);
+        remember(&mut map, "usr_1", 2_000);
+        assert!(Revoked::refuses(map.get("usr_1"), 1_500));
+        // Kept by this computer's clock, however far Cloud's is.
+        assert!(map["usr_1"].until >= now() + REVOKED_FOR - 1);
+        assert!(!Revoked::refuses(map.get("usr_2"), 0));
     }
 
     #[test]
