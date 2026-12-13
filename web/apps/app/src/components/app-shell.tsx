@@ -16,6 +16,7 @@ import {
   useSidebarOpen,
 } from "@/lib/chrome";
 import { q, queryClient } from "@/lib/queries";
+import { onServerDeleted } from "@/lib/live";
 import { inDesktop, raptr } from "@/lib/raptr";
 import { sidebarOrder } from "@/lib/servers";
 import { openSettings } from "@/lib/settings-modal";
@@ -31,6 +32,7 @@ export function AppShell() {
     Number(settings?.text_size ?? 16),
   );
   useShortcuts();
+  useLeaveDeleted();
 
   const open = useSidebarOpen();
   const left = useControlsLeft();
@@ -55,6 +57,21 @@ export function AppShell() {
       <SidebarToggle />
       <SettingsModal />
     </div>
+  );
+}
+
+/** The open server was deleted (from the CLI or an AI tool, say): back to the overview. */
+function useLeaveDeleted() {
+  const router = useRouter();
+  useEffect(
+    () =>
+      onServerDeleted((id) => {
+        const open = router.state.matches.some(
+          (m) => m.routeId === "/servers/$id" && (m.params as { id?: string }).id === id,
+        );
+        if (open) void router.navigate({ to: "/" });
+      }),
+    [router],
   );
 }
 
