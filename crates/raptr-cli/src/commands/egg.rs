@@ -11,8 +11,12 @@ pub(crate) fn egg(core: &Core, args: &[String]) -> Result<()> {
         Some("import") => {
             let path = args
                 .get(1)
-                .context("which egg? a file or an egg's folder")?;
-            let (recipe, notes) = core.import_egg(Path::new(path))?;
+                .context("which egg? a file, an egg's folder or an https:// address")?;
+            let (recipe, notes) = if is_url(path) {
+                core.block_on(core.import_egg_from_url(path))?
+            } else {
+                core.import_egg(Path::new(path))?
+            };
             println!("Imported {} as {}.", recipe.name, recipe.id);
             for note in notes {
                 println!("  {note}");
@@ -44,7 +48,7 @@ pub(crate) fn egg(core: &Core, args: &[String]) -> Result<()> {
         }
         _ => {
             println!(
-                "raptr egg import <file|folder>     Import a Pterodactyl, Pelican or Raptr egg\n\
+                "raptr egg import <file|folder|url> Import a Pterodactyl, Pelican or Raptr egg\n\
                  raptr egg export <id|folder> [--plain] [--out <file.json>]\n\
                  \x20                                  Write it as Pterodactyl JSON (PTDL_v2)\n\
                  raptr egg check <file|folder>      Check an egg before sharing it"
@@ -52,6 +56,13 @@ pub(crate) fn egg(core: &Core, args: &[String]) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// A web address rather than a path. `http://` goes to the importer too, which says
+/// why it must be https.
+fn is_url(arg: &str) -> bool {
+    let lower = arg.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
@@ -128,4 +139,19 @@ fn check(path: &Path) -> Result<()> {
         println!("  warning: {warning}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_url;
+
+    #[test]
+    fn web_addresses_go_to_the_url_importer() {
+        assert!(is_url("https://example.com/egg-paper.json"));
+        assert!(is_url("HTTPS://example.com/egg.json"));
+        assert!(is_url("http://example.com/egg.json"));
+        assert!(!is_url("egg-paper.json"));
+        assert!(!is_url("./https/egg.json"));
+        assert!(!is_url("C:\\eggs\\egg.json"));
+    }
 }
