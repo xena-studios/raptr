@@ -420,6 +420,7 @@ fn releases_pins_promotion_and_new_commits() {
             backend: None,
             modpack: None,
             loader_version: None,
+            trust_native: true,
         })
         .unwrap();
     core.block_on(core.blueprint_link(&prod, link)).unwrap();
@@ -457,6 +458,7 @@ fn new_fake(core: &raptr_core::Core, name: &str) -> String {
         backend: None,
         modpack: None,
         loader_version: None,
+        trust_native: true,
     })
     .unwrap()
 }

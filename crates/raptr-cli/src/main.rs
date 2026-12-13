@@ -68,7 +68,7 @@ Usage:
   raptr library create <entry> <name> [--set KEY=VALUE]... [--accept-eula]
                                   Make a server from the library (e.g. minecraft/quilt)
   raptr create <name> [--egg <id> | --preset <id>] [--version <v>] [--set KEY=VALUE]...
-                [--backend native|container] [--accept-eula]
+                [--backend native|container] [--accept-eula] [--trust-native]
                                   Make a server from an egg (default: minecraft/paper)
   raptr presets                   List ready-made setups for `create --preset`
   raptr import <folder|.zip|.tar.gz> [--name <name>] [--version <v>] [--accept-eula]
