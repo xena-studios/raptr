@@ -1,0 +1,228 @@
+// Test clients: an HTTP client with a cookie jar, sign-up, pairing, and WebSocket helpers
+// for a fake engine and a fake app.
+import { exports } from "cloudflare:workers";
+import { b64url, randomBytes } from "../../src/link/b64.ts";
+import { generateP256, rawPublic } from "../../src/link/e2e.ts";
+import { importSeed, pairPollMessage, publicKeyOf, signText } from "../../src/link/ed25519.ts";
+import { ORIGIN, Passkey } from "./passkey.ts";
+
+export const BASE = "https://api.raptr.dev";
+const fetchWorker = (input: string, init?: RequestInit) => exports.default.fetch(input, init);
+
+// biome-ignore lint/suspicious/noExplicitAny: test responses are loose JSON
+export type Json = any;
+
+export interface Res {
+  status: number;
+  body: Json;
+  headers: Headers;
+}
+
+let ipCounter = 0;
+/** A fresh client IP, so rate limits from one test never reach another. */
+export const freshIp = () =>
+  `10.${(ipCounter >> 16) & 255}.${(ipCounter >> 8) & 255}.${ipCounter++ & 255}`;
+
+export class Api {
+  cookie: string | undefined;
+  bearer: string | undefined;
+  ip = freshIp();
+  origin: string | undefined = ORIGIN;
+
+  async req(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<Res> {
+    const h = new Headers({ "cf-connecting-ip": this.ip, ...headers });
+    if (method !== "GET" && !("x-raptr" in headers)) h.set("x-raptr", "1");
+    if (body !== undefined) h.set("content-type", "application/json");
+    if (this.cookie) h.set("cookie", this.cookie);
+    if (this.bearer) h.set("authorization", `Bearer ${this.bearer}`);
+    if (this.origin) h.set("origin", this.origin);
+    const res = await fetchWorker(`${BASE}${path}`, {
+      method,
+      headers: h,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const set = res.headers.get("set-cookie");
+    if (set?.startsWith("raptr_session=")) {
+      const value = set.split(";")[0] as string;
+      this.cookie = value === "raptr_session=" ? undefined : value;
+    }
+    const text = await res.text();
+    let parsed: Json = text;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // not JSON
+    }
+    return { status: res.status, body: parsed, headers: res.headers };
+  }
+
+  get = (path: string) => this.req("GET", path);
+  post = (path: string, body: unknown = {}) => this.req("POST", path, body);
+  patch = (path: string, body: unknown) => this.req("PATCH", path, body);
+  del = (path: string) => this.req("DELETE", path);
+}
+
+export interface User {
+  api: Api;
+  userId: string;
+  deviceId: string;
+  passkey: Passkey;
+  /** The browser's P-256 device key (E2E). */
+  deviceKey: CryptoKeyPair;
+}
+
+export async function signUp(name = "Ada"): Promise<User> {
+  const api = new Api();
+  const passkey = await Passkey.create();
+  const deviceKey = await generateP256();
+  const opts = await api.post("/v1/auth/register/options", { name });
+  if (opts.status !== 200) throw new Error(`register/options: ${JSON.stringify(opts.body)}`);
+  const verify = await api.post("/v1/auth/register/verify", {
+    flow_id: opts.body.flow_id,
+    response: await passkey.register(opts.body.options),
+    device: { name: `${name}'s browser`, public_key: await rawPublic(deviceKey.publicKey) },
+  });
+  if (verify.status !== 200) throw new Error(`register/verify: ${JSON.stringify(verify.body)}`);
+  return { api, userId: verify.body.user.id, deviceId: verify.body.device_id, passkey, deviceKey };
+}
+
+export interface Machine {
+  id: string;
+  orgId: string;
+  key: CryptoKey;
+  publicKey: string;
+}
+
+/** Pairs a fake engine with the user's account: start, claim, poll. */
+export async function pair(user: User, name = "box"): Promise<Machine> {
+  const engine = new Api();
+  engine.origin = undefined;
+  const key = await importSeed(randomBytes(32));
+  const publicKey = await publicKeyOf(key);
+  const start = await engine.post("/v1/pair/start", {
+    machine_public_key: publicKey,
+    name,
+    os: "linux",
+    arch: "x86_64",
+    version: "0.1.0",
+  });
+  if (start.status !== 200) throw new Error(`pair/start: ${JSON.stringify(start.body)}`);
+  const claim = await user.api.post("/v1/pair/claim", { code: start.body.code });
+  if (claim.status !== 200) throw new Error(`pair/claim: ${JSON.stringify(claim.body)}`);
+  const poll = await pollPair(engine, start.body.pair_id, key);
+  if (poll.status !== 200) throw new Error(`pair/poll: ${JSON.stringify(poll.body)}`);
+  return { id: poll.body.machine_id, orgId: poll.body.org_id, key, publicKey };
+}
+
+export async function pollPair(
+  engine: Api,
+  pairId: string,
+  key: CryptoKey,
+  ts = Math.floor(Date.now() / 1000),
+) {
+  return engine.post("/v1/pair/poll", {
+    pair_id: pairId,
+    ts,
+    sig: await signText(key, pairPollMessage(pairId, ts)),
+  });
+}
+
+// --- WebSockets ------------------------------------------------------------------------------
+
+export class Socket {
+  readonly frames: Json[] = [];
+  closed: { code: number; reason: string } | null = null;
+  private waiters: (() => void)[] = [];
+
+  constructor(public ws: WebSocket) {
+    ws.addEventListener("message", (e) => {
+      this.frames.push(JSON.parse(e.data as string));
+      this.wake();
+    });
+    ws.addEventListener("close", (e) => {
+      this.closed = { code: e.code, reason: e.reason };
+      this.wake();
+    });
+  }
+
+  private wake() {
+    for (const w of this.waiters.splice(0)) w();
+  }
+
+  private async waitFor<T>(check: () => T | undefined, what: string, timeout = 3000): Promise<T> {
+    const deadline = Date.now() + timeout;
+    for (;;) {
+      const v = check();
+      if (v !== undefined) return v;
+      const left = deadline - Date.now();
+      if (left <= 0)
+        throw new Error(`timed out waiting for ${what}; frames: ${JSON.stringify(this.frames)}`);
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, left);
+        this.waiters.push(() => {
+          clearTimeout(t);
+          resolve();
+        });
+      });
+    }
+  }
+
+  /** The next frame (optionally of type `t`), removing it and anything before it. */
+  next(t?: string, timeout?: number): Promise<Json> {
+    return this.waitFor(
+      () => {
+        const i = this.frames.findIndex((f) => t === undefined || f.t === t);
+        if (i < 0) return undefined;
+        return this.frames.splice(0, i + 1)[i];
+      },
+      t ?? "a frame",
+      timeout,
+    );
+  }
+
+  waitClose(timeout?: number): Promise<{ code: number; reason: string }> {
+    return this.waitFor(() => this.closed ?? undefined, "close", timeout);
+  }
+
+  send(frame: Json): void {
+    this.ws.send(typeof frame === "string" ? frame : JSON.stringify(frame));
+  }
+
+  close(code = 1000): void {
+    try {
+      this.ws.close(code);
+    } catch {
+      // already closed
+    }
+  }
+}
+
+/** Opens a WebSocket on the Worker; returns the HTTP response when it wasn't upgraded. */
+export async function openSocket(
+  path: string,
+  headers: Record<string, string> = {},
+): Promise<Socket | Response> {
+  const res = await fetchWorker(`${BASE}${path}`, {
+    headers: { Upgrade: "websocket", ...headers },
+  });
+  if (!res.webSocket) return res;
+  res.webSocket.accept();
+  return new Socket(res.webSocket);
+}
+
+export async function mustOpen(
+  path: string,
+  headers: Record<string, string> = {},
+): Promise<Socket> {
+  const s = await openSocket(path, headers);
+  if (s instanceof Response) throw new Error(`no upgrade: ${s.status} ${await s.text()}`);
+  return s;
+}
+
+export const nowSec = () => Math.floor(Date.now() / 1000);
+export const randomId = () => b64url(randomBytes(8));
