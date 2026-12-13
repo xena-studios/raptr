@@ -475,3 +475,40 @@ fn cloud_unlinking_the_machine_makes_it_forget() {
     assert!(status["machine_id"].is_null());
     assert!(!dir.path().join("link.toml").exists());
 }
+
+#[test]
+fn stopping_the_owner_closes_the_connection() {
+    let (dir, core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (seen_tx, mut seen) = mpsc::unbounded_channel();
+    rt.spawn(fake_cloud(listener, base.clone(), seen_tx));
+    let server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    client
+        .call("link_start", json!({ "cloud_url": base }))
+        .unwrap();
+    let _ = rt.block_on(seen.recv());
+    wait_status(&mut client, |s| s["connection"] == "connected");
+    let Some(Seen::Engine(mut ws)) = rt.block_on(seen.recv()) else {
+        panic!("the engine connects")
+    };
+    drop(client);
+    drop(server);
+    rt.block_on(async {
+        let ended = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match ws.next().await {
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await;
+        assert!(ended.is_ok(), "the connection ends with its owner");
+    });
+    // The link itself stays for the next owner.
+    assert!(dir.path().join("link.toml").exists());
+}
