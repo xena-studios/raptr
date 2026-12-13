@@ -809,9 +809,9 @@ async fn starts_tls(
         // TLS from the first byte or nothing: MongoDB's protocol has no way to ask for it
         // later, nor to say why before the client's first message, so it's just closed.
         DbEngine::Mongodb => {
-            let mut first = [0u8; 1];
+            let mut first = [0u8; MONGO_HELLO_PEEK];
             client.read_exact(&mut first).await?;
-            if first[0] != TLS_HANDSHAKE {
+            if !mongo_tls_hello(&first) {
                 return Ok(None);
             }
             let mut upstream = connect_to(target).await?;
@@ -819,6 +819,24 @@ async fn starts_tls(
             Ok(Some(upstream))
         }
     }
+}
+
+/// How much of a MongoDB client's first bytes is read before deciding.
+const MONGO_HELLO_PEEK: usize = 12;
+
+/// Whether a MongoDB client's first bytes start TLS: a TLS record holding a ClientHello
+/// (`0x16`, version `0x03 …`, handshake type 1), and not what `mongod` itself takes for
+/// a plaintext message. Its wire messages start with their length (little-endian), so
+/// a length ending in `0x16` must never pass for TLS: `mongod` reads bytes 8 to 11 as
+/// the message's `responseTo` and treats 0 and -1 as plaintext, which a ClientHello
+/// never has there (its version bytes, `0x03 0x0n`).
+pub(crate) fn mongo_tls_hello(first: &[u8; MONGO_HELLO_PEEK]) -> bool {
+    let response_to = i32::from_le_bytes([first[8], first[9], first[10], first[11]]);
+    first[0] == TLS_HANDSHAKE
+        && first[1] == 0x03
+        && first[5] == 0x01
+        && response_to != 0
+        && response_to != -1
 }
 
 /// PostgreSQL's `ErrorResponse`: FATAL, "invalid authorization specification".

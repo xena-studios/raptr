@@ -90,6 +90,9 @@ fn json_text(text: &str, what: &str, array: bool) -> Result<String> {
     } else {
         value.is_object()
     };
+    if let Some(key) = server_javascript(&value) {
+        return Err(no_javascript(what, key));
+    }
     if !fits {
         return Err(Error::InvalidState(format!(
             "The {what} must be {}.",
@@ -101,6 +104,31 @@ fn json_text(text: &str, what: &str, array: bool) -> Result<String> {
         )));
     }
     Ok(text.to_string())
+}
+
+/// What runs JavaScript in the server: refused here (and turned off in the engine,
+/// `--noscripting`), so nothing typed into the browser runs code or eats the host's memory.
+const SERVER_JAVASCRIPT: [&str; 4] = ["$where", "$function", "$accumulator", "$code"];
+
+/// The first key anywhere in `value` that would run JavaScript in the server.
+fn server_javascript(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Object(map) => map.iter().find_map(|(k, v)| {
+            SERVER_JAVASCRIPT
+                .iter()
+                .find(|j| **j == k)
+                .copied()
+                .or_else(|| server_javascript(v))
+        }),
+        Value::Array(items) => items.iter().find_map(server_javascript),
+        _ => None,
+    }
+}
+
+fn no_javascript(what: &str, key: &str) -> Error {
+    Error::InvalidState(format!(
+        "The {what} uses {key}, which runs JavaScript in the database: Raptr doesn't run          that. Use the query operators instead ($expr, $regex, $gt…)."
+    ))
 }
 
 /// `text` (checked JSON) as JavaScript that makes it a value: `EJSON.parse("…")`, the
@@ -293,7 +321,7 @@ pub(crate) fn save_js(
                  \x20 throw new Error(\"A document's _id can't be changed: add it as a new document instead.\");\n\
                  }}\n\
                  doc._id = id;\n\
-                 const r = c.replaceOne({{ _id: id }}, doc);\n\
+                 const r = c.replaceOne({{ _id: {{ $eq: id }} }}, doc);\n\
                  if (r.matchedCount === 0) {{ throw new Error(\"That document isn't there any more.\"); }}\n",
                 ejson(&id)
             ));
@@ -316,8 +344,11 @@ pub(crate) fn save_js(
 /// An `_id` as given back: any JSON value (an object like `{"$oid": …}`, a string, a
 /// number).
 fn json_text_any(text: &str) -> Result<String> {
-    serde_json::from_str::<Value>(text)
+    let value = serde_json::from_str::<Value>(text)
         .map_err(|_| Error::InvalidState("That document's _id isn't extended JSON.".into()))?;
+    if let Some(key) = server_javascript(&value) {
+        return Err(no_javascript("_id", key));
+    }
     Ok(text.to_string())
 }
 
@@ -346,7 +377,7 @@ pub(crate) fn delete_js(
     let id = json_text_any(document_id)?;
     let mut js = database_js(t);
     js.push_str(&format!(
-        "const r = d.getCollection({}).deleteOne({{ _id: {} }});\n\
+        "const r = d.getCollection({}).deleteOne({{ _id: {{ $eq: {} }} }});\n\
          if (r.deletedCount === 0) {{ throw new Error(\"That document isn't there any more.\"); }}\n",
         engines::js_str(&collection),
         ejson(&id)
@@ -704,6 +735,47 @@ mod tests {
     }
 
     #[test]
+    fn server_javascript_is_refused_everywhere() {
+        let t = target();
+        let filters = [
+            "{\"$where\": \"sleep(100000)\"}",
+            "{\"$expr\": {\"$function\": {\"body\": \"function(){}\", \"args\": [], \"lang\": \"js\"}}}",
+            "{\"a\": {\"\\u0024where\": \"1\"}}",
+            "{\"code\": {\"$code\": \"while(true){}\"}}",
+        ];
+        for f in filters {
+            let page = DocumentPage {
+                filter: Some(f.into()),
+                ..Default::default()
+            };
+            let e = documents_js(&t, "items", &page, "m")
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("runs JavaScript"), "{f}: {e}");
+            let options = FindOptions {
+                filter: Some(f.into()),
+                ..Default::default()
+            };
+            assert!(find_js(&t, "items", &options, Duration::from_secs(5), "m").is_err());
+            assert!(save_js(&t, "items", None, f, "m").is_err(), "{f}");
+            assert!(delete_js(&t, "items", f, "m").is_err(), "{f}");
+        }
+        let pipeline = "[{\"$group\": {\"_id\": null, \"x\": {\"$accumulator\": {\"init\": \"function(){}\"}}}}]";
+        let options = FindOptions {
+            pipeline: Some(pipeline.into()),
+            ..Default::default()
+        };
+        let e = find_js(&t, "items", &options, Duration::from_secs(5), "m").unwrap_err();
+        assert!(e.to_string().contains("$accumulator"), "{e}");
+        // The names as plain text are fine.
+        let page = DocumentPage {
+            filter: Some("{\"note\": \"$where\"}".into()),
+            ..Default::default()
+        };
+        assert!(documents_js(&t, "items", &page, "m").is_ok());
+    }
+
+    #[test]
     fn finds_never_write() {
         let t = target();
         for stage in ["$out", "$merge"] {
@@ -761,7 +833,13 @@ mod tests {
             "m",
         )
         .unwrap();
-        assert!(js.contains("replaceOne({ _id: id }, doc)"), "{js}");
+        // An _id is compared as a value, never read as an operator ({"$ne": null}).
+        assert!(js.contains("replaceOne({ _id: { $eq: id } }, doc)"), "{js}");
+        let del = delete_js(&t, "items", "{\"$ne\": null}", "m").unwrap();
+        assert!(
+            del.contains("deleteOne({ _id: { $eq: EJSON.parse("),
+            "{del}"
+        );
         assert!(js.contains("can't be changed"));
         let js = save_js(&t, "items", None, "{\"n\": 1}", "m").unwrap();
         assert!(js.contains("insertOne(doc)"));

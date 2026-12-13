@@ -338,7 +338,9 @@ for it; what differs is below.
 - **Host.** Port 17017+ on this computer (27017 inside), 37017+ for other computers;
   512 MB by default, WiredTiger's cache half of what's left after 256 MB (at least its
   0.25 GB), `--maxConns` sized like MariaDB's connections, `--auth` always, 60 seconds to
-  stop. Its volume holds `/data/db`.
+  stop. No server-side JavaScript (`--noscripting`: `$where`, `$function`, `$accumulator`,
+  mapReduce), so nothing, not even a read-only find, can run code or take more memory than
+  the host has; existing hosts get it at their next start. Its volume holds `/data/db`.
 - **Admin.** Not the image's `MONGO_INITDB_*` setup: Raptr makes `root` in `admin` itself,
   through MongoDB's localhost exception, the first time its own commands run in the
   container, then restricts it to signing in from inside the container
@@ -376,7 +378,9 @@ for it; what differs is below.
   shown, when it has none), so they can't change anything whatever they say; `$out` and
   `$merge` are refused before they run, for a clear message. What the person typed is
   only ever a JSON string given to `EJSON.parse` in Raptr's script, never JavaScript:
-  shell syntax is refused ("write it as extended JSON"). Running operations (and Kill)
+  shell syntax is refused ("write it as extended JSON"), and so are `$where`, `$function`,
+  `$accumulator` and `$code` anywhere in it. A document is found by `{_id: {$eq: …}}`, so
+  an `_id` that looks like an operator is only ever a value. Running operations (and Kill)
   are `$currentOp`'s for the database's two users. Methods `database_documents`,
   `database_document_save` (`ask_first`), `database_document_delete` (destructive),
   `database_find` (read-only); `database_tables` lists collections. CLI:
@@ -390,8 +394,10 @@ for it; what differs is below.
 - **Other computers.** MongoDB has no STARTTLS and one port, so it runs with
   `--tlsMode preferTLS` (its certificate and key in one file): linked servers keep
   connecting in plain on that port, as with the other engines, and Raptr's forwarder
-  passes a connection from another computer only if its first byte starts a TLS
-  handshake, closing anything else (the protocol has no way to say why first). A new
+  passes a connection from another computer only if its first bytes are a TLS
+  ClientHello record (`0x16 0x03`, handshake type 1) that `mongod` wouldn't take for a
+  plaintext message (whose length can end in `0x16`; bytes 8 to 11, its `responseTo`,
+  must not be 0 or -1), closing anything else (the protocol has no way to say why first). A new
   certificate is read with `rotateCertificates`.
 - **Use for a plugin.** LuckPerms takes MongoDB (`storage-method: MongoDB`; it signs in
   to the database itself, as Raptr's users do). The list says which engines each plugin

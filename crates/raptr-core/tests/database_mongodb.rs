@@ -395,6 +395,51 @@ fn a_mongodb_database_from_start_to_end() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("isn't JSON"), "{e}");
+    // No server-side JavaScript: refused by the browser, and off in the engine.
+    for filter in [
+        "{\"$where\": \"this.coins > 1\"}",
+        "{\"$expr\": {\"$function\": {\"body\": \"function () { return true; }\", \"args\": [], \"lang\": \"js\"}}}",
+    ] {
+        let e = core
+            .block_on(core.find_database_documents(
+                &db.id,
+                "items",
+                FindOptions {
+                    filter: Some(filter.into()),
+                    ..Default::default()
+                },
+            ))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("runs JavaScript"), "{e}");
+    }
+    let out = as_user(
+        &name,
+        &c,
+        "print(d.items.find({ $where: \"true\" }).toArray().length);",
+    );
+    assert!(out.starts_with("error:"), "{out}");
+    let cmd = String::from_utf8_lossy(
+        &docker(&["inspect", "--format", "{{json .Config.Cmd}}", &name]).stdout,
+    )
+    .to_string();
+    assert!(cmd.contains("--noscripting"), "{cmd}");
+    // An _id that looks like an operator is a value: it deletes nothing.
+    let e = core
+        .block_on(core.delete_database_document(&db.id, "items", "{\"$ne\": null}"))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("isn't there any more"), "{e}");
+    let e = core
+        .block_on(core.save_database_document(
+            &db.id,
+            "items",
+            Some("{\"$gt\": 0}".into()),
+            "{\"name\": \"x\"}",
+        ))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("isn't there any more"), "{e}");
     assert_eq!(ids(&name, &c, "items"), "1,2,3");
 
     // The read-only user reads, and can't write.

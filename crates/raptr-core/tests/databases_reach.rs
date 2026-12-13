@@ -518,6 +518,61 @@ fn mongodb_from_other_computers() {
     // Without TLS from the first byte the forwarder lets nothing through.
     let out = ping(OTHER, port, false);
     assert!(out.contains("refused"), "{out}");
+    // A plaintext message whose length ends in 0x16 (278 bytes), the TLS record type,
+    // is still plaintext: refused, with no answer from the database.
+    let refused_before = core.block_on(core.db_host_reach(id)).unwrap().refused;
+    let mut hello = Vec::new();
+    for (key, value) in [("$db", "admin"), ("pad", &"x".repeat(216)[..])] {
+        hello.push(0x02);
+        hello.extend_from_slice(key.as_bytes());
+        hello.push(0);
+        hello.extend_from_slice(&(i32::try_from(value.len()).unwrap() + 1).to_le_bytes());
+        hello.extend_from_slice(value.as_bytes());
+        hello.push(0);
+    }
+    let mut doc = vec![0x10];
+    doc.extend_from_slice(b"hello\0");
+    doc.extend_from_slice(&1i32.to_le_bytes());
+    doc.extend(hello);
+    doc.push(0);
+    let mut bson = (i32::try_from(doc.len()).unwrap() + 4)
+        .to_le_bytes()
+        .to_vec();
+    bson.extend(doc);
+    let mut message = Vec::new();
+    let total = 16 + 4 + 1 + bson.len();
+    assert_eq!(total, 278);
+    message.extend_from_slice(&i32::try_from(total).unwrap().to_le_bytes());
+    message.extend_from_slice(&1i32.to_le_bytes()); // requestID
+    message.extend_from_slice(&0i32.to_le_bytes()); // responseTo
+    message.extend_from_slice(&2013i32.to_le_bytes()); // OP_MSG
+    message.extend_from_slice(&0u32.to_le_bytes()); // flagBits
+    message.push(0); // a body section
+    message.extend(bson);
+    assert_eq!(message[0], 0x16);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    stream.write_all(&message).unwrap();
+    let mut answer = [0u8; 64];
+    let read = std::io::Read::read(&mut stream, &mut answer);
+    assert!(
+        matches!(read, Ok(0))
+            || read
+                .as_ref()
+                .is_err_and(|e| e.kind() != std::io::ErrorKind::WouldBlock
+                    && e.kind() != std::io::ErrorKind::TimedOut),
+        "the database answered plaintext: {read:?}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let view = core.block_on(core.db_host_reach(id)).unwrap();
+    assert!(
+        view.refused > refused_before,
+        "{} {refused_before}",
+        view.refused
+    );
+
     // The linked servers' way in is unchanged: plain, on its own port.
     let out = ping("127.0.0.1", 27017, false);
     assert_eq!(out.trim(), "1", "{out}");

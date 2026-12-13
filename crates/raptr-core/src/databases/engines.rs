@@ -168,7 +168,8 @@ const PG_SOCKET: &str = "/var/run/postgresql";
 /// - Valkey: three quarters for data (room to save in the background), never evicting
 ///   (a plugin's data isn't a cache), saved every minute something changed and at stop.
 /// - MongoDB: half of what's left after 256 MB for WiredTiger's cache (at least its
-///   0.25 GB), as many connections as MariaDB, and sign-in always on.
+///   0.25 GB), as many connections as MariaDB, sign-in always on, and no server-side
+///   JavaScript.
 pub fn server_args(engine: DbEngine, memory_mb: u32) -> Vec<String> {
     let connections = (memory_mb / 5).clamp(50, 500);
     match engine {
@@ -225,6 +226,9 @@ fn mongo_server_args(memory_mb: u32, connections: u32) -> Vec<String> {
     let cache_gb = format!("{}.{:02}", cache_mb / 1024, cache_mb % 1024 * 100 / 1024);
     vec![
         "--auth".into(),
+        // No server-side JavaScript ($where, $function, $accumulator, mapReduce): a
+        // read-only find could otherwise use more memory than the host has.
+        "--noscripting".into(),
         "--bind_ip_all".into(),
         "--wiredTigerCacheSizeGB".into(),
         cache_gb,
@@ -1445,6 +1449,7 @@ mod tests {
         let args = server_args(e, 512);
         let pair = |k: &str, v: &str| args.windows(2).any(|w| w[0] == k && w[1] == v);
         assert!(args.contains(&"--auth".to_string()), "{args:?}");
+        assert!(args.contains(&"--noscripting".to_string()), "{args:?}");
         assert!(pair("--wiredTigerCacheSizeGB", "0.25"), "{args:?}");
         assert!(pair("--maxConns", "102"));
         let big = server_args(e, 2048);

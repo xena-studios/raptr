@@ -821,3 +821,31 @@ fn no_forwarder_requires_tls_the_database_hasnt_got() {
     assert!(rules_of(&h, false).is_err());
     assert_eq!(rules_of(&h, true).unwrap().target, 7380);
 }
+
+#[test]
+fn mongodb_lets_in_only_a_tls_client_hello() {
+    // A ClientHello as clients send it: record 0x16 0x03 0x01, its length, handshake
+    // type 1, its length, version 0x03 0x03, then its random.
+    let hello = [
+        0x16, 0x03, 0x01, 0x02, 0x00, 0x01, 0x00, 0x01, 0xfc, 0x03, 0x03, 0x5a,
+    ];
+    assert!(mongo_tls_hello(&hello));
+    // A plaintext message 278 bytes long (0x116): its length starts with 0x16.
+    let mut plain = [0u8; 12];
+    plain[..4].copy_from_slice(&278i32.to_le_bytes());
+    plain[4..8].copy_from_slice(&7i32.to_le_bytes());
+    assert_eq!(plain[0], 0x16);
+    assert!(!mongo_tls_hello(&plain));
+    // Even one shaped like a record header: mongod's responseTo of 0 or -1 is plaintext.
+    for response_to in [0i32, -1] {
+        let mut sly = hello;
+        sly[8..12].copy_from_slice(&response_to.to_le_bytes());
+        assert!(!mongo_tls_hello(&sly), "{response_to}");
+    }
+    let mut not_hello = hello;
+    not_hello[5] = 0x02;
+    assert!(!mongo_tls_hello(&not_hello));
+    let mut not_tls = hello;
+    not_tls[1] = 0x01;
+    assert!(!mongo_tls_hello(&not_tls));
+}
