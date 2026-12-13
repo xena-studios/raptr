@@ -2,12 +2,13 @@
 // PostgreSQL; keys for Valkey; collections, documents and read-only finds for MongoDB),
 // as its own user or its read-only user, and that read-only user.
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
+import { useParams } from "@tanstack/react-router";
 import { useState } from "react";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { ScreenHeader, Section } from "@/components/page";
 import { Switch } from "@/components/ui/switch";
 import { bytes } from "@/lib/format";
+import { Link } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
 import { RunningQueries, SqlEditor, TablesBrowser, TabRow } from "./browse";
 import { DocumentsBrowser } from "./documents";
@@ -17,7 +18,7 @@ import { type Database, engineInfo, HostBadge, HostNotice } from "./shared";
 
 export function DatabasePage() {
   const { q } = useMachine();
-  const { host, database } = useParams({ from: "/databases/$host/$database" });
+  const { host, database } = useParams({ strict: false }) as { host: string; database: string };
   const all = useQuery(q.databases());
   const hosts = useQuery(q.dbHosts());
   const db = all.data?.find((d) => d.id === `${host}/${database}`);

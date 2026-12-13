@@ -2,7 +2,7 @@
 // computer, the password and the servers using each), its version, settings, access from
 // other computers, backups, activity and logs.
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { useParams } from "@tanstack/react-router";
 import { Archive, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useConfirm } from "@/components/confirm";
@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ago, bytes, dateTime, megabytes } from "@/lib/format";
+import { Link, useNavigate } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import { HostActivity, HostHealth } from "./health";
@@ -33,7 +34,7 @@ import { Version } from "./updates";
 
 export function HostPage() {
   const { q } = useMachine();
-  const { host: id } = useParams({ from: "/databases/$host" });
+  const { host: id } = useParams({ strict: false }) as { host: string };
   const hosts = useQuery(q.dbHosts());
   const host = hosts.data?.find((h) => h.id === id);
   if (hosts.isPending)

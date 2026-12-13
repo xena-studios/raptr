@@ -4,7 +4,6 @@
 // more than one. Most people never need this page: a server's Databases tab makes the first
 // host by itself.
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ChevronRight, Database as DatabaseIcon, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useConfirm } from "@/components/confirm";
@@ -22,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { bytes, megabytes } from "@/lib/format";
+import { Link } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import {

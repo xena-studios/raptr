@@ -5,7 +5,7 @@
 // screen's machine).
 import { type ConnectionState, isUsable } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Plus, Server, TerminalSquare } from "lucide-react";
+import { ChevronDown, Database, Plus, Server, TerminalSquare } from "lucide-react";
 import {
   type FormEvent,
   type ReactNode,
@@ -283,6 +283,13 @@ function MachineContextMenu({ id, children }: { id: string; children: ReactNode 
     <ContextMenu>
       <ContextMenuTrigger className="block">{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-48">
+        <DropdownMenuItem
+          onClick={() =>
+            void navigate({ to: "/m/$machine/databases", params: { machine: id } } as never)
+          }
+        >
+          <Database /> Databases
+        </DropdownMenuItem>
         <DropdownMenuItem onClick={() => void reconnect(id)}>Reconnect</DropdownMenuItem>
         {Boolean(terminal) && (
           <DropdownMenuItem onClick={() => void openMachineTerminal(id)}>

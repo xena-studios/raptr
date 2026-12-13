@@ -18,6 +18,7 @@ import { ago, dateTime } from "@/lib/format";
 import { copyText } from "@/lib/hooks";
 import { type Machine, useMachine } from "@/lib/machine";
 import { canPick, pickPath } from "@/lib/pick";
+import { saveText } from "@/lib/save";
 import { useAction } from "@/lib/use-action";
 import type { DbHost } from "./shared";
 
@@ -221,10 +222,11 @@ function Status({
 /** How a client on another computer connects: the address, the CA certificate and, per
  *  database, a URL and the engine's own client. */
 function Connect({ host: h, reach: r }: { host: DbHost; reach: Reach }) {
-  const { raptr } = useMachine();
+  const { raptr, remote } = useMachine();
   const ca = useAction({
     run: async () => {
-      if (canPick) {
+      // On another machine, save_to would be a path there: fetch it and save it here.
+      if (canPick && !remote) {
         const [folder] = await pickPath({ folder: true, title: "Save the CA certificate in…" });
         if (!folder) return null;
         const sep = folder.includes("\\") && !folder.includes("/") ? "\\" : "/";
@@ -234,12 +236,9 @@ function Connect({ host: h, reach: r }: { host: DbHost; reach: Reach }) {
         });
       }
       const got = await raptr.call("db_host_ca", { id: h.id });
-      const url = URL.createObjectURL(new Blob([got.pem], { type: "application/x-pem-file" }));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = got.file_name;
-      a.click();
-      URL.revokeObjectURL(url);
+      const where = await saveText(got.file_name, got.pem);
+      if (where === false) return null;
+      if (where) return { ...got, saved_to: where };
       return got;
     },
     done: (got) => (got?.saved_to ? `Saved ${got.saved_to}` : got ? "Downloaded" : undefined),

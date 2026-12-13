@@ -189,3 +189,61 @@ test("make a server on another machine", async ({ page }) => {
   await expect(page).toHaveURL(/machine=box/);
   expect(errors).toEqual([]);
 });
+
+test("another machine's databases are its own, without local-only tools", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/?machines#/");
+  const box = page
+    .getByRole("navigation", { name: "Servers" })
+    .getByRole("region", { name: "box" });
+  await expect(box.getByText("Network Lobby")).toBeVisible();
+  await box.getByRole("button", { name: /^box/ }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Databases" }).click();
+  await page.waitForURL(/#\/m\/box\/databases$/);
+  // A database made on box's host is on box, not here.
+  await expect(page.getByRole("heading", { name: "Databases", exact: true })).toBeVisible();
+  // Its links stay on box.
+  await page.getByRole("main").locator('a[href*="/m/box/databases/"]').first().click();
+  await page.waitForURL(/#\/m\/box\/databases\/mariadb$/);
+  await page.getByRole("textbox", { name: "New database's name" }).fill("boxdb");
+  await page.getByRole("button", { name: "New database", exact: true }).click();
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Delete boxdb" }) });
+  await expect(card).toBeVisible();
+  // Import and export take a path on this computer: not offered for box.
+  await expect(card.getByRole("button", { name: "Browse boxdb" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Import into boxdb" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Export boxdb" })).toHaveCount(0);
+  // Browsing stays on box.
+  await card.getByRole("button", { name: "Browse boxdb" }).click();
+  await page.waitForURL(/#\/m\/box\/databases\/mariadb\/boxdb$/);
+
+  await page.goto("/?machines#/databases/mariadb");
+  await expect(page.getByRole("textbox", { name: "New database's name" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete boxdb" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a server deleted on another machine leaves its open page", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/?machines#/m/box/servers/creative/console");
+  await expect(page.getByRole("heading", { name: "Creative World" })).toBeVisible();
+  // Deleted there (from its own command line, say).
+  await page.evaluate(() =>
+    (
+      globalThis as unknown as {
+        __raptrMachines: {
+          transport(m: string): { call(method: string, params: object): Promise<unknown> };
+        };
+      }
+    ).__raptrMachines
+      .transport("box")
+      .call("delete_server", { id: "creative", confirm: true }),
+  );
+  await page.waitForURL(/#\/$/);
+  await expect(
+    page.getByRole("navigation", { name: "Servers" }).getByText("Creative World"),
+  ).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

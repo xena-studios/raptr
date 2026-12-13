@@ -79,6 +79,13 @@ const addonSearch = (search: Record<string, unknown>): { kind?: "plugin" | "mod"
     : {};
 const AddonPage = lazyRouteComponent(() => import("@/routes/server/addons/page"), "AddonPage");
 
+const DatabasesPage = lazyRouteComponent(() => import("@/routes/databases"), "DatabasesPage");
+const HostPage = lazyRouteComponent(() => import("@/routes/databases/host"), "HostPage");
+const DatabasePage = lazyRouteComponent(
+  () => import("@/routes/databases/database"),
+  "DatabasePage",
+);
+
 const addonPage = createRoute({
   getParentRoute: () => server,
   path: "addons/$project",
@@ -127,6 +134,24 @@ const machineServerTab = createRoute({
   validateSearch: tabSearch,
 });
 
+const machineDatabases = createRoute({
+  getParentRoute: () => machine,
+  path: "databases",
+  component: DatabasesPage,
+});
+
+const machineDatabaseHost = createRoute({
+  getParentRoute: () => machine,
+  path: "databases/$host",
+  component: HostPage,
+});
+
+const machineDatabasePage = createRoute({
+  getParentRoute: () => machine,
+  path: "databases/$host/$database",
+  component: DatabasePage,
+});
+
 const machineAddonPage = createRoute({
   getParentRoute: () => machineServer,
   path: "addons/$project",
@@ -138,19 +163,19 @@ const machineAddonPage = createRoute({
 const databases = createRoute({
   getParentRoute: () => root,
   path: "/databases",
-  component: lazyRouteComponent(() => import("@/routes/databases"), "DatabasesPage"),
+  component: DatabasesPage,
 });
 
 const databaseHost = createRoute({
   getParentRoute: () => root,
   path: "/databases/$host",
-  component: lazyRouteComponent(() => import("@/routes/databases/host"), "HostPage"),
+  component: HostPage,
 });
 
 const databasePage = createRoute({
   getParentRoute: () => root,
   path: "/databases/$host/$database",
-  component: lazyRouteComponent(() => import("@/routes/databases/database"), "DatabasePage"),
+  component: DatabasePage,
 });
 
 // The settings used to be a screen; their old addresses open the popup over Home.
@@ -177,6 +202,9 @@ const tree = root.addChildren([
   machine.addChildren([
     machineIndex,
     machineServer.addChildren([machineServerIndex, machineAddonPage, machineServerTab]),
+    machineDatabases,
+    machineDatabaseHost,
+    machineDatabasePage,
   ]),
   databases,
   databaseHost,

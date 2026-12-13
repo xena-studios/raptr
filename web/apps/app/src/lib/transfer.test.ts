@@ -93,5 +93,12 @@ describe("links on another machine", () => {
       params: { id: "smp" },
     });
     expect(onMachine({ to: "/" }, "box")).toEqual({ to: "/" });
+    expect(onMachine({ to: "/databases/$host", params: { host: "mariadb" } }, "box")).toEqual({
+      to: "/m/$machine/databases/$host",
+      params: { host: "mariadb", machine: "box" },
+    });
+    expect(onMachine({ to: "/databases" }, "box").to).toBe("/m/$machine/databases");
+    // Only whole parts of the address: /databasesx isn't /databases.
+    expect(onMachine({ to: "/databasesx" }, "box").to).toBe("/databasesx");
   });
 });

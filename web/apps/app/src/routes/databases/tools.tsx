@@ -5,7 +5,6 @@
 // exports under way (with a way to stop them).
 import type { DatabaseJobsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   CheckCircle2,
   Download,
@@ -34,7 +33,8 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { ago, bytes, dateTime } from "@/lib/format";
-import { type Machine, useMachine } from "@/lib/machine";
+import { Link } from "@/lib/link";
+import { type Machine, useCan, useMachine } from "@/lib/machine";
 import { canPick, pickPath } from "@/lib/pick";
 import { useAction } from "@/lib/use-action";
 import type { Database } from "./shared";
@@ -54,6 +54,7 @@ function usedBy(db: Database): string | null {
 }
 
 export function DatabaseTools({ db }: { db: Database }) {
+  const can = useCan();
   const [open, setOpen] = useState<"restore" | "import" | "export" | null>(null);
   return (
     <div className="flex flex-col gap-2">
@@ -77,22 +78,26 @@ export function DatabaseTools({ db }: { db: Database }) {
         >
           <RotateCcw data-icon="inline-start" /> Restore…
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={`Import into ${db.name}`}
-          onClick={() => setOpen("import")}
-        >
-          <Upload data-icon="inline-start" /> Import…
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={`Export ${db.name}`}
-          onClick={() => setOpen("export")}
-        >
-          <Download data-icon="inline-start" /> Export…
-        </Button>
+        {can("database_import") && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Import into ${db.name}`}
+            onClick={() => setOpen("import")}
+          >
+            <Upload data-icon="inline-start" /> Import…
+          </Button>
+        )}
+        {can("database_export") && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Export ${db.name}`}
+            onClick={() => setOpen("export")}
+          >
+            <Download data-icon="inline-start" /> Export…
+          </Button>
+        )}
       </div>
       <Jobs db={db} />
       <RestoreDialog db={db} open={open === "restore"} onClose={() => setOpen(null)} />

@@ -9,8 +9,8 @@ import { toast } from "@/components/ui/toast";
 import { message } from "@/lib/errors";
 import { bytes } from "@/lib/format";
 import type { Machine } from "@/lib/machine";
-import { inDesktop } from "@/lib/raptr";
-import { download, fromBase64, upload } from "@/lib/transfer";
+import { saveAs } from "@/lib/save";
+import { download, upload } from "@/lib/transfer";
 import { refreshFiles } from "./model";
 
 export interface Transfer {
@@ -117,33 +117,8 @@ export async function uploadFiles(
 export async function downloadFile(machine: Machine, id: string, path: string): Promise<void> {
   const name = path.split("/").pop() || "download";
   const where = whereOf(machine, id);
-  let save: { write: (data: string, offset: number) => Promise<void>; finish: () => void };
-  if (inDesktop) {
-    // Where to put it, then each piece straight to that file (crates/raptr-desktop).
-    const { invoke } = await import("@tauri-apps/api/core");
-    const to = await invoke<string | null>("download_pick", { name });
-    if (!to) return;
-    save = {
-      write: (data, offset) => invoke("download_write", { path: to, offset, data }),
-      finish: () => toast.success(`Downloaded ${name}`, to),
-    };
-  } else {
-    const parts: Uint8Array[] = [];
-    save = {
-      write: async (data) => {
-        parts.push(fromBase64(data));
-      },
-      finish: () => {
-        const url = URL.createObjectURL(new Blob(parts as BlobPart[]));
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
-        toast.success(`Downloaded ${name}`);
-      },
-    };
-  }
+  const save = await saveAs(name);
+  if (!save) return;
   const t: Transfer = {
     key: next++,
     kind: "download",
@@ -155,7 +130,7 @@ export async function downloadFile(machine: Machine, id: string, path: string): 
   const progress = track(where, t);
   try {
     await download(machine.raptr, id, path, save.write, progress, t.abort.signal);
-    save.finish();
+    toast.success(`Downloaded ${name}`, save.finish() ?? undefined);
   } catch (e) {
     if (!stopped(e)) toast.error(`Couldn't download ${name}`, message(e));
   } finally {

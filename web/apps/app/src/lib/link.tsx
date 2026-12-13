@@ -1,5 +1,6 @@
 // Links and navigation that stay on the machine they're on: inside another machine's
-// screens, `/servers/$id/…` means `/m/$machine/servers/$id/…`. This computer's servers
+// screens, `/servers/$id/…` means `/m/$machine/servers/$id/…` (and the same for
+// `/databases/…`). This computer's servers
 // keep their addresses. Screens import these instead of the router's own.
 import {
   Link as RouterLink,
@@ -11,9 +12,16 @@ import { LOCAL, useMachine } from "./machine";
 
 type Options = { to?: unknown; params?: unknown };
 
+/** The addresses another machine has its own copy of, under /m/$machine. */
+const MACHINE_ROUTES = ["/servers", "/databases"];
+
 /** The same link or navigation, on `machine`. */
 export function onMachine<T extends Options>(options: T, machine: string): T {
-  if (machine === LOCAL || typeof options.to !== "string" || !options.to.startsWith("/servers"))
+  if (
+    machine === LOCAL ||
+    typeof options.to !== "string" ||
+    !MACHINE_ROUTES.some((p) => options.to === p || (options.to as string).startsWith(`${p}/`))
+  )
     return options;
   const params = options.params;
   return {
