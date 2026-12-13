@@ -132,4 +132,5 @@ Under the hood, Raptr runs `ssh box raptr proxy`, which connects that SSH sessio
 engine there. `raptr proxy --start` starts the engine first if it isn't running (the
 service if there is one, else `raptr serve` in the background). The machine must be
 Linux or macOS; a Windows machine can't be reached this way yet. See
-[the command line](/docs/cli/#other-machines).
+[the command line](/docs/cli/#other-machines), and for the app,
+[your servers on another machine](/docs/other-machines/).
