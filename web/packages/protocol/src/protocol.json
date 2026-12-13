@@ -22,7 +22,8 @@
           "data_dir",
           "methods",
           "machine",
-          "link_machine_id"
+          "link_machine_id",
+          "caller"
         ],
         "properties": {
           "app": {
@@ -85,6 +86,134 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "caller": {
+            "description": "Who this connection is and what it may do, so apps hide what it can't.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "oneOf": [
+                  {
+                    "description": "The machine's own user: this computer, or over SSH.",
+                    "type": "string",
+                    "const": "owner"
+                  },
+                  {
+                    "description": "Someone through Raptr Cloud.",
+                    "type": "string",
+                    "const": "link"
+                  }
+                ]
+              },
+              "perms": {
+                "description": "What a caller may do: permissions on every server (`machine`), on single servers, and\non servers in a group (`group` in list_servers). `admin` is only ever in `machine`.",
+                "type": "object",
+                "properties": {
+                  "machine": {
+                    "type": "array",
+                    "items": {
+                      "description": "What a caller may do: decision 0005's per-server permissions, plus `admin` for\nwhat belongs to the whole app (its settings, eggs, databases, machines).\n\nGranting these to someone else (steps 2 and 3): `files.write`, `addons` and\n`settings` amount to running code on the machine as its user (a plugin, a changed\nstart command or JVM flag is code), so give them only to people trusted that far.\nAnything that reads or writes a path outside a server's folder (files_import,\nfiles_export), or decides what code a blueprint may bring in (blueprint_dev,\nblueprint_trust), is `admin`.",
+                      "type": "string",
+                      "enum": [
+                        "status",
+                        "console.read",
+                        "console.send",
+                        "power",
+                        "kill",
+                        "files.read",
+                        "files.write",
+                        "backups",
+                        "backups.restore",
+                        "addons",
+                        "settings",
+                        "delete",
+                        "admin"
+                      ]
+                    }
+                  },
+                  "servers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "description": "What a caller may do: decision 0005's per-server permissions, plus `admin` for\nwhat belongs to the whole app (its settings, eggs, databases, machines).\n\nGranting these to someone else (steps 2 and 3): `files.write`, `addons` and\n`settings` amount to running code on the machine as its user (a plugin, a changed\nstart command or JVM flag is code), so give them only to people trusted that far.\nAnything that reads or writes a path outside a server's folder (files_import,\nfiles_export), or decides what code a blueprint may bring in (blueprint_dev,\nblueprint_trust), is `admin`.",
+                        "type": "string",
+                        "enum": [
+                          "status",
+                          "console.read",
+                          "console.send",
+                          "power",
+                          "kill",
+                          "files.read",
+                          "files.write",
+                          "backups",
+                          "backups.restore",
+                          "addons",
+                          "settings",
+                          "delete",
+                          "admin"
+                        ]
+                      }
+                    }
+                  },
+                  "groups": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "description": "What a caller may do: decision 0005's per-server permissions, plus `admin` for\nwhat belongs to the whole app (its settings, eggs, databases, machines).\n\nGranting these to someone else (steps 2 and 3): `files.write`, `addons` and\n`settings` amount to running code on the machine as its user (a plugin, a changed\nstart command or JVM flag is code), so give them only to people trusted that far.\nAnything that reads or writes a path outside a server's folder (files_import,\nfiles_export), or decides what code a blueprint may bring in (blueprint_dev,\nblueprint_trust), is `admin`.",
+                        "type": "string",
+                        "enum": [
+                          "status",
+                          "console.read",
+                          "console.send",
+                          "power",
+                          "kill",
+                          "files.read",
+                          "files.write",
+                          "backups",
+                          "backups.restore",
+                          "addons",
+                          "settings",
+                          "delete",
+                          "admin"
+                        ]
+                      }
+                    }
+                  },
+                  "protected": {
+                    "description": "May do what protected servers keep for owners and admins (kill, delete, restore,\nversion changes).",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "machine",
+                  "servers",
+                  "groups",
+                  "protected"
+                ]
+              },
+              "role": {
+                "description": "The team role from the link token (owner, admin, operator, viewer, guest…), for\nshow only.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "The person's (or service account's) name from the link token.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "perms",
+              "role",
+              "name"
             ]
           }
         },
@@ -219,6 +348,10 @@
                 "string",
                 "null"
               ]
+            },
+            "protected": {
+              "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -230,7 +363,8 @@
             "state",
             "port",
             "players",
-            "group"
+            "group",
+            "protected"
           ]
         },
         "type": "array"
@@ -266,6 +400,7 @@
           "port",
           "players",
           "group",
+          "protected",
           "recipe_name",
           "runtime",
           "last_error",
@@ -377,6 +512,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           },
           "recipe_name": {
             "description": "The server type's name: `Paper`, `Valheim`.",
@@ -1538,6 +1677,14 @@
             "description": "Needed once for a server that came from a file and runs on this computer (the\nstart fails asking for it): its programs run as the user. Ask the user first.",
             "type": "boolean",
             "default": false
+          },
+          "reason": {
+            "description": "Why (at most 200 characters), for the activity log. A protected server needs one\nthrough Raptr Cloud.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1551,7 +1698,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -1643,6 +1791,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -1670,6 +1822,14 @@
             "description": "Needed once for a server that came from a file and runs on this computer (the\nstart fails asking for it): its programs run as the user. Ask the user first.",
             "type": "boolean",
             "default": false
+          },
+          "reason": {
+            "description": "Why (at most 200 characters), for the activity log. A protected server needs one\nthrough Raptr Cloud.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1683,7 +1843,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -1775,6 +1936,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -1792,11 +1957,20 @@
           "id"
         ],
         "additionalProperties": false,
+        "description": "Stop, restart or kill a server.",
         "type": "object",
         "properties": {
           "id": {
             "description": "The server's id, from list_servers.",
             "type": "string"
+          },
+          "reason": {
+            "description": "Why (at most 200 characters), for the activity log. A protected server needs one\nthrough Raptr Cloud.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1810,7 +1984,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -1902,6 +2077,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -1919,11 +2098,20 @@
           "id"
         ],
         "additionalProperties": false,
+        "description": "Stop, restart or kill a server.",
         "type": "object",
         "properties": {
           "id": {
             "description": "The server's id, from list_servers.",
             "type": "string"
+          },
+          "reason": {
+            "description": "Why (at most 200 characters), for the activity log. A protected server needs one\nthrough Raptr Cloud.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -1937,7 +2125,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -2029,6 +2218,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -2046,11 +2239,20 @@
           "id"
         ],
         "additionalProperties": false,
+        "description": "Stop, restart or kill a server.",
         "type": "object",
         "properties": {
           "id": {
             "description": "The server's id, from list_servers.",
             "type": "string"
+          },
+          "reason": {
+            "description": "Why (at most 200 characters), for the activity log. A protected server needs one\nthrough Raptr Cloud.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -2064,7 +2266,8 @@
           "state",
           "port",
           "players",
-          "group"
+          "group",
+          "protected"
         ],
         "properties": {
           "id": {
@@ -2156,6 +2359,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -11120,6 +11327,7 @@
           "backup_every_hours",
           "backups_keep",
           "group",
+          "protected",
           "runtime",
           "runtimes",
           "java",
@@ -11253,6 +11461,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           },
           "runtime": {
             "description": "Where a server runs.",
@@ -11489,6 +11701,14 @@
               "null"
             ],
             "default": null
+          },
+          "protected": {
+            "description": "Protect it: kill, delete, restore and version changes only for owners and admins,\nand a reason for power actions through Raptr Cloud. Needs the admin permission.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -11506,6 +11726,7 @@
           "backup_every_hours",
           "backups_keep",
           "group",
+          "protected",
           "runtime",
           "runtimes",
           "java",
@@ -11639,6 +11860,10 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
           },
           "runtime": {
             "description": "Where a server runs.",
@@ -15459,6 +15684,83 @@
           ]
         },
         "type": "array"
+      }
+    },
+    "activity_export": {
+      "description": "Export activity as JSON or CSV (newest first, up to 600 KiB): one server's, or every server's, optionally only since a time. Each entry says when, which server, what happened and who did it.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "status",
+      "localOnly": false,
+      "params": {
+        "required": [
+          "format"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "One server's id, from list_servers; without it, every server's activity.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "since": {
+            "description": "Only entries from this time on (RFC 3339).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "format": {
+            "description": "json or csv.",
+            "type": "string",
+            "enum": [
+              "json",
+              "csv"
+            ]
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "format",
+          "filename",
+          "content",
+          "count",
+          "truncated"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "csv"
+            ]
+          },
+          "filename": {
+            "description": "A file name to save it as.",
+            "type": "string"
+          },
+          "content": {
+            "description": "The export: a JSON array of entries, or CSV with the columns\ntime,server,kind,event,text,actor,by,detail,subject. Newest first.",
+            "type": "string"
+          },
+          "count": {
+            "description": "Entries in it.",
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "truncated": {
+            "description": "Older entries were left out to keep it under 600 KiB.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
       }
     },
     "apply_fix": {

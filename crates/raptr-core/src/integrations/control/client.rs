@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::integrations::link::session::{ApiToken, BlockingSession, SessionRecv};
 use crate::integrations::machines::{BlockingProxy, RecvError};
 use crate::protocol::SshTarget;
 use crate::storage::paths::Paths;
@@ -27,6 +28,8 @@ enum Link {
     Socket(BufReader<Stream>),
     /// Another machine, through `ssh … raptr proxy`.
     Ssh(BlockingProxy),
+    /// A machine through Raptr Cloud, signed in with an API token.
+    Cloud(BlockingSession),
 }
 
 /// A blocking client for the control API. Used by the CLI and the MCP server.
@@ -115,6 +118,44 @@ impl Client {
         Ok(client)
     }
 
+    /// Connects to `machine` (its id or name) through the Raptr Cloud at `cloud_url`,
+    /// signed in with an API token. `client_name` says who's asking, like
+    /// [`Self::connect_as`] (the activity log credits the token's service account
+    /// either way).
+    pub fn connect_cloud(
+        cloud_url: &str,
+        token: ApiToken,
+        machine: &str,
+        client_name: Option<&str>,
+    ) -> Result<Client, ControlError> {
+        let session =
+            BlockingSession::open(cloud_url, token, machine).map_err(ControlError::Cloud)?;
+        let mut client = Client {
+            link: Link::Cloud(session),
+            next_id: 0,
+            hello: Value::Null,
+        };
+        let mut params = json!({});
+        if let Some(name) = client_name {
+            params["client"] = json!(name);
+        }
+        client.hello = client.call("hello", params)?;
+        Ok(client)
+    }
+
+    /// Who the engine says this connection is (`hello`'s `caller`); the owner when an
+    /// older engine doesn't say.
+    pub fn caller(&self) -> crate::protocol::CallerInfo {
+        serde_json::from_value(self.hello["caller"].clone()).unwrap_or(
+            crate::protocol::CallerInfo {
+                kind: crate::protocol::CallerKind::Owner,
+                perms: crate::protocol::CallerPerms::default(),
+                role: None,
+                name: None,
+            },
+        )
+    }
+
     /// Writes one request line.
     fn send_line(&mut self, line: &[u8], timeout: Duration) -> Result<(), ControlError> {
         let not_sent = |e: std::io::Error| ControlError::NotSent(e.to_string());
@@ -128,6 +169,10 @@ impl Client {
             Link::Ssh(proxy) => {
                 let text = std::str::from_utf8(line).unwrap_or_default();
                 proxy.send(text.trim_end_matches('\n')).map_err(not_sent)
+            }
+            Link::Cloud(session) => {
+                let text = std::str::from_utf8(line).unwrap_or_default();
+                session.send(text).map_err(ControlError::NotSent)
             }
         }
     }
@@ -151,6 +196,11 @@ impl Client {
                 Ok(line) => Ok(line),
                 Err(RecvError::Timeout) => Err(late()),
                 Err(RecvError::Closed(e)) => Err(ControlError::Machine(e)),
+            },
+            Link::Cloud(session) => match session.recv(timeout) {
+                Ok(line) => Ok(line),
+                Err(SessionRecv::Timeout) => Err(late()),
+                Err(SessionRecv::Closed(why)) => Err(ControlError::Io(why)),
             },
         }
     }

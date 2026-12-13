@@ -83,6 +83,31 @@ It talks to that machine's Raptr through `ssh box raptr proxy`, and starts it th
 it isn't running. Tools that open things on your computer (an editor, a terminal) or
 copy files from it aren't offered for another machine.
 
+### Through Raptr Cloud, with an API token
+
+For a machine in a Raptr Cloud organisation (a CI job, a script, an AI agent on a server
+of its own), make a service account and an API token for it in **Settings → Raptr Cloud
+→ Organisations**, save the token in a file only you can read, and give your AI tool
+`raptr mcp --cloud <machine> --token-file <path>`, where `<machine>` is the machine's name
+or id:
+
+```sh
+claude mcp add --scope user raptr-prod -- raptr mcp --cloud prod-box --token-file ~/.raptr-token   # Claude Code
+codex mcp add raptr-prod -- raptr mcp --cloud prod-box --token-file ~/.raptr-token                 # Codex
+gemini mcp add --scope user raptr-prod raptr mcp --cloud prod-box --token-file ~/.raptr-token      # Gemini CLI
+```
+
+Instead of `--token-file`, you can set `RAPTR_CLOUD_TOKEN`. A self-hosted Cloud takes
+`--cloud-url <url>` (or `RAPTR_CLOUD_URL`).
+
+The session is end-to-end encrypted, like the app's. The AI tool is offered only the
+tools the token's role and grants allow: a viewer's token can read status and the
+console but gets no start or stop, and only an admin's gets the tools that change Raptr
+itself (creating servers, databases). The machine checks every call too. What the tool
+does shows in the activity log as the service account ("Deploy bot (operator) via Raptr
+Cloud (CI token)"), and on a protected server it has to give a reason for starting,
+stopping or restarting.
+
 ## Asking before anything destructive
 
 Some tools need an explicit confirmation. Raptr refuses the first request and tells the AI
@@ -242,6 +267,7 @@ parameters.
 | `schedule_delete` | Delete a schedule. | yes |
 | `schedule_run` | Run a schedule's steps now. |  |
 | `activity_list` | What happened to a server, newest first: starts, stops, crashes, installs, settings, backups, file and add-on changes, schedule runs. |  |
+| `activity_export` | Export activity as JSON or CSV (newest first, up to 600 KiB): one server's, or every server's, optionally only since a time. |  |
 | `apply_fix` | Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). |  |
 | `network_info` | How people reach a server: its address on this network, its ports, whether UPnP forwards them, and its playit.gg address. |  |
 | `connection_test` | Test whether a running server can be reached from the internet at this network's public address. |  |

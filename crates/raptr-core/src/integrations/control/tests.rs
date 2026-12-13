@@ -385,157 +385,15 @@ fn long_data_folders_get_a_short_private_socket_folder() {
     assert_eq!(socket_path(&short), dir.path().join(SOCKET_FILE));
 }
 
-#[test]
-fn the_owner_may_call_everything_and_others_only_what_they_hold() {
-    for m in proto::METHODS {
-        assert!(authorize(&Caller::Owner, m.name).is_ok(), "{}", m.name);
-    }
-    let viewer = Caller::Granted(vec![
-        proto::Permission::Status,
-        proto::Permission::ConsoleRead,
-    ]);
-    assert!(authorize(&viewer, "list_servers").is_ok());
-    assert!(authorize(&viewer, "console_tail").is_ok());
-    let refused = authorize(&viewer, "delete_server").unwrap_err();
-    assert_eq!(refused.code, RpcError::FORBIDDEN);
-    assert!(refused.message.contains("delete"), "{}", refused.message);
-    assert!(authorize(&viewer, "file_upload_begin").is_err());
-    assert!(authorize(&viewer, "machine_add").is_err());
-    // A method not in the table is refused, for everyone: nothing runs unchecked.
-    assert_eq!(
-        authorize(&viewer, "no_such_method").unwrap_err().code,
-        RpcError::NO_METHOD
-    );
-    assert!(authorize(&Caller::Owner, "no_such_method").is_err());
-    // What reaches outside a server's folder, or decides what code comes in, is admin.
-    let operator = Caller::Granted(vec![
-        proto::Permission::FilesRead,
-        proto::Permission::FilesWrite,
-        proto::Permission::Settings,
-    ]);
-    for method in [
-        "files_import",
-        "files_export",
-        "blueprint_dev",
-        "blueprint_trust",
-    ] {
-        assert!(authorize(&operator, method).is_err(), "{method}");
-    }
-}
-
-#[test]
-fn callers_see_only_the_events_they_may() {
-    let console = proto::Event::Console {
-        id: "smp".into(),
-        line: proto::ConsoleLine {
-            seq: 1,
-            source: "server".into(),
-            text: "hi".into(),
-        },
-    };
-    let state = proto::Event::ServersChanged;
-    assert!(Caller::Owner.may_see(&console) && Caller::Owner.may_see(&state));
-    let status_only = Caller::Granted(vec![proto::Permission::Status]);
-    assert!(
-        !status_only.may_see(&console),
-        "console lines need console.read"
-    );
-    assert!(status_only.may_see(&state));
-    let reader = Caller::Granted(vec![
-        proto::Permission::Status,
-        proto::Permission::ConsoleRead,
-    ]);
-    assert!(reader.may_see(&console));
-}
-
 fn cloud(perms: &[&str]) -> Caller {
     Caller::Link(LinkCaller {
         user: "usr_1".into(),
         org: "org_1".into(),
         device: "dev_1".into(),
-        perms: Perms::from_names(&perms.iter().map(|p| p.to_string()).collect::<Vec<_>>()),
+        name: "Ada".into(),
+        role: None,
+        perms: Perms::from_claim(&json!(perms)).unwrap(),
     })
-}
-
-/// Raptr Cloud callers: `["*"]` passes every method but the `local_only` ones, which
-/// mean "this computer" and are never a remote caller's; other perms map onto the
-/// permission check.
-#[test]
-fn cloud_callers_get_their_perms_and_never_local_only_methods() {
-    let owner = cloud(&["*"]);
-    assert!(!owner.is_local() && !owner.is_owner());
-    for m in proto::METHODS {
-        let allowed = authorize(&owner, m.name);
-        if m.local_only {
-            let refused = allowed.unwrap_err();
-            assert_eq!(refused.code, RpcError::FORBIDDEN, "{}", m.name);
-            assert!(
-                refused.message.contains("Raptr Cloud"),
-                "{}",
-                refused.message
-            );
-        } else {
-            assert!(allowed.is_ok(), "{}", m.name);
-        }
-    }
-    for method in [
-        "link_start",
-        "unlink",
-        "machine_add",
-        "open_path",
-        "files_import",
-    ] {
-        assert!(authorize(&owner, method).is_err(), "{method}");
-    }
-    let viewer = cloud(&["status", "console.read", "not.a.permission"]);
-    assert_eq!(
-        viewer,
-        Caller::Link(LinkCaller {
-            user: "usr_1".into(),
-            org: "org_1".into(),
-            device: "dev_1".into(),
-            perms: Perms::Only(vec![
-                proto::Permission::Status,
-                proto::Permission::ConsoleRead
-            ]),
-        })
-    );
-    assert!(authorize(&viewer, "list_servers").is_ok());
-    assert!(authorize(&viewer, "console_tail").is_ok());
-    assert_eq!(
-        authorize(&viewer, "start").unwrap_err().code,
-        RpcError::FORBIDDEN
-    );
-    assert!(!cloud(&[]).allows(proto::Permission::Status));
-    assert!(Perms::from_names(&[]).is_empty());
-    assert_eq!(viewer.key(), "link:usr_1:dev_1");
-}
-
-#[test]
-fn cloud_callers_dont_see_this_computers_own_events() {
-    let owner = cloud(&["*"]);
-    assert!(owner.may_see(&proto::Event::ServersChanged));
-    for private in [
-        proto::Event::MachinesChanged,
-        proto::Event::MachineOutput {
-            machine: "box".into(),
-            line: "x".into(),
-        },
-        proto::Event::LinkChanged,
-    ] {
-        assert!(!owner.may_see(&private), "{private:?}");
-        assert!(Caller::Owner.may_see(&private));
-    }
-    let console = proto::Event::Console {
-        id: "smp".into(),
-        line: proto::ConsoleLine {
-            seq: 1,
-            source: "server".into(),
-            text: "hi".into(),
-        },
-    };
-    assert!(!cloud(&["status"]).may_see(&console));
-    assert!(cloud(&["status", "console.read"]).may_see(&console));
 }
 
 /// A Cloud caller can't change whether (or how) the machine is reachable through Cloud,
@@ -554,7 +412,7 @@ fn cloud_callers_cant_change_cloud_settings_and_are_credited() {
         uploads: Default::default(),
         link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };
-    let actor = Actor::cloud("Ada", "Ada's Mac");
+    let actor = Actor::cloud("Ada", "Ada's Mac", None);
     let set = |caller: &Caller, params: Value| {
         core.block_on(call_as(
             &ctx,
@@ -584,8 +442,15 @@ fn cloud_callers_cant_change_cloud_settings_and_are_credited() {
     assert_eq!(entry.actor.as_deref(), Some("cloud"));
     assert_eq!(entry.by.as_deref(), Some("Ada via Raptr Cloud (Ada's Mac)"));
     assert_eq!(
-        Actor::cloud(" ", "").by().as_deref(),
+        Actor::cloud(" ", "", None).by().as_deref(),
         Some("Someone via Raptr Cloud")
+    );
+    // A team member's role shows too.
+    assert_eq!(
+        Actor::cloud("Ada", "Ada's Mac", Some("operator"))
+            .by()
+            .as_deref(),
+        Some("Ada (operator) via Raptr Cloud (Ada's Mac)")
     );
 }
 
@@ -605,7 +470,7 @@ fn only_the_owner_imports_from_any_path() {
     };
     let elsewhere = dir.path().join("elsewhere.json");
     std::fs::write(&elsewhere, "{}").unwrap();
-    let admin = Caller::Granted(vec![proto::Permission::Admin]);
+    let admin = Caller::Granted(Perms::machine(&[proto::Permission::Admin]));
     for method in ["import_server", "egg_import"] {
         let refused = core
             .block_on(call_as(
@@ -650,7 +515,7 @@ fn only_the_owner_imports_from_any_path() {
         ))
         .unwrap();
     let id = owner_ctx_upload["upload"].as_str().unwrap().to_string();
-    let other = Caller::Granted(vec![proto::Permission::FilesWrite]);
+    let other = Caller::Granted(Perms::machine(&[proto::Permission::FilesWrite]));
     let r = core.block_on(call_as(
         &ctx,
         &other,

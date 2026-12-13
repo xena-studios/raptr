@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::e2e::{self, ClientHandshake, Role};
 use super::token::{self, Expect};
 use super::*;
+use crate::integrations::control::Perms;
 
 fn vectors() -> Value {
     let path = concat!(
@@ -69,7 +70,15 @@ fn every_token_case_matches() {
             assert_eq!(claims.sub, s(want, "sub"), "{name}");
             assert_eq!(claims.dev, s(want, "dev"), "{name}");
             assert_eq!(claims.dk_pub, s(&want["dk"], "pub"), "{name}");
-            assert_eq!(claims.perms, vec!["*".to_string()], "{name}");
+            // What the token itself grants (the array or the object form).
+            let payload: Value =
+                serde_json::from_slice(&b64d(s(case, "token").split('.').nth(1).unwrap()).unwrap())
+                    .unwrap();
+            assert_eq!(
+                Some(claims.perms.clone()),
+                Perms::from_claim(&payload["perms"]),
+                "{name}"
+            );
             assert_eq!(claims.name, "Ada");
             assert_eq!(claims.dn, "Ada's Mac");
         } else {
@@ -80,6 +89,42 @@ fn every_token_case_matches() {
             );
         }
     }
+}
+
+/// A team member's token: the object form of `perms`, and a role.
+#[test]
+fn the_object_perms_token_matches() {
+    let v = vectors();
+    let t = &v["tokens"];
+    let Some(case) = t.get("object_perms") else {
+        return;
+    };
+    let claims = token::verify(
+        s(case, "token"),
+        &Expect {
+            key: &ed25519_public(s(&t["cloud_key"], "public")),
+            iss: s(t, "cloud_url"),
+            aud: s(t, "machine_id"),
+            now: case["now"].as_i64().unwrap(),
+        },
+    )
+    .unwrap();
+    let want = &case["claims"];
+    assert_eq!(
+        Some(claims.perms.clone()),
+        Perms::from_claim(&want["perms"])
+    );
+    assert_eq!(claims.role.as_deref(), want["role"].as_str());
+    use crate::protocol::Permission as P;
+    assert_eq!(claims.perms.machine, [P::Status].into_iter().collect());
+    assert!(claims.perms.allows_on(P::Power, "smp-1", None));
+    assert!(
+        claims
+            .perms
+            .allows_on(P::ConsoleRead, "other", Some("prod"))
+    );
+    assert!(!claims.perms.allows_on(P::Power, "other", Some("prod")));
+    assert!(!claims.perms.protected);
 }
 
 #[test]

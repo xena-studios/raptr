@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-use crate::integrations::control::{Caller, LinkCaller, Perms, RemoteSession};
+use crate::integrations::control::{Caller, LinkCaller, RemoteSession};
 use crate::storage::activity::Actor;
 
 use super::e2e::{self, Opener, Sealer};
@@ -53,6 +53,9 @@ const SWEEP_EVERY: Duration = Duration::from_secs(15);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// A revoked device's new sessions are refused this long (its tokens' longest life).
 const REVOKED_FOR: i64 = 600;
+/// How long a revoked user's older tokens are refused: their longest life, plus the
+/// clock leeway.
+const REVOKED_USER_FOR: i64 = 660;
 /// Requests queued for a session's worker; a client that pipelines more is cut off.
 const INBOUND_QUEUE: usize = 64;
 /// Lines queued for a session's pump (like a socket connection's).
@@ -263,6 +266,7 @@ async fn connect_and_serve(
         cloud_key,
         sessions: HashMap::new(),
         revoked: HashMap::new(),
+        revoked_users: HashMap::new(),
         outbox: Vec::new(),
         frames_tx,
         closes_tx,
@@ -288,6 +292,8 @@ struct Serve {
     sessions: HashMap<String, Session>,
     /// Devices whose new sessions are refused, until when.
     revoked: HashMap<String, i64>,
+    /// Users whose tokens issued until then are refused: when they were revoked.
+    revoked_users: HashMap<String, i64>,
     /// Frames to send once this turn of the loop is done.
     outbox: Vec<String>,
     /// Sessions' sealed messages, for the socket.
@@ -338,9 +344,11 @@ fn caller_of(claims: &Claims) -> (Caller, Actor) {
             user: claims.sub.clone(),
             org: claims.org.clone(),
             device: claims.dev.clone(),
-            perms: Perms::from_names(&claims.perms),
+            name: claims.name.clone(),
+            role: claims.role.clone(),
+            perms: claims.perms.clone(),
         }),
-        Actor::cloud(&claims.name, &claims.dn),
+        Actor::cloud(&claims.name, &claims.dn, claims.role.as_deref()),
     )
 }
 
@@ -413,7 +421,10 @@ impl Serve {
             "close" => {
                 self.sessions.remove(session);
             }
-            "revoke" => self.revoke(f["device"].as_str().unwrap_or("")),
+            "revoke" => match f["user"].as_str() {
+                Some(user) => self.revoke_user(user),
+                None => self.revoke(f["device"].as_str().unwrap_or("")),
+            },
             "unlink" => return Some(Outcome::Unlinked),
             // pong, and frames newer Clouds may add.
             _ => {}
@@ -472,7 +483,10 @@ impl Serve {
         {
             return self.refuse(session, "revoked");
         }
-        if Perms::from_names(&claims.perms).is_empty() {
+        if self.user_revoked(&claims) {
+            return self.refuse(session, "revoked");
+        }
+        if claims.perms.is_empty() {
             return self.refuse(session, "forbidden");
         }
         self.sessions.insert(
@@ -619,6 +633,7 @@ impl Serve {
     /// A renewed token for a long session: same user, device and machine.
     fn renew(&mut self, id: &str, token: &str) {
         let checked = self.check(token);
+        let revoked = checked.as_ref().is_ok_and(|c| self.user_revoked(c));
         let Some(session) = self.sessions.get_mut(id) else {
             return;
         };
@@ -626,7 +641,10 @@ impl Serve {
             Ok(c) if c.sub == session.claims.sub && c.dev == session.claims.dev => c,
             _ => return self.close(id, "bad_token"),
         };
-        if Perms::from_names(&claims.perms).is_empty() {
+        if revoked {
+            return self.close(id, "revoked");
+        }
+        if claims.perms.is_empty() {
             return self.close(id, "forbidden");
         }
         let exp = claims.exp;
@@ -658,10 +676,38 @@ impl Serve {
         }
     }
 
+    /// A user removed from the org, or whose role or grants changed: their sessions
+    /// close (a client reconnects with a fresh token), and tokens issued until now are
+    /// refused while any could still be valid.
+    fn revoke_user(&mut self, user: &str) {
+        if user.is_empty() {
+            return;
+        }
+        self.revoked_users.insert(user.to_string(), now());
+        let gone: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.claims.sub == user)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            self.close(&id, "revoked");
+        }
+    }
+
+    /// Whether the token was issued before its user was revoked.
+    fn user_revoked(&self, claims: &Claims) -> bool {
+        self.revoked_users
+            .get(&claims.sub)
+            .is_some_and(|at| claims.iat <= *at)
+    }
+
     /// Closes sessions whose token ran out, and idle ones.
     fn sweep(&mut self) {
         let t = now();
         self.revoked.retain(|_, until| t < *until);
+        self.revoked_users
+            .retain(|_, at| t < *at + REVOKED_USER_FOR);
         let mut ending = Vec::new();
         for (id, s) in &self.sessions {
             if t >= s.claims.exp + token::LEEWAY {

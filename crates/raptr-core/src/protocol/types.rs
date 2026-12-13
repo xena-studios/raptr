@@ -34,6 +34,22 @@ pub struct StartServer {
     /// start fails asking for it): its programs run as the user. Ask the user first.
     #[serde(default)]
     pub confirm: bool,
+    /// Why (at most 200 characters), for the activity log. A protected server needs one
+    /// through Raptr Cloud.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Stop, restart or kill a server.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PowerParams {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// Why (at most 200 characters), for the activity log. A protected server needs one
+    /// through Raptr Cloud.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -156,6 +172,78 @@ pub struct Hello {
     /// Its id in Raptr Cloud when it's linked (so an app that also reaches it over SSH
     /// can tell they're the same engine).
     pub link_machine_id: Option<String>,
+    /// Who this connection is and what it may do, so apps hide what it can't.
+    pub caller: CallerInfo,
+}
+
+/// Who a connection is, in `hello`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CallerInfo {
+    pub kind: CallerKind,
+    pub perms: CallerPerms,
+    /// The team role from the link token (owner, admin, operator, viewer, guest…), for
+    /// show only.
+    pub role: Option<String>,
+    /// The person's (or service account's) name from the link token.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CallerKind {
+    /// The machine's own user: this computer, or over SSH.
+    Owner,
+    /// Someone through Raptr Cloud.
+    Link,
+}
+
+/// What a caller may do: permissions on every server (`machine`), on single servers, and
+/// on servers in a group (`group` in list_servers). `admin` is only ever in `machine`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CallerPerms {
+    pub machine: Vec<super::Permission>,
+    pub servers: BTreeMap<String, Vec<super::Permission>>,
+    pub groups: BTreeMap<String, Vec<super::Permission>>,
+    /// May do what protected servers keep for owners and admins (kill, delete, restore,
+    /// version changes).
+    pub protected: bool,
+}
+
+impl CallerPerms {
+    /// Whether `permission` is held on server `id` (in group `group`).
+    pub fn allows_on(&self, permission: super::Permission, id: &str, group: Option<&str>) -> bool {
+        self.machine.contains(&permission)
+            || (permission != super::Permission::Admin
+                && (self
+                    .servers
+                    .get(id)
+                    .is_some_and(|p| p.contains(&permission))
+                    || group
+                        .and_then(|g| self.groups.get(g))
+                        .is_some_and(|p| p.contains(&permission))))
+    }
+
+    /// Whether `permission` is held anywhere (`admin` only counts machine-wide).
+    pub fn anywhere(&self, permission: super::Permission) -> bool {
+        self.machine.contains(&permission)
+            || (permission != super::Permission::Admin
+                && self
+                    .servers
+                    .values()
+                    .chain(self.groups.values())
+                    .any(|p| p.contains(&permission)))
+    }
+}
+
+impl CallerInfo {
+    /// Whether this caller may call `method` somewhere: `admin` methods need it
+    /// machine-wide, the others anywhere, and `local_only` ones only the owner.
+    pub fn may_call(&self, method: &super::Method) -> bool {
+        if self.kind == CallerKind::Owner {
+            return true;
+        }
+        !method.local_only && self.perms.anywhere(method.needs_permission())
+    }
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -190,6 +278,9 @@ pub struct ServerSummary {
     pub players: Option<PlayerCount>,
     /// The sidebar group it's in, if any.
     pub group: Option<String>,
+    /// Kill, delete, restore and version changes are for owners and admins only, and
+    /// power actions through Raptr Cloud need a reason.
+    pub protected: bool,
 }
 
 /// A crash or failed install, explained.

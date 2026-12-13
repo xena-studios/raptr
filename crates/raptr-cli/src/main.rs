@@ -26,6 +26,10 @@ Usage:
                                   socket, schedules, sharing) until Ctrl-C. Refuses if the app
                                   or another `raptr serve` already runs.
   raptr mcp [--machine <id>]      The MCP server for AI tools: Claude Code, Codex, … (stdio)
+  raptr mcp --cloud <machine> --token-file <path> [--cloud-url <url>]
+                                  The same for a machine in a Raptr Cloud organisation,
+                                  with an API token (or RAPTR_CLOUD_TOKEN): its tools are
+                                  only what the token may do
   raptr proxy [--start]           Join stdin and stdout to this machine's engine, for
                                   `ssh <machine> raptr proxy` (--start starts it first)
   raptr update [--check]          Update this `raptr` to the newest release and restart
@@ -150,6 +154,20 @@ fn main() -> Result<()> {
     if matches!(command.as_str(), "version" | "--version" | "-V") {
         println!("raptr {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    if command == "mcp"
+        && let Some(cloud_machine) = take_value(&mut args, "--cloud")?
+    {
+        if machine.is_some() {
+            bail!("use --machine (over SSH) or --cloud (through Raptr Cloud), not both");
+        }
+        let token_file = take_value(&mut args, "--token-file")?;
+        let cloud_url = take_value(&mut args, "--cloud-url")?;
+        std::process::exit(mcp::run_cloud(
+            &cloud_machine,
+            token_file.as_deref(),
+            cloud_url.as_deref(),
+        ));
     }
     let paths = Paths::default_location()?;
 
