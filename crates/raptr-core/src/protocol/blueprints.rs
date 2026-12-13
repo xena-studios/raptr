@@ -23,6 +23,17 @@ pub struct BlueprintRepo {
 pub struct BlueprintServers {
     /// The blueprint's servers, by name.
     pub servers: Vec<String>,
+    /// Its plugins, by name: jars, which are code that runs wherever its servers run.
+    pub plugins: Vec<String>,
+    /// Its servers whose egg comes from the repo.
+    pub repo_eggs: Vec<String>,
+    /// Some of its servers type console commands once (`once`).
+    pub once: bool,
+    /// It's a folder on this computer (likely the user's own).
+    pub local: bool,
+    /// A container engine answers here: a blueprint the user doesn't trust runs its
+    /// servers in containers. Without one, making its servers needs trusted.
+    pub containers: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -44,6 +55,11 @@ pub struct BlueprintLinkParams {
     /// Sync before every start.
     #[serde(default)]
     pub sync_before_start: bool,
+    /// The user trusts this blueprint (theirs, or from someone they trust): it may sync
+    /// into a server that runs on this computer, where its plugins run as the user.
+    /// Only ever the user's own choice; never set it for them.
+    #[serde(default)]
+    pub trusted: bool,
     /// Must be true when an AI tool calls this. Ask the user first.
     #[serde(default)]
     pub confirm: bool,
@@ -73,6 +89,9 @@ pub struct BlueprintStatus {
     pub behind: bool,
     /// Dev mode: plugins come from your own builds, and changes sync by themselves.
     pub dev: bool,
+    /// The user trusts the blueprint: it may sync into a server on this computer, and
+    /// sync new commits by itself.
+    pub trusted: bool,
     /// The blueprint's databases this server uses, as of its last sync.
     pub databases: Vec<BlueprintDatabase>,
 }
@@ -197,8 +216,8 @@ pub struct BlueprintSecret {
 /// What a sync would do now.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct BlueprintPreview {
-    /// The commit a sync would use (a folder on this computer: its commit, "+ changes"
-    /// when it has uncommitted ones).
+    /// The commit a sync would use (a folder on this computer: its checked-out commit,
+    /// though its files are read as they are, uncommitted changes included).
     pub commit: String,
     pub subject: String,
     /// The last synced commit.
@@ -210,6 +229,14 @@ pub struct BlueprintPreview {
     pub settings: Vec<String>,
     /// Databases a sync makes, links, sets plugins up for and unlinks (never deletes).
     pub databases: Vec<BlueprintDbChange>,
+    /// Console commands the server runs once after this sync (new or changed since
+    /// they last ran).
+    pub once: Vec<String>,
+    /// The user trusts the blueprint.
+    pub trusted: bool,
+    /// The server runs on this computer, not in a container: the blueprint's jars and
+    /// plugins run as the user. Untrusted, it can't sync until it's trusted.
+    pub runs_here: bool,
 }
 
 /// One database change of a sync.
@@ -271,9 +298,21 @@ pub struct BlueprintSettings {
     /// Sync before every start.
     #[serde(default)]
     pub sync_before_start: Option<bool>,
-    /// What happens when its branch gets new commits.
+    /// What happens when its branch gets new commits (next_start only when trusted).
     #[serde(default)]
     pub auto: Option<BlueprintAuto>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintTrust {
+    /// The server's id, from list_servers.
+    pub id: String,
+    /// Trust its blueprint, or stop trusting it. Only ever the user's own choice.
+    pub trusted: bool,
+    /// Must be true when an AI tool calls this. Ask the user first.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -305,10 +344,14 @@ pub struct BlueprintSaved {
     pub files: Vec<String>,
     /// Plugins found on Modrinth and pinned in the lock ("viaversion 5.12.3").
     pub plugins: Vec<String>,
-    /// Jars nobody publishes, copied into the blueprint's jars/ folder.
+    /// Jars nobody publishes: left out, for the user to add (commit one and name it
+    /// with path, or give a url with its sha512).
     pub jars: Vec<String>,
     /// Secrets taken out, by name and where they were.
     pub secrets: Vec<String>,
+    /// Config files left out because Raptr couldn't read them to take secrets out (JSON
+    /// or XML it couldn't parse): add them yourself, without their secrets.
+    pub left_out: Vec<String>,
     /// The server now follows it.
     pub linked: bool,
 }
@@ -331,6 +374,11 @@ pub struct BlueprintCreate {
     /// The user read and accepted the servers' EULAs (Minecraft's).
     #[serde(default)]
     pub accept_eula: bool,
+    /// The user trusts this blueprint: its servers run as their server types prefer
+    /// (on this computer, usually). Otherwise they run in containers, and with no
+    /// container engine here, nothing is made. Only ever the user's own choice.
+    #[serde(default)]
+    pub trusted: bool,
     /// Must be true when an AI tool calls this. Ask the user first.
     #[serde(default)]
     pub confirm: bool,

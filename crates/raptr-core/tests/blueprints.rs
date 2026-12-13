@@ -70,7 +70,8 @@ fn a_server_links_previews_and_syncs_from_git() {
 
     assert_eq!(
         core.block_on(core.blueprint_servers(&url, None, None))
-            .unwrap(),
+            .unwrap()
+            .servers,
         ["game"]
     );
     let link = |server: &str| BlueprintLink {
@@ -85,6 +86,7 @@ fn a_server_links_previews_and_syncs_from_git() {
         auto: Default::default(),
         latest: None,
         dev: false,
+        trusted: true,
     };
     assert!(
         core.block_on(core.blueprint_link(&id, link("nope")))
@@ -155,7 +157,8 @@ fn a_server_links_previews_and_syncs_from_git() {
     // Sync before every start: the start syncs first.
     write(&repo, "server/files/motd.txt", "hello again\n");
     git(&repo, &["commit", "--quiet", "-am", "motd"]);
-    core.blueprint_settings(&id, Some(true), None).unwrap();
+    core.blueprint_settings(&id, Some(true), None, None)
+        .unwrap();
     core.start(&id).unwrap();
     let mut console = Vec::new();
     wait_for(&core, raptr_core::ServerState::Running, &mut console);
@@ -194,6 +197,7 @@ fn a_folder_on_this_computer_syncs_as_it_is() {
         auto: Default::default(),
         latest: None,
         dev: false,
+        trusted: true,
     };
     let preview = core.block_on(core.blueprint_link(&id, link)).unwrap();
     assert_eq!(preview.commit, "folder");
@@ -227,6 +231,7 @@ fn a_sync_that_breaks_the_server_is_undone() {
         auto: Default::default(),
         latest: None,
         dev: false,
+        trusted: true,
     };
     core.block_on(core.blueprint_link(&id, link)).unwrap();
     core.block_on(core.blueprint_sync(&id, vec![], false))
@@ -288,7 +293,9 @@ fn a_server_saves_as_a_blueprint_and_follows_it() {
     assert_eq!(props, "motd=Hi\nrcon.password=${SERVER_PASSWORD}\n");
     assert!(!out.join("server/files/eula.txt").exists());
     assert!(!out.join("server/files/world").exists());
-    assert!(out.join("jars/OurOwn.jar").is_file());
+    // A jar nobody publishes is left out, for the user to add.
+    assert!(!out.join("jars/OurOwn.jar").exists());
+    assert!(!text.contains("OurOwn"), "{text}");
     // Not empty any more: a second save there is refused.
     assert!(
         core.block_on(core.blueprint_save(&id, out.clone(), false, false))
@@ -340,6 +347,7 @@ fn releases_pins_promotion_and_new_commits() {
         auto: Default::default(),
         latest: None,
         dev: false,
+        trusted: true,
     };
     let preview = core
         .block_on(core.blueprint_link(&dev, link.clone()))
@@ -445,6 +453,7 @@ fn link_to(repo: &Path, server: &str) -> BlueprintLink {
         auto: Default::default(),
         latest: None,
         dev: false,
+        trusted: true,
     }
 }
 
@@ -681,6 +690,8 @@ PASSWORD = { ask = "The server's password" }
         preview.settings
     );
     assert!(!preview.settings.iter().any(|s| s.contains("odin")));
+    // The one-time commands are in the preview before they run.
+    assert_eq!(preview.once, ["say hello", "say again"]);
 
     let mut console = Vec::new();
     core.start(&id).unwrap();
@@ -726,4 +737,95 @@ PASSWORD = { ask = "The server's password" }
     );
     core.stop(&id).unwrap();
     wait_for(&core, raptr_core::ServerState::Offline, &mut console);
+}
+
+#[test]
+fn an_untrusted_blueprint_never_syncs_into_a_server_on_this_computer() {
+    let (dir, core, id) = setup();
+    let repo = dir.path().join("theirs");
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nfiles = { copy = \"files\" }\n",
+    );
+    write(&repo, "files/a.txt", "theirs\n");
+    let mut link = link_to(&repo, "game");
+    link.trusted = false;
+    let preview = core.block_on(core.blueprint_link(&id, link)).unwrap();
+    // The preview says so: it runs here, and isn't trusted.
+    assert!(preview.runs_here && !preview.trusted);
+    let err = core
+        .block_on(core.blueprint_sync(&id, vec![], false))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("isn't trusted"), "{err}");
+    assert!(!core.paths().server(&id).join("a.txt").exists());
+    // Syncing new commits by itself (no preview) is for trusted blueprints only.
+    assert!(
+        core.blueprint_settings(
+            &id,
+            None,
+            Some(raptr_core::model::AutoSync::NextStart),
+            None
+        )
+        .is_err()
+    );
+    assert!(core.blueprint_dev(&id, true).is_err());
+
+    // Trusted, it syncs.
+    core.blueprint_settings(&id, None, None, Some(true))
+        .unwrap();
+    core.block_on(core.blueprint_sync(&id, vec![], false))
+        .unwrap();
+    assert!(core.paths().server(&id).join("a.txt").exists());
+}
+
+#[test]
+fn a_sync_that_fails_halfway_is_put_back() {
+    let (dir, core, id) = setup();
+    let repo = dir.path().join("checkout");
+    // `a` is a file, then `a/b` can't be written under it: the sync fails halfway.
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nfiles = { copy = [{ file = \"x\", into = \"a\" }, { file = \"y\", into = \"a/b\" }] }\n",
+    );
+    write(&repo, "x", "x\n");
+    write(&repo, "y", "y\n");
+    core.block_on(core.blueprint_link(&id, link_to(&repo, "game")))
+        .unwrap();
+    let err = core.block_on(core.blueprint_sync(&id, vec![], false));
+    assert!(err.is_err(), "{err:?}");
+    // Nothing of it is left, and it isn't marked synced.
+    assert!(!core.paths().server(&id).join("a").exists());
+    assert!(
+        core.server(&id)
+            .unwrap()
+            .config
+            .blueprint
+            .unwrap()
+            .synced
+            .is_none()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_folder_in_a_checkout_cant_lead_out_of_it() {
+    let (dir, core, id) = setup();
+    let outside = dir.path().join("outside");
+    write(&outside, "secret.txt", "not the blueprint's\n");
+    let repo = dir.path().join("checkout");
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nfiles = { copy = [{ file = \"link/secret.txt\", into = \"secret.txt\" }] }\n",
+    );
+    std::os::unix::fs::symlink(&outside, repo.join("link")).unwrap();
+    let err = core
+        .block_on(core.blueprint_link(&id, link_to(&repo, "game")))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("outside the repo"), "{err}");
+    assert!(!core.paths().server(&id).join("secret.txt").exists());
 }

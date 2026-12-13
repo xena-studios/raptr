@@ -956,12 +956,12 @@ pub static METHODS: &[Method] = &[
     method::<NoParams, Done>("crash_dismiss", "Stop showing the crash notice.").not_a_tool(),
     method::<BlueprintRepo, BlueprintServers>(
         "blueprint_servers",
-        "The servers in a blueprint: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Fetches the repo.",
+        "What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, and whether its servers could run in containers here. Fetches the repo.",
     )
     .read_only(),
     method::<BlueprintLinkParams, BlueprintPreview>(
         "blueprint_link",
-        "Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm.",
+        "Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm. A server on this computer only syncs from a blueprint the user trusts (trusted, their own choice).",
     )
     .ask_first(),
     method::<ServerId, Done>("blueprint_unlink", "Stop syncing a server from its blueprint. Its files stay as they are."),
@@ -979,7 +979,7 @@ pub static METHODS: &[Method] = &[
     method::<BlueprintSecretSet, Done>("blueprint_secret_set", "Set one of a linked server's secrets (kept out of Git and out of the server's settings file).").not_a_tool(),
     method::<BlueprintSave, BlueprintSaved>(
         "blueprint_save",
-        "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
+        "Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. Jars nobody publishes are left out and listed for the user to add. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<ServerId, Vec<BlueprintRelease>>(
@@ -997,7 +997,7 @@ pub static METHODS: &[Method] = &[
     ),
     method::<BlueprintCreate, BlueprintCreated>(
         "blueprint_create",
-        "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Eggs from the repo run in containers. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
+        "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Show the user what blueprint_servers says it brings first. Unless the user trusts the blueprint (trusted, their own choice), its servers run in containers; with no container engine, nothing is made. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
     )
     .ask_first(),
     method::<ServerId, Vec<BlueprintPeer>>(
@@ -1014,7 +1014,12 @@ pub static METHODS: &[Method] = &[
         "blueprint_dev",
         "Dev mode for a server linked to a blueprint in a folder on this computer: its plugins come from your own builds (their dev paths), and a change to them or the blueprint's files syncs by itself (restarting it when it runs).",
     ),
-    method::<BlueprintSettings, BlueprintStatus>("blueprint_settings", "Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start)."),
+    method::<BlueprintSettings, BlueprintStatus>("blueprint_settings", "Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only)."),
+    method::<BlueprintTrust, BlueprintStatus>(
+        "blueprint_trust",
+        "Trust a linked server's blueprint, or stop trusting it: a trusted blueprint can sync into a server on this computer (where its plugins run as the user) and sync new commits by itself. Only the user's own choice: ask first and pass confirm.",
+    )
+    .ask_first(),
 ];
 
 /// A method by name.

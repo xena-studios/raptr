@@ -8,8 +8,10 @@ their plugins (pinned to exact files) and the secrets they need. Link a server t
 Raptr keeps the server in line with it: you see every change before it happens, and a
 change that stops the server starting is undone by itself.
 
-Raptr never runs anything from a blueprint's repo. Everything is declared, so linking
-someone else's blueprint can't run their scripts on your computer.
+Raptr never runs a blueprint's scripts: no install scripts, no Git hooks. But its jars
+and plugins are code, and they run wherever its servers run. So a blueprint you don't
+trust runs its servers in containers, and only a blueprint you trust can sync into a
+server that runs on this computer (see [Trust](#trust)).
 
 ## Start from a server you have
 
@@ -20,7 +22,11 @@ a new folder:
 - `raptr-blueprint.lock`: each plugin pinned to an exact file and checksum.
 - `server/files/`: its config files. Passwords, tokens and keys are taken out and become
   `${NAME}` in `.tmpl` files; their values stay in Raptr.
-- `jars/`: plugins nobody publishes, copied as they are.
+- Plugins nobody publishes are left out and listed, for you to add (commit the jar and
+  name it with `path`, or give a `url` with its `sha512`).
+
+JSON and XML configs are read whole to take secrets out; one Raptr can't read is left
+out and listed, rather than kept with a password in it.
 
 Put the folder in Git (`git init`, then push it to GitHub) to share it or keep its history.
 
@@ -40,10 +46,28 @@ Each sync:
    files someone changed on the server since the last sync (kept unless you tick them);
 3. writes it, keeping a copy of what it replaces;
 4. if the server was running, restarts it and waits for it to start (and for its `check`
-   lines). If it doesn't, everything is put back and it runs as before.
+   lines). If it doesn't, everything is put back and it runs as before. A sync that fails
+   while it's being written is put back too. A stopped server is checked at its next
+   start: if its `check` lines don't come, Raptr says so and marks the sync failed, and you
+   can roll back from **History**.
 
 A server can also **sync before every start**, and when its branch gets new commits
-(Raptr looks every 10 minutes) it can let you know, or sync at its next start.
+(Raptr looks every 10 minutes) it can let you know, or, for a blueprint you trust, sync at
+its next start.
+
+### Trust
+
+A blueprint's jars and plugins are code. Each link has **I trust this blueprint**, off by
+default (on for a folder on this computer, and for a blueprint you saved yourself):
+
+- **From a blueprint…** shows what it brings first. Untrusted, its servers run in
+  containers; with no container engine running, they're only made once you trust it.
+- A server that runs on this computer only syncs from a blueprint you trust. The preview
+  says so.
+- Only a trusted blueprint can sync new commits by itself or use dev mode, because those
+  skip the preview.
+
+Trust your own blueprints, and other people's only when you'd run their plugins anyway.
 
 **History** lists every sync. **Roll back** pins the server to an earlier one; **Use what
 … runs** pins it to exactly what another server (say, your test server) last ran.
@@ -60,9 +84,10 @@ grouped under its name, with free ports. Servers following the same blueprint ar
   its backends without hard-coded ports;
 - a generated secret (`FORWARDING_SECRET = { generate = true }`) is the same on all of them;
 - **Start all**, **Stop all**, **Restart all** and **Sync all** go one server at a time,
-  in the order `after` gives (stopping in reverse), each waiting for the one before;
-- with `[network] proxy = "proxy"` and `fallback = "limbo"`, a server restarting for a sync
-  first has its players sent to the fallback through the proxy.
+  in the order `after` gives (stopping in reverse), each waiting for the one before to
+  start and pass its `check`;
+- with `[network] proxy = "proxy"` and `fallback = "limbo"`, a server restarting (for
+  **Restart all** or a sync) first has its players sent to the fallback through the proxy.
 
 ```toml
 [network]
@@ -126,7 +151,8 @@ databases = ["luckperms"]
 
 ## Dev mode
 
-Link a server to your own checkout (a folder on this computer) and turn on **Dev mode**:
+Link a server to your own checkout (a folder on this computer), trust it, and turn on
+**Dev mode**:
 plugins come from where your build writes them (each plugin's `dev` path), and when a
 build finishes, or you change a config in the blueprint, Raptr syncs the server by itself,
 restarting it if it runs.
@@ -191,8 +217,11 @@ Editors that read `#:schema` (VS Code with Even Better TOML, IntelliJ) complete 
 - **`seed`**: written only when missing, then left to the server (maps, first configs).
 - **`remove`**: files removed once, for moving a hand-made server over.
 
-A file ending in `.tmpl` is filled in from the server's secrets and settings: `${NAME}`,
-or `${NAME:-default}`, and its databases' details: `{{db.luckperms.password}}`. What Raptr put in, it owns: a file that leaves the blueprint leaves
+A file ending in `.tmpl` is filled in from what the blueprint declares for the server: its
+`variables` and `secrets` as `${NAME}` (or `${NAME:-default}`; an optional secret left
+unset is empty), its `databases`' details as `{{db.luckperms.password}}`, and
+`${SERVER_NAME}`, `${PORT}`, `${MEMORY}` and the network's `${servers.*}`. Values go in
+as they are, with no escaping, so quote them as the file's format needs. What Raptr put in, it owns: a file that leaves the blueprint leaves
 the server. Worlds, logs and plugin data are never touched.
 
 ### Plugins
@@ -202,9 +231,13 @@ One source each: `modrinth`, `hangar`, `geysermc`, `url` (with `sha512`), `githu
 of a `.zip` or `.tar.gz`; `dir` puts it somewhere other than the plugin folder; `replaces`
 cleans up older names.
 
-`raptr-blueprint.lock` pins Modrinth, Hangar, GeyserMC and URL plugins. Update it in the app,
-or with `raptr blueprint lock --update`, and commit it. GitHub plugins follow the synced
-commit and need a GitHub sign-in for Actions artifacts (`gh auth login` or `GITHUB_TOKEN`).
+`raptr-blueprint.lock` pins Modrinth, Hangar, GeyserMC and URL plugins, each with its
+checksum (one without is refused). Update it in the app, or with
+`raptr blueprint lock --update`, and commit it. GitHub plugins follow the synced commit and
+need a GitHub sign-in for Actions artifacts (`gh auth login` or `GITHUB_TOKEN`): an artifact
+comes from a push run for that commit (or, from another repo, its default branch), never a
+pull request's. The file each one gave is kept with the sync, so rolling back gets the same
+file again.
 
 ## Other games
 
@@ -225,7 +258,7 @@ Blueprints work with every egg, not only Minecraft:
 
 `once = "setup.txt"` types each line of a file into the server's console the first time it
 runs with it (lines starting with `#` are skipped): ranks, permissions, a first world
-border. A changed file runs again, once.
+border. A changed file runs again, once. The sync's preview lists the commands it will run.
 
 ## In CI
 

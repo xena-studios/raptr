@@ -7484,7 +7484,7 @@ export interface CrashDismissResult {
   message: string;
 }
 
-/** The servers in a blueprint: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Fetches the repo. */
+/** What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, and whether its servers could run in containers here. Fetches the repo. */
 export interface BlueprintServersParams {
   /**
    * A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on
@@ -7507,9 +7507,30 @@ export interface BlueprintServersResult {
    * The blueprint's servers, by name.
    */
   servers: string[];
+  /**
+   * Its plugins, by name: jars, which are code that runs wherever its servers run.
+   */
+  plugins: string[];
+  /**
+   * Its servers whose egg comes from the repo.
+   */
+  repo_eggs: string[];
+  /**
+   * Some of its servers type console commands once (`once`).
+   */
+  once: boolean;
+  /**
+   * It's a folder on this computer (likely the user's own).
+   */
+  local: boolean;
+  /**
+   * A container engine answers here: a blueprint the user doesn't trust runs its
+   * servers in containers. Without one, making its servers needs trusted.
+   */
+  containers: boolean;
 }
 
-/** Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm. */
+/** Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm. A server on this computer only syncs from a blueprint the user trusts (trusted, their own choice). */
 export interface BlueprintLinkParams {
   /**
    * The server's id, from list_servers.
@@ -7537,6 +7558,12 @@ export interface BlueprintLinkParams {
    */
   sync_before_start?: boolean;
   /**
+   * The user trusts this blueprint (theirs, or from someone they trust): it may sync
+   * into a server that runs on this computer, where its plugins run as the user.
+   * Only ever the user's own choice; never set it for them.
+   */
+  trusted?: boolean;
+  /**
    * Must be true when an AI tool calls this. Ask the user first.
    */
   confirm?: boolean;
@@ -7547,8 +7574,8 @@ export interface BlueprintLinkParams {
  */
 export interface BlueprintLinkResult {
   /**
-   * The commit a sync would use (a folder on this computer: its commit, "+ changes"
-   * when it has uncommitted ones).
+   * The commit a sync would use (a folder on this computer: its checked-out commit,
+   * though its files are read as they are, uncommitted changes included).
    */
   commit: string;
   subject: string;
@@ -7620,6 +7647,20 @@ export interface BlueprintLinkResult {
      */
     text: string;
   }[];
+  /**
+   * Console commands the server runs once after this sync (new or changed since
+   * they last ran).
+   */
+  once: string[];
+  /**
+   * The user trusts the blueprint.
+   */
+  trusted: boolean;
+  /**
+   * The server runs on this computer, not in a container: the blueprint's jars and
+   * plugins run as the user. Untrusted, it can't sync until it's trusted.
+   */
+  runs_here: boolean;
 }
 
 /** Stop syncing a server from its blueprint. Its files stay as they are. */
@@ -7694,6 +7735,11 @@ export interface BlueprintStatusResult {
    */
   dev: boolean;
   /**
+   * The user trusts the blueprint: it may sync into a server on this computer, and
+   * sync new commits by itself.
+   */
+  trusted: boolean;
+  /**
    * The blueprint's databases this server uses, as of its last sync.
    *
    * Items: One of the blueprint's databases a linked server uses.
@@ -7739,8 +7785,8 @@ export interface BlueprintPreviewParams {
  */
 export interface BlueprintPreviewResult {
   /**
-   * The commit a sync would use (a folder on this computer: its commit, "+ changes"
-   * when it has uncommitted ones).
+   * The commit a sync would use (a folder on this computer: its checked-out commit,
+   * though its files are read as they are, uncommitted changes included).
    */
   commit: string;
   subject: string;
@@ -7812,6 +7858,20 @@ export interface BlueprintPreviewResult {
      */
     text: string;
   }[];
+  /**
+   * Console commands the server runs once after this sync (new or changed since
+   * they last ran).
+   */
+  once: string[];
+  /**
+   * The user trusts the blueprint.
+   */
+  trusted: boolean;
+  /**
+   * The server runs on this computer, not in a container: the blueprint's jars and
+   * plugins run as the user. Untrusted, it can't sync until it's trusted.
+   */
+  runs_here: boolean;
 }
 
 /** Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first and pass confirm. */
@@ -7871,7 +7931,7 @@ export interface BlueprintSecretSetResult {
   message: string;
 }
 
-/** Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm. */
+/** Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. Jars nobody publishes are left out and listed for the user to add. With link, the server then follows it. Writes files on this computer: ask the user first and pass confirm. */
 export interface BlueprintSaveParams {
   /**
    * The server's id, from list_servers.
@@ -7914,13 +7974,19 @@ export interface BlueprintSaveResult {
    */
   plugins: string[];
   /**
-   * Jars nobody publishes, copied into the blueprint's jars/ folder.
+   * Jars nobody publishes: left out, for the user to add (commit one and name it
+   * with path, or give a url with its sha512).
    */
   jars: string[];
   /**
    * Secrets taken out, by name and where they were.
    */
   secrets: string[];
+  /**
+   * Config files left out because Raptr couldn't read them to take secrets out (JSON
+   * or XML it couldn't parse): add them yourself, without their secrets.
+   */
+  left_out: string[];
   /**
    * The server now follows it.
    */
@@ -8018,6 +8084,11 @@ export interface BlueprintPinResult {
    */
   dev: boolean;
   /**
+   * The user trusts the blueprint: it may sync into a server on this computer, and
+   * sync new commits by itself.
+   */
+  trusted: boolean;
+  /**
    * The blueprint's databases this server uses, as of its last sync.
    *
    * Items: One of the blueprint's databases a linked server uses.
@@ -8111,6 +8182,11 @@ export interface BlueprintPromoteResult {
    */
   dev: boolean;
   /**
+   * The user trusts the blueprint: it may sync into a server on this computer, and
+   * sync new commits by itself.
+   */
+  trusted: boolean;
+  /**
    * The blueprint's databases this server uses, as of its last sync.
    *
    * Items: One of the blueprint's databases a linked server uses.
@@ -8143,7 +8219,7 @@ export interface BlueprintPromoteResult {
   }[];
 }
 
-/** Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Eggs from the repo run in containers. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm. */
+/** Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Show the user what blueprint_servers says it brings first. Unless the user trusts the blueprint (trusted, their own choice), its servers run in containers; with no container engine, nothing is made. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm. */
 export interface BlueprintCreateParams {
   /**
    * A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on
@@ -8166,6 +8242,12 @@ export interface BlueprintCreateParams {
    * The user read and accepted the servers' EULAs (Minecraft's).
    */
   accept_eula?: boolean;
+  /**
+   * The user trusts this blueprint: its servers run as their server types prefer
+   * (on this computer, usually). Otherwise they run in containers, and with no
+   * container engine here, nothing is made. Only ever the user's own choice.
+   */
+  trusted?: boolean;
   /**
    * Must be true when an AI tool calls this. Ask the user first.
    */
@@ -8290,6 +8372,11 @@ export interface BlueprintDevResult {
    */
   dev: boolean;
   /**
+   * The user trusts the blueprint: it may sync into a server on this computer, and
+   * sync new commits by itself.
+   */
+  trusted: boolean;
+  /**
    * The blueprint's databases this server uses, as of its last sync.
    *
    * Items: One of the blueprint's databases a linked server uses.
@@ -8322,7 +8409,7 @@ export interface BlueprintDevResult {
   }[];
 }
 
-/** Change how a linked server syncs: before every start, and what it does when its branch gets new commits (off, notify, or sync at the next start). */
+/** Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only). */
 export interface BlueprintSettingsParams {
   /**
    * The server's id, from list_servers.
@@ -8333,7 +8420,7 @@ export interface BlueprintSettingsParams {
    */
   sync_before_start?: boolean | null;
   /**
-   * What happens when its branch gets new commits.
+   * What happens when its branch gets new commits (next_start only when trusted).
    */
   auto?: ("off" | "notify" | "next_start") | null;
 }
@@ -8386,6 +8473,113 @@ export interface BlueprintSettingsResult {
    * Dev mode: plugins come from your own builds, and changes sync by themselves.
    */
   dev: boolean;
+  /**
+   * The user trusts the blueprint: it may sync into a server on this computer, and
+   * sync new commits by itself.
+   */
+  trusted: boolean;
+  /**
+   * The blueprint's databases this server uses, as of its last sync.
+   *
+   * Items: One of the blueprint's databases a linked server uses.
+   */
+  databases: {
+    /**
+     * Its label in the blueprint and on the server (`luckperms`).
+     */
+    label: string;
+    /**
+     * The database's id (`mariadb/anchoredsmp_luckperms`), as databases_list has it.
+     */
+    database: string;
+    /**
+     * Its name in its host.
+     */
+    name: string;
+    /**
+     * "MariaDB".
+     */
+    engine: string;
+    /**
+     * Plugins set up to use it on this server.
+     */
+    plugins: string[];
+    /**
+     * The other servers here using it.
+     */
+    shared_with: string[];
+  }[];
+}
+
+/** Trust a linked server's blueprint, or stop trusting it: a trusted blueprint can sync into a server on this computer (where its plugins run as the user) and sync new commits by itself. Only the user's own choice: ask first and pass confirm. */
+export interface BlueprintTrustParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Trust its blueprint, or stop trusting it. Only ever the user's own choice.
+   */
+  trusted: boolean;
+  /**
+   * Must be true when an AI tool calls this. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+/**
+ * A server's link to its blueprint.
+ */
+export interface BlueprintTrustResult {
+  /**
+   * Not linked: everything else is empty.
+   */
+  linked: boolean;
+  repo: string | null;
+  ref: string | null;
+  path: string | null;
+  server: string | null;
+  sync_before_start: boolean;
+  /**
+   * A sync asked for while it ran, done at its next start.
+   */
+  sync_at_next_start: boolean;
+  /**
+   * The last sync's commit, its first line and when.
+   */
+  synced: {
+    commit: string;
+    subject: string;
+    /**
+     * RFC 3339.
+     */
+    at: string;
+  } | null;
+  /**
+   * Pinned to this commit; otherwise it follows its branch.
+   */
+  pinned: string | null;
+  /**
+   * What happens when its branch gets new commits.
+   */
+  auto: "off" | "notify" | "next_start";
+  /**
+   * The newest commit on its branch when Raptr last looked (every 10 minutes).
+   */
+  latest: string | null;
+  /**
+   * Its branch has a commit it hasn't synced.
+   */
+  behind: boolean;
+  /**
+   * Dev mode: plugins come from your own builds, and changes sync by themselves.
+   */
+  dev: boolean;
+  /**
+   * The user trusts the blueprint: it may sync into a server on this computer, and
+   * sync new commits by itself.
+   */
+  trusted: boolean;
   /**
    * The blueprint's databases this server uses, as of its last sync.
    *
@@ -8874,8 +9068,9 @@ export interface Methods {
   blueprint_network_power: { params: BlueprintNetworkPowerParams; result: BlueprintNetworkPowerResult; readOnly: false; destructive: false };
   blueprint_dev: { params: BlueprintDevParams; result: BlueprintDevResult; readOnly: false; destructive: false };
   blueprint_settings: { params: BlueprintSettingsParams; result: BlueprintSettingsResult; readOnly: false; destructive: false };
+  blueprint_trust: { params: BlueprintTrustParams; result: BlueprintTrustResult; readOnly: false; destructive: false };
 }
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_documents","database_document_save","database_document_delete","database_find","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_documents","database_document_save","database_document_delete","database_find","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings","blueprint_trust"] as const satisfies readonly MethodName[];

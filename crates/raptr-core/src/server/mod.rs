@@ -387,6 +387,11 @@ impl Core {
             .spawn(crate::schedules::scheduler(inner.clone()));
         self.runtime.spawn(blueprint::watcher(inner.clone()));
         self.runtime.spawn(blueprint::dev_watcher(inner.clone()));
+        // Router forwards left from a Raptr that didn't get to take them away.
+        if lock(&inner.servers).values().any(|e| e.config.upnp) {
+            self.runtime
+                .spawn(crate::integrations::network::clean_stale());
+        }
         // Database hosts' daily dumps (it does nothing while there are none).
         let _guard = self.runtime.enter();
         crate::databases::dumps::ensure_schedule(inner);
@@ -561,6 +566,15 @@ impl Core {
         }
         self.inner.playit.shutdown();
         self.inner.awake.release();
+        // The router forwards this Raptr made go too (a stopped server's are being taken
+        // away already, in the background, which quitting would cut short).
+        let rt = self.inner.rt.clone();
+        let _ = std::thread::spawn(move || {
+            rt.block_on(crate::integrations::network::unforward_all(
+                Duration::from_secs(3),
+            ))
+        })
+        .join();
         // Give killed processes a moment to be reaped.
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < deadline && self.running_count() > 0 {

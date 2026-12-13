@@ -304,14 +304,38 @@ async fn edit_files(
         Action::Ban => (BANS_FILE, true),
         Action::Unban => (BANS_FILE, false),
     };
-    let text = inner.server_text(id, file)?;
     let what = match action {
         Action::WhitelistAdd | Action::WhitelistRemove => format!("on the {word}"),
         Action::Op | Action::Deop => "an operator".to_string(),
         _ => "banned".to_string(),
     };
 
-    if !adding {
+    // The Mojang lookup first (it can take seconds), outside the lock.
+    let mut resolved = None;
+    if adding {
+        if mc::has(&inner.server_text(id, file)?, name) {
+            return Ok(Reply::new(
+                Outcome::Unchanged,
+                format!("{name} is already {what}."),
+            ));
+        }
+        resolved = Some(match edition {
+            Edition::Java => resolve(inner, id, name).await?,
+            Edition::Bedrock => (name.to_string(), String::new()),
+        });
+    }
+
+    // Then read, change and write the file in one go, with no other edit in between,
+    // and only while the server is still stopped (it rewrites these files itself).
+    let _edit = lock(&PLAYER_EDITS);
+    if !matches!(inner.live(id)?, Live::Stopped) {
+        return Err(Error::InvalidState(
+            "The server started meanwhile. Try again: Raptr types the command now.".into(),
+        ));
+    }
+    let text = inner.server_text(id, file)?;
+
+    let Some((name, uuid)) = resolved else {
         let (new, was_there) = mc::without(&text, name)?;
         if !was_there {
             return Ok(Reply::new(
@@ -326,18 +350,14 @@ async fn edit_files(
             _ => format!("Unbanned {name}."),
         };
         return Ok(Reply::new(Outcome::Done, message));
-    }
+    };
 
-    if mc::has(&text, name) {
+    if mc::has(&text, &name) {
         return Ok(Reply::new(
             Outcome::Unchanged,
             format!("{name} is already {what}."),
         ));
     }
-    let (name, uuid) = match edition {
-        Edition::Java => resolve(inner, id, name).await?,
-        Edition::Bedrock => (name.to_string(), String::new()),
-    };
     let (entry, message) = match action {
         Action::WhitelistAdd => (
             mc::whitelist_entry(edition, &name, Some(&uuid)),
@@ -363,11 +383,24 @@ async fn edit_files(
     Ok(Reply::new(Outcome::Done, message))
 }
 
+/// Held while a stopped server's player list is read, changed and written, so two
+/// edits can't both start from the same file and lose one. Only held for that moment
+/// (never across the Mojang lookup), so one lock for every server is enough.
+static PLAYER_EDITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A Java player's name as spelled and UUID: from Mojang when the server checks
-/// accounts, else the offline-mode UUID the server would give them.
+/// accounts (itself, or through a proxy that forwards them), else the offline-mode UUID
+/// the server would give them.
 async fn resolve(inner: &Arc<Inner>, id: &str, name: &str) -> Result<(String, String)> {
     let properties = inner.server_text(id, "server.properties")?;
-    if property(&properties, "online-mode").is_some_and(|v| v == "false") {
+    let read = |file: &str| inner.server_text(id, file).unwrap_or_default();
+    if property(&properties, "online-mode").is_some_and(|v| v == "false")
+        && !behind_proxy(
+            &read("config/paper-global.yml"),
+            &read("paper.yml"),
+            &read("spigot.yml"),
+        )
+    {
         return Ok((name.to_string(), mc::offline_uuid(name)));
     }
     let cache: &Path = &inner.paths.root().join("cache").join("players.json");
@@ -379,5 +412,52 @@ async fn resolve(inner: &Arc<Inner>, id: &str, name: &str) -> Result<(String, St
         Err(e) => Err(Error::InvalidState(format!(
             "Couldn't look {name} up with Mojang ({e}). Start the server and try again: it looks names up itself."
         ))),
+    }
+}
+
+/// The server has `online-mode=false` only because a proxy in front of it checks
+/// accounts and forwards them (Velocity's modern forwarding, or BungeeCord's), so its
+/// players have their real Mojang UUIDs. `paper_global` is `config/paper-global.yml`,
+/// `paper_legacy` the old `paper.yml`, `spigot` is `spigot.yml`.
+fn behind_proxy(paper_global: &str, paper_legacy: &str, spigot: &str) -> bool {
+    let at = |text: &str, path: &[&str]| -> bool {
+        let Ok(mut v) = serde_norway::from_str::<serde_norway::Value>(text) else {
+            return false;
+        };
+        for key in path {
+            match v.get(*key) {
+                Some(next) => v = next.clone(),
+                None => return false,
+            }
+        }
+        v.as_bool() == Some(true)
+    };
+    at(paper_global, &["proxies", "velocity", "enabled"])
+        || at(paper_legacy, &["settings", "velocity-support", "enabled"])
+        || at(spigot, &["settings", "bungeecord"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::behind_proxy;
+
+    #[test]
+    fn a_server_behind_a_forwarding_proxy_is_known() {
+        assert!(!behind_proxy("", "", ""));
+        assert!(!behind_proxy("not: [yaml", "", ""));
+        let velocity = "proxies:\n  velocity:\n    enabled: true\n    online-mode: true\n";
+        assert!(behind_proxy(velocity, "", ""));
+        assert!(!behind_proxy(
+            &velocity.replace("true\n    online", "false\n    online"),
+            "",
+            ""
+        ));
+        assert!(behind_proxy("", "", "settings:\n  bungeecord: true\n"));
+        assert!(!behind_proxy("", "", "settings:\n  bungeecord: false\n"));
+        assert!(behind_proxy(
+            "",
+            "settings:\n  velocity-support:\n    enabled: true\n",
+            ""
+        ));
     }
 }

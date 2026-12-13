@@ -90,6 +90,7 @@ async fn plan_for(
             dev: false,
             take: take.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>(),
             values: Some(&values),
+            known: Default::default(),
         },
     )
     .await
@@ -288,6 +289,7 @@ fn missing_values_are_all_named() {
                 dev: false,
                 take: BTreeSet::new(),
                 values: Some(&none),
+                known: Default::default(),
             },
         ))
         .unwrap_err()

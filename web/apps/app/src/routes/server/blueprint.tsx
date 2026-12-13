@@ -15,7 +15,9 @@ import {
   PencilLine,
   Plus,
   Puzzle,
+  ShieldAlert,
   SlidersHorizontal,
+  Terminal,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
@@ -67,7 +69,10 @@ export function useBlueprint(id: string) {
 export function hasChanges(p: Preview | undefined): boolean {
   return (
     !!p &&
-    (p.changes.length > 0 || p.settings.length > 0 || p.databases.some((d) => d.kind !== "keep"))
+    (p.changes.length > 0 ||
+      p.settings.length > 0 ||
+      p.once.length > 0 ||
+      p.databases.some((d) => d.kind !== "keep"))
   );
 }
 
@@ -76,7 +81,7 @@ export function missingSecrets(p: Preview | undefined): Secret[] {
   return p?.secrets.filter((s) => !s.set && !s.optional && !s.generate) ?? [];
 }
 
-/** "a1b2c3d", or "a1b2c3d + changes" for a folder with uncommitted ones. */
+/** "a1b2c3d" for a commit; other words ("folder") as they are. */
 export function shortCommit(commit: string): string {
   return commit.replace(/^([0-9a-f]{7})[0-9a-f]+/i, "$1");
 }
@@ -210,7 +215,8 @@ export function SyncDialog({
   const p = preview.data;
   const missing = missingSecrets(p);
   const changed = hasChanges(p);
-  const blocked = missing.length > 0 || sync.isPending;
+  // Not trusted, it never syncs into a server on this computer.
+  const blocked = missing.length > 0 || sync.isPending || (!!p && p.runs_here && !p.trusted);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -318,8 +324,32 @@ function PreviewBody({
       </div>
     );
 
+  const code = p.changes.some((c) => c.from === "plugin" && c.change !== "remove");
   return (
     <div className="flex flex-col gap-5 pb-1">
+      {p.runs_here && !p.trusted ? (
+        <div className="flex flex-col gap-1 rounded-lg border border-warn/40 bg-warn-wash p-3">
+          <p className="flex items-center gap-2 text-sm font-medium text-warn-text">
+            <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+            Trust this blueprint to sync it
+          </p>
+          <p className="text-xs text-pretty text-muted-foreground">
+            It can run code (jars and plugins) on this computer, as you, because this server runs
+            here and not in a container. If it's yours, or from someone you trust, turn on “I trust
+            this blueprint” in Settings → Blueprint.
+          </p>
+        </div>
+      ) : (
+        code && (
+          <p className="flex items-start gap-2 text-xs text-pretty text-muted-foreground">
+            <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+            {p.runs_here
+              ? "Its jars and plugins are code, and run on this computer as you."
+              : "Its jars and plugins are code, and run in this server's container."}
+          </p>
+        )
+      )}
+
       {missing.length > 0 && (
         <div className="flex flex-col gap-3 rounded-lg border border-warn/40 bg-warn-wash p-3">
           <p className="flex items-center gap-2 text-sm font-medium text-warn-text">
@@ -337,6 +367,19 @@ function PreviewBody({
           {p.settings.map((s) => (
             <Line key={s} icon={SlidersHorizontal} tile="bg-muted text-muted-foreground">
               {s}
+            </Line>
+          ))}
+        </Group>
+      )}
+
+      {p.once.length > 0 && (
+        <Group
+          title="Console commands, once"
+          help="Typed into its console the next time it runs, then never again."
+        >
+          {[...new Set(p.once)].map((c) => (
+            <Line key={c} icon={Terminal} tile="bg-muted text-muted-foreground">
+              <span className="font-mono text-xs break-all">{c}</span>
             </Line>
           ))}
         </Group>

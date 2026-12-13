@@ -268,6 +268,7 @@ fn apply_cmd(
             dev: false,
             take,
             values: Some(&values),
+            known: Default::default(),
         },
     ))?;
     for c in &plan.changes {
@@ -354,10 +355,15 @@ fn init(id: &str, folder: &Path, link: bool, overlays: bool) -> Result<()> {
         println!("  plugin {p} (pinned)");
     }
     for j in &saved.jars {
-        println!("  jar {j} (copied: not on Modrinth)");
+        println!(
+            "  jar {j} left out (not on Modrinth): commit it and name it with path, or give a url with sha512"
+        );
     }
     for s in &saved.secrets {
         println!("  secret {s}");
+    }
+    for f in &saved.left_out {
+        println!("  {f} left out (couldn't read it to take secrets out)");
     }
     if saved.linked {
         println!("{id} now follows it.");
@@ -513,6 +519,7 @@ fn test(
                     dev: false,
                     take: BTreeSet::new(),
                     values: Some(&values),
+                    known: Default::default(),
                 },
             ))?;
             apply::apply(&plan, &folder, None)?;

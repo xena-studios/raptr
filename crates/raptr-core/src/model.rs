@@ -123,6 +123,11 @@ pub struct BlueprintLink {
     /// (`dev` paths), and a change syncs by itself.
     #[serde(default)]
     pub dev: bool,
+    /// The user trusts this blueprint (theirs, or from someone they trust): its plugins
+    /// may run on this computer rather than in a container, and it may sync new commits
+    /// by itself. Off by default.
+    #[serde(default)]
+    pub trusted: bool,
 }
 
 /// What a linked server does about new commits on its branch.
