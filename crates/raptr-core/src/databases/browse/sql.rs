@@ -8,6 +8,12 @@
 //! What keeps it in bounds is how it runs (see `run`): the client as `nobody`, never
 //! reading PostgreSQL's SQL as a script, and read-only queries as the read-only user.
 //!
+//! MariaDB's `DELIMITER` lines are understood as its client reads them: a line that
+//! starts a statement with `DELIMITER <text>` sets what ends the statements after it
+//! (`//`, `$$`), so procedures, functions and triggers with `;` inside can be run. They
+//! never reach the client as written: `run` sends each statement with a delimiter of its
+//! own. PostgreSQL's dollar-quoted bodies (`$$ … $$`, `$tag$ … $tag$`) are one string.
+//!
 //! The checks:
 //! - Never the client's own commands (`\…`, MariaDB's `use`, `connect`, `source`…): the
 //!   SQL goes through the engine's client in its container, and those reach outside the
@@ -31,42 +37,117 @@ pub struct Statement {
     pub run_comment: bool,
 }
 
+/// Whether the engine's client runs what's in `/*! … */` comments as SQL (MariaDB's,
+/// and the other MySQL-protocol engines').
+pub fn runs_comments(engine: DbEngine) -> bool {
+    match engine {
+        DbEngine::Mariadb => true,
+        DbEngine::Postgres | DbEngine::Valkey => false,
+    }
+}
+
+/// Whether the engine's client takes `DELIMITER` lines (MariaDB's).
+pub fn has_delimiter_lines(engine: DbEngine) -> bool {
+    match engine {
+        DbEngine::Mariadb => true,
+        DbEngine::Postgres | DbEngine::Valkey => false,
+    }
+}
+
+/// The most characters a `DELIMITER` may set.
+const DELIMITER_MAX: usize = 16;
+
+/// A `DELIMITER` line starting at `at` (the start of a line, with no statement begun):
+/// the delimiter it sets and where the line ends, or `None` when it isn't one. An error
+/// for one the client would refuse.
+fn delimiter_line(chars: &[char], at: usize) -> Option<Result<(String, usize), String>> {
+    let mut i = at;
+    while i < chars.len() && matches!(chars[i], ' ' | '\t') {
+        i += 1;
+    }
+    let word: String = chars[i..].iter().take(9).collect();
+    if !word.eq_ignore_ascii_case("delimiter")
+        || !chars.get(i + 9).is_some_and(|c| matches!(c, ' ' | '\t'))
+    {
+        return None;
+    }
+    let end = line_end(chars, i);
+    let rest: String = chars[i + 9..end].iter().collect();
+    let rest = rest.trim();
+    // Its first word, or a quoted one.
+    let delimiter = match rest.chars().next() {
+        Some(q @ ('\'' | '"' | '`')) => rest[1..].split(q).next().unwrap_or_default(),
+        _ => rest.split_whitespace().next().unwrap_or_default(),
+    };
+    Some(if delimiter.is_empty() {
+        Err("A DELIMITER line needs the text to end statements with, like DELIMITER //.".into())
+    } else if delimiter.contains('\\') {
+        Err("A delimiter can't hold a \\.".into())
+    } else if delimiter.chars().count() > DELIMITER_MAX {
+        Err(format!(
+            "A delimiter can be at most {DELIMITER_MAX} characters."
+        ))
+    } else {
+        Ok((delimiter.to_string(), end))
+    })
+}
+
 /// Splits `sql` at its `;`s (outside strings, quoted names and comments), leaving out
-/// empty statements. An error for a string, quoted name or comment left open.
+/// empty statements. MariaDB's `DELIMITER` lines change what ends them. An error for a
+/// string, quoted name or comment left open.
 pub fn split(engine: DbEngine, sql: &str) -> Result<Vec<Statement>, String> {
     let chars: Vec<char> = sql.chars().collect();
     let maria = engine == DbEngine::Mariadb;
+    let delimiter_lines = has_delimiter_lines(engine);
+    let mut delimiter: Vec<char> = vec![';'];
     let mut out = Vec::new();
     let mut start = 0;
     let mut words = Vec::new();
     let mut backslash = false;
     let mut run_comment = false;
     let mut code = false;
+    // Inside a comment the client runs (`/*! … */`, `/*M! … */`).
+    let mut in_run = false;
     let mut i = 0;
     let open = |what: &str| Err(format!("A {what} is never closed."));
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
-        match c {
-            ';' => {
-                if code {
-                    out.push(Statement {
-                        text: chars[start..i]
-                            .iter()
-                            .collect::<String>()
-                            .trim()
-                            .to_string(),
-                        words: std::mem::take(&mut words),
-                        backslash,
-                        run_comment,
-                    });
+        if delimiter_lines && !code && (i == 0 || chars[i - 1] == '\n') {
+            match delimiter_line(&chars, i) {
+                Some(Ok((d, end))) => {
+                    delimiter = d.chars().collect();
+                    // What came before it (comments) isn't a statement.
+                    (backslash, run_comment) = (false, false);
+                    words.clear();
+                    i = end;
+                    start = i;
+                    continue;
                 }
-                (backslash, run_comment, code) = (false, false, false);
-                words.clear();
-                i += 1;
-                start = i;
-                continue;
+                Some(Err(e)) => return Err(e),
+                None => {}
             }
+        }
+        if chars[i..].starts_with(&delimiter) {
+            if code {
+                out.push(Statement {
+                    text: chars[start..i]
+                        .iter()
+                        .collect::<String>()
+                        .trim()
+                        .to_string(),
+                    words: std::mem::take(&mut words),
+                    backslash,
+                    run_comment,
+                });
+            }
+            (backslash, run_comment, code) = (false, false, false);
+            words.clear();
+            i += delimiter.len();
+            start = i;
+            continue;
+        }
+        match c {
             '\'' => {
                 // PostgreSQL's E'…' takes backslash escapes; its plain strings don't.
                 let escapes = maria
@@ -124,10 +205,30 @@ pub fn split(engine: DbEngine, sql: &str) -> Result<Vec<Statement>, String> {
                 i = line_end(&chars, i);
                 continue;
             }
+            '*' if in_run && next == Some('/') => {
+                in_run = false;
+                i += 2;
+                continue;
+            }
             '/' if next == Some('*') => {
                 if maria && matches!(chars.get(i + 2), Some('!' | 'M')) {
                     // Run as SQL: a statement even with nothing else in it.
                     (run_comment, code) = (true, true);
+                }
+                let opens = match (chars.get(i + 2), chars.get(i + 3)) {
+                    (Some('!'), _) => Some(3),
+                    (Some('M'), Some('!')) => Some(4),
+                    _ => None,
+                };
+                if let Some(len) = opens.filter(|_| runs_comments(engine)) {
+                    // Its inside is code to the client: read as code (words, `\`, the
+                    // delimiter), after the version it may start with.
+                    in_run = true;
+                    i += len;
+                    while chars.get(i).is_some_and(char::is_ascii_digit) {
+                        i += 1;
+                    }
+                    continue;
                 }
                 match comment_end(&chars, i, !maria) {
                     Some(end) => i = end,
@@ -140,7 +241,8 @@ pub fn split(engine: DbEngine, sql: &str) -> Result<Vec<Statement>, String> {
         }
         if is_word_start(c) {
             let begin = i;
-            while i < chars.len() && is_word(chars[i]) {
+            // A word ends where the delimiter starts (`END$$`).
+            while i < chars.len() && is_word(chars[i]) && !chars[i..].starts_with(&delimiter) {
                 i += 1;
             }
             words.push(chars[begin..i].iter().collect::<String>().to_uppercase());
@@ -151,6 +253,9 @@ pub fn split(engine: DbEngine, sql: &str) -> Result<Vec<Statement>, String> {
             code = true;
         }
         i += 1;
+    }
+    if in_run {
+        return open("comment");
     }
     if code {
         out.push(Statement {
@@ -194,15 +299,19 @@ fn end_of_quoted(chars: &[char], at: usize, quote: char, escapes: bool) -> Optio
 }
 
 /// Where a `$tag$` that starts at `at` ends (its last `$`), if it is one (`$1` isn't).
+/// As PostgreSQL reads it: a `$` right after a character of a name (letters, digits,
+/// `_`, `$` and every character outside ASCII, whose bytes are all 0x80 or more) is part
+/// of that name, and a tag is such characters, not starting with a digit.
 fn dollar_tag(chars: &[char], at: usize) -> Option<usize> {
-    if at > 0 && is_word(chars[at - 1]) {
+    let name = |c: char| c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii();
+    if at > 0 && (name(chars[at - 1]) || chars[at - 1] == '$') {
         return None;
     }
     let mut i = at + 1;
     if chars.get(i).is_some_and(|c| c.is_ascii_digit()) {
         return None;
     }
-    while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+    while i < chars.len() && name(chars[i]) {
         i += 1;
     }
     (chars.get(i) == Some(&'$')).then_some(i)
@@ -310,6 +419,13 @@ pub fn check(engine: DbEngine, statements: &[Statement], write: bool) -> Result<
             return Err(format!(
                 "Statement {n} is a command of the mariadb client ({}), which isn't run here.",
                 first.to_lowercase()
+            ));
+        }
+        // The client takes `delimiter` as its own command wherever it is.
+        if has_delimiter_lines(engine) && s.words.iter().any(|w| w == "DELIMITER") {
+            return Err(format!(
+                "Statement {n} has the word delimiter in it. Put a DELIMITER line on a line of \
+                 its own before a statement, or quote a name like `delimiter`."
             ));
         }
         if first == "COPY" && s.words.iter().any(|w| w == "STDIN" || w == "STDOUT") {
@@ -487,6 +603,132 @@ mod tests {
         assert!(split(P, "/* open").is_err());
         // Unicode survives.
         assert_eq!(texts(P, "SELECT 'é;ü'"), ["SELECT 'é;ü'"]);
+    }
+
+    #[test]
+    fn mariadb_delimiter_lines_change_what_ends_a_statement() {
+        let sql = "DROP PROCEDURE IF EXISTS p;\n\
+                   DELIMITER //\n\
+                   CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  SELECT ';//';\nEND //\n\
+                   CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW BEGIN SET @a = 1; END//\n\
+                   delimiter ;\n\
+                   SELECT 2;\n\
+                   DELIMITER $$\nCREATE FUNCTION f() RETURNS INT BEGIN RETURN 1; END$$";
+        assert_eq!(
+            texts(M, sql),
+            [
+                "DROP PROCEDURE IF EXISTS p",
+                "CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  SELECT ';//';\nEND",
+                "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW BEGIN SET @a = 1; END",
+                "SELECT 2",
+                "CREATE FUNCTION f() RETURNS INT BEGIN RETURN 1; END",
+            ]
+        );
+        // Quoted, after comments, with spaces before it.
+        assert_eq!(
+            texts(M, "-- x\n  DELIMITER '||'\nSELECT 1; SELECT 2||SELECT 3"),
+            ["SELECT 1; SELECT 2", "SELECT 3"]
+        );
+        // Inside a statement or a string it's just a word (and refused by the checks).
+        assert_eq!(
+            texts(M, "SELECT 'a\nDELIMITER //\n';"),
+            ["SELECT 'a\nDELIMITER //\n'"]
+        );
+        assert!(checked(M, "SELECT 1 AS x\ndelimiter //", true).is_err());
+        assert!(checked(M, "SELECT `delimiter` FROM t", true).is_ok());
+        assert!(split(M, "DELIMITER\nSELECT 1").is_ok_and(|s| s.len() == 1));
+        assert!(split(M, "DELIMITER \nSELECT 1").is_err());
+        assert!(split(M, "DELIMITER \\\\\nSELECT 1").is_err());
+        // PostgreSQL has no such lines.
+        assert_eq!(
+            texts(P, "DELIMITER //\nSELECT 1"),
+            ["DELIMITER //\nSELECT 1"]
+        );
+        // The checks still hold after one.
+        assert!(checked(M, "DELIMITER //\nsystem ls//", true).is_err());
+        assert!(checked(M, "DELIMITER //\nCALL p()//", false).is_err());
+        assert!(
+            checked(
+                M,
+                "DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; END//",
+                true
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn comments_the_client_runs_are_read_as_code() {
+        // Its own commands and delimiter in one are refused, even allowed to write.
+        for sql in [
+            "/*! \\r db evil.example */",
+            "/*!\n delimiter x */ SELECT 1",
+            "/*M!100100 \\! id */",
+            "/*!50000 system id */",
+            "SELECT 1 /*! ; use mysql */",
+        ] {
+            assert!(checked(M, sql, true).is_err(), "{sql}");
+        }
+        // What mariadb-dump writes is fine.
+        assert!(checked(M, "/*!40101 SET NAMES utf8mb4 */", true).is_ok());
+        assert!(
+            checked(
+                M,
+                "/*M!100616 SET NOTE_VERBOSITY=@OLD_NOTE_VERBOSITY */",
+                true
+            )
+            .is_ok()
+        );
+        let s = split(M, "/*!40014 SET @x = 'a;*/b' */").unwrap();
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].words, ["SET", "X"]);
+        assert!(s[0].run_comment);
+        // Read-only, they're refused as before; one left open is an error.
+        assert!(checked(M, "/*!40101 SET NAMES utf8mb4 */", false).is_err());
+        assert!(split(M, "/*! SELECT 1").is_err());
+        // A plain comment stays a comment; PostgreSQL's never run.
+        assert!(checked(M, "/* \\r x */ SELECT 1", true).is_ok());
+        assert!(checked(P, "/*! \\r x */ SELECT 1", true).is_ok());
+    }
+
+    #[test]
+    fn postgres_dollar_quoted_bodies_are_one_string() {
+        let sql = "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $body$\n\
+                   BEGIN\n  RAISE NOTICE '$$;';\n  RETURN 1;\nEND\n$body$;\n\
+                   DO $$ BEGIN PERFORM 1; END $$;\n\
+                   SELECT $a$ $b$ ; $b$ $a$, $_x1$;$_x1$";
+        assert_eq!(
+            texts(P, sql),
+            [
+                "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $body$\nBEGIN\n  RAISE NOTICE '$$;';\n  RETURN 1;\nEND\n$body$",
+                "DO $$ BEGIN PERFORM 1; END $$",
+                "SELECT $a$ $b$ ; $b$ $a$, $_x1$;$_x1$",
+            ]
+        );
+        // A name with $ in it, and $1, aren't quotes.
+        assert_eq!(
+            texts(P, "SELECT a$b, $1; SELECT 2"),
+            ["SELECT a$b, $1", "SELECT 2"]
+        );
+        assert!(split(P, "SELECT $t$ open $T$").is_err());
+        // A $ after a character outside ASCII is part of a name, never a quote: the
+        // COMMIT here is a statement of its own, and refused when read-only.
+        let sql = "SELECT 1 AS €$a$; COMMIT; SELECT 1 AS €$a$";
+        assert_eq!(
+            texts(P, sql),
+            ["SELECT 1 AS €$a$", "COMMIT", "SELECT 1 AS €$a$"]
+        );
+        assert!(checked(P, sql, false).is_err());
+        assert_eq!(
+            texts(P, "SELECT é$x$; SELECT 2"),
+            ["SELECT é$x$", "SELECT 2"]
+        );
+        // A tag may hold such characters.
+        assert_eq!(
+            texts(P, "SELECT $€$ ; $€$; SELECT 2"),
+            ["SELECT $€$ ; $€$", "SELECT 2"]
+        );
+        assert_eq!(texts(P, "SELECT $é1$;$é1$"), ["SELECT $é1$;$é1$"]);
     }
 
     #[test]

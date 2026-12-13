@@ -530,12 +530,15 @@ async fn delete_host(inner: &Arc<Inner>, id: &str) -> Result<()> {
     let gone = found.data_gone || inner.dbs.live(id).state == HostState::DataGone;
     // Its final backup, unless there's nothing to back up.
     if !gone && found.volume_mark.is_some() {
-        host::start_locked(inner, id, &quiet).await.map_err(|e| {
-            Error::Other(format!(
-                "{} can't be deleted until its final backup is taken, and it didn't start: {e}",
-                found.name
-            ))
-        })?;
+        // As it is: an update cut short isn't picked up for a host that's going.
+        host::start_now(inner, id, &quiet, host::Setup::Normal)
+            .await
+            .map_err(|e| {
+                Error::Other(format!(
+                    "{} can't be deleted until its final backup is taken, and it didn't start: {e}",
+                    found.name
+                ))
+            })?;
         dumps::dump(inner, &found, false, Some("Final backup".into())).await?;
     }
     match docker::connect().await {
@@ -569,6 +572,7 @@ async fn delete_host(inner: &Arc<Inner>, id: &str) -> Result<()> {
         s.databases.retain(|d| d.host != id);
         s.readers
             .retain(|r| !databases.iter().any(|d| d.id == r.database));
+        s.patches.retain(|p| p.host != id);
         Ok(())
     })?;
     for d in &databases {
@@ -617,16 +621,27 @@ async fn rotate(inner: &Arc<Inner>, id: &str) -> Result<()> {
 
 /// Saves a new password, then sets it in the engine (tried twice: setting it again is
 /// harmless). If that fails, the engine is asked which password is in effect, and the
-/// saved one follows it. Valkey's goes in its users' file, read at every start, so the
-/// saved one is always the one it gets.
+/// saved one follows it. Valkey's goes in its users' file, read again at once and at
+/// every start, so the saved one is always the one it gets.
 async fn set_password(inner: &Inner, host: &DbHost, database: &Database) -> Result<()> {
     let key = password_key(&database.id);
     let old = secrets::get(&inner.paths, &key)?;
     let password = secrets::new_password();
     secrets::set(&inner.paths, &key, &password)?;
     let Some(sql) = engines::password_sql(host.engine, &database.user, &password) else {
+        // Valkey: its users file again, read at once, signed in with the old password.
         let users = host::file_users(inner, host)?;
-        return host::restart_with(inner, host, &users, &[]).await;
+        let before: Vec<(String, String)> = match &old {
+            Some(old) => users
+                .iter()
+                .map(|(u, p)| {
+                    let p = if *u == database.user { old } else { p };
+                    (u.clone(), p.clone())
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        return host::reload_users(inner, host, &users, &before, "set a new password").await;
     };
     let mut set = host::admin_sql(inner, host, &sql, &[&password]).await;
     if set.is_err() {

@@ -21,8 +21,7 @@ const READS: Record<Database["engine"], string> = {
   mariadb: "It can read every table of this database (SELECT, SHOW VIEW) and nothing else.",
   postgres:
     "It can connect to this database and read its tables, including ones made later, and nothing else.",
-  valkey:
-    "It can run Valkey's read commands on every key, and nothing that changes them. Valkey restarts to add it, so stop the servers using it first.",
+  valkey: "It can run Valkey's read commands on every key, and nothing that changes them.",
 };
 
 export function ReaderSection({ db }: { db: Database }) {

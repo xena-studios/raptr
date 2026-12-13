@@ -449,8 +449,26 @@ pub(crate) async fn start_locked(
     start_with(inner, id, say, Setup::Normal).await
 }
 
-/// [`start_locked`], treating the volume as `setup` says. Bounded as a whole.
+/// [`start_locked`], treating the volume as `setup` says. Bounded as a whole. A patch
+/// update that was cut short is picked up first, so the host never runs an image that
+/// wasn't checked (not for a volume set up afresh, which no image has run on).
 pub(crate) async fn start_with(
+    inner: &Arc<Inner>,
+    id: &str,
+    say: &(dyn Fn(String) + Send + Sync),
+    setup: Setup,
+) -> Result<()> {
+    if setup != Setup::Fresh && super::updates::cut_short(inner, id) {
+        let name = host(inner, id).map_or_else(|_| id.to_string(), |h| h.name);
+        say(format!("Finishing an update of {name} that was cut short…"));
+        super::updates::resume_patch(inner, id).await?;
+    }
+    start_now(inner, id, say, setup).await
+}
+
+/// [`start_with`] without looking for an update cut short: for the update itself, a
+/// restore (which puts the backup from before it in) and a host's final backup.
+pub(crate) async fn start_now(
     inner: &Arc<Inner>,
     id: &str,
     say: &(dyn Fn(String) + Send + Sync),
@@ -657,7 +675,7 @@ async fn start_container(
         image: image.clone(),
         labels: container_labels.clone(),
         env: engines::env(host.engine, init),
-        cmd: cmd.clone(),
+        cmd: engines::container_cmd(host.engine, cmd.clone()),
         volume: volume.clone(),
         data_dir: spec.data_dir.to_string(),
         network: name.clone(),
@@ -870,6 +888,39 @@ pub(crate) async fn restart_with(
     wait_until_ready(&docker, host, &name, &|_| {}, READY_TIMEOUT, auth_of(users)).await
 }
 
+/// Puts the host's users file (Valkey's) in its running container for `users` and its
+/// read-only users, and has it read the file again at once (`ACL LOAD`), so nothing
+/// restarts and the file is what its next start reads. A host started before its users
+/// could do that restarts instead, which needs the servers using it stopped (`then`:
+/// what that's for). Raptr signs in as `before` (the users as the running host knows
+/// them). The caller holds its lock and has started it.
+pub(crate) async fn reload_users(
+    inner: &Inner,
+    host: &DbHost,
+    users: &[(String, String)],
+    before: &[(String, String)],
+    then: &str,
+) -> Result<()> {
+    let docker = docker::connect().await?;
+    let name = docker_name(&inner.paths, &host.id);
+    let readers = super::browse::readers::file_readers(inner, host)?;
+    put_config(
+        &docker,
+        &name,
+        &engines::config_files(host.engine, users, &readers),
+    )
+    .await?;
+    match admin_sql_as(inner, host, "ACL LOAD\n", &[], before).await {
+        Ok(_) => Ok(()),
+        // Users from before they could (`NOPERM`), or none to sign in as yet.
+        Err(e) if e.to_string().contains("NOPERM") || before.is_empty() => {
+            require_stopped(&running_of(inner, &servers_of(inner, &host.id)), then)?;
+            restart_with(inner, host, users, &[]).await
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn new_mark() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the system has a random number source");
@@ -1039,10 +1090,22 @@ pub(crate) async fn admin_sql(
     sql: &str,
     hide: &[&str],
 ) -> Result<String> {
+    let users = file_users(inner, host)?;
+    admin_sql_as(inner, host, sql, hide, &users).await
+}
+
+/// [`admin_sql`], signed in (Valkey) as the first of `users` rather than as the host's
+/// users are saved now (a password that's being changed).
+async fn admin_sql_as(
+    inner: &Inner,
+    host: &DbHost,
+    sql: &str,
+    hide: &[&str],
+    users: &[(String, String)],
+) -> Result<String> {
     let docker = docker::connect().await?;
     let name = docker_name(&inner.paths, &host.id);
-    let users = file_users(inner, host)?;
-    let auth = auth_of(&users);
+    let auth = auth_of(users);
     let mut hide = hide.to_vec();
     hide.extend(auth.map(|(_, p)| p));
     let input = engines::admin_input(host.engine, auth, sql);

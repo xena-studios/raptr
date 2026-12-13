@@ -1233,8 +1233,18 @@ fn cached_public_ip() -> Option<IpAddr> {
         .map(|(_, ip)| ip)
 }
 
-/// This network's internet address, asked at most every 10 minutes.
+/// When this network's internet address wasn't found (offline): not asked again for a
+/// minute.
+static NO_PUBLIC_IP: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// This network's internet address, asked at most every 10 minutes (a minute after it
+/// couldn't be found), from several services that must agree
+/// ([`network::internet_address`](crate::integrations::network::internet_address)).
+/// Never asked when the settings say not to.
 async fn public_ip(inner: &Inner) -> Option<IpAddr> {
+    if !crate::storage::settings::load(&inner.paths).look_up_internet_address {
+        return None;
+    }
     let fresh = PUBLIC_IP
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1242,13 +1252,25 @@ async fn public_ip(inner: &Inner) -> Option<IpAddr> {
     if let Some((_, ip)) = fresh {
         return Some(ip);
     }
-    let ip = tokio::time::timeout(
-        Duration::from_secs(8),
-        crate::server::tools::public_ip(&inner.http),
+    let failed_lately = NO_PUBLIC_IP
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(60));
+    if failed_lately {
+        return None;
+    }
+    let found = tokio::time::timeout(
+        Duration::from_secs(15),
+        crate::integrations::network::internet_address(),
     )
     .await
-    .ok()?
-    .ok()?;
+    .ok()
+    .flatten();
+    let Some(ip) = found else {
+        *NO_PUBLIC_IP.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        return None;
+    };
+    let ip = IpAddr::V4(ip);
     *PUBLIC_IP.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), ip));
     Some(ip)
 }

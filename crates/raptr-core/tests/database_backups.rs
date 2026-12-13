@@ -705,16 +705,19 @@ fn valkey_in_server_backups_and_no_sql_files() {
         .unwrap();
     assert_eq!(cli(&["GET", "k"]), "one");
 
-    // No SQL files for Valkey: said plainly.
+    // No SQL files for Valkey, said plainly: its files are .rdb snapshots.
     let file = dir.path().join("x.sql");
     std::fs::write(&file, "SELECT 1;").unwrap();
-    for err in [
-        core.import_database(&db.id, &file.to_string_lossy()),
-        core.export_database(&db.id, &dir.path().to_string_lossy()),
-    ] {
-        let err = err.unwrap_err().to_string();
-        assert!(err.contains("can't be"), "{err}");
-    }
+    let err = core
+        .import_database(&db.id, &file.to_string_lossy())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(".rdb"), "{err}");
+    let named = dir.path().join("cache.sql.gz");
+    assert!(
+        core.export_database(&db.id, &named.to_string_lossy())
+            .is_err()
+    );
 }
 
 /// Runs `cmd` in the container as root (Raptr's own files); its output.

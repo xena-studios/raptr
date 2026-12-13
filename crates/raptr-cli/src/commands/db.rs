@@ -116,9 +116,9 @@ pub fn db(paths: &Paths, args: &[String], json_out: bool) -> Result<()> {
         }
         Some("import") => {
             let id = args.get(1).context("which database? see `raptr db ls`")?;
-            let file = args
-                .get(2)
-                .context("which file? raptr db import <database> <file.sql | file.sql.gz>")?;
+            let file = args.get(2).context(
+                "which file? raptr db import <database> <file.sql | file.sql.gz | file.rdb>",
+            )?;
             let file = absolute(file)?;
             run_job(
                 paths,
@@ -442,10 +442,10 @@ fn query(paths: &Paths, id: &str, sql: &str, args: &[String], json_out: bool) ->
             .collect();
         print!("{}", table(&columns, &rows));
         let n = rows.len();
-        let more = if r["more"] == true {
-            " (more left out)"
-        } else {
-            ""
+        let more = match (r["more"] == true, r["total"].as_u64()) {
+            (true, Some(total)) => format!(" of {total}; the rest left out"),
+            (true, None) => " (more left out)".into(),
+            _ => String::new(),
         };
         println!("({n} {}{more})", if n == 1 { "row" } else { "rows" });
     }
