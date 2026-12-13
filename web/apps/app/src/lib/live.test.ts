@@ -14,6 +14,7 @@ const summary: ServerSummary = {
   port: 25565,
   players: null,
   group: null,
+  protected: false,
 };
 
 describe("live events patch the cache", () => {

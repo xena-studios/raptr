@@ -63,6 +63,12 @@ in to your account, with when each was last used. **Remove** signs one out at on
 closes its connections to your machines; use it for a lost phone or a computer you no
 longer use. Signing out on a device removes it too.
 
+## Working with others
+
+Share machines with friends or staff: invite them, give each a role (owner, admin,
+operator, viewer or guest) and extra access per server or group, protect the servers that
+matter, and make API tokens for scripts and AI tools. See [Teams](/docs/teams/).
+
 ## What Raptr Cloud can and can't see
 
 Every session between you and a machine is end-to-end encrypted: your device and the

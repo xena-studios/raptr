@@ -7,6 +7,7 @@ import { Copy } from "lucide-react";
 import { Failed, Loading } from "@/components/empty";
 import { PowerButtons } from "@/components/power";
 import { StateLabel } from "@/components/state";
+import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/hooks";
 import { Link } from "@/lib/link";
@@ -74,7 +75,12 @@ export function ServerLayout() {
             <BlueprintDev id={s.id} />
             <BlueprintChanges server={s} />
             <OpenMenu id={s.id} />
-            <PowerButtons id={s.id} state={s.state} online={s.players?.online} />
+            <PowerButtons
+              id={s.id}
+              state={s.state}
+              online={s.players?.online}
+              guarded={s.protected}
+            />
           </div>
         </div>
         <Tabs server={s} />
@@ -108,9 +114,10 @@ function Address({ address }: { address: string }) {
 }
 
 function Tabs({ server }: { server: ServerDetails }) {
+  const can = usePerm();
   return (
     <nav aria-label="Server" className="-mb-px mt-3 flex gap-1 overflow-x-auto">
-      {tabsFor(server).map((t) => (
+      {tabsFor(server, can).map((t) => (
         <Link
           key={t.id}
           to="/servers/$id/$tab"

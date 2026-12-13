@@ -30,6 +30,11 @@ export class RpcError extends Error {
   get isConflict(): boolean {
     return this.code === ErrorCode.Conflict;
   }
+
+  /** A protected server's power action through Raptr Cloud needs a reason: ask, then call again with `reason`. */
+  get needsReason(): boolean {
+    return this.code === ErrorCode.ReasonRequired;
+  }
 }
 
 export const ErrorCode = {
@@ -44,6 +49,10 @@ export const ErrorCode = {
   Unauthorized: -32002,
   /** It changed since the caller read it (`write_file` with `expected_modified`). */
   Conflict: -32003,
+  /** The caller isn't allowed to (their role or grants, or a protected server). */
+  Forbidden: -32004,
+  /** A protected server's power action through Raptr Cloud, without a `reason`. */
+  ReasonRequired: -32005,
 } as const;
 
 /** Turns whatever a transport rejected with into an {@link RpcError}. */

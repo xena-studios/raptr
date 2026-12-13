@@ -16,6 +16,7 @@ import {
 } from "react";
 import { ClaimCodeForm, SignIn } from "@/components/cloud";
 import { useConfirm } from "@/components/confirm";
+import { MoveMachineDialog } from "@/components/orgs";
 import { Section } from "@/components/page";
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
@@ -55,6 +56,7 @@ import {
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr, webBuild } from "@/lib/raptr";
 import { useSshHosts } from "@/lib/ssh-hosts";
+import { teamQ } from "@/lib/teams";
 
 // The dialog, opened from the + menu, Settings or a machine's section --------------------
 
@@ -258,6 +260,20 @@ function MachineContextMenu({ id, children }: { id: string; children: ReactNode 
   const terminal = useQuery(q.settings(), queryClient).data?.settings.preferred_terminal;
 
   const cloud = isCloudMachine(id);
+  const view = useMachineList().find((m) => m.id === id);
+  const role = view?.cloud?.role;
+  // Through Raptr Cloud, renaming, unlinking and the machine's databases are an owner's or
+  // admin's; moving it to another organisation is an owner's, when they have another.
+  const cloudAdmin = !cloud || role === "owner" || role === "admin";
+  const me = useCloudMe();
+  const orgs = useQuery(
+    { ...teamQ.orgs(), enabled: Boolean(me) && role === "owner" },
+    queryClient,
+  ).data;
+  const canMove =
+    role === "owner" &&
+    Boolean(orgs?.some((o) => o.role === "owner" && o.id !== view?.cloud?.org_id));
+  const [moving, setMoving] = useState(false);
 
   const rename = async () => {
     const next = (
@@ -309,25 +325,44 @@ function MachineContextMenu({ id, children }: { id: string; children: ReactNode 
     <ContextMenu>
       <ContextMenuTrigger className="block">{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-48">
-        <DropdownMenuItem
-          onClick={() =>
-            void navigate({ to: "/m/$machine/databases", params: { machine: id } } as never)
-          }
-        >
-          <Database /> Databases
-        </DropdownMenuItem>
+        {cloudAdmin && (
+          <DropdownMenuItem
+            onClick={() =>
+              void navigate({ to: "/m/$machine/databases", params: { machine: id } } as never)
+            }
+          >
+            <Database /> Databases
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onClick={() => void reconnect(id)}>Reconnect</DropdownMenuItem>
         {Boolean(terminal) && !cloud && (
           <DropdownMenuItem onClick={() => void openMachineTerminal(id)}>
             <TerminalSquare /> Open a terminal there
           </DropdownMenuItem>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void rename()}>Rename…</DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" onClick={() => void remove()}>
-          {cloud ? "Unlink…" : "Remove…"}
-        </DropdownMenuItem>
+        {cloudAdmin && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => void rename()}>Rename…</DropdownMenuItem>
+            {canMove && (
+              <DropdownMenuItem onClick={() => setMoving(true)}>
+                Move to organisation…
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem variant="destructive" onClick={() => void remove()}>
+              {cloud ? "Unlink…" : "Remove…"}
+            </DropdownMenuItem>
+          </>
+        )}
       </ContextMenuContent>
+      {moving && view?.cloud && (
+        <MoveMachineDialog
+          machine={id}
+          name={name}
+          from={view.cloud.org_id}
+          onClose={() => setMoving(false)}
+        />
+      )}
     </ContextMenu>
   );
 }

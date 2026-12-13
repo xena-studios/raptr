@@ -45,6 +45,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
+import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { Link } from "@/lib/link";
@@ -74,6 +75,7 @@ export default function PlayersTab({ server }: { server: ServerDetails }) {
     refetchInterval: server.state === "running" ? 10_000 : false,
   });
   const { prompt } = useConfirm();
+  const may = usePerm()("console.send", id);
   const [adding, setAdding] = useState(false);
   const act = useAction({
     run: (p: { action: Action; player?: string; reason?: string }) =>
@@ -146,6 +148,7 @@ export default function PlayersTab({ server }: { server: ServerDetails }) {
   }
 
   const tools: PersonTools = {
+    may,
     bedrock,
     list,
     running: p.running,
@@ -230,6 +233,8 @@ export default function PlayersTab({ server }: { server: ServerDetails }) {
 }
 
 interface PersonTools {
+  /** The person may manage players (their role can send console commands). */
+  may: boolean;
   bedrock: boolean;
   list: string;
   running: boolean;
@@ -275,6 +280,7 @@ function Head({
 
 function PersonMenu({ person, tools }: { person: Person; tools: PersonTools }) {
   const { bedrock, list, act } = tools;
+  if (!tools.may) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -398,9 +404,11 @@ function Roster({
       title="People"
       description={`Everyone on the ${tools.list}${tools.bedrock ? "" : ", the operators and the banned"}. Changes apply right away${tools.running ? "" : ", and are there when the server starts"}.`}
       actions={
-        <Button size="sm" onClick={onAdd}>
-          <UserPlus data-icon="inline-start" /> Add a player
-        </Button>
+        tools.may && (
+          <Button size="sm" onClick={onAdd}>
+            <UserPlus data-icon="inline-start" /> Add a player
+          </Button>
+        )
       }
     >
       <div className="flex flex-wrap items-center gap-2">

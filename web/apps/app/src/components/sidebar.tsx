@@ -29,6 +29,7 @@ import { StateDot } from "@/components/state";
 import { Tip } from "@/components/tip";
 import { toast } from "@/components/ui/toast";
 import { usePower } from "@/lib/actions";
+import { usePerm } from "@/lib/caller";
 import {
   clampSidebarWidth,
   modKey,
@@ -404,8 +405,9 @@ function ServerRow({
 }) {
   const power = usePower(s.id);
   const ask = useAskIfPlaying(s.players?.online);
-  const up = s.state === "running";
-  const startable = canStart(s.state);
+  const mayPower = usePerm()("power", s.id);
+  const up = s.state === "running" && mayPower;
+  const startable = canStart(s.state) && mayPower;
   const quick =
     "grid size-6 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-control hover:text-sidebar-foreground";
   return (

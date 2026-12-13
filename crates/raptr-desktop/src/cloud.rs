@@ -199,6 +199,7 @@ impl Cloud {
             "GET" => reqwest::Method::GET,
             "POST" => reqwest::Method::POST,
             "PATCH" => reqwest::Method::PATCH,
+            "PUT" => reqwest::Method::PUT,
             "DELETE" => reqwest::Method::DELETE,
             _ => return Err(CloudFailure::new(400, "bad_request", "Not an HTTP method.")),
         };

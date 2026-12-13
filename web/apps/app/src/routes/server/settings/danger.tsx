@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Trash2, Wrench } from "lucide-react";
 import { useConfirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
+import { useMayGuarded, usePerm } from "@/lib/caller";
 import { bytes } from "@/lib/format";
 import { useNavigate } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
@@ -67,53 +68,62 @@ export function Danger({ server, stopped }: { server: ServerDetails; stopped: bo
     onDone: () => void navigate({ to: "/" }),
   });
   const stopFirst = stopped ? undefined : "Stop the server first.";
+  const may = usePerm();
+  const guarded = useMayGuarded()(server);
+  const mayReinstall = guarded;
+  const mayDelete = may("delete", id) && guarded;
+  if (!mayReinstall && !mayDelete) return null;
 
   return (
     <Part id="danger" title="Danger zone">
       <div className="divide-y rounded-lg border border-danger/30 bg-card">
-        <Row
-          label="Reinstall"
-          help={
-            stopFirst ??
-            "Downloads its files again, for when something's broken (a Steam game has Steam check every file). Worlds and settings stay."
-          }
-        >
-          <Button
-            variant="outline"
-            disabled={!stopped || reinstall.isPending}
-            onClick={async () => {
-              const ok = await confirm({
-                title: `Reinstall ${server.name}?`,
-                confirm: "Reinstall",
-              });
-              if (ok) reinstall.mutate();
-            }}
+        {mayReinstall && (
+          <Row
+            label="Reinstall"
+            help={
+              stopFirst ??
+              "Downloads its files again, for when something's broken (a Steam game has Steam check every file). Worlds and settings stay."
+            }
           >
-            <Wrench data-icon="inline-start" /> Reinstall
-          </Button>
-        </Row>
-        <Row
-          label="Delete this server"
-          help={stopFirst ?? "Its folder and worlds are deleted. Backups are kept."}
-        >
-          <Button
-            variant="destructive"
-            disabled={!stopped || remove.isPending}
-            onClick={async () => {
-              const ok = await confirm({
-                title: `Delete ${server.name}?`,
-                description:
-                  "The server's folder, worlds included, is deleted. Its backups stay in Raptr's backups folder.",
-                confirm: "Delete it",
-                destructive: true,
-                typeToConfirm: server.name,
-              });
-              if (ok) remove.mutate();
-            }}
+            <Button
+              variant="outline"
+              disabled={!stopped || reinstall.isPending}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: `Reinstall ${server.name}?`,
+                  confirm: "Reinstall",
+                });
+                if (ok) reinstall.mutate();
+              }}
+            >
+              <Wrench data-icon="inline-start" /> Reinstall
+            </Button>
+          </Row>
+        )}
+        {mayDelete && (
+          <Row
+            label="Delete this server"
+            help={stopFirst ?? "Its folder and worlds are deleted. Backups are kept."}
           >
-            <Trash2 data-icon="inline-start" /> Delete
-          </Button>
-        </Row>
+            <Button
+              variant="destructive"
+              disabled={!stopped || remove.isPending}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: `Delete ${server.name}?`,
+                  description:
+                    "The server's folder, worlds included, is deleted. Its backups stay in Raptr's backups folder.",
+                  confirm: "Delete it",
+                  destructive: true,
+                  typeToConfirm: server.name,
+                });
+                if (ok) remove.mutate();
+              }}
+            >
+              <Trash2 data-icon="inline-start" /> Delete
+            </Button>
+          </Row>
+        )}
       </div>
     </Part>
   );
