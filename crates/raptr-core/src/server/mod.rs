@@ -464,6 +464,14 @@ impl Core {
         list
     }
 
+    /// A server's sidebar group and whether it's protected: what permission checks need,
+    /// without copying the rest.
+    pub(crate) fn access_of(&self, id: &str) -> Option<(Option<String>, bool)> {
+        lock(&self.inner.servers)
+            .get(id)
+            .map(|e| (e.config.group.clone(), e.config.protected))
+    }
+
     pub fn server(&self, id: &str) -> Option<ServerInfo> {
         lock(&self.inner.servers).get(id).map(Entry::info)
     }

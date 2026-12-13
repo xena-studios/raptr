@@ -11,6 +11,7 @@ use crate::protocol as p;
 use crate::{Core, NewServer, ServerInfo, ServerState};
 
 use super::{CONSOLE_KEEP, Ctx, RpcError, RpcResult};
+use crate::storage::activity::with_reason;
 
 /// Every method's name, for `hello`.
 pub fn method_names() -> Vec<String> {
@@ -179,6 +180,7 @@ pub(super) async fn dispatch(
     {
         staged_only(core, caller, path)?;
     }
+    scoped_checks(ctx, caller, method, params).await?;
     match method {
         "hello" => {
             parse::<p::NoParams>(params)?;
@@ -196,6 +198,7 @@ pub(super) async fn dispatch(
                     .ok()
                     .flatten()
                     .map(|f| f.machine_id),
+                caller: caller.info(),
             })
         }
         "show_window" => {
@@ -216,6 +219,7 @@ pub(super) async fn dispatch(
             reply(
                 core.servers()
                     .iter()
+                    .filter(|s| caller.allows_on(core, p::Permission::Status, &s.config.id))
                     .map(|s| summary(core, s))
                     .collect::<Vec<_>>(),
             )
@@ -280,21 +284,32 @@ pub(super) async fn dispatch(
                 confirm(q.confirm, crate::server::FROM_A_FILE)?;
                 core.allow_start(&q.id)?;
             }
-            match method {
-                "start" => core.start(&q.id)?,
-                _ => core.start_without_databases(&q.id)?,
-            }
+            let reason = super::reason_of(q.reason.as_deref())?;
+            with_reason(reason.as_deref(), || match method {
+                "start" => core.start(&q.id),
+                _ => core.start_without_databases(&q.id),
+            })?;
             reply(summary(core, &server(core, &q.id)?))
         }
         "stop" | "restart" | "kill" => {
-            let q: p::ServerId = parse(params)?;
+            let q: p::PowerParams = parse(params)?;
             server(core, &q.id)?;
-            match method {
-                "stop" => core.stop(&q.id)?,
-                "restart" => core.restart(&q.id)?,
-                _ => core.kill(&q.id)?,
-            }
+            let reason = super::reason_of(q.reason.as_deref())?;
+            with_reason(reason.as_deref(), || match method {
+                "stop" => core.stop(&q.id),
+                "restart" => core.restart(&q.id),
+                _ => core.kill(&q.id),
+            })?;
             reply(summary(core, &server(core, &q.id)?))
+        }
+        "activity_export" => {
+            let q: p::ActivityExport = parse(params)?;
+            if let Some(id) = &q.id {
+                server(core, id)?;
+            }
+            super::manage::activity_export(core, q, |id| {
+                caller.allows_on(core, p::Permission::Status, id)
+            })
         }
         "send_command" => {
             let q: p::SendCommand = parse(params)?;
@@ -712,6 +727,18 @@ pub(super) async fn dispatch(
             result
         }
         m if super::app::METHODS.contains(&m) => super::app::dispatch(core, m, params).await,
+        "blueprint_network" => {
+            // Only the servers of the network this caller may see.
+            let mut peers = super::blueprints::dispatch(core, method, params).await?;
+            if let Some(list) = peers.as_array_mut() {
+                list.retain(|peer| {
+                    peer["id"]
+                        .as_str()
+                        .is_some_and(|id| caller.allows_on(core, p::Permission::Status, id))
+                });
+            }
+            Ok(peers)
+        }
         m if super::blueprints::METHODS.contains(&m) => {
             super::blueprints::dispatch(core, m, params).await
         }
@@ -729,6 +756,69 @@ pub(super) async fn dispatch(
                 method_names().join(", ")
             ),
         )),
+    }
+}
+
+/// What [`super::authorize`]'s rule (one server, by `id`) doesn't cover, for callers who
+/// aren't the owner: the other servers a method touches, and the settings that change
+/// who may do what.
+async fn scoped_checks(
+    ctx: &Ctx,
+    caller: &super::Caller,
+    method: &str,
+    params: &Value,
+) -> Result<(), RpcError> {
+    let Some(perms) = caller.perms() else {
+        return Ok(());
+    };
+    let core = &ctx.core;
+    let forbidden = |message: &str| Err(RpcError::new(RpcError::FORBIDDEN, message));
+    match method {
+        // Protecting a server, and its group (which group grants follow), decide who may
+        // do what to it.
+        "server_settings_set"
+            if ["protected", "group"]
+                .iter()
+                .any(|f| params.get(f).is_some_and(|v| !v.is_null()))
+                && !perms.machine.contains(&p::Permission::Admin) =>
+        {
+            forbidden(
+                "changing whether a server is protected, or its group, needs the admin permission",
+            )
+        }
+        "blueprint_promote" => {
+            let from = params.get("from").and_then(Value::as_str).unwrap_or("");
+            if from.is_empty() || caller.allows_on(core, p::Permission::Status, from) {
+                Ok(())
+            } else {
+                forbidden("you aren't allowed to see the server to promote from")
+            }
+        }
+        // Every server of the network, one after another: the caller needs power (and
+        // for a sync, settings) on each, and protected ones are powered one at a time.
+        "blueprint_network_power" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or("");
+            if core.server(id).is_none() {
+                return Ok(());
+            }
+            let sync = params.get("action").and_then(Value::as_str) == Some("sync");
+            for (peer, _) in core.blueprint_network(id).await? {
+                let allowed = caller.allows_on(core, p::Permission::Power, &peer)
+                    && (!sync || caller.allows_on(core, p::Permission::Settings, &peer));
+                if !allowed {
+                    return forbidden(&format!(
+                        "you aren't allowed to power every server of this network ({peer})"
+                    ));
+                }
+                if core.access_of(&peer).is_some_and(|a| a.1) {
+                    return forbidden(&format!(
+                        "{peer} is protected: start, stop or restart its servers one at a time"
+                    ));
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -778,6 +868,7 @@ pub fn summary(core: &Core, s: &ServerInfo) -> p::ServerSummary {
             names: None,
         }),
         group: s.config.group.clone(),
+        protected: s.config.protected,
     }
 }
 

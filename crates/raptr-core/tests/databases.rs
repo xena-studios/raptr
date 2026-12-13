@@ -526,6 +526,7 @@ fn a_container_server_reaches_its_database_by_name() {
         blueprint: None,
         java: None,
         ask_before_start: false,
+        protected: false,
     };
     // `box` says what it got, whether the database answers, and listens on 7777 (its
     // RCON, say). `box2` tries to reach `box` by name.

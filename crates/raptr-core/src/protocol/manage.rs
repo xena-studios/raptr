@@ -44,6 +44,9 @@ pub struct ServerSettings {
     /// How many automatic backups to keep.
     pub backups_keep: u32,
     pub group: Option<String>,
+    /// Kill, delete, restore and version changes are for owners and admins only, and
+    /// power actions through Raptr Cloud need a reason.
+    pub protected: bool,
     pub runtime: Runtime,
     /// The ways this server's egg can run here.
     pub runtimes: Vec<Runtime>,
@@ -119,6 +122,10 @@ pub struct ServerSettingsSet {
     /// The person's own domain people join with ("play.example.com"); "" clears it.
     #[serde(default)]
     pub domain: Option<String>,
+    /// Protect it: kill, delete, restore and version changes only for owners and admins,
+    /// and a reason for power actions through Raptr Cloud. Needs the admin permission.
+    #[serde(default)]
+    pub protected: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -711,6 +718,40 @@ pub struct ActivityQuery {
     /// Only entries whose text or detail has this (any case).
     #[serde(default)]
     pub search: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityExport {
+    /// One server's id, from list_servers; without it, every server's activity.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Only entries from this time on (RFC 3339).
+    #[serde(default)]
+    pub since: Option<String>,
+    /// json or csv.
+    pub format: ExportFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Json,
+    Csv,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ActivityExported {
+    pub format: ExportFormat,
+    /// A file name to save it as.
+    pub filename: String,
+    /// The export: a JSON array of entries, or CSV with the columns
+    /// time,server,kind,event,text,actor,by,detail,subject. Newest first.
+    pub content: String,
+    /// Entries in it.
+    pub count: usize,
+    /// Older entries were left out to keep it under 600 KiB.
+    pub truncated: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

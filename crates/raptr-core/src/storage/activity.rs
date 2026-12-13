@@ -125,7 +125,7 @@ pub enum Actor {
     /// Something Raptr does by itself: automatic backups and updates, restarting after a
     /// crash, stopping when empty.
     Auto,
-    /// Someone through Raptr Cloud: "Ada via Raptr Cloud (Ada's Mac)".
+    /// Someone through Raptr Cloud: "Ada (operator) via Raptr Cloud (Ada's Mac)".
     Cloud(std::sync::Arc<str>),
 }
 
@@ -148,15 +148,19 @@ impl Actor {
         }
     }
 
-    /// Someone using this machine through Raptr Cloud, from `device`.
-    pub fn cloud(name: &str, device: &str) -> Actor {
+    /// Someone using this machine through Raptr Cloud, from `device`, with their team
+    /// `role` when the token names one: "Ada (operator) via Raptr Cloud (Ada's Mac)".
+    pub fn cloud(name: &str, device: &str, role: Option<&str>) -> Actor {
         let name = name.trim();
-        let name = if name.is_empty() { "Someone" } else { name };
+        let mut who = if name.is_empty() { "Someone" } else { name }.to_string();
+        if let Some(role) = role.map(str::trim).filter(|r| !r.is_empty()) {
+            who.push_str(&format!(" ({role})"));
+        }
         let device = device.trim();
         Actor::Cloud(if device.is_empty() {
-            format!("{name} via Raptr Cloud").into()
+            format!("{who} via Raptr Cloud").into()
         } else {
-            format!("{name} via Raptr Cloud ({device})").into()
+            format!("{who} via Raptr Cloud ({device})").into()
         })
     }
 
@@ -172,6 +176,21 @@ impl Actor {
 
 tokio::task_local! {
     static ACTOR: Actor;
+    static REASON: String;
+}
+
+/// Runs `f` (a start, stop, restart or kill) with the reason the caller gave, so the
+/// activity entry it leads to says why.
+pub fn with_reason<R>(reason: Option<&str>, f: impl FnOnce() -> R) -> R {
+    match reason {
+        Some(reason) => REASON.sync_scope(reason.to_string(), f),
+        None => f(),
+    }
+}
+
+/// The reason given for what the current task does, if any.
+pub fn current_reason() -> Option<String> {
+    REASON.try_with(Clone::clone).ok()
 }
 
 /// Who the current task works for, if anyone said.

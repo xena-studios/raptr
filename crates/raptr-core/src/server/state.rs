@@ -514,7 +514,7 @@ impl Inner {
             entry.power_note = Some(PowerNote {
                 actor: crate::storage::activity::current_actor(),
                 event,
-                detail: None,
+                detail: crate::storage::activity::current_reason().map(|r| format!("Reason: {r}")),
             });
         }
     }

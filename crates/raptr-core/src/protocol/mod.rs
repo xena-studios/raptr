@@ -180,7 +180,17 @@ impl Method {
 /// files_export), or decides what code a blueprint may bring in (blueprint_dev,
 /// blueprint_trust), is `admin`.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, JsonSchema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+    JsonSchema,
 )]
 pub enum Permission {
     #[serde(rename = "status")]
@@ -328,17 +338,17 @@ pub static METHODS: &[Method] = &[
     )
     .asks_sometimes()
     .needs(Permission::Power),
-    method::<ServerId, ServerSummary>(
+    method::<PowerParams, ServerSummary>(
         "stop",
         "Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it).",
     )
     .needs(Permission::Power),
-    method::<ServerId, ServerSummary>(
+    method::<PowerParams, ServerSummary>(
         "restart",
         "Stop a server gracefully, then start it again.",
     )
     .needs(Permission::Power),
-    method::<ServerId, ServerSummary>(
+    method::<PowerParams, ServerSummary>(
         "kill",
         "End a server's process right away. Unsaved changes are lost; use stop unless it's stuck.",
     )
@@ -1103,6 +1113,12 @@ pub static METHODS: &[Method] = &[
     method::<ActivityQuery, Vec<ActivityEntry>>(
         "activity_list",
         "What happened to a server, newest first: starts, stops, crashes, installs, settings, backups, file and add-on changes, schedule runs.",
+    )
+    .read_only()
+    .needs(Permission::Status),
+    method::<ActivityExport, ActivityExported>(
+        "activity_export",
+        "Export activity as JSON or CSV (newest first, up to 600 KiB): one server's, or every server's, optionally only since a time. Each entry says when, which server, what happened and who did it.",
     )
     .read_only()
     .needs(Permission::Status),

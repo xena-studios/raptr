@@ -267,6 +267,7 @@ parameters.
 | `blueprint_sync` | Sync a linked server from its blueprint. | yes |
 | `blueprint_save` | Save a server as a blueprint in a new folder on this computer: what it runs, its plugins (pinned when Modrinth knows them, otherwise copied), its config files with passwords and tokens taken out as secrets, its linked databases (their details as templates, never their passwords), and the lock. | yes |
 | `blueprint_releases` | A linked server's syncs, newest first: commit, when, what changed and whether it worked (a failed one was undone). |  |
+| `activity_export` | Export activity as JSON or CSV (newest first, up to 600 KiB): one server's, or every server's, optionally only since a time. |  |
 | `blueprint_pin` | Pin a linked server to a commit (to roll back, or hold it at a release), or with no commit, have it follow its branch again. |  |
 | `blueprint_promote` | Pin a linked server to exactly what another server following the same blueprint last synced and started with (promote dev to production). |  |
 | `blueprint_create` | Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. | yes |

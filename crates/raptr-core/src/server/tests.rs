@@ -29,6 +29,7 @@ fn core_with_server() -> (tempfile::TempDir, Core) {
         blueprint: None,
         java: None,
         ask_before_start: false,
+        protected: false,
     };
     store::save(&paths, &config).unwrap();
     let core = Core::new(paths).unwrap();
