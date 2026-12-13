@@ -32,10 +32,26 @@ Raptr doesn't need to be on the other machine yet: it offers to install it for y
 3. Click **Add machine**. Raptr signs in and checks for Raptr there:
    - **Ready**: its servers show in the sidebar.
    - **Raptr isn't on it yet**: click **Install Raptr there**. Raptr runs the
-     [install script](/docs/headless/) on that machine with `--service`, so it starts with
-     the machine and keeps running when you're signed out. You see what it's doing as it
-     goes.
+     [install script](/docs/headless/) on that machine with `--service`, so Raptr starts
+     again by itself, and you see what it's doing as it goes. Whether it keeps running
+     with nobody signed in depends on the machine:
+     - **Linux**: the script turns on *lingering* for your user, so the service runs
+       from boot and after you sign out. That can need an administrator; if it couldn't,
+       the output says so, and `sudo loginctl enable-linger <you>` on the machine fixes
+       it.
+     - **macOS**: it's a launch agent, which runs while you're logged in to the Mac
+       (it starts when you log in). For a Mac that serves with nobody logged in, turn on
+       automatic login; see [running headless](/docs/headless/).
    - **Raptr isn't running there**: click **Start it**.
+
+The first time Raptr connects to a machine your computer hasn't signed in to before, it
+trusts the machine's SSH host key, as answering "yes" to `ssh`'s question would, and
+remembers it in `~/.ssh/known_hosts`. From then on a different key is refused, so an
+impostor can't take its place later. To be sure the first one was right, compare the
+fingerprint `ssh-keygen -lF <host>` shows on your computer with
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the machine itself. If the machine
+was reinstalled and its key really changed, remove the old one with
+`ssh-keygen -R <host>`.
 
 If it can't sign in, Raptr says why in plain words (the name doesn't resolve, the machine
 doesn't answer, SSH asked for a password). Fix that with `ssh` in a terminal, then try
@@ -73,8 +89,9 @@ arrives whole. A dropped connection carries on where it stopped.
 ### When a machine can't be reached
 
 If the machine goes to sleep or its network drops, Raptr keeps showing its servers as it
-last saw them, greyed out, and reconnects by itself, waiting a little longer each time.
-**Reconnect now** tries straight away. The servers themselves keep running on that machine
+last saw them, greyed out, and reconnects by itself, waiting longer each time (up to a
+minute), so a machine that's off isn't asked to sign you in over and over. **Reconnect
+now** tries straight away. The servers themselves keep running on that machine
 the whole time; only the app's view of them pauses.
 
 ### Updates
