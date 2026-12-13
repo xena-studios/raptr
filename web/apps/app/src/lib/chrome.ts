@@ -81,7 +81,39 @@ export function useSidebarOpen(): boolean {
   return useSyncExternalStore(sidebar.subscribe, sidebar.get);
 }
 
+// Phones (and very narrow windows): the sidebar is a drawer over the screen, closed
+// until the toggle opens it, and closed again by going somewhere.
+const PHONE = "(max-width: 767px)";
+const phoneQuery =
+  typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia(PHONE)
+    : null;
+
+export function usePhone(): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      phoneQuery?.addEventListener("change", l);
+      return () => phoneQuery?.removeEventListener("change", l);
+    },
+    () => phoneQuery?.matches ?? false,
+  );
+}
+
+const drawer = store(false);
+
+export function useDrawerOpen(): boolean {
+  return useSyncExternalStore(drawer.subscribe, drawer.get);
+}
+
+export function setDrawer(open: boolean): void {
+  drawer.set(open);
+}
+
 export function toggleSidebar(): void {
+  if (phoneQuery?.matches) {
+    drawer.set(!drawer.get());
+    return;
+  }
   const next = !sidebar.get();
   sidebar.set(next);
   try {

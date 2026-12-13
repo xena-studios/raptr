@@ -20,6 +20,8 @@ export const FAKE_CLOUD_CODES = {
   pair: "WXYZ-2345",
   /** A desktop waiting for approval (`/device?code=`). */
   device: "QRST-UVWX",
+  /** This computer's own code, from "Link this computer" (link_start). */
+  link: "MNPQ-RS67",
 } as const;
 
 export interface FakeCloudOptions {
@@ -52,6 +54,9 @@ export class FakeCloud implements CloudApi {
   private deviceKey: string | null = null;
   private pairClaimed = false;
   private sockets = new Set<FakeRelaySocket>();
+  /** This computer, waiting to be claimed (link_start). */
+  private offered: { engine: FakeEngine; name: string; claimed: (id: string) => void } | null =
+    null;
   private ready: Promise<void>;
 
   constructor(options: FakeCloudOptions = {}) {
@@ -95,7 +100,7 @@ export class FakeCloud implements CloudApi {
     id: string,
     name: string,
     n: number,
-    seed: "cloud" | "empty",
+    seed: "cloud" | "empty" | FakeEngine,
   ): Promise<CloudMachine> {
     const key = seedOf(n);
     const info: CloudMachine = {
@@ -114,7 +119,10 @@ export class FakeCloud implements CloudApi {
     this.machines.set(id, {
       info,
       seed: key,
-      engine: new FakeEngine({ seed, speed: this.speed, hostname: name, version: this.version }),
+      engine:
+        seed instanceof FakeEngine
+          ? seed
+          : new FakeEngine({ seed, speed: this.speed, hostname: name, version: this.version }),
     });
     return info;
   }
@@ -127,6 +135,19 @@ export class FakeCloud implements CloudApi {
     if (!m) return;
     m.info.online = online;
     if (!online) for (const s of [...this.sockets]) if (s.machine === id) s.kill(4010, "offline");
+  }
+
+  /** This computer's engine offers itself for linking (the fake link_start): claiming
+   *  FAKE_CLOUD_CODES.link adds it, and `claimed` hears its machine id. */
+  offerLink(engine: FakeEngine, name: string, claimed: (id: string) => void): string {
+    this.offered = { engine, name, claimed };
+    return FAKE_CLOUD_CODES.link;
+  }
+
+  /** This computer was unlinked (the fake `unlink`). */
+  dropLink(id: string): void {
+    this.offered = null;
+    this.machines.delete(id);
   }
 
   /** The machine's engine, to drive it from a test. */
@@ -220,6 +241,18 @@ export class FakeCloud implements CloudApi {
       case "POST /v1/pair/claim": {
         this.signedInOnly();
         const code = normalizeCode(String(body.code ?? ""));
+        if (code === FAKE_CLOUD_CODES.link && this.offered) {
+          const { engine, name, claimed } = this.offered;
+          this.offered = null;
+          const info = await this.addMachine(
+            "mch_fakethiscomputer",
+            String(body.name ?? "") || name,
+            3,
+            engine,
+          );
+          claimed(info.id);
+          return info;
+        }
         if (code !== FAKE_CLOUD_CODES.pair || this.pairClaimed)
           throw new CloudError(404, "invalid_code", "That code is wrong or has expired.");
         this.pairClaimed = true;

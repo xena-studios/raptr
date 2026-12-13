@@ -44,5 +44,6 @@ export {
   type CloudSessionOptions,
   type CloudSessionSource,
   MAX_PLAINTEXT,
+  SessionStop,
   type WebSocketLike,
 } from "./websocket";

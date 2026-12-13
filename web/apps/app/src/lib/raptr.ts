@@ -1,32 +1,87 @@
 // The app's clients, one per machine. Inside the desktop app they talk to the engines
-// through Tauri (this computer's in the same process, others over the app's SSH
-// connections); in a plain browser (`pnpm app`) they run against the fake engines, so
+// through Tauri (this computer's in the same process, others over the app's SSH or Raptr
+// Cloud connections, both run in Rust). The web app (app.raptr.dev) has no engine of its
+// own: its machines are Raptr Cloud's, each a `websocket` session run in the page. In a
+// plain browser (`pnpm app`) they run against the fake engines and the fake Cloud, so
 // every screen can be built and tried without Rust. `?fake` forces the fake ones.
-import { LOCAL, type Machines, RaptrClient, type Transport } from "@raptr/protocol";
+import {
+  CloudMachines,
+  type ConnectionState,
+  isCloudMachine,
+  LOCAL,
+  type Machines,
+  RaptrClient,
+  type Transport,
+} from "@raptr/protocol";
+import { cloudBackend } from "./cloud-api";
+import { appVersion, inDesktop, usingFake, webBuild } from "./mode";
+import { webLocal } from "./web-local";
 
-export const inDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+export { inDesktop, usingFake, webBuild };
 
-/** Running against the made-up test servers rather than a real engine. */
-export const usingFake =
-  !inDesktop ||
-  (typeof location !== "undefined" && new URLSearchParams(location.search).has("fake"));
+/**
+ * One Machines from two: Raptr Cloud's machines (ids with an underscore, `mch_…`) go to
+ * `cloud`, every other one (this computer, SSH machines) to `primary`.
+ */
+function route(primary: Machines, cloud: Machines): Machines {
+  const pick = (machine: string) => (isCloudMachine(machine) ? cloud : primary);
+  return {
+    transport: (machine) => pick(machine).transport(machine),
+    state: (machine): ConnectionState => pick(machine).state(machine),
+    onState: (machine, listener) => pick(machine).onState(machine, listener),
+    reconnect: (machine) => pick(machine).reconnect(machine),
+    forget: (machine) => pick(machine).forget(machine),
+  };
+}
+
+/** The web app's "this computer": no engine, only app settings (lib/web-local.ts). */
+function webPrimary(local: Transport): Machines {
+  const connected: ConnectionState = { state: "connected" };
+  return {
+    transport: () => local,
+    state: () => connected,
+    onState: () => () => {},
+    reconnect: async () => {},
+    forget: () => {},
+  };
+}
 
 async function load(): Promise<Machines> {
   if (!usingFake) {
-    const { tauriMachines } = await import("@raptr/protocol/tauri");
-    return tauriMachines();
+    if (inDesktop) {
+      // Rust runs every connection, Raptr Cloud's too.
+      const { tauriMachines } = await import("@raptr/protocol/tauri");
+      return tauriMachines();
+    }
+    const backend = await cloudBackend;
+    const cloud = new CloudMachines(backend.source as NonNullable<typeof backend.source>, {
+      appVersion,
+    });
+    return route(webPrimary(webLocal(appVersion)), cloud);
   }
   const { FakeEngine, FakeMachines } = await import("@raptr/protocol/fake");
+  const params = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   // `?machines` starts with the made-up machine "box" already added (dev mode).
-  const withBox =
-    typeof location !== "undefined" && new URLSearchParams(location.search).has("machines");
+  const withBox = params?.has("machines") ?? false;
   const fleet = new FakeMachines(new FakeEngine(), { added: withBox });
-  // For the performance and machine tests (e2e): floods a console, takes a machine
+  const backend = await cloudBackend;
+  fleet.cloud = backend.fake;
+  const cloud = new CloudMachines(backend.source as NonNullable<typeof backend.source>, {
+    appVersion: fleet.local.version,
+  });
+  // For the performance, machine and Cloud tests (e2e): floods a console, takes a machine
   // offline. `globalThis`, not `window`: the unit tests load this module in Node.
-  const g = globalThis as unknown as { __raptrFake?: unknown; __raptrMachines?: unknown };
+  const g = globalThis as unknown as {
+    __raptrFake?: unknown;
+    __raptrMachines?: unknown;
+    __raptrCloud?: unknown;
+  };
   g.__raptrFake = fleet.local;
   g.__raptrMachines = fleet;
-  return fleet;
+  g.__raptrCloud = backend.fake;
+  // `?web` (dev mode): the web app, with no engine on this computer.
+  const primary = webBuild ? webPrimary(webLocal(fleet.local.version)) : fleet;
+  return route(primary, cloud);
 }
 
 /** Every machine's connection (loaded lazily, so the fake engine never ships in the

@@ -2,6 +2,8 @@
 // New server, the servers in sections (ungrouped, then each group; right-click or "…"
 // for what you can do), and at the bottom Settings and Raptr's update. It can be dragged
 // wider or narrower by its edge, and folded away (⌘B).
+
+import { isCloudMachine, isUsable } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import {
@@ -44,18 +46,27 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { canStart, isUp, playerCount } from "@/lib/format";
 import { Link } from "@/lib/link";
-import { LOCAL, type Machine, MachineProvider, useMachine } from "@/lib/machine";
-import { useRemoteMachines } from "@/lib/machine-list";
+import {
+  LOCAL,
+  type Machine,
+  MachineProvider,
+  machineFor,
+  useConnection,
+  useMachine,
+} from "@/lib/machine";
+import { type MachineView, useRemoteMachines } from "@/lib/machine-list";
 import { q } from "@/lib/queries";
-import { inDesktop, usingFake } from "@/lib/raptr";
+import { inDesktop, usingFake, webBuild } from "@/lib/raptr";
 import { serverLine, sidebarOrder } from "@/lib/servers";
 import { openSettings, useSettingsOpen } from "@/lib/settings-modal";
+import { shown, usePrefer, useTwins } from "@/lib/twins";
 import type { ServerSummary } from "@/lib/types";
 import { HostDot, hostStateLabel } from "@/routes/databases/shared";
 
 const LOOSE = "\u0000servers";
 
-export function Sidebar() {
+/** The sidebar; `drawer` on phones, where it slides over the screen. */
+export function Sidebar({ drawer = false }: { drawer?: boolean }) {
   const width = useSidebarWidth();
   const [query, setQuery] = useState("");
   const remotes = useRemoteMachines();
@@ -64,7 +75,7 @@ export function Sidebar() {
   return (
     <nav
       aria-label="Servers"
-      style={{ width: clampSidebarWidth(width) }}
+      style={{ width: drawer ? "min(85vw, 320px)" : clampSidebarWidth(width) }}
       className="relative flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
     >
       <TitleStrip />
@@ -91,7 +102,7 @@ export function Sidebar() {
             </button>
           )}
         </label>
-        {remotes.length === 0 ? (
+        {remotes.length === 0 && !webBuild ? (
           <Tip label={`New server (${modKey}N)`}>
             <Link
               to="/new"
@@ -108,28 +119,85 @@ export function Sidebar() {
       </div>
 
       <div className="scroll-fade min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        {remotes.length === 0 ? (
+        {webBuild && remotes.length === 0 ? (
+          <NoMachines />
+        ) : remotes.length === 0 ? (
           <ServerList needle={needle} query={query} />
         ) : (
           <>
-            <MachineSection id={LOCAL}>
-              <ServerList needle={needle} query={query} inMachine />
-            </MachineSection>
+            {!webBuild && (
+              <MachineSection id={LOCAL}>
+                <ServerList needle={needle} query={query} inMachine />
+              </MachineSection>
+            )}
             {remotes.map((m) => (
-              <MachineProvider key={m.id} id={m.id}>
-                <MachineSection id={m.id}>
-                  <ServerList needle={needle} query={query} inMachine />
-                </MachineSection>
-              </MachineProvider>
+              <TwinGate key={m.id} machine={m} remotes={remotes}>
+                <MachineProvider id={m.id}>
+                  <MachineSection id={m.id}>
+                    <ServerList needle={needle} query={query} inMachine />
+                  </MachineSection>
+                </MachineProvider>
+              </TwinGate>
             ))}
           </>
         )}
       </div>
 
-      <DatabasesLink />
+      {!webBuild && <DatabasesLink />}
       <Footer />
-      <Rail />
+      {!drawer && <Rail />}
     </nav>
+  );
+}
+
+/**
+ * A machine reachable both ways (over SSH, and through Raptr Cloud as the same engine)
+ * shows once: the preferred way while it works, else the other. Both connections stay up
+ * so either can take over. The Cloud twin of this computer never shows.
+ */
+function TwinGate({
+  machine,
+  remotes,
+  children,
+}: {
+  machine: MachineView;
+  remotes: MachineView[];
+  children: ReactNode;
+}) {
+  const twins = useTwins();
+  const prefer = usePrefer();
+  const cloud = isCloudMachine(machine.id);
+  let twin: string | null = null;
+  if (cloud) {
+    for (const [other, linked] of twins)
+      if (linked === machine.id && (other === LOCAL || remotes.some((r) => r.id === other)))
+        twin = other;
+  } else {
+    const linked = twins.get(machine.id);
+    if (linked && remotes.some((r) => r.id === linked)) twin = linked;
+  }
+  const mine = useConnection(machine.id);
+  const theirs = useConnection(twin ?? LOCAL);
+  if (!twin) return children;
+  if (twin === LOCAL) return null;
+  // Keep the hidden way connected, so the gate sees when it works.
+  machineFor(twin);
+  return shown(cloud ? "cloud" : "ssh", isUsable(mine), isUsable(theirs), prefer) ? children : null;
+}
+
+/** The web app with no machines yet: sign in, or link one. */
+function NoMachines() {
+  return (
+    <div className="flex flex-col items-center gap-2 px-2 py-8 text-center text-xs text-sidebar-muted">
+      No machines yet.
+      <button
+        type="button"
+        onClick={() => openSettings("cloud")}
+        className="rounded-md border border-sidebar-border px-2.5 py-1 font-medium text-sidebar-foreground hover:bg-sidebar-row-hover"
+      >
+        Raptr Cloud…
+      </button>
+    </div>
   );
 }
 

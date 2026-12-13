@@ -77,8 +77,11 @@ const STABLE = 30_000;
 /** Plaintext messages are kept under this (a sealed one must fit the relay's 1 MiB). */
 export const MAX_PLAINTEXT = 768 * 1024;
 
-/** A failure that won't fix itself by trying again (signed out, unlinked, a bad key). */
-class Stop extends Error {}
+/** A failure that won't fix itself by trying again (signed out, unlinked, a machine key
+ *  that changed). A {@link CloudSessionSource} throws one to stop the session for good;
+ *  its message is shown. */
+export class SessionStop extends Error {}
+const Stop = SessionStop;
 
 /**
  * One machine's session through Raptr Cloud, as a {@link Transport}. It connects on first
@@ -315,12 +318,14 @@ export class CloudSession implements Transport {
         .catch((error: unknown) => {
           if (gen !== this.gen) return;
           // A bad seal or a hello that doesn't check out ends the session.
+          if (error instanceof Stop && error.message !== "e2e_failed") {
+            this.failed(error);
+            return;
+          }
           const why =
             error instanceof E2EError && error.code === "bad_engine_signature"
               ? "bad_engine_signature"
-              : error instanceof Stop
-                ? error.message
-                : "e2e_failed";
+              : "e2e_failed";
           refused = why;
           try {
             ws.close(1000, why);
@@ -489,7 +494,7 @@ export class CloudSession implements Transport {
   }
 
   /** Getting a ticket or token failed. */
-  private failed(why: string | Stop): void {
+  private failed(why: string | SessionStop): void {
     this.drop(typeof why === "string" ? why : why.message);
     if (why instanceof Stop) {
       this.setState({ state: "offline", reason: why.message });
@@ -517,7 +522,7 @@ export class CloudSession implements Transport {
 }
 
 /** What a failed Cloud call means for the session: a reason to show, or a Stop. */
-function cloudFailure(error: unknown): string | Stop {
+function cloudFailure(error: unknown): string | SessionStop {
   if (error instanceof Stop) return error;
   const e = error instanceof CloudError ? error : toCloudError(error);
   if (e.status === 401) return new Stop("Sign in to Raptr Cloud again to reach this machine.");

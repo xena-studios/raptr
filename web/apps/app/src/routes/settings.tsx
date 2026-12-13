@@ -8,6 +8,7 @@ import {
   Box,
   Check,
   Cloud,
+  CloudCog,
   Copy,
   HardDrive,
   Info,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { type ComponentType, useRef, useState } from "react";
 import { useInstallUpdate } from "@/components/app-update";
+import { CloudSettings } from "@/components/cloud";
 import { useConfirm } from "@/components/confirm";
 import { type Destination, DestinationDialog } from "@/components/destination-dialog";
 import { Empty, Failed, Loading } from "@/components/empty";
@@ -39,7 +41,7 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { copyText } from "@/lib/hooks";
 import { q, queryClient } from "@/lib/queries";
-import { inDesktop, raptr } from "@/lib/raptr";
+import { inDesktop, raptr, webBuild } from "@/lib/raptr";
 import { openSettings } from "@/lib/settings-modal";
 import { applyTheme, type ThemeChoice, type ThemeStyle } from "@/lib/theme";
 import { appUpdateQuery } from "@/lib/updates";
@@ -58,6 +60,7 @@ const SECTIONS: {
   { id: "alerts", label: "Alerts", icon: Bell, group: null },
   { id: "backups", label: "Backups", icon: Archive, group: null },
   { id: "machines", label: "Machines", icon: Server, group: null },
+  { id: "cloud", label: "Raptr Cloud", icon: CloudCog, group: null },
   { id: "tools", label: "Editors & terminals", icon: Wrench, group: "Your tools" },
   { id: "ai", label: "AI tools", icon: Sparkles, group: "Your tools" },
   { id: "containers", label: "Containers", icon: Box, group: "Your tools" },
@@ -67,12 +70,18 @@ const SECTIONS: {
 
 /** The settings popup's insides (components/settings-modal.tsx draws the frame): the
  *  sections on the left, the chosen one on the right. */
+/** The web app has no engine of its own: only its account and its look. */
+const WEB_SECTIONS = new Set(["cloud", "appearance"]);
+
 export function SettingsPanel({ section, onClose }: { section: string; onClose: () => void }) {
   const settings = useQuery(q.settings());
   const [find, setFind] = useState("");
-  const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
+  const sections = webBuild ? SECTIONS.filter((s) => WEB_SECTIONS.has(s.id)) : SECTIONS;
+  const current =
+    sections.find((s) => s.id === section) ??
+    (webBuild ? sections.find((s) => s.id === "cloud") : sections[0]);
   const needle = find.trim().toLowerCase();
-  const shown = SECTIONS.filter((s) => !needle || s.label.toLowerCase().includes(needle));
+  const shown = sections.filter((s) => !needle || s.label.toLowerCase().includes(needle));
   const groups = [...new Set(shown.map((s) => s.group))];
   return (
     <div className="flex h-full min-h-0">
@@ -177,6 +186,8 @@ function Body({ section, s, dataDir }: { section: string; s: AppSettings; dataDi
       return <Backups />;
     case "machines":
       return <MachinesSettings />;
+    case "cloud":
+      return <CloudSettings />;
     case "checks":
       return <Checks />;
     case "about":

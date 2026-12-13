@@ -15,6 +15,7 @@ import { cn } from "@/lib/cn";
 import { useNavigate } from "@/lib/link";
 import { LOCAL, MachineProvider, useMachine } from "@/lib/machine";
 import { thisComputer, useRemoteMachines } from "@/lib/machine-list";
+import { webBuild } from "@/lib/raptr";
 import { FromBlueprintDialog } from "./new/blueprint";
 import { Configure } from "./new/configure";
 import { ImportPanel } from "./new/import";
@@ -33,7 +34,16 @@ const CATEGORIES = [
 ] as const;
 
 export function NewServer() {
-  const { machine = LOCAL } = useSearch({ from: "/new" });
+  const { machine: asked } = useSearch({ from: "/new" });
+  const remotes = useRemoteMachines();
+  // The web app has no engine of its own: a new server goes on one of its machines.
+  const machine = asked ?? (webBuild ? remotes[0]?.id : undefined) ?? LOCAL;
+  if (webBuild && machine === LOCAL)
+    return (
+      <div className="p-8 text-sm text-muted-foreground">
+        Add a machine first: servers run on the machines linked to your Raptr Cloud account.
+      </div>
+    );
   return (
     <MachineProvider id={machine}>
       <NewServerOn />
@@ -47,8 +57,8 @@ function MachinePicker() {
   const { id } = useMachine();
   const { mode } = useSearch({ from: "/new" });
   const navigate = useRouterNavigate();
-  if (remotes.length === 0) return null;
-  const choices = [{ id: LOCAL, name: thisComputer() }, ...remotes];
+  if (remotes.length === 0 || (webBuild && remotes.length === 1)) return null;
+  const choices = [...(webBuild ? [] : [{ id: LOCAL, name: thisComputer() }]), ...remotes];
   return (
     <fieldset className="flex flex-wrap items-center gap-1.5">
       <legend className="sr-only">Machine</legend>

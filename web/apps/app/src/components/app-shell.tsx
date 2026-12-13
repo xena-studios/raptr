@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Outlet, useNavigate, useRouter } from "@tanstack/react-router";
+import { Outlet, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { PanelLeft, PanelLeftClose } from "lucide-react";
 import { type CSSProperties, useEffect } from "react";
 import { CrashNotice } from "@/components/crash-notice";
@@ -11,10 +11,13 @@ import { toast } from "@/components/ui/toast";
 import {
   isMac,
   modKey,
+  setDrawer,
   TOPBAR,
   titleContentLeft,
   toggleSidebar,
   useControlsLeft,
+  useDrawerOpen,
+  usePhone,
   useSidebarOpen,
 } from "@/lib/chrome";
 import { message } from "@/lib/errors";
@@ -37,12 +40,33 @@ export function AppShell() {
   useShortcuts();
   useLeaveDeleted();
 
-  const open = useSidebarOpen();
+  const phone = usePhone();
+  const drawer = useDrawerOpen();
+  const docked = useSidebarOpen() && !phone;
+  const open = docked;
   const left = useControlsLeft();
+  // Going somewhere closes the phone's drawer.
+  const href = useRouterState({ select: (st) => st.location.href });
+  useEffect(() => {
+    void href;
+    setDrawer(false);
+  }, [href]);
 
   return (
     <div className="relative flex h-full">
-      {open && <Sidebar />}
+      {docked && <Sidebar />}
+      {phone && drawer && (
+        <>
+          <div
+            aria-hidden="true"
+            onClick={() => setDrawer(false)}
+            className="fixed inset-0 z-30 bg-background/60 backdrop-blur-[2px]"
+          />
+          <div className="fixed inset-y-0 left-0 z-30 flex shadow-2xl">
+            <Sidebar drawer />
+          </div>
+        </>
+      )}
       <main
         // With the sidebar folded away, the window buttons and the toggle sit over the
         // page's top left: title rows make room with --titlebar-inset, so nothing moves
@@ -83,9 +107,12 @@ function useLeaveDeleted() {
  *  either way; back and forward sit in the sidebar's title strip. */
 function SidebarToggle() {
   const left = useControlsLeft();
-  const open = useSidebarOpen();
+  const phone = usePhone();
+  const drawer = useDrawerOpen();
+  const docked = useSidebarOpen();
+  const open = phone ? drawer : docked;
   return (
-    <div style={{ left, height: TOPBAR }} className="absolute top-0 z-20 flex items-center">
+    <div style={{ left, height: TOPBAR }} className="absolute top-0 z-40 flex items-center">
       <Tip label={`${open ? "Hide" : "Show"} the sidebar (${modKey}B)`}>
         <button
           type="button"

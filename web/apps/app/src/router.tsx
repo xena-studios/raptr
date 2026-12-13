@@ -1,5 +1,6 @@
 // The app's screens. Hash history: the desktop app loads index.html from disk, and the
-// tray opens a server by setting `#/servers/<id>`.
+// tray opens a server by setting `#/servers/<id>`. The web app's links from outside
+// (`/pair?code=`, `/device?code=`) are moved into the hash at startup (main.tsx).
 import {
   createHashHistory,
   createRootRoute,
@@ -9,6 +10,8 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/app-shell";
+import { webBuild } from "@/lib/raptr";
+import { DevicePage, PairPage, SignInPage, WebHome } from "@/routes/cloud-pages";
 import { Home } from "@/routes/home";
 import { MachineLayout } from "@/routes/machine";
 import { Crashed, NotFound } from "@/routes/not-found";
@@ -24,7 +27,29 @@ const root = createRootRoute({
   errorComponent: Crashed,
 });
 
-const home = createRoute({ getParentRoute: () => root, path: "/", component: Home });
+const home = createRoute({
+  getParentRoute: () => root,
+  path: "/",
+  // The web app has no servers of its own: its home is the account's machines.
+  component: webBuild ? WebHome : Home,
+});
+
+// Raptr Cloud's pages: signing in, a machine's pairing code, a desktop's sign-in code.
+const codeSearch = (search: Record<string, unknown>): { code?: string } =>
+  typeof search.code === "string" && search.code ? { code: search.code.slice(0, 16) } : {};
+const signIn = createRoute({ getParentRoute: () => root, path: "/signin", component: SignInPage });
+const pair = createRoute({
+  getParentRoute: () => root,
+  path: "/pair",
+  component: PairPage,
+  validateSearch: codeSearch,
+});
+const device = createRoute({
+  getParentRoute: () => root,
+  path: "/device",
+  component: DevicePage,
+  validateSearch: codeSearch,
+});
 
 const newServer = createRoute({
   getParentRoute: () => root,
@@ -197,6 +222,9 @@ const settingsSection = createRoute({
 
 const tree = root.addChildren([
   home,
+  signIn,
+  pair,
+  device,
   newServer,
   server.addChildren([serverIndex, addonPage, serverTab]),
   machine.addChildren([

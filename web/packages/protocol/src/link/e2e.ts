@@ -14,8 +14,10 @@ export type Role = "client" | "engine";
 
 // --- P-256 keys -----------------------------------------------------------------------------
 
-export async function generateP256(): Promise<CryptoKeyPair> {
-  return (await crypto.subtle.generateKey(P256, true, ["deriveBits"])) as CryptoKeyPair;
+/** A P-256 ECDH key pair. With `extractable` false the private key can't be read out (a
+ *  browser's device key); the public key always can. */
+export async function generateP256(extractable = true): Promise<CryptoKeyPair> {
+  return (await crypto.subtle.generateKey(P256, extractable, ["deriveBits"])) as CryptoKeyPair;
 }
 
 /** The 65-byte uncompressed SEC1 point of a P-256 public key, base64url. */

@@ -1,13 +1,14 @@
 // Another machine's screens (`/m/$machine/…`): the same server pages, inside that
 // machine's client and cache, under a quiet note while it can't be reached or needs an
 // update. Never an error wall: what it last showed stays, greyed, while it reconnects.
-import { isUsable } from "@raptr/protocol";
+import { isCloudMachine, isUsable } from "@raptr/protocol";
 import { Outlet, useParams, useRouter } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { connectionText, openMachineSetup } from "@/components/machines";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
+import { useCloudMachines } from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { localLive } from "@/lib/live";
@@ -19,8 +20,12 @@ import { NotFound } from "@/routes/not-found";
 export function MachineLayout() {
   const { machine } = useParams({ strict: false }) as { machine: string };
   const list = useMachineList();
+  const cloud = useCloudMachines();
   // Once the list is known, a machine not in it (removed) has no screens.
-  if (list.length > 0 && !list.some((m) => m.id === machine && !m.local)) return <NotFound />;
+  const gone = isCloudMachine(machine)
+    ? cloud.ready && !cloud.list.some((m) => m.id === machine)
+    : list.length > 0 && !list.some((m) => m.id === machine && !m.local);
+  if (gone) return <NotFound />;
   return (
     <MachineProvider id={machine}>
       <div className="flex h-full flex-col">
@@ -87,6 +92,15 @@ function MachineNotes({ id }: { id: string }) {
         </Button>
       </Note>
     );
+  if (compat === "update_engine" && isCloudMachine(id))
+    return (
+      <Note>
+        <span className="min-w-0 flex-1">
+          <span className="font-medium">{name}</span> runs Raptr {version}; update it to use
+          everything (<code>raptr update</code> there, or its app's update).
+        </span>
+      </Note>
+    );
   if (compat === "update_engine") return <UpdateEngineNote id={id} name={name} version={version} />;
   if (compat === "update_app")
     return (
@@ -146,7 +160,7 @@ function Note({ children }: { children: React.ReactNode }) {
   return (
     <div
       role="status"
-      className="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-6 py-2 text-sm"
+      className="flex shrink-0 flex-wrap items-center gap-3 border-b bg-muted/40 px-6 py-2 text-sm max-md:px-4"
     >
       {children}
     </div>

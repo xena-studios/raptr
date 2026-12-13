@@ -1,17 +1,43 @@
 // The machines added to Raptr, as the sidebar, the New server picker and Settings show
-// them. This computer's engine keeps the list (machines_list); with none added, nothing
-// about machines shows anywhere.
-import { compatible, LOCAL, type MachinesListResult } from "@raptr/protocol";
+// them: this computer's engine keeps the SSH ones (machines_list), Raptr Cloud the ones
+// linked to the account. With none of either, nothing about machines shows anywhere.
+import { type CloudMachine, compatible, LOCAL, type MachinesListResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useCloudMachines } from "./cloud";
 import { machineFor } from "./machine";
 import { q, queryClient } from "./queries";
 
-export type MachineView = MachinesListResult[number];
+export type MachineView = MachinesListResult[number] & {
+  /** How it's reached: this computer, over SSH, or through Raptr Cloud. */
+  kind: "local" | "ssh" | "cloud";
+  /** What Raptr Cloud knows about it (Cloud machines only). */
+  cloud: CloudMachine | null;
+};
 
-/** This computer and the machines added to it. */
+/** This computer and the machines added to it, over SSH and through Raptr Cloud. */
 export function useMachineList(): MachineView[] {
   // This computer's cache, even inside another machine's screens.
-  return useQuery(q.machines(), queryClient).data ?? [];
+  const engine = useQuery(q.machines(), queryClient).data;
+  const { list: cloud } = useCloudMachines();
+  return useMemo(
+    () => [
+      ...(engine ?? []).map(
+        (m): MachineView => ({ ...m, kind: m.local ? "local" : "ssh", cloud: null }),
+      ),
+      ...cloud.map(
+        (c): MachineView => ({
+          id: c.id,
+          name: c.name,
+          local: false,
+          ssh: null,
+          kind: "cloud",
+          cloud: c,
+        }),
+      ),
+    ],
+    [engine, cloud],
+  );
 }
 
 /** The machines added (not this computer). */

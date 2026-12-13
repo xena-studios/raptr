@@ -27,6 +27,10 @@ export function base64Length(data: string): number {
 
 export type Progress = (done: number, total: number) => void;
 
+/** The most a piece carries: 512 KiB is about 683 KiB as base64, so a piece fits a Raptr
+ *  Cloud message (768 KiB of plaintext; docs/link-protocol.md) as well as an SSH line. */
+export const PIECE = 512 * 1024;
+
 /** A started upload, from file_upload_begin or staging_upload_begin. */
 interface Started {
   upload: string;
@@ -42,7 +46,7 @@ export async function upload(
   signal?: AbortSignal,
 ): Promise<string> {
   const { upload: id, chunk_size } = await begin();
-  const size = Math.max(1, Math.min(chunk_size, 1024 * 1024));
+  const size = Math.max(1, Math.min(chunk_size, PIECE));
   const hash = new Sha256();
   let offset = 0;
   try {
@@ -88,7 +92,7 @@ export async function download(
   let offset = 0;
   for (;;) {
     if (signal?.aborted) throw new DOMException("Stopped", "AbortError");
-    const chunk = await raptr.call("file_download", { id, path, offset, length: 1024 * 1024 });
+    const chunk = await raptr.call("file_download", { id, path, offset, length: PIECE });
     const length = base64Length(chunk.data);
     await write(chunk.data, offset);
     offset += length;

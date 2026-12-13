@@ -494,6 +494,8 @@ export class FakeEngine implements Transport {
 
   /** Raptr's version, in `hello` (a test can make a machine's older). */
   version: string;
+  /** The Raptr Cloud machine this engine is linked as, in `hello` (FakeMachines sets it). */
+  linkMachineId: string | null = null;
   private readonly hostname: string;
 
   constructor(options: FakeOptions = {}) {
@@ -1425,6 +1427,7 @@ export class FakeEngine implements Transport {
         os: this.hostname === "studio" ? "macos" : "linux",
         arch: "aarch64",
       },
+      link_machine_id: this.linkMachineId,
     }),
     show_window: () => ({ shown: true }),
     list_servers: () => [...this.servers.values()].map((s) => this.summary(s)),
