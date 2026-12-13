@@ -356,6 +356,13 @@ impl Inner {
         change: impl FnOnce(&mut ServerConfig) -> Result<T>,
     ) -> Result<T> {
         let _one_at_a_time = lock(&self.config_lock);
+        if lock(&self.servers).get(id).is_some_and(|e| e.broken) {
+            return Err(Error::InvalidState(format!(
+                "Its settings ({}) can't be read, so they can't be changed. Fix that file \
+                 and open Raptr again, or delete the server.",
+                store::CONFIG_FILE
+            )));
+        }
         let mut config = self.config(id)?;
         let out = change(&mut config)?;
         store::save(&self.paths, &config)?;

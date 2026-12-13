@@ -9,13 +9,22 @@ use crate::{Error, Result, ServerConfig};
 pub const CONFIG_FILE: &str = "raptr.toml";
 
 pub fn load_all(paths: &Paths) -> Result<Vec<ServerConfig>> {
+    Ok(load_all_or_broken(paths)?.0)
+}
+
+/// Servers whose settings can't be read: their ids, and why.
+pub(crate) type Broken = Vec<(String, String)>;
+
+/// Every saved server, and those whose settings can't be read.
+pub(crate) fn load_all_or_broken(paths: &Paths) -> Result<(Vec<ServerConfig>, Broken)> {
     let dir = paths.servers();
     let entries = match std::fs::read_dir(&dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(e) => return Err(Error::io("read", &dir)(e)),
     };
     let mut servers = Vec::new();
+    let mut broken = Vec::new();
     for entry in entries.flatten() {
         let folder = entry.path();
         let id = entry.file_name().to_string_lossy().into_owned();
@@ -24,13 +33,20 @@ pub fn load_all(paths: &Paths) -> Result<Vec<ServerConfig>> {
         }
         match load(paths, &id) {
             Ok(config) => servers.push(config),
-            Err(e) => tracing::warn!("skipping {}: {e}", folder.display()),
+            Err(e) => {
+                tracing::warn!("can't read the settings in {}: {e}", folder.display());
+                let why = match &e {
+                    Error::Config { message, .. } => message.lines().next().unwrap_or("").into(),
+                    e => e.to_string(),
+                };
+                broken.push((id, why));
+            }
         }
     }
     // Settings kept outside the folders by one version are all back in them now.
     let _ = std::fs::remove_dir(paths.old_configs());
     servers.sort_by_key(|s| s.name.to_lowercase());
-    Ok(servers)
+    Ok((servers, broken))
 }
 
 pub fn load(paths: &Paths, id: &str) -> Result<ServerConfig> {
@@ -100,7 +116,8 @@ fn write(path: &Path, config: &ServerConfig) -> Result<()> {
 }
 
 /// Writes `bytes` to `path` through a uniquely named temporary file in the same folder,
-/// so a crash (or a parallel writer) never leaves a half-written file.
+/// synced to disk before it's renamed over `path`, so a crash, a power cut or a
+/// parallel writer never leaves a half-written file.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic_mode(path, bytes, None)
 }
@@ -129,9 +146,12 @@ fn write_atomic_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()>
     }
     #[cfg(not(unix))]
     let _ = mode;
-    let written = options
-        .open(&tmp)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, bytes));
+    // On disk before the rename, so a power cut can't leave an empty or partial file
+    // under the real name.
+    let written = options.open(&tmp).and_then(|mut file| {
+        std::io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()
+    });
     if let Err(e) = written {
         if e.kind() != std::io::ErrorKind::AlreadyExists {
             let _ = std::fs::remove_file(&tmp);
@@ -141,7 +161,19 @@ fn write_atomic_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()>
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         Error::io("write", path)(e)
-    })
+    })?;
+    // And the rename itself (Unix; Windows can't open a folder this way).
+    #[cfg(unix)]
+    if let Some(dir) = path.parent()
+        && let Ok(dir) = std::fs::File::open(if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        })
+    {
+        let _ = dir.sync_all();
+    }
+    Ok(())
 }
 
 /// A folder name for `name` that isn't taken yet: "My SMP" becomes `my-smp`, then `my-smp-2`.

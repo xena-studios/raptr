@@ -244,6 +244,35 @@ fn only_one_core_holds_the_data_folder_lock() {
 }
 
 #[test]
+fn a_server_whose_settings_cant_be_read_shows_as_broken_and_isnt_saved_over() {
+    let (dir, core) = core_with_server();
+    drop(core);
+    let paths = Paths::at(dir.path().to_path_buf());
+    let file = paths.config("s");
+    // Cut short, as a power cut could leave it.
+    std::fs::write(&file, "name = \"S\"\nrecipe = \"pap").unwrap();
+    let core = Core::new(paths.clone()).unwrap();
+    let info = core.server("s").expect("still listed");
+    assert_eq!(info.state, ServerState::InstallFailed);
+    assert!(
+        info.last_error
+            .unwrap()
+            .contains("raptr.toml) can't be read"),
+        "{:?}",
+        core.server("s")
+    );
+    assert!(core.inner.modify_config("s", |_| Ok(())).is_err());
+    assert!(core.start("s").is_err());
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "name = \"S\"\nrecipe = \"pap"
+    );
+    // It can still be deleted.
+    core.block_on(core.delete("s")).unwrap();
+    assert!(core.server("s").is_none());
+}
+
+#[test]
 fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());

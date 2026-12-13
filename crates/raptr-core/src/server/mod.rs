@@ -157,6 +157,8 @@ struct Entry {
     empty_at: Option<chrono::DateTime<chrono::Local>>,
     /// Who asked for the coming start or stop, for the activity log.
     power_note: Option<state::PowerNote>,
+    /// Its `raptr.toml` couldn't be read at launch: shown, but never saved over.
+    broken: bool,
 }
 
 impl Entry {
@@ -177,6 +179,7 @@ impl Entry {
             empty_since: None,
             empty_at: None,
             power_note: None,
+            broken: false,
         }
     }
 }
@@ -204,7 +207,23 @@ impl Core {
         let recipes = recipe::load_all(&paths.eggs());
 
         let mut servers = HashMap::new();
-        for config in store::load_all(&paths)? {
+        let (configs, broken) = store::load_all_or_broken(&paths)?;
+        // Shown, so they don't just vanish from the list; nothing saves over their file.
+        for (id, why) in broken {
+            let mut config: ServerConfig =
+                serde_json::from_value(serde_json::json!({ "name": id, "recipe": "" }))
+                    .expect("the smallest settings parse");
+            config.id = id;
+            let message = format!(
+                "Its settings ({}) can't be read ({why}). Fix or replace that file and \
+                 open Raptr again, or delete the server.",
+                store::CONFIG_FILE
+            );
+            let mut entry = Entry::new(config, ServerState::InstallFailed, Some(message));
+            entry.broken = true;
+            servers.insert(entry.config.id.clone(), entry);
+        }
+        for config in configs {
             let mut leftover = false;
             let (state, last_error) = if !recipes.iter().any(|r| r.id == config.recipe) {
                 (
