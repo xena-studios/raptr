@@ -42,8 +42,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { bytes } from "@/lib/format";
-import { queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import type { Database } from "./shared";
 
@@ -170,6 +169,7 @@ export function Grid({
 // Tables ---------------------------------------------------------------------------
 
 export function TablesBrowser({ db, asReader }: { db: Database; asReader: boolean }) {
+  const { raptr } = useMachine();
   const tables = useQuery({
     queryKey: ["db-browse", db.id, "tables", asReader],
     queryFn: () => raptr.call("database_tables", { id: db.id, as_reader: asReader }),
@@ -300,6 +300,7 @@ function StructureView({ db, table, asReader }: { db: Database; table: Table; as
 }
 
 function useStructure(db: Database, table: Table, asReader: boolean) {
+  const { raptr } = useMachine();
   return useQuery({
     queryKey: ["db-browse", db.id, "structure", table.schema, table.name, asReader],
     queryFn: () =>
@@ -326,6 +327,7 @@ const OPS: [Filter["op"], string][] = [
 const PAGE = 100;
 
 function RowsView({ db, table, asReader }: { db: Database; table: Table; asReader: boolean }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const structure = useStructure(db, table, asReader);
   const [offset, setOffset] = useState(0);
@@ -586,6 +588,7 @@ function RowDialog({
   row: Cell[] | null;
   onClose: () => void;
 }) {
+  const { raptr } = useMachine();
   const start = (c: string): Cell => (row ? (row[columns.indexOf(c)] ?? null) : null);
   const [values, setValues] = useState<Record<string, Cell>>(() =>
     Object.fromEntries(structure.columns.map((c) => [c.name, start(c.name)])),
@@ -699,6 +702,7 @@ function RowDialog({
 // The SQL editor -------------------------------------------------------------------------
 
 export function SqlEditor({ db, asReader }: { db: Database; asReader: boolean }) {
+  const { raptr, queryClient } = useMachine();
   const { confirm } = useConfirm();
   const [sql, setSql] = useState("");
   const [write, setWrite] = useState(false);
@@ -913,6 +917,7 @@ function Results({
 // Running queries -------------------------------------------------------------------------
 
 export function RunningQueries({ db }: { db: Database }) {
+  const { raptr } = useMachine();
   const list = useQuery({
     queryKey: ["db-browse", db.id, "queries"],
     queryFn: () => raptr.call("database_queries", { id: db.id }),

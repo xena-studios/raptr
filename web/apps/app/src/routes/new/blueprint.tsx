@@ -4,7 +4,6 @@
 
 import type { BlueprintServersResult } from "@raptr/protocol";
 import { useMutation } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { CheckRow, Field } from "@/components/form";
@@ -20,11 +19,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { message } from "@/lib/errors";
-import { queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useNavigate } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import { repoName } from "../server/settings/blueprint";
 
 export function FromBlueprintDialog({ onClose }: { onClose: () => void }) {
+  const { raptr, queryClient } = useMachine();
   const navigate = useNavigate();
   const [repo, setRepo] = useState("");
   const [ref, setRef] = useState("");

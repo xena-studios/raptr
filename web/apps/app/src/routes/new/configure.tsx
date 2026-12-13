@@ -9,8 +9,7 @@ import { PageHeader } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { askText, needsConfirm } from "@/lib/actions";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { toggleOf } from "@/lib/toggle";
 import { useAction } from "@/lib/use-action";
 import type { Entry, Preset } from "../new";
@@ -36,6 +35,7 @@ export function Configure({
   onBack: () => void;
   onCreated: (id: string) => void;
 }) {
+  const { raptr, q } = useMachine();
   const [name, setName] = useState(preset?.name ?? entry.name);
   const [runtime, setRuntime] = useState<Runtime | "auto">("auto");
   const [unstable, setUnstable] = useState(false);

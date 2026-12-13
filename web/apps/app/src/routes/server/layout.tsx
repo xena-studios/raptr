@@ -1,14 +1,16 @@
 // A server's page: its name, state and power, the problem banner when it has one, the
 // tabs, and the tab itself.
+import { isUsable } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Link, Outlet, useParams } from "@tanstack/react-router";
+import { Outlet, useParams } from "@tanstack/react-router";
 import { Copy } from "lucide-react";
 import { Failed, Loading } from "@/components/empty";
 import { PowerButtons } from "@/components/power";
 import { StateLabel } from "@/components/state";
 import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/hooks";
-import { q } from "@/lib/queries";
+import { Link } from "@/lib/link";
+import { useConnection, useMachine } from "@/lib/machine";
 import { inDesktop } from "@/lib/raptr";
 import { serverLine } from "@/lib/servers";
 import type { ServerDetails } from "@/lib/types";
@@ -20,13 +22,22 @@ import { tabsFor } from "./tabs";
 import { UpdateBanner } from "./update-banner";
 
 export function ServerLayout() {
-  const { id } = useParams({ from: "/servers/$id" });
+  const { q, id: machine, remote } = useMachine();
+  const { id } = useParams({ strict: false }) as { id: string };
   const server = useQuery(q.server(id));
+  const connection = useConnection(machine);
 
   if (server.isPending)
     return (
       <div className="p-8">
         <Loading />
+      </div>
+    );
+  // Another machine that can't be reached yet: wait for it rather than show an error.
+  if (server.isError && remote && !isUsable(connection))
+    return (
+      <div className="p-8">
+        <Loading label="Reconnecting…" />
       </div>
     );
   if (server.isError) {

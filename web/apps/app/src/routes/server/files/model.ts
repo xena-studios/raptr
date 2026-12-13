@@ -1,6 +1,6 @@
 // What the file manager knows about paths and file kinds, and how it refreshes.
 import type { ListFilesResult } from "@raptr/protocol";
-import { queryClient } from "@/lib/queries";
+import type { Machine } from "@/lib/machine";
 
 export type FileEntry = ListFilesResult[number];
 
@@ -41,7 +41,7 @@ export async function eachOf<T>(items: T[], work: (item: T) => Promise<unknown>)
   throw new Error(`${failed.length} of ${items.length} weren't done: ${why}`);
 }
 
-export function refreshFiles(id: string) {
-  void queryClient.invalidateQueries({ queryKey: ["files", id] });
-  void queryClient.invalidateQueries({ queryKey: ["trash", id] });
+export function refreshFiles(machine: Machine, id: string) {
+  void machine.queryClient.invalidateQueries({ queryKey: ["files", id] });
+  void machine.queryClient.invalidateQueries({ queryKey: ["trash", id] });
 }

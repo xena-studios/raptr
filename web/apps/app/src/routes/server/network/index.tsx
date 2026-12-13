@@ -2,13 +2,13 @@
 // a step-by-step connection check, the ports, the router, playit.gg, your own domain,
 // how it looks in the server list, and the connection settings.
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import { useEffect } from "react";
 import { Failed, Loading } from "@/components/empty";
 import { Rows } from "@/components/form";
 import { Section } from "@/components/page";
-import { q, queryClient } from "@/lib/queries";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { settingFor } from "../config/catalog";
 import { PropertyRow, SaveBar, useDraft } from "../config/properties-form";
@@ -40,6 +40,7 @@ const CONNECTION = [
 ];
 
 export default function NetworkTab({ server }: { server: ServerDetails }) {
+  const { q, queryClient } = useMachine();
   const id = server.id;
   const net = useQuery(q.network(id));
   const account = useQuery({

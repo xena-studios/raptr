@@ -3,7 +3,6 @@
 // its password (shown on asking, and a new one) and the power buttons.
 import type { DatabasesListResult, DbHostsListResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   Box,
   Copy,
@@ -27,8 +26,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { ago } from "@/lib/format";
 import { copyText } from "@/lib/hooks";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import { openSettings } from "@/lib/settings-modal";
 import { useAction } from "@/lib/use-action";
 
@@ -172,6 +171,7 @@ export function engineLine(h: Pick<DbHost, "engine" | "version">): string {
 
 /** Start, Stop and Restart for a host, as fits its state. */
 export function HostPower({ host, size = "sm" }: { host: DbHost; size?: "sm" | "default" }) {
+  const { raptr } = useMachine();
   const power = useAction({
     run: (action: "start" | "stop" | "restart") =>
       raptr.call("db_host_power", { id: host.id, action }),
@@ -222,6 +222,7 @@ export function HostPower({ host, size = "sm" }: { host: DbHost; size?: "sm" | "
 
 /** Why a host can't run, and the way out: a container engine, or its newest backup. */
 export function HostNotice({ host, linkToHost = false }: { host: DbHost; linkToHost?: boolean }) {
+  const { raptr, q } = useMachine();
   const { confirm } = useConfirm();
   const backups = useQuery({ ...q.dbBackups(host.id), enabled: host.state === "data_gone" });
   const restore = useAction({
@@ -355,6 +356,7 @@ export function CopyFact({ label, value }: { label: string; value: string }) {
 /** How to reach a database (from this computer, or as a server does), its password, and
  *  the variables the server gets. */
 export function Connection({ db, server }: { db: Database; server?: string }) {
+  const { q } = useMachine();
   const conn = useQuery(q.dbConnection(db.id, server ?? null));
   if (conn.isPending) return <Loading />;
   if (conn.isError) return <Failed error={conn.error} retry={() => void conn.refetch()} />;
@@ -397,6 +399,7 @@ export function Connection({ db, server }: { db: Database; server?: string }) {
 
 /** The password: hidden until asked for, then shown with Copy and Hide; and New password. */
 export function Password({ db }: { db: Database }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const [shown, setShown] = useState<string | null>(null);
   const reveal = useAction({

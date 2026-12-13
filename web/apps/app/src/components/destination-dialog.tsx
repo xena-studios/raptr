@@ -32,9 +32,8 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
+import { useMachine } from "@/lib/machine";
 import { canPick, pickPath } from "@/lib/pick";
-import { queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
 
 export type Destination = BackupDestinationsListResult[number];
 
@@ -155,6 +154,7 @@ export function DestinationDialog({
   onClose: () => void;
   onSaved?: (d: Destination) => void;
 }) {
+  const { raptr, queryClient, remote } = useMachine();
   const [provider, setProvider] = useState<Provider | null>(null);
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
@@ -343,7 +343,7 @@ export function DestinationDialog({
                       placeholder="/Volumes/Backup Drive/Raptr"
                       className="font-mono text-xs"
                     />
-                    {canPick && (
+                    {canPick && !remote && (
                       <Button
                         type="button"
                         variant="outline"

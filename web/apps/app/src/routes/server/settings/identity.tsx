@@ -6,13 +6,15 @@ import { Select } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { copyText } from "@/lib/hooks";
+import { useMachine } from "@/lib/machine";
 import { openWith } from "@/lib/open";
-import { q } from "@/lib/queries";
 import type { ServerDetails } from "@/lib/types";
 import { OpenMenu } from "../open-menu";
 import { Part, Row, type Settings, useChange } from "./shared";
 
 export function Identity({ server, s }: { server: ServerDetails; s: Settings }) {
+  const machine = useMachine();
+  const { q } = machine;
   const change = useChange(server.id);
   const tools = useQuery(q.tools()).data;
   return (
@@ -29,13 +31,15 @@ export function Identity({ server, s }: { server: ServerDetails; s: Settings }) 
           label="Folder"
           help={<span className="font-mono break-all selectable">{server.folder}</span>}
         >
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void openWith(server.id, "", "reveal")}
-          >
-            Show in {tools?.file_manager ?? "Finder"}
-          </Button>
+          {!machine.remote && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void openWith(machine, server.id, "", "reveal")}
+            >
+              Show in {tools?.file_manager ?? "Finder"}
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon-sm"
@@ -123,6 +127,7 @@ function NameRow({
 const NEW = "\u0000new";
 
 function GroupRow({ group, onSave }: { group: string | null; onSave: (g: string) => void }) {
+  const { q } = useMachine();
   const servers = useQuery(q.servers()).data ?? [];
   const groups = [...new Set(servers.map((s) => s.group).filter((g): g is string => !!g))].sort();
   const [adding, setAdding] = useState(false);

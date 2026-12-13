@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { configFile, saveConfig, saveFailed } from "../use-config";
 import {
@@ -56,8 +57,12 @@ export function Optimizer({
   initial: Partial<Answers> | null;
   onClose: () => void;
 }) {
+  const machine = useMachine();
   const files = useQueries({
-    queries: TUNING_FILES.map((p) => ({ ...configFile(server.id, p), enabled: mode !== null })),
+    queries: TUNING_FILES.map((p) => ({
+      ...configFile(machine, server.id, p),
+      enabled: mode !== null,
+    })),
   });
   const texts: Texts = Object.fromEntries(TUNING_FILES.map((p, i) => [p, files[i]?.data]));
   const loaded = files.every((f) => f.isSuccess);
@@ -224,6 +229,7 @@ function Review({
   onDone: (a: Answers | null) => void;
   onClose: () => void;
 }) {
+  const machine = useMachine();
   const [values, setValues] = useState<Record<string, string>>({});
   const [off, setOff] = useState<Set<string>>(new Set());
   const [showSame, setShowSame] = useState(false);
@@ -259,9 +265,9 @@ function Review({
         texts,
       )) {
         try {
-          await saveConfig(server, e.file, e.before, e.text);
+          await saveConfig(machine, server, e.file, e.before, e.text);
         } catch (err) {
-          saveFailed(server, e.file, err);
+          saveFailed(machine, server, e.file, err);
           return;
         }
       }

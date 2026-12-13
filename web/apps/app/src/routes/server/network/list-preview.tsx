@@ -1,12 +1,12 @@
 // How the server looks in Minecraft's multiplayer list: icon, name, description in its
 // colours, players and signal. Live while it runs; from server.properties when it's stopped.
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import { Section } from "@/components/page";
 import { cn } from "@/lib/cn";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import { parseMotd } from "@/lib/motd";
-import { q } from "@/lib/queries";
 import type { ServerDetails } from "@/lib/types";
 
 function Bars({ ms }: { ms: number | null }) {
@@ -28,6 +28,7 @@ function Bars({ ms }: { ms: number | null }) {
 }
 
 export function ListPreview({ server, motd }: { server: ServerDetails; motd: string | null }) {
+  const { q } = useMachine();
   const running = server.state === "running";
   const ping = useQuery(q.listPing(server.id, running));
   const live = running ? ping.data : undefined;

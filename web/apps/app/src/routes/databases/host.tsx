@@ -13,8 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ago, bytes, dateTime, megabytes } from "@/lib/format";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import { HostActivity, HostHealth } from "./health";
 import { useDeleteHost } from "./index";
@@ -33,6 +32,7 @@ import { DatabaseTools } from "./tools";
 import { Version } from "./updates";
 
 export function HostPage() {
+  const { q } = useMachine();
   const { host: id } = useParams({ from: "/databases/$host" });
   const hosts = useQuery(q.dbHosts());
   const host = hosts.data?.find((h) => h.id === id);
@@ -103,6 +103,7 @@ function Host({ host: h }: { host: DbHost }) {
 }
 
 function Databases({ host: h }: { host: DbHost }) {
+  const { raptr, q } = useMachine();
   const all = useQuery(q.databases());
   const [label, setLabel] = useState("");
   const create = useAction({
@@ -164,6 +165,7 @@ function Databases({ host: h }: { host: DbHost }) {
 }
 
 function DatabaseCard({ db }: { db: Database }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const del = useAction({
     run: () => raptr.call("database_delete", { id: db.id, confirm: true }),
@@ -227,6 +229,7 @@ function DatabaseCard({ db }: { db: Database }) {
 }
 
 function Settings({ host: h }: { host: DbHost }) {
+  const { raptr } = useMachine();
   const save = useAction({
     run: (change: { memory_mb?: number; keep_running?: boolean }) =>
       raptr.call("db_host_settings", { id: h.id, ...change }),
@@ -275,6 +278,7 @@ function Settings({ host: h }: { host: DbHost }) {
 }
 
 function Backups({ host: h }: { host: DbHost }) {
+  const { raptr, q } = useMachine();
   const { confirm } = useConfirm();
   const list = useQuery(q.dbBackups(h.id));
   const create = useAction({
@@ -351,6 +355,7 @@ function Backups({ host: h }: { host: DbHost }) {
 }
 
 function Logs({ host: h }: { host: DbHost }) {
+  const { q } = useMachine();
   const [open, setOpen] = useState(false);
   const logs = useQuery({ ...q.dbLogs(h.id), enabled: open });
   return (

@@ -2,7 +2,7 @@
 // description, the gallery, the versions that fit this server (with changelogs), what it
 // needs, and its links and people.
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useParams, useSearch } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowUpCircle,
@@ -31,8 +31,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/cn";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { Link, useNavigate } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { AddonKind } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import {
@@ -49,14 +49,18 @@ type Project = NonNullable<ReturnType<typeof useProject>["data"]>;
 type Version = Project["versions"][number];
 
 function useProject(id: string, kind: AddonKind | null, project: string) {
+  const { q } = useMachine();
   return useQuery(q.addonProject(id, kind, project));
 }
 
 type Tab = "description" | "gallery" | "versions";
 
 export function AddonPage() {
-  const { id, project } = useParams({ from: "/servers/$id/addons/$project" });
-  const { kind: kindParam } = useSearch({ from: "/servers/$id/addons/$project" });
+  const { q } = useMachine();
+  const { id, project } = useParams({ strict: false }) as { id: string; project: string };
+  const { kind: kindParam } = useSearch({ strict: false }) as {
+    kind?: "plugin" | "mod" | "datapack";
+  };
   const server = useQuery(q.server(id)).data;
   const kind = (kindParam ?? server?.addon_kinds[0] ?? null) as AddonKind | null;
   const page = useProject(id, kind, project);
@@ -223,6 +227,7 @@ function Stat({
 }
 
 function Actions({ server, kind, p }: { server: string; kind: AddonKind | null; p: Project }) {
+  const { raptr } = useMachine();
   const navigate = useNavigate();
   const { confirm } = useConfirm();
   const refresh = [["addons", server]];
@@ -409,6 +414,7 @@ function Gallery({ images }: { images: Project["gallery"] }) {
 }
 
 function Versions({ server, kind, p }: { server: string; kind: AddonKind | null; p: Project }) {
+  const { raptr } = useMachine();
   const [open, setOpen] = useState<string | null>(p.versions[0]?.id ?? null);
   const install = useAction({
     run: (version: string) =>

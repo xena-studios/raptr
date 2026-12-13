@@ -21,8 +21,7 @@ import {
 import { dayLabel, timeOf } from "@/lib/backups";
 import { cn } from "@/lib/cn";
 import { bytes, canStart } from "@/lib/format";
-import { q, refreshServer } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 
@@ -37,6 +36,7 @@ export function BrowseDialog({
   backup: Backup | null;
   onClose: () => void;
 }) {
+  const { raptr, q, refreshServer } = useMachine();
   const id = server.id;
   const [dir, setDir] = useState("");
   const [chosen, setChosen] = useState<Set<string>>(new Set());

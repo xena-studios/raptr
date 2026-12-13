@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { canStart } from "@/lib/format";
 import { useDebounced } from "@/lib/hooks";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 
@@ -26,6 +26,7 @@ export function PortsSection({
   net: NetworkInfoResult;
   mappings: UpnpMappingsResult | undefined;
 }) {
+  const { raptr } = useMachine();
   const id = server.id;
   const [draft, setDraft] = useState<Record<string, string>>({});
   const stopped = canStart(server.state);
@@ -113,6 +114,7 @@ function PortRow({
   editable: boolean;
   forwarded: boolean | undefined;
 }) {
+  const { raptr } = useMachine();
   const n = Number(value);
   const valid = Number.isInteger(n) && n >= 1 && n <= 65535;
   const asked = useDebounced(n, 300);

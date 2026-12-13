@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { useDebounced } from "@/lib/hooks";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { DAYS, type Day, WEEKDAYS, WEEKEND, type When, when as whenText } from "./model";
 
 type Mode = "daily" | "every" | "monthly" | "once" | "event" | "cron";
@@ -502,6 +502,7 @@ function Cron({ value, onChange }: { value: string; onChange: (w: When) => void 
 
 /** The timing in words and its next runs, from the engine, so it matches what will happen. */
 function Preview({ server, value }: { server: string; value: When }) {
+  const { raptr } = useMachine();
   const settled = useDebounced(value, 250);
   const preview = useQuery({
     queryKey: ["schedule-preview", server, JSON.stringify(settled)],

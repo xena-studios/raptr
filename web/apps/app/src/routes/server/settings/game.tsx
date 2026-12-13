@@ -2,7 +2,6 @@
 // checked as you type, everything else in plain fields, each with its default one click
 // away. Saved together; they apply at the next start, so the server must be stopped.
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   ArrowUpRight,
   ChevronDown,
@@ -21,7 +20,8 @@ import { Switch } from "@/components/ui/switch";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { useDebounced, useUncoverFocus } from "@/lib/hooks";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import { toggleOf } from "@/lib/toggle";
 import type { ServerDetails } from "@/lib/types";
 import { has } from "../tabs";
@@ -293,6 +293,7 @@ function PortCheck({
   port: number;
   onUse: (p: number) => void;
 }) {
+  const { raptr } = useMachine();
   const settled = useDebounced(port, 300);
   const valid = Number.isInteger(settled) && settled >= 1 && settled <= 65535;
   const check = useQuery({

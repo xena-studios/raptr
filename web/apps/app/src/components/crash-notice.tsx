@@ -4,11 +4,11 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { message } from "@/lib/errors";
 import { copyText } from "@/lib/hooks";
-import { queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 
 /** Raptr closed unexpectedly last time: copy the report (nothing is sent anywhere). */
 export function CrashNotice() {
+  const { raptr, queryClient } = useMachine();
   const report = useQuery({
     queryKey: ["crash-report"],
     queryFn: () => raptr.call("crash_report"),

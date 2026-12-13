@@ -13,8 +13,7 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { terminalText } from "@/lib/format";
 import { copyText } from "@/lib/hooks";
-import { onConsole, onLagged } from "@/lib/live";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ConsoleLine } from "@/lib/types";
 
 const HISTORY_LINES = 1000;
@@ -63,6 +62,7 @@ export default function Console({
   toolbar?: React.ReactNode;
   className?: string;
 }) {
+  const { raptr, live: events } = useMachine();
   const box = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const [problem, setProblem] = useState("");
@@ -129,7 +129,7 @@ export default function Console({
         setEmpty(false);
       }
     };
-    const stop = onConsole(id, (line) => (pending ? pending.push(line) : write(line)));
+    const stop = events.onConsole(id, (line) => (pending ? pending.push(line) : write(line)));
     raptr
       .call("console_tail", { id, lines: HISTORY_LINES })
       .then((tail) => {
@@ -146,7 +146,7 @@ export default function Console({
       });
 
     // Events were dropped: fetch what this console missed.
-    const stopLag = onLagged(() => {
+    const stopLag = events.onLagged(() => {
       if (pending || last < 0) return;
       void raptr
         .call("console_tail", { id, since: last, lines: HISTORY_LINES })
@@ -166,7 +166,7 @@ export default function Console({
       t.dispose();
       term.current = null;
     };
-  }, [id]);
+  }, [id, raptr, events]);
 
   useEffect(() => {
     if (!full) return;
@@ -277,6 +277,7 @@ function CommandLine({
   offline: boolean;
   noCommands?: string;
 }) {
+  const { raptr } = useMachine();
   const enabled = running && !noCommands;
   const power = usePower(id);
   const [command, setCommand] = useState("");

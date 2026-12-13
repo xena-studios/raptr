@@ -1,7 +1,6 @@
 // Plugins, mods and datapacks: what's installed (with icons, on/off, updates) and
 // Modrinth to browse by words, category and order. Each one opens its own page.
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   ArrowUpCircle,
   Check,
@@ -31,8 +30,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/cn";
-import { type AddonSortKey, addonSearch, q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
+import type { AddonSortKey } from "@/lib/queries";
 import type { AddonKind, ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import {
@@ -48,6 +48,7 @@ import {
 type Installed = NonNullable<ReturnType<typeof useInstalled>["data"]>[number];
 
 function useInstalled(id: string, kind: AddonKind, checking: boolean) {
+  const { q } = useMachine();
   return useQuery(q.addons(id, kind, checking));
 }
 
@@ -109,6 +110,7 @@ function InstalledSection({
   checking: boolean;
   onCheck: () => void;
 }) {
+  const { raptr } = useMachine();
   const id = server.id;
   const { confirm } = useConfirm();
   const refresh = [["addons", id]];
@@ -306,6 +308,7 @@ function Browse({
   kind: AddonKind;
   installed: Set<string | null>;
 }) {
+  const { raptr, q } = useMachine();
   const id = server.id;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<AddonSortKey>("relevance");
@@ -313,7 +316,7 @@ function Browse({
   const deferred = useDeferredValue(query.trim());
   const categories = useQuery(q.addonCategories(id, kind));
   const hits = useInfiniteQuery({
-    ...addonSearch(id, kind, deferred, sort, cats),
+    ...q.addonSearch(id, kind, deferred, sort, cats),
     placeholderData: (p) => p,
   });
   const install = useAction({

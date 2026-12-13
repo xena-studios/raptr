@@ -16,8 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { dayLabel, timeOf } from "@/lib/backups";
 import { dateTime } from "@/lib/format";
-import { q, refreshServer } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 
@@ -32,6 +31,7 @@ export function RestoreDialog({
   backup: Backup | null;
   onClose: () => void;
 }) {
+  const { raptr, q, refreshServer } = useMachine();
   const all = useQuery(q.databases());
   const now = (id: string) => all.data?.find((d) => d.id === id);
   // Still this server's: the backup's copy can't go into a database it no longer uses.

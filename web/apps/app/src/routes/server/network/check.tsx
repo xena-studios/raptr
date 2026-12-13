@@ -8,7 +8,7 @@ import { Section } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { usePower } from "@/lib/actions";
 import { cn } from "@/lib/cn";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { Address, StatusIcon, scrollTo } from "./shared";
@@ -51,6 +51,7 @@ export function CheckSection({
   check: UseQueryResult<NetworkCheckResult>;
   onRun: () => void;
 }) {
+  const { raptr } = useMachine();
   const id = server.id;
   const power = usePower(id);
   const fix = useAction({

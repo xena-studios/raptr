@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import { Grid } from "./browse";
 import type { Database } from "./shared";
@@ -38,6 +38,7 @@ function ttl(ms: number | null): string | null {
 }
 
 export function KeysBrowser({ db, asReader }: { db: Database; asReader: boolean }) {
+  const { raptr } = useMachine();
   const [pattern, setPattern] = useState("*");
   const [draft, setDraft] = useState("*");
   const [picked, setPicked] = useState<string | null>(null);
@@ -176,6 +177,7 @@ function KeyValue({
   onEdit: (value: string) => void;
   onGone: () => void;
 }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const value = useInfiniteQuery({
     queryKey: ["db-browse", db.id, "key", name, asReader],
@@ -297,6 +299,7 @@ function SetKeyDialog({
   onClose: () => void;
   onSaved: (key: string) => void;
 }) {
+  const { raptr } = useMachine();
   const [key, setKey] = useState(start.key);
   const [value, setValue] = useState(start.value);
   const [ttlSecs, setTtl] = useState("");

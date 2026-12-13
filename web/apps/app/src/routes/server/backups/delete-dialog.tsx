@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { dateTime } from "@/lib/format";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 
@@ -31,6 +31,7 @@ export function DeleteDialog({
   names: Map<string, Destination>;
   onClose: () => void;
 }) {
+  const { raptr } = useMachine();
   const [from, setFrom] = useState<Set<string>>(new Set());
   useEffect(() => {
     if (backup) setFrom(new Set(backup.locations));

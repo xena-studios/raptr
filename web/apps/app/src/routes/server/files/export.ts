@@ -2,14 +2,14 @@
 // this computer (never replacing what's there).
 import { toast } from "@/components/ui/toast";
 import { message } from "@/lib/errors";
+import type { Machine } from "@/lib/machine";
 import { pickPath } from "@/lib/pick";
-import { raptr } from "@/lib/raptr";
 
-export async function exportFiles(id: string, paths: string[]) {
+export async function exportFiles(machine: Machine, id: string, paths: string[]) {
   const [to] = await pickPath({ folder: true, title: "Save a copy where?" });
   if (!to) return;
   try {
-    const r = await raptr.call("files_export", { id, paths, to });
+    const r = await machine.raptr.call("files_export", { id, paths, to });
     toast.success(
       r.paths.length === 1 ? "Saved a copy" : `Saved ${r.paths.length} copies`,
       r.paths.length === 1 ? r.paths[0] : to,

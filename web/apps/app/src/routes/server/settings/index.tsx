@@ -18,7 +18,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
 import { cn } from "@/lib/cn";
-import { q } from "@/lib/queries";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { Automation } from "./automation";
 import { BlueprintPart } from "./blueprint";
@@ -30,6 +30,7 @@ import { JavaAndList, VersionPart } from "./version";
 export type Part = { id: string; label: string; icon: LucideIcon };
 
 export default function SettingsTab({ server }: { server: ServerDetails }) {
+  const { q } = useMachine();
   const settings = useQuery(q.serverSettings(server.id));
   if (settings.isPending)
     return (

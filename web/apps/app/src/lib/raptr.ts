@@ -1,7 +1,8 @@
-// The app's one client. Inside the desktop app it talks to the engine through Tauri;
-// in a plain browser (`pnpm app`) it runs against the fake engine, so every screen can be
-// built and tried without Rust. `?fake` forces the fake one.
-import { RaptrClient, type Transport } from "@raptr/protocol";
+// The app's clients, one per machine. Inside the desktop app they talk to the engines
+// through Tauri (this computer's in the same process, others over the app's SSH
+// connections); in a plain browser (`pnpm app`) they run against the fake engines, so
+// every screen can be built and tried without Rust. `?fake` forces the fake ones.
+import { LOCAL, type Machines, RaptrClient, type Transport } from "@raptr/protocol";
 
 export const inDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -10,36 +11,65 @@ export const usingFake =
   !inDesktop ||
   (typeof location !== "undefined" && new URLSearchParams(location.search).has("fake"));
 
-async function load(): Promise<Transport> {
+async function load(): Promise<Machines> {
   if (!usingFake) {
-    const { tauriTransport } = await import("@raptr/protocol/tauri");
-    return tauriTransport();
+    const { tauriMachines } = await import("@raptr/protocol/tauri");
+    return tauriMachines();
   }
-  const { FakeEngine } = await import("@raptr/protocol/fake");
-  const engine = new FakeEngine();
-  // For the performance tests (e2e/perf.spec.ts): floods the console on demand.
-  // `globalThis`, not `window`: the unit tests load this module in Node.
-  (globalThis as unknown as { __raptrFake?: unknown }).__raptrFake = engine;
-  return engine;
+  const { FakeEngine, FakeMachines } = await import("@raptr/protocol/fake");
+  // `?machines` starts with the made-up machine "box" already added (dev mode).
+  const withBox =
+    typeof location !== "undefined" && new URLSearchParams(location.search).has("machines");
+  const fleet = new FakeMachines(new FakeEngine(), { added: withBox });
+  // For the performance and machine tests (e2e): floods a console, takes a machine
+  // offline. `globalThis`, not `window`: the unit tests load this module in Node.
+  const g = globalThis as unknown as { __raptrFake?: unknown; __raptrMachines?: unknown };
+  g.__raptrFake = fleet.local;
+  g.__raptrMachines = fleet;
+  return fleet;
 }
 
-const transport = load();
-
-/** Waits for the transport (it's loaded lazily, so the fake engine never ships in the
+/** Every machine's connection (loaded lazily, so the fake engine never ships in the
  *  desktop bundle's first chunk). */
-const lazy: Transport = {
-  call: async (method, params) => (await transport).call(method, params),
-  subscribe(filter, onEvent) {
-    let stop: (() => void) | undefined;
-    let stopped = false;
-    void transport.then((t) => {
-      if (!stopped) stop = t.subscribe(filter, onEvent);
-    });
-    return () => {
-      stopped = true;
-      stop?.();
-    };
-  },
-};
+export const machines: Promise<Machines> = load();
 
-export const raptr = new RaptrClient(lazy);
+/** Waits for the machine's transport. */
+function lazy(machine: string): Transport {
+  const transport = machines.then((m) => m.transport(machine));
+  return {
+    call: async (method, params) => (await transport).call(method, params),
+    subscribe(filter, onEvent) {
+      let stop: (() => void) | undefined;
+      let stopped = false;
+      void transport.then((t) => {
+        if (!stopped) stop = t.subscribe(filter, onEvent);
+      });
+      return () => {
+        stopped = true;
+        stop?.();
+      };
+    },
+  };
+}
+
+/** This computer's engine. */
+export const raptr = new RaptrClient(lazy(LOCAL));
+
+const clients = new Map<string, RaptrClient>([[LOCAL, raptr]]);
+
+/** The client for a machine's engine. */
+export function clientFor(machine: string): RaptrClient {
+  let client = clients.get(machine);
+  if (!client) {
+    client = new RaptrClient(lazy(machine));
+    clients.set(machine, client);
+  }
+  return client;
+}
+
+/** Forgets a removed machine's client and connection. */
+export function forgetClient(machine: string): void {
+  if (machine === LOCAL) return;
+  clients.delete(machine);
+  void machines.then((m) => m.forget(machine));
+}

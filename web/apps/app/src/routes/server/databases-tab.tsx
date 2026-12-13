@@ -5,7 +5,6 @@
 // plugins whose database settings Raptr can write.
 import type { DatabasePluginsResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ExternalLink, Link2, Plus, Unlink } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useConfirm } from "@/components/confirm";
@@ -16,8 +15,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { bytes } from "@/lib/format";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import {
@@ -36,6 +35,7 @@ type Plugin = DatabasePluginsResult[number];
 const LABEL = /^[A-Za-z0-9_]+$/;
 
 export default function DatabasesTab({ server }: { server: ServerDetails }) {
+  const { q } = useMachine();
   const linked = useQuery(q.databases(server.id));
   const hosts = useQuery(q.dbHosts());
   const plugins = useQuery(q.dbPlugins(server.id));
@@ -100,6 +100,7 @@ export default function DatabasesTab({ server }: { server: ServerDetails }) {
 }
 
 function Linked({ db, server }: { db: Database; server: ServerDetails }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const link = db.links.find((l) => l.server === server.id);
   const others = db.links.filter((l) => l.server !== server.id);
@@ -199,6 +200,7 @@ function NewDatabase({
   linked: Database[];
   plugins: Plugin[];
 }) {
+  const { raptr } = useMachine();
   // null until edited: follows the default as the plugins load.
   const [typed, setTyped] = useState<string | null>(null);
   const [engine, setEngine] = useState<Engine>("mariadb");
@@ -265,6 +267,7 @@ function NewDatabase({
 }
 
 function LinkExisting({ server, linked }: { server: ServerDetails; linked: Database[] }) {
+  const { raptr, q } = useMachine();
   const all = useQuery(q.databases());
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState("");
@@ -351,6 +354,7 @@ function PluginRow({
   server: ServerDetails;
   linked: Database[];
 }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const labelOf = (d: Database) => d.links.find((l) => l.server === server.id)?.label;
   const fallback = linked.find((d) => labelOf(d) === p.id) ?? linked[0];
@@ -458,6 +462,7 @@ function PluginRow({
 
 /** The server didn't start because a database didn't: try again, or start without them. */
 function DatabaseStartProblem({ server }: { server: ServerDetails }) {
+  const { raptr } = useMachine();
   const start = useAction({
     run: (without: boolean) =>
       raptr.call(without ? "start_without_databases" : "start", { id: server.id }),

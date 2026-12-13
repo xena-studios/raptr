@@ -22,11 +22,13 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { useCan, useMachine } from "@/lib/machine";
 import { openWith, useFileManagerName } from "@/lib/open";
 import { canPick } from "@/lib/pick";
 import type { useFileActions } from "./actions";
 import { exportFiles } from "./export";
 import { type FileEntry, isArchive, parentOf } from "./model";
+import { downloadFile } from "./uploads";
 
 type Actions = ReturnType<typeof useFileActions>["actions"];
 
@@ -41,23 +43,31 @@ export function EntryMenu({
   actions: Actions;
   open: (f: FileEntry) => void;
 }) {
+  const machine = useMachine();
+  const local = useCan()("open_path");
   const fileManager = useFileManagerName();
   return (
     <>
       <DropdownMenuItem onClick={() => open(entry)}>
         {entry.is_dir ? <Folder /> : <Pencil />} Open
       </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => void openWith(id, entry.path, "editor")}>
-        <ExternalLink /> Open in your editor
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => void openWith(id, entry.path, "reveal")}>
-        <Folder /> Show in {fileManager}
-      </DropdownMenuItem>
+      {local && (
+        <>
+          <DropdownMenuItem onClick={() => void openWith(machine, id, entry.path, "editor")}>
+            <ExternalLink /> Open in your editor
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void openWith(machine, id, entry.path, "reveal")}>
+            <Folder /> Show in {fileManager}
+          </DropdownMenuItem>
+        </>
+      )}
       {entry.is_dir && (
         <>
-          <DropdownMenuItem onClick={() => void openWith(id, entry.path, "terminal")}>
-            <SquareTerminal /> Open a terminal here
-          </DropdownMenuItem>
+          {local && (
+            <DropdownMenuItem onClick={() => void openWith(machine, id, entry.path, "terminal")}>
+              <SquareTerminal /> Open a terminal here
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => void actions.create(entry.path, false)}>
             <FilePlus /> New file inside
@@ -86,11 +96,17 @@ export function EntryMenu({
           <Archive /> Compress…
         </DropdownMenuItem>
       )}
-      {canPick && (
-        <DropdownMenuItem onClick={() => void exportFiles(id, [entry.path])}>
-          <Download /> Save a copy…
-        </DropdownMenuItem>
-      )}
+      {machine.remote
+        ? !entry.is_dir && (
+            <DropdownMenuItem onClick={() => void downloadFile(machine, id, entry.path)}>
+              <Download /> Download
+            </DropdownMenuItem>
+          )
+        : canPick && (
+            <DropdownMenuItem onClick={() => void exportFiles(machine, id, [entry.path])}>
+              <Download /> Save a copy…
+            </DropdownMenuItem>
+          )}
       <DropdownMenuItem onClick={() => actions.copyPath(entry.path)}>
         <ClipboardCopy /> Copy path
       </DropdownMenuItem>
@@ -113,6 +129,7 @@ export function SelectionMenu({
   items: FileEntry[];
   actions: Actions;
 }) {
+  const machine = useMachine();
   return (
     <>
       <DropdownMenuLabel>{items.length} items</DropdownMenuLabel>
@@ -122,10 +139,11 @@ export function SelectionMenu({
       <DropdownMenuItem onClick={() => actions.compress(dir, items)}>
         <Archive /> Compress…
       </DropdownMenuItem>
-      {canPick && (
+      {canPick && !machine.remote && (
         <DropdownMenuItem
           onClick={() =>
             void exportFiles(
+              machine,
               id,
               items.map((f) => f.path),
             )
@@ -153,6 +171,8 @@ export function FolderMenu({
   actions: Actions;
   refresh: () => void;
 }) {
+  const machine = useMachine();
+  const can = useCan();
   const fileManager = useFileManagerName();
   return (
     <>
@@ -162,15 +182,17 @@ export function FolderMenu({
       <DropdownMenuItem onClick={() => void actions.create(dir, true)}>
         <FolderPlus /> New folder
       </DropdownMenuItem>
-      {canPick && (
+      {(canPick || machine.remote) && (
         <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
-          <Upload /> Add files from this computer…
+          <Upload /> {machine.remote ? "Upload files…" : "Add files from this computer…"}
         </DropdownMenuItem>
       )}
       <DropdownMenuSeparator />
-      <DropdownMenuItem onClick={() => void openWith(id, dir, "reveal")}>
-        <Folder /> Show in {fileManager}
-      </DropdownMenuItem>
+      {can("open_path") && (
+        <DropdownMenuItem onClick={() => void openWith(machine, id, dir, "reveal")}>
+          <Folder /> Show in {fileManager}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={() => actions.copyPath(dir)}>
         <ClipboardCopy /> Copy folder path
       </DropdownMenuItem>

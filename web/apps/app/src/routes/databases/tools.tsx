@@ -34,16 +34,15 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { ago, bytes, dateTime } from "@/lib/format";
+import { type Machine, useMachine } from "@/lib/machine";
 import { canPick, pickPath } from "@/lib/pick";
-import { q, queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
 import { useAction } from "@/lib/use-action";
 import type { Database } from "./shared";
 
 type Job = DatabaseJobsResult[number];
 
-const refreshJobs = (id: string) =>
-  void queryClient.invalidateQueries({ queryKey: q.databaseJobs(id).queryKey });
+const refreshJobs = (machine: Machine, id: string) =>
+  void machine.queryClient.invalidateQueries({ queryKey: machine.q.databaseJobs(id).queryKey });
 
 /** "Survival SMP and Lobby", for the servers using a database. */
 function usedBy(db: Database): string | null {
@@ -112,6 +111,7 @@ function RestoreDialog({
   open: boolean;
   onClose: () => void;
 }) {
+  const { raptr, q } = useMachine();
   const list = useQuery({ ...q.databaseBackups(db.id), enabled: open });
   const [picked, setPicked] = useState<string | null>(null);
   useEffect(() => {
@@ -245,6 +245,8 @@ function PathDialog({
   open: boolean;
   onClose: () => void;
 }) {
+  const machine = useMachine();
+  const { raptr } = machine;
   const [path, setPath] = useState("");
   useEffect(() => {
     if (open) setPath("");
@@ -258,7 +260,7 @@ function PathDialog({
         : raptr.call("database_export", { id: db.id, to: path.trim() }),
     failed: importing ? "Couldn't start the import" : "Couldn't start the export",
     onDone: () => {
-      refreshJobs(db.id);
+      refreshJobs(machine, db.id);
       onClose();
     },
   });
@@ -336,6 +338,8 @@ function PathDialog({
 
 /** Imports and exports under way (and just finished), with how far they've got. */
 function Jobs({ db }: { db: Database }) {
+  const machine = useMachine();
+  const { raptr, q, queryClient } = machine;
   // database_job events patch it as they go.
   const jobs = useQuery(q.databaseJobs(db.id));
   const [hidden, setHidden] = useState<Set<number>>(new Set());
@@ -360,7 +364,7 @@ function Jobs({ db }: { db: Database }) {
       } else if (j.state === "failed") toast.error(`The ${what} failed`, j.error ?? undefined);
       else toast.success(`Stopped the ${what}`, j.error ?? undefined);
     }
-  }, [jobs.data, db.name]);
+  }, [jobs.data, db.name, queryClient.invalidateQueries]);
 
   const shown = (jobs.data ?? []).filter((j) => !hidden.has(j.job));
   if (!shown.length) return null;
@@ -373,7 +377,7 @@ function Jobs({ db }: { db: Database }) {
           onCancel={() =>
             void raptr
               .call("database_job_cancel", { job: j.job })
-              .then(() => refreshJobs(db.id))
+              .then(() => refreshJobs(machine, db.id))
               .catch((e) => toast.error("Couldn't stop it", message(e)))
           }
           onHide={() => setHidden((h) => new Set(h).add(j.job))}

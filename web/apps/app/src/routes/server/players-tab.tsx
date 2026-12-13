@@ -2,7 +2,6 @@
 // operators, bans) in one list with what each of them can do, and how people join.
 import type { PlayerActionParams } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   ArrowUpRight,
   Ban,
@@ -48,8 +47,8 @@ import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { settingFor } from "./config/catalog";
@@ -68,6 +67,7 @@ interface Person {
 }
 
 export default function PlayersTab({ server }: { server: ServerDetails }) {
+  const { raptr, q } = useMachine();
   const id = server.id;
   const players = useQuery({
     ...q.players(id),

@@ -3,7 +3,7 @@
 // for what you can do), and at the bottom Settings and Raptr's update. It can be dragged
 // wider or narrower by its edge, and folded away (⌘B).
 import { useQuery } from "@tanstack/react-query";
-import { Link, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,6 +20,7 @@ import {
 import { type PointerEvent, type ReactNode, useState } from "react";
 import { UpdateControl } from "@/components/app-update";
 import { Dino } from "@/components/logo";
+import { MachineSection, NewMenu } from "@/components/machines";
 import { useAskIfPlaying } from "@/components/power";
 import { GroupContextMenu, ServerContextMenu, ServerMoreButton } from "@/components/server-menu";
 import { StateDot } from "@/components/state";
@@ -42,8 +43,11 @@ import {
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { canStart, isUp, playerCount } from "@/lib/format";
-import { q, queryClient } from "@/lib/queries";
-import { inDesktop, raptr, usingFake } from "@/lib/raptr";
+import { Link } from "@/lib/link";
+import { LOCAL, type Machine, MachineProvider, useMachine } from "@/lib/machine";
+import { useRemoteMachines } from "@/lib/machine-list";
+import { q } from "@/lib/queries";
+import { inDesktop, usingFake } from "@/lib/raptr";
 import { serverLine, sidebarOrder } from "@/lib/servers";
 import { openSettings, useSettingsOpen } from "@/lib/settings-modal";
 import type { ServerSummary } from "@/lib/types";
@@ -52,25 +56,10 @@ import { HostDot, hostStateLabel } from "@/routes/databases/shared";
 const LOOSE = "\u0000servers";
 
 export function Sidebar() {
-  const servers = useQuery(q.servers());
-  const list = servers.data ?? [];
   const width = useSidebarWidth();
   const [query, setQuery] = useState("");
-  const folded = useFolded();
-  const { loose, groups, flat } = sidebarOrder(list);
-  const groupNames = groups.map(([g]) => g);
+  const remotes = useRemoteMachines();
   const needle = query.trim().toLowerCase();
-  const matches = needle
-    ? flat.filter((s) =>
-        [s.name, s.game, s.version, s.group, serverLine(s)].some((v) =>
-          v?.toLowerCase().includes(needle),
-        ),
-      )
-    : null;
-
-  const row = (s: ServerSummary) => (
-    <ServerRow key={s.id} server={s} index={flat.indexOf(s)} groups={groupNames} />
-  );
 
   return (
     <nav
@@ -102,58 +91,36 @@ export function Sidebar() {
             </button>
           )}
         </label>
-        <Tip label={`New server (${modKey}N)`}>
-          <Link
-            to="/new"
-            aria-label="New server"
-            className="grid size-8 shrink-0 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            activeProps={{ className: "bg-sidebar-row-active text-sidebar-foreground" }}
-          >
-            <Plus className="size-4" />
-          </Link>
-        </Tip>
+        {remotes.length === 0 ? (
+          <Tip label={`New server (${modKey}N)`}>
+            <Link
+              to="/new"
+              aria-label="New server"
+              className="grid size-8 shrink-0 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+              activeProps={{ className: "bg-sidebar-row-active text-sidebar-foreground" }}
+            >
+              <Plus className="size-4" />
+            </Link>
+          </Tip>
+        ) : (
+          <NewMenu />
+        )}
       </div>
 
       <div className="scroll-fade min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        {matches ? (
-          <ul className="flex flex-col gap-px">
-            {matches.map(row)}
-            {matches.length === 0 && (
-              <li className="px-2 py-6 text-center text-xs text-sidebar-muted">
-                No servers match “{query.trim()}”.
-              </li>
-            )}
-          </ul>
+        {remotes.length === 0 ? (
+          <ServerList needle={needle} query={query} />
         ) : (
           <>
-            {(loose.length > 0 || groups.length === 0) && (
-              <Section
-                label="Servers"
-                count={loose.length}
-                running={loose.filter((s) => isUp(s.state)).length}
-                open={!folded.has(LOOSE)}
-                onToggle={() => folded.toggle(LOOSE)}
-              >
-                {loose.map(row)}
-                {servers.isSuccess && list.length === 0 && <EmptyList />}
-              </Section>
-            )}
-            {groups.map(([name, members]) => (
-              <Section
-                key={name}
-                label={name}
-                count={members.length}
-                running={members.filter((s) => isUp(s.state)).length}
-                open={!folded.has(name)}
-                onToggle={() => folded.toggle(name)}
-                menu={(header) => (
-                  <GroupContextMenu group={name} servers={members} collapsed={folded.groups}>
-                    {header}
-                  </GroupContextMenu>
-                )}
-              >
-                {members.map(row)}
-              </Section>
+            <MachineSection id={LOCAL}>
+              <ServerList needle={needle} query={query} inMachine />
+            </MachineSection>
+            {remotes.map((m) => (
+              <MachineProvider key={m.id} id={m.id}>
+                <MachineSection id={m.id}>
+                  <ServerList needle={needle} query={query} inMachine />
+                </MachineSection>
+              </MachineProvider>
             ))}
           </>
         )}
@@ -163,6 +130,88 @@ export function Sidebar() {
       <Footer />
       <Rail />
     </nav>
+  );
+}
+
+/** One machine's servers: ungrouped, then each group (or what matches the search). Inside
+ *  a machine's section, ungrouped servers need no heading of their own. */
+function ServerList({
+  needle,
+  query,
+  inMachine = false,
+}: {
+  needle: string;
+  query: string;
+  inMachine?: boolean;
+}) {
+  const { q } = useMachine();
+  const servers = useQuery(q.servers());
+  const list = servers.data ?? [];
+  const folded = useFolded();
+  const { loose, groups, flat } = sidebarOrder(list);
+  const groupNames = groups.map(([g]) => g);
+  const matches = needle
+    ? flat.filter((s) =>
+        [s.name, s.game, s.version, s.group, serverLine(s)].some((v) =>
+          v?.toLowerCase().includes(needle),
+        ),
+      )
+    : null;
+
+  const row = (s: ServerSummary) => (
+    <ServerRow key={s.id} server={s} index={flat.indexOf(s)} groups={groupNames} />
+  );
+
+  if (matches)
+    return (
+      <ul className="flex flex-col gap-px">
+        {matches.map(row)}
+        {matches.length === 0 && (
+          <li className="px-2 py-6 text-center text-xs text-sidebar-muted">
+            No servers match “{query.trim()}”.
+          </li>
+        )}
+      </ul>
+    );
+  return (
+    <>
+      {inMachine && groups.length === 0 ? (
+        <ul className="flex flex-col gap-px">
+          {loose.map(row)}
+          {servers.isSuccess && list.length === 0 && <EmptyList />}
+        </ul>
+      ) : (
+        (loose.length > 0 || groups.length === 0) && (
+          <Section
+            label="Servers"
+            count={loose.length}
+            running={loose.filter((s) => isUp(s.state)).length}
+            open={!folded.has(LOOSE)}
+            onToggle={() => folded.toggle(LOOSE)}
+          >
+            {loose.map(row)}
+            {servers.isSuccess && list.length === 0 && <EmptyList />}
+          </Section>
+        )
+      )}
+      {groups.map(([name, members]) => (
+        <Section
+          key={name}
+          label={name}
+          count={members.length}
+          running={members.filter((s) => isUp(s.state)).length}
+          open={!folded.has(name)}
+          onToggle={() => folded.toggle(name)}
+          menu={(header) => (
+            <GroupContextMenu group={name} servers={members} collapsed={folded.groups}>
+              {header}
+            </GroupContextMenu>
+          )}
+        >
+          {members.map(row)}
+        </Section>
+      ))}
+    </>
   );
 }
 
@@ -259,11 +308,13 @@ function Section({
 }
 
 function EmptyList() {
+  const { id } = useMachine();
   return (
     <li className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-sidebar-muted">
       No servers yet.
       <Link
         to="/new"
+        search={id === LOCAL ? {} : { machine: id }}
         className="rounded-md border border-sidebar-border px-2.5 py-1 font-medium text-sidebar-foreground hover:bg-sidebar-row-hover"
       >
         + New server
@@ -492,10 +543,13 @@ function Rail() {
 /** Which sections are folded: groups in the settings (kept between runs and computers'
  *  copies of the data folder), the ungrouped section on this computer. */
 function useFolded() {
-  const groups = names(useQuery(q.settings()).data?.settings.collapsed_groups);
+  const machine = useMachine();
+  const groups = names(useQuery(machine.q.settings()).data?.settings.collapsed_groups);
+  const looseKey =
+    machine.id === LOCAL ? "raptr.sidebar.loose" : `raptr.sidebar.loose.${machine.id}`;
   const [loose, setLoose] = useState(() => {
     try {
-      return localStorage.getItem("raptr.sidebar.loose") === "folded";
+      return localStorage.getItem(looseKey) === "folded";
     } catch {
       return false;
     }
@@ -504,10 +558,10 @@ function useFolded() {
     groups,
     has: (name: string) => (name === LOOSE ? loose : groups.includes(name)),
     toggle: (name: string) => {
-      if (name !== LOOSE) return void toggleGroup(name, !groups.includes(name));
+      if (name !== LOOSE) return void toggleGroup(machine, name, !groups.includes(name));
       setLoose(!loose);
       try {
-        localStorage.setItem("raptr.sidebar.loose", loose ? "open" : "folded");
+        localStorage.setItem(looseKey, loose ? "open" : "folded");
       } catch {
         // Not remembered.
       }
@@ -520,7 +574,11 @@ const names = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((g): g is string => typeof g === "string") : [];
 
 /** Folds a group shut or open; remembered in the settings. */
-async function toggleGroup(group: string, shut: boolean): Promise<void> {
+async function toggleGroup(
+  { q, queryClient, raptr }: Machine,
+  group: string,
+  shut: boolean,
+): Promise<void> {
   const key = q.settings().queryKey;
   const current = queryClient.getQueryData(key);
   const list = names(current?.settings.collapsed_groups);

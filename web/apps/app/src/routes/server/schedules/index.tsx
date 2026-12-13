@@ -35,8 +35,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/cn";
 import { ago } from "@/lib/format";
-import { q } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { Editor } from "./editor";
@@ -59,6 +58,7 @@ import { QuickStart } from "./quick-start";
 import { Week } from "./week";
 
 export default function SchedulesTab({ server }: { server: ServerDetails }) {
+  const { raptr, q } = useMachine();
   const id = server.id;
   const schedules = useQuery(q.schedules(id));
   const kit = useQuery(q.scheduleTemplates(id));

@@ -3,7 +3,7 @@
 // a filter, the settings and full screen; files dropped from Finder go into the folder
 // under the pointer.
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useSearch } from "@tanstack/react-router";
 import {
   ChevronRight,
   FilePlus,
@@ -35,9 +35,10 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/cn";
+import { useNavigate } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import { useFileManagerName } from "@/lib/open";
 import { canPick } from "@/lib/pick";
-import { q } from "@/lib/queries";
 import { inDesktop } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { TrashView } from "../trash";
@@ -59,12 +60,14 @@ import { Tree } from "./tree";
 const EditorPane = lazy(() => import("./editor-pane"));
 
 export default function FilesTab({ server }: { server: ServerDetails }) {
+  const machine = useMachine();
+  const { q } = machine;
   const id = server.id;
   const settings = useFileSettings();
   const fileManager = useFileManagerName();
   const { confirm } = useConfirm();
   // Opened from a link (the Config tab's files): that file, or that folder.
-  const search = useSearch({ from: "/servers/$id/$tab" });
+  const search = useSearch({ strict: false }) as { file?: string; dir?: string };
   const navigate = useNavigate();
   const [dir, setDir] = useState(search.file ? parentOf(search.file) : (search.dir ?? ""));
   const [file, setFile] = useState<string | null>(search.file ?? null);
@@ -182,7 +185,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
   // Files dropped from Finder (the desktop app hands over their paths) go into the
   // folder under the pointer, or the one shown.
   useEffect(() => {
-    if (!inDesktop) return;
+    if (!inDesktop || machine.remote) return;
     let stop: (() => void) | undefined;
     let gone = false;
     const target = (x: number, y: number) => {
@@ -208,7 +211,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
       gone = true;
       stop?.();
     };
-  }, [dir, actions.importPaths]);
+  }, [dir, actions.importPaths, machine.remote]);
 
   const crumbs = ancestors(file ?? dir);
   const tool =
@@ -304,9 +307,9 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
                 <FolderPlus /> Folder
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              {canPick && (
+              {(canPick || machine.remote) && (
                 <DropdownMenuItem onClick={() => void actions.addFiles(dir)}>
-                  <Upload /> Add files from this computer…
+                  <Upload /> {machine.remote ? "Upload files…" : "Add files from this computer…"}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onClick={() => setBring("link")}>
@@ -322,7 +325,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
               type="button"
               className={tool}
               aria-label="Refresh"
-              onClick={() => refreshFiles(id)}
+              onClick={() => refreshFiles(machine, id)}
             >
               <RefreshCw className={cn("size-4", listing.isFetching && "animate-spin")} />
             </button>
@@ -369,12 +372,13 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
                 })
               }
               hide={() => setFileSettings({ treeOpen: false })}
-              refresh={() => refreshFiles(id)}
+              refresh={() => refreshFiles(machine, id)}
               dropInto={dropInto}
             />
           )}
           <div className="relative flex min-w-0 flex-1 flex-col" data-drop-dir={dir}>
             <TransfersStrip id={id} />
+            <UploadsStrip machine={machine} id={id} />
             {trash ? (
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <TrashView id={id} onClose={() => setTrash(false)} />
@@ -418,13 +422,13 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
                     open={open}
                     actions={actions}
                     singleClick={settings.singleClick}
-                    refresh={() => refreshFiles(id)}
+                    refresh={() => refreshFiles(machine, id)}
                     dropInto={dropInto}
                     empty={
                       <p className="px-6 py-12 text-center text-sm text-muted-foreground">
                         {filter
                           ? `Nothing here matches “${filter.trim()}”.`
-                          : canPick
+                          : canPick && !machine.remote
                             ? `This folder is empty. Drop files here from ${fileManager} to copy them in.`
                             : "This folder is empty."}
                       </p>

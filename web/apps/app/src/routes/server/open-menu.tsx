@@ -8,14 +8,19 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useCan, useMachine } from "@/lib/machine";
 import { openWith } from "@/lib/open";
-import { q } from "@/lib/queries";
 import { askAi } from "./diagnosis";
 
 /** Open the server's folder with the tools on this computer. */
 export function OpenMenu({ id }: { id: string }) {
-  const tools = useQuery(q.tools()).data;
+  const machine = useMachine();
+  const { q } = machine;
+  const can = useCan();
+  const tools = useQuery({ ...q.tools(), enabled: can("open_path") }).data;
   const fileManager = tools?.file_manager ?? "the file manager";
+  // Everything here opens something on this computer.
+  if (!can("open_path") && !can("ask_ai")) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -24,19 +29,25 @@ export function OpenMenu({ id }: { id: string }) {
         <MoreHorizontal />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-56">
-        <DropdownMenuItem onClick={() => void openWith(id, "", "editor")}>
-          <Pencil /> Open in your editor
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void openWith(id, "", "terminal")}>
-          <SquareTerminal /> Open a terminal here
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void openWith(id, "", "reveal")}>
-          <Folder /> Show in {fileManager}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void askAi(id)}>
-          <Sparkles /> Ask AI about this server
-        </DropdownMenuItem>
+        {can("open_path") && (
+          <>
+            <DropdownMenuItem onClick={() => void openWith(machine, id, "", "editor")}>
+              <Pencil /> Open in your editor
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void openWith(machine, id, "", "terminal")}>
+              <SquareTerminal /> Open a terminal here
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void openWith(machine, id, "", "reveal")}>
+              <Folder /> Show in {fileManager}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        {can("ask_ai") && (
+          <DropdownMenuItem onClick={() => void askAi(machine, id)}>
+            <Sparkles /> Ask AI about this server
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

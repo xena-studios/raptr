@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/app-shell";
 import { Home } from "@/routes/home";
+import { MachineLayout } from "@/routes/machine";
 import { Crashed, NotFound } from "@/routes/not-found";
 import { ServerLayout } from "@/routes/server/layout";
 import { ServerTab } from "@/routes/server/tab";
@@ -29,8 +30,15 @@ const newServer = createRoute({
   getParentRoute: () => root,
   path: "/new",
   component: lazyRouteComponent(() => import("@/routes/new"), "NewServer"),
-  validateSearch: (search: Record<string, unknown>): { mode?: "import" | "egg" } =>
-    search.mode === "import" || search.mode === "egg" ? { mode: search.mode } : {},
+  // `?machine=` makes it on another machine.
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { mode?: "import" | "egg"; machine?: string } => ({
+    ...(search.mode === "import" || search.mode === "egg" ? { mode: search.mode } : {}),
+    ...(typeof search.machine === "string" && search.machine && search.machine !== "local"
+      ? { machine: search.machine }
+      : {}),
+  }),
 });
 
 const server = createRoute({
@@ -52,25 +60,78 @@ const serverIndex = createRoute({
 });
 
 // Files: `?file=` opens a file in the editor, `?dir=` a folder (from the Config tab).
+const tabSearch = (search: Record<string, unknown>): { file?: string; dir?: string } => ({
+  ...(typeof search.file === "string" && search.file ? { file: search.file } : {}),
+  ...(typeof search.dir === "string" && search.dir ? { dir: search.dir } : {}),
+});
+
 const serverTab = createRoute({
   getParentRoute: () => server,
   path: "$tab",
   component: ServerTab,
-  validateSearch: (search: Record<string, unknown>): { file?: string; dir?: string } => ({
-    ...(typeof search.file === "string" && search.file ? { file: search.file } : {}),
-    ...(typeof search.dir === "string" && search.dir ? { dir: search.dir } : {}),
-  }),
+  validateSearch: tabSearch,
 });
 
 // One add-on's page, from the Add-ons tab. `?kind=` says which kind when a server takes several.
+const addonSearch = (search: Record<string, unknown>): { kind?: "plugin" | "mod" | "datapack" } =>
+  search.kind === "plugin" || search.kind === "mod" || search.kind === "datapack"
+    ? { kind: search.kind }
+    : {};
+const AddonPage = lazyRouteComponent(() => import("@/routes/server/addons/page"), "AddonPage");
+
 const addonPage = createRoute({
   getParentRoute: () => server,
   path: "addons/$project",
-  component: lazyRouteComponent(() => import("@/routes/server/addons/page"), "AddonPage"),
-  validateSearch: (search: Record<string, unknown>): { kind?: "plugin" | "mod" | "datapack" } =>
-    search.kind === "plugin" || search.kind === "mod" || search.kind === "datapack"
-      ? { kind: search.kind }
-      : {},
+  component: AddonPage,
+  validateSearch: addonSearch,
+});
+
+// Another machine's servers: the same screens, inside that machine's client and cache
+// (lib/link.tsx keeps their links on it).
+const machine = createRoute({
+  getParentRoute: () => root,
+  path: "/m/$machine",
+  component: MachineLayout,
+});
+
+const machineIndex = createRoute({
+  getParentRoute: () => machine,
+  path: "/",
+  beforeLoad: () => {
+    throw redirect({ to: "/", replace: true });
+  },
+});
+
+const machineServer = createRoute({
+  getParentRoute: () => machine,
+  path: "servers/$id",
+  component: ServerLayout,
+});
+
+const machineServerIndex = createRoute({
+  getParentRoute: () => machineServer,
+  path: "/",
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: "/m/$machine/servers/$id/$tab",
+      params: { machine: params.machine, id: params.id, tab: "console" },
+      replace: true,
+    });
+  },
+});
+
+const machineServerTab = createRoute({
+  getParentRoute: () => machineServer,
+  path: "$tab",
+  component: ServerTab,
+  validateSearch: tabSearch,
+});
+
+const machineAddonPage = createRoute({
+  getParentRoute: () => machineServer,
+  path: "addons/$project",
+  component: AddonPage,
+  validateSearch: addonSearch,
 });
 
 // The database hosts, one host's page, and one database's (its browser).
@@ -113,6 +174,10 @@ const tree = root.addChildren([
   home,
   newServer,
   server.addChildren([serverIndex, addonPage, serverTab]),
+  machine.addChildren([
+    machineIndex,
+    machineServer.addChildren([machineServerIndex, machineAddonPage, machineServerTab]),
+  ]),
   databases,
   databaseHost,
   databasePage,

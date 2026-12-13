@@ -20,14 +20,14 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { bytes } from "@/lib/format";
-import { queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { type Machine, useMachine } from "@/lib/machine";
 import { refreshFiles } from "./model";
 
 type Job = TransfersListResult[number];
 
 const transfersKey = (id: string) => ["transfers", id] as const;
-const watch = (id: string) => void queryClient.invalidateQueries({ queryKey: transfersKey(id) });
+const watch = (machine: Machine, id: string) =>
+  void machine.queryClient.invalidateQueries({ queryKey: transfersKey(id) });
 
 /** The name a link's file would get: its last part, if it looks like a name. */
 function nameFromUrl(url: string): string {
@@ -50,6 +50,8 @@ export function LinkDialog({
   open: boolean;
   onClose: () => void;
 }) {
+  const machine = useMachine();
+  const { raptr } = machine;
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
   const edited = useRef(false);
@@ -67,7 +69,7 @@ export function LinkDialog({
     setBusy(true);
     try {
       await raptr.call("files_pull", { id, dir, url: url.trim(), name: name.trim() || null });
-      watch(id);
+      watch(machine, id);
       onClose();
     } catch (err) {
       toast.error("Couldn't start the download", message(err));
@@ -157,6 +159,8 @@ export function SftpDialog({
   open: boolean;
   onClose: () => void;
 }) {
+  const machine = useMachine();
+  const { raptr } = machine;
   const [form, setForm] = useState<SftpForm>(EMPTY);
   const [hostKey, setHostKey] = useState<{ algorithm: string; fingerprint: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -205,7 +209,7 @@ export function SftpDialog({
         remote_path: form.remote.trim(),
         fingerprint: hostKey.fingerprint,
       });
-      watch(id);
+      watch(machine, id);
       setForm(EMPTY);
       setHostKey(null);
       onClose();
@@ -362,6 +366,8 @@ function Field({ label, id, children }: { label: string; id: string; children: R
 
 /** Downloads and imports under way (and just finished), above the list. */
 export function TransfersStrip({ id }: { id: string }) {
+  const machine = useMachine();
+  const { raptr } = machine;
   const jobs = useQuery({
     queryKey: transfersKey(id),
     queryFn: () => raptr.call("transfers_list", { id }),
@@ -378,7 +384,7 @@ export function TransfersStrip({ id }: { id: string }) {
       const before = seen.current.get(j.job);
       seen.current.set(j.job, j.state);
       if (before !== "running" || j.state === "running") continue;
-      refreshFiles(id);
+      refreshFiles(machine, id);
       if (j.state === "done")
         toast.success(
           j.kind === "link" ? `Downloaded ${j.path ?? j.current ?? "the file"}` : "Copied it in",
@@ -386,7 +392,7 @@ export function TransfersStrip({ id }: { id: string }) {
         );
       else if (j.state === "failed") toast.error("The transfer stopped", j.error ?? undefined);
     }
-  }, [jobs.data, id]);
+  }, [jobs.data, id, machine]);
 
   const shown = (jobs.data ?? []).filter((j) => !hidden.has(j.job));
   if (!shown.length) return null;
@@ -399,7 +405,7 @@ export function TransfersStrip({ id }: { id: string }) {
           onCancel={() =>
             void raptr
               .call("transfer_cancel", { id, job: j.job })
-              .then(() => watch(id))
+              .then(() => watch(machine, id))
               .catch((e) => toast.error("Couldn't stop it", message(e)))
           }
           onHide={() => setHidden((h) => new Set(h).add(j.job))}

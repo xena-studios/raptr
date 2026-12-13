@@ -19,8 +19,7 @@ import { Section } from "@/components/page";
 import { Stat } from "@/components/stat";
 import { cn } from "@/lib/cn";
 import { ago, bytes, dateTime, megabytes } from "@/lib/format";
-import { useDbStats } from "@/lib/live";
-import { q } from "@/lib/queries";
+import { useDbStats, useMachine } from "@/lib/machine";
 import type { DbHost } from "./shared";
 
 /** "3 d 4 h", "2 h 14 min", "5 min". */
@@ -40,6 +39,7 @@ export function nearly(used: number, of: number): boolean {
 }
 
 export function HostHealth({ host: h }: { host: DbHost }) {
+  const { q } = useMachine();
   const running = h.state === "running";
   const metrics = useQuery(q.dbMetrics(h.id));
   const samples = useDbStats(h.id);
@@ -133,6 +133,7 @@ const ICONS: Record<string, typeof Power> = {
 
 /** What happened to the host lately, and a backup under way. */
 export function HostActivity({ host: h }: { host: DbHost }) {
+  const { q } = useMachine();
   const activity = useQuery(q.dbActivity(h.id));
   const jobs = useQuery(q.dbJobs(h.id));
   const backing = jobs.data?.find((j) => j.state === "running");

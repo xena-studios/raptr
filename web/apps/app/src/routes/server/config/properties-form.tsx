@@ -1,7 +1,6 @@
 // server.properties as a form: each setting with its words and the right control, the
 // changes kept as a draft until Save. The Config tab shows every setting, grouped and
 // searchable; Players and Worlds show the few that belong to them.
-import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, Eye, EyeOff, TriangleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Select } from "@/components/form";
@@ -10,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/cn";
 import { useUncoverFocus } from "@/lib/hooks";
+import { Link } from "@/lib/link";
 import type { ServerDetails } from "@/lib/types";
 import { describeValue, type Setting } from "./catalog";
 

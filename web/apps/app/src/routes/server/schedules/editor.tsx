@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { raptr } from "@/lib/raptr";
+import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import { isEvent, type Kit, type Spec } from "./model";
 import { StepsEditor } from "./steps-editor";
@@ -28,6 +28,7 @@ export function Editor({
   kit: Kit | undefined;
   onClose: () => void;
 }) {
+  const { raptr } = useMachine();
   const [spec, setSpec] = useState<Spec>(() => structuredClone(initial));
   const canAnnounce = kit?.can_announce ?? false;
   const countsPlayers = kit?.counts_players ?? false;

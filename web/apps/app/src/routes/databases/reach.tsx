@@ -16,8 +16,8 @@ import { toast } from "@/components/ui/toast";
 import { message } from "@/lib/errors";
 import { ago, dateTime } from "@/lib/format";
 import { copyText } from "@/lib/hooks";
+import { type Machine, useMachine } from "@/lib/machine";
 import { canPick, pickPath } from "@/lib/pick";
-import { raptr } from "@/lib/raptr";
 import { useAction } from "@/lib/use-action";
 import type { DbHost } from "./shared";
 
@@ -27,10 +27,10 @@ type Entry = Reach["allow"][number];
 
 /** Under ["db-hosts"], so databases_changed refreshes it; and now and then for the count
  *  of refused connections. */
-const reachQuery = (host: string) =>
+const reachQuery = (machine: Machine, host: string) =>
   queryOptions({
     queryKey: ["db-hosts", host, "reach"],
-    queryFn: () => raptr.call("db_host_reach", { id: host }),
+    queryFn: () => machine.raptr.call("db_host_reach", { id: host }),
     refetchInterval: 15_000,
   });
 
@@ -97,7 +97,8 @@ interface Draft {
 }
 
 export function Access({ host: h }: { host: DbHost }) {
-  const reach = useQuery(reachQuery(h.id));
+  const machine = useMachine();
+  const reach = useQuery(reachQuery(machine, h.id));
   const [draft, setDraft] = useState<Draft | null>(null);
   return (
     <Section
@@ -142,6 +143,7 @@ function Status({
   reach: Reach;
   edit: (mode: Mode) => void;
 }) {
+  const { raptr } = useMachine();
   const close = useAction({
     run: () => raptr.call("db_host_reach_set", { id: h.id, mode: "off" }),
     done: (res) => res.message,
@@ -219,6 +221,7 @@ function Status({
 /** How a client on another computer connects: the address, the CA certificate and, per
  *  database, a URL and the engine's own client. */
 function Connect({ host: h, reach: r }: { host: DbHost; reach: Reach }) {
+  const { raptr } = useMachine();
   const ca = useAction({
     run: async () => {
       if (canPick) {
@@ -345,6 +348,7 @@ function Edit({
   draft: Draft;
   setDraft: (d: Draft | null) => void;
 }) {
+  const { raptr } = useMachine();
   const { confirm } = useConfirm();
   const [address, setAddress] = useState("");
   const [note, setNote] = useState("");

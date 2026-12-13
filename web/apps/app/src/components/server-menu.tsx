@@ -1,7 +1,7 @@
 // The sidebar's right-click menus: one for a server (power, its tabs, its folder, its
 // group, rename, delete) and one for a group (start or stop them all, rename, ungroup).
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useParams } from "@tanstack/react-router";
 import {
   Archive,
   Check,
@@ -38,19 +38,19 @@ import { toast } from "@/components/ui/toast";
 import { usePower } from "@/lib/actions";
 import { message } from "@/lib/errors";
 import { canStart, isUp } from "@/lib/format";
-import { q, queryClient } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
+import { useNavigate } from "@/lib/link";
+import { type Machine, useCan, useMachine } from "@/lib/machine";
 import type { ServerSummary } from "@/lib/types";
 
-const refreshServers = (id?: string) => {
+const refreshServers = ({ queryClient }: Machine, id?: string) => {
   void queryClient.invalidateQueries({ queryKey: ["servers"] });
   if (id) void queryClient.invalidateQueries({ queryKey: ["server", id] });
 };
 
 /** Moves a server into a group ("" takes it out). */
-async function setGroup(id: string, group: string): Promise<void> {
-  await raptr.call("server_settings_set", { id, group });
-  refreshServers(id);
+async function setGroup(machine: Machine, id: string, group: string): Promise<void> {
+  await machine.raptr.call("server_settings_set", { id, group });
+  refreshServers(machine, id);
 }
 
 const canDelete = (s: ServerSummary) =>
@@ -99,6 +99,9 @@ export function ServerMoreButton({
 }
 
 function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: string[] }) {
+  const machine = useMachine();
+  const { raptr, q } = machine;
+  const can = useCan();
   const navigate = useNavigate();
   const params = useParams({ strict: false }) as { id?: string };
   const power = usePower(server.id);
@@ -121,7 +124,7 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
 
   const move = async (group: string) => {
     try {
-      await setGroup(id, group);
+      await setGroup(machine, id, group);
     } catch (e) {
       toast.error("Couldn't move it", message(e));
     }
@@ -149,7 +152,7 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
     if (!name?.trim() || name.trim() === server.name) return;
     try {
       await raptr.call("server_settings_set", { id, name: name.trim() });
-      refreshServers(id);
+      refreshServers(machine, id);
     } catch (e) {
       toast.error("Couldn't rename it", message(e));
     }
@@ -169,7 +172,7 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
       await raptr.call("delete_server", { id, confirm: true });
       toast.success(`Deleted ${server.name}`);
       if (params.id === id) void navigate({ to: "/" });
-      refreshServers();
+      refreshServers(machine);
     } catch (e) {
       toast.error("Couldn't delete it", message(e));
     }
@@ -211,16 +214,20 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
       <DropdownMenuItem onClick={() => goTo("backups")}>
         <Archive /> Backups
       </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem onClick={() => void open("reveal")}>
-        <Folder /> Show in {fileManager}
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => void open("editor")}>
-        <Pencil /> Open in your editor
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => void open("terminal")}>
-        <SquareTerminal /> Open a terminal here
-      </DropdownMenuItem>
+      {can("open_path") && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => void open("reveal")}>
+            <Folder /> Show in {fileManager}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void open("editor")}>
+            <Pencil /> Open in your editor
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void open("terminal")}>
+            <SquareTerminal /> Open a terminal here
+          </DropdownMenuItem>
+        </>
+      )}
       <DropdownMenuSeparator />
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>
@@ -270,6 +277,8 @@ export function GroupContextMenu({
   collapsed: string[];
   children: ReactNode;
 }) {
+  const machine = useMachine();
+  const { raptr, q, queryClient } = machine;
   const { confirm, prompt } = useConfirm();
   const startable = servers.filter((s) => canStart(s.state));
   const canStop = servers.filter((s) => s.state === "running");
@@ -279,7 +288,7 @@ export function GroupContextMenu({
     await Promise.all(
       list.map((s) => raptr.call(action, { id: s.id }).catch(() => failed.push(s.name))),
     );
-    refreshServers();
+    refreshServers(machine);
     if (failed.length) toast.error(`Couldn't ${action} ${failed.join(", ")}`);
   };
 
@@ -305,7 +314,7 @@ export function GroupContextMenu({
     } catch (e) {
       toast.error("Couldn't rename the group", message(e));
     }
-    refreshServers();
+    refreshServers(machine);
   };
 
   const ungroup = async () => {
@@ -320,7 +329,7 @@ export function GroupContextMenu({
     } catch (e) {
       toast.error("Couldn't ungroup it", message(e));
     }
-    refreshServers();
+    refreshServers(machine);
   };
 
   return (

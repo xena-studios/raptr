@@ -8,13 +8,13 @@ import { useConfirm } from "@/components/confirm";
 import { Failed, Loading } from "@/components/empty";
 import { Button } from "@/components/ui/button";
 import { copyText } from "@/lib/hooks";
-import { raptr } from "@/lib/raptr";
+import { type Machine, useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
 import { CopyFact, type Database } from "./shared";
 
-export const readerQuery = (id: string) => ({
+export const readerQuery = (machine: Machine, id: string) => ({
   queryKey: ["databases", id, "reader"],
-  queryFn: () => raptr.call("database_reader", { id }),
+  queryFn: () => machine.raptr.call("database_reader", { id }),
 });
 
 const READS: Record<Database["engine"], string> = {
@@ -27,8 +27,10 @@ const READS: Record<Database["engine"], string> = {
 };
 
 export function ReaderSection({ db }: { db: Database }) {
+  const machine = useMachine();
+  const { raptr } = machine;
   const { confirm } = useConfirm();
-  const reader = useQuery(readerQuery(db.id));
+  const reader = useQuery(readerQuery(machine, db.id));
   const [shown, setShown] = useState<string | null>(null);
   const refresh = [["databases", db.id, "reader"]];
   const add = useAction({

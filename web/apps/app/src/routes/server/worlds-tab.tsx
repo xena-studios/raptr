@@ -2,7 +2,6 @@
 // a reset), how it plays (a style in one click, and the world's settings), and the
 // other worlds in its folder to switch to.
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   ArrowUpRight,
   Download,
@@ -24,9 +23,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { ago, bytes, canStart } from "@/lib/format";
+import { Link } from "@/lib/link";
+import { useCan, useMachine } from "@/lib/machine";
 import { canPick, pickPath } from "@/lib/pick";
-import { q, refreshServer } from "@/lib/queries";
-import { raptr } from "@/lib/raptr";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { settingFor } from "./config/catalog";
@@ -59,6 +58,8 @@ export default function WorldsTab({ server }: { server: ServerDetails }) {
 }
 
 function MinecraftWorlds({ server }: { server: ServerDetails }) {
+  const { raptr, q, refreshServer } = useMachine();
+  const can = useCan();
   const id = server.id;
   const worlds = useQuery(q.worlds(id));
   const { confirm } = useConfirm();
@@ -159,7 +160,7 @@ function MinecraftWorlds({ server }: { server: ServerDetails }) {
               >
                 <FolderOpen data-icon="inline-start" /> Files
               </Button>
-              {canPick && (
+              {canPick && can("files_export") && (
                 <Button
                   variant="outline"
                   size="sm"
