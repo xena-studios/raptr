@@ -378,6 +378,16 @@ impl Inner {
         } else {
             let _ = process.stdin.send(stop_command);
         }
+        self.kill_if_still_running(id, process, timeout);
+    }
+
+    /// Kills the server if this process hasn't exited after `timeout`.
+    fn kill_if_still_running(
+        self: &Arc<Self>,
+        id: &str,
+        process: ProcessHandle,
+        timeout: Duration,
+    ) {
         let inner = self.clone();
         let id = id.to_string();
         self.rt.spawn(async move {
@@ -455,6 +465,12 @@ impl Inner {
         process
             .stdin
             .send(command.to_string())
-            .map_err(|_| Error::InvalidState("The server isn't running.".into()))
+            .map_err(|_| Error::InvalidState("The server isn't running.".into()))?;
+        // Typed (or a schedule's) stop gets the same deadline as the Stop button.
+        if stopping && let Some(me) = self.me.upgrade() {
+            let (_, timeout) = self.stop_of(id);
+            me.kill_if_still_running(id, process, timeout);
+        }
+        Ok(())
     }
 }
