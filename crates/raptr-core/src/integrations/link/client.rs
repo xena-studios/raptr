@@ -531,7 +531,11 @@ impl Serve {
                             "body": accepted.reply.to_string(),
                         }));
                         let channel = accepted.channel;
-                        self.start(id, Some(channel.sealer), Phase::Sealed(Box::new(channel.opener)));
+                        self.start(
+                            id,
+                            Some(channel.sealer),
+                            Phase::Sealed(Box::new(channel.opener)),
+                        );
                     }
                     Err(e) => self.close(id, e.code()),
                 }
