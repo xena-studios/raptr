@@ -275,8 +275,10 @@ pub fn unzip(archive: &Path, dest: &Path) -> Result<()> {
             std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
         }
         let mut writer = std::fs::File::create(&out).map_err(Error::io("create", &out))?;
-        // Never more than the size the zip claimed.
-        let mut limited = (&mut entry).take(MAX_UNPACKED);
+        // Never more than the size the zip claimed for it (those were added up and
+        // checked above), whatever its compressed data really unpacks to.
+        let declared = entry.size();
+        let mut limited = (&mut entry).take(declared);
         std::io::copy(&mut limited, &mut writer).map_err(Error::io("unpack", &out))?;
     }
     Ok(())

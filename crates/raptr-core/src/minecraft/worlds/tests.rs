@@ -157,3 +157,34 @@ fn free_names_skip_dimension_folders() {
     assert!(check_world_name("a/b").is_err());
     assert_eq!(check_world_name(" New ").unwrap(), "New");
 }
+
+#[test]
+fn an_entry_never_unpacks_past_the_size_it_declares() {
+    let dir = tempfile::tempdir().unwrap();
+    let zip = dir.path().join("lying.zip");
+    {
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+        w.start_file(
+            "level.dat",
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )
+        .unwrap();
+        w.write_all(&[b'a'; 100]).unwrap();
+        w.finish().unwrap();
+    }
+    // Claim 10 bytes in the central directory (its uncompressed size is at +24).
+    let mut bytes = std::fs::read(&zip).unwrap();
+    let central = bytes
+        .windows(4)
+        .position(|w| w == [0x50, 0x4b, 0x01, 0x02])
+        .unwrap();
+    bytes[central + 24..central + 28].copy_from_slice(&10u32.to_le_bytes());
+    std::fs::write(&zip, &bytes).unwrap();
+    let staging = dir.path().join("staging");
+    let _ = unzip(&zip, &staging);
+    let len = std::fs::metadata(staging.join("level.dat"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    assert!(len <= 10, "unpacked {len} bytes");
+}
