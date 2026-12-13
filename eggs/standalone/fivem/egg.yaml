@@ -83,6 +83,8 @@ raptr:
   port:
     default: 30120
     protocol: both
+  admin_ports:
+  - TXHOST_TXA_PORT
   source:
     repo: xena-studios/raptr
     path: eggs/standalone/fivem

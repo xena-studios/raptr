@@ -45,6 +45,8 @@ raptr:
   arch:
   - amd64
   - arm64
+  admin_ports:
+  - MANAGEMENT_PORT
   source:
     repo: xena-studios/raptr
     path: eggs/software/rabbitmq

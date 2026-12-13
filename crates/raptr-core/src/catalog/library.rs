@@ -653,6 +653,23 @@ mod tests {
         assert_eq!(ark.admin_ports(&values), [27020]);
         assert!(ark.ports(&values).iter().any(|(p, _)| *p == 27020));
         assert!(!ark.public_ports(&values).iter().any(|(p, _)| *p == 27020));
+        // Web admin panels, remote APIs and query consoles stay on this computer too.
+        for (id, admin) in [
+            ("standalone/fivem", &[40120][..]),
+            ("steam/killing-floor-2", &[8080]),
+            ("steam/space-engineers", &[8080]),
+            ("voice/teamspeak6", &[10022, 10080, 10443]),
+        ] {
+            let recipe = recipe(id).unwrap();
+            let values = recipe.default_values();
+            assert_eq!(recipe.admin_ports(&values), admin, "{id}");
+            let public = recipe.public_ports(&values);
+            assert!(!public.is_empty(), "{id}");
+            assert!(!public.iter().any(|(p, _)| admin.contains(p)), "{id}");
+        }
+        // Git over SSH is for everyone who clones, like the web page.
+        let gitea = recipe("software/gitea").unwrap();
+        assert!(gitea.admin_ports(&gitea.default_values()).is_empty());
         // Small games keep 2 GB; anything else stops in 30 seconds.
         let terraria = recipe("standalone/terraria").unwrap();
         assert_eq!(memory(&terraria), 2048);

@@ -124,6 +124,8 @@ raptr:
   port:
     default: 7777
     protocol: udp
+  admin_ports:
+  - WEB_ADMIN_PORT
   players:
     query: source
     port: QUERY_PORT

@@ -170,6 +170,8 @@ raptr:
   port:
     default: 27016
     protocol: udp
+  admin_ports:
+  - REMOTEAPI_PORT
   stop_timeout: 2m
   source:
     repo: xena-studios/raptr
