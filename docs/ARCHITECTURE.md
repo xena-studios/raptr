@@ -25,7 +25,9 @@ app. See [0006 Naming](decisions/0006-naming.md).
 
 | `crates/raptr-relay` | `raptr-relay` | The game relay for `name.raptr.games` addresses (release 3; a placeholder today). Separate from Raptr Cloud by design ([0002](decisions/0002-link-and-tunnel.md)). |
 
-Raptr Cloud (`api.raptr.dev`, release 2) is a Cloudflare Worker in `web/apps/cloud`.
+Raptr Cloud (`api.raptr.dev`) is a Cloudflare Worker in `web/apps/cloud`: passkey accounts,
+pairing, and a per-machine Durable Object relaying end-to-end encrypted sessions between
+clients and engines. Its wire contract is [the Link protocol](link-protocol.md).
 The UI is the React app in `web/apps/app`; it reaches the engine only through
 `@raptr/protocol` (see [The desktop app](#the-desktop-app)).
 
