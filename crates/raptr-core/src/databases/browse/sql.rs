@@ -37,6 +37,15 @@ pub struct Statement {
     pub run_comment: bool,
 }
 
+/// Whether the engine's client runs what's in `/*! … */` comments as SQL (MariaDB's,
+/// and the other MySQL-protocol engines').
+pub fn runs_comments(engine: DbEngine) -> bool {
+    match engine {
+        DbEngine::Mariadb => true,
+        DbEngine::Postgres | DbEngine::Valkey => false,
+    }
+}
+
 /// Whether the engine's client takes `DELIMITER` lines (MariaDB's).
 pub fn has_delimiter_lines(engine: DbEngine) -> bool {
     match engine {
@@ -97,6 +106,8 @@ pub fn split(engine: DbEngine, sql: &str) -> Result<Vec<Statement>, String> {
     let mut backslash = false;
     let mut run_comment = false;
     let mut code = false;
+    // Inside a comment the client runs (`/*! … */`, `/*M! … */`).
+    let mut in_run = false;
     let mut i = 0;
     let open = |what: &str| Err(format!("A {what} is never closed."));
     while i < chars.len() {
@@ -194,10 +205,30 @@ pub fn split(engine: DbEngine, sql: &str) -> Result<Vec<Statement>, String> {
                 i = line_end(&chars, i);
                 continue;
             }
+            '*' if in_run && next == Some('/') => {
+                in_run = false;
+                i += 2;
+                continue;
+            }
             '/' if next == Some('*') => {
                 if maria && matches!(chars.get(i + 2), Some('!' | 'M')) {
                     // Run as SQL: a statement even with nothing else in it.
                     (run_comment, code) = (true, true);
+                }
+                let opens = match (chars.get(i + 2), chars.get(i + 3)) {
+                    (Some('!'), _) => Some(3),
+                    (Some('M'), Some('!')) => Some(4),
+                    _ => None,
+                };
+                if let Some(len) = opens.filter(|_| runs_comments(engine)) {
+                    // Its inside is code to the client: read as code (words, `\`, the
+                    // delimiter), after the version it may start with.
+                    in_run = true;
+                    i += len;
+                    while chars.get(i).is_some_and(char::is_ascii_digit) {
+                        i += 1;
+                    }
+                    continue;
                 }
                 match comment_end(&chars, i, !maria) {
                     Some(end) => i = end,
@@ -222,6 +253,9 @@ pub fn split(engine: DbEngine, sql: &str) -> Result<Vec<Statement>, String> {
             code = true;
         }
         i += 1;
+    }
+    if in_run {
+        return open("comment");
     }
     if code {
         out.push(Statement {
@@ -621,6 +655,40 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn comments_the_client_runs_are_read_as_code() {
+        // Its own commands and delimiter in one are refused, even allowed to write.
+        for sql in [
+            "/*! \\r db evil.example */",
+            "/*!\n delimiter x */ SELECT 1",
+            "/*M!100100 \\! id */",
+            "/*!50000 system id */",
+            "SELECT 1 /*! ; use mysql */",
+        ] {
+            assert!(checked(M, sql, true).is_err(), "{sql}");
+        }
+        // What mariadb-dump writes is fine.
+        assert!(checked(M, "/*!40101 SET NAMES utf8mb4 */", true).is_ok());
+        assert!(
+            checked(
+                M,
+                "/*M!100616 SET NOTE_VERBOSITY=@OLD_NOTE_VERBOSITY */",
+                true
+            )
+            .is_ok()
+        );
+        let s = split(M, "/*!40014 SET @x = 'a;*/b' */").unwrap();
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].words, ["SET", "X"]);
+        assert!(s[0].run_comment);
+        // Read-only, they're refused as before; one left open is an error.
+        assert!(checked(M, "/*!40101 SET NAMES utf8mb4 */", false).is_err());
+        assert!(split(M, "/*! SELECT 1").is_err());
+        // A plain comment stays a comment; PostgreSQL's never run.
+        assert!(checked(M, "/* \\r x */ SELECT 1", true).is_ok());
+        assert!(checked(P, "/*! \\r x */ SELECT 1", true).is_ok());
     }
 
     #[test]
