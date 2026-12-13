@@ -455,6 +455,34 @@ async fn go_back_patch(
     )))
 }
 
+/// Before a backup is restored over a host whose patch update was cut short (or whose
+/// going back failed): the host goes on the image from before the update, which the
+/// backup came from, without picking the update up. The journal stays until the backup
+/// is in ([`forget_patch`]), so a restore that fails is picked up as before. Whether it
+/// had one.
+pub(crate) fn old_image_for_restore(inner: &Inner, id: &str) -> Result<bool> {
+    let Some(under_way) = inner.dbs.snapshot().patch(id).cloned() else {
+        return Ok(false);
+    };
+    set_image(inner, id, &under_way.from_image)?;
+    // On the old image now: what's left to do, if the restore doesn't finish, is going
+    // back (putting the backup in).
+    journal(
+        inner,
+        id,
+        Some(&PatchUnderWay {
+            going_back: true,
+            ..under_way
+        }),
+    )?;
+    Ok(true)
+}
+
+/// Forgets the host's patch update under way: a backup was put in, or the host is gone.
+pub(crate) fn forget_patch(inner: &Inner, id: &str) -> Result<()> {
+    journal(inner, id, None)
+}
+
 /// Whether `id` has a patch update that was cut short (Raptr closed during it).
 pub(crate) fn cut_short(inner: &Inner, id: &str) -> bool {
     inner.dbs.snapshot().patch(id).is_some()
