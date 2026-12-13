@@ -530,12 +530,15 @@ async fn delete_host(inner: &Arc<Inner>, id: &str) -> Result<()> {
     let gone = found.data_gone || inner.dbs.live(id).state == HostState::DataGone;
     // Its final backup, unless there's nothing to back up.
     if !gone && found.volume_mark.is_some() {
-        host::start_locked(inner, id, &quiet).await.map_err(|e| {
-            Error::Other(format!(
-                "{} can't be deleted until its final backup is taken, and it didn't start: {e}",
-                found.name
-            ))
-        })?;
+        // As it is: an update cut short isn't picked up for a host that's going.
+        host::start_now(inner, id, &quiet, host::Setup::Normal)
+            .await
+            .map_err(|e| {
+                Error::Other(format!(
+                    "{} can't be deleted until its final backup is taken, and it didn't start: {e}",
+                    found.name
+                ))
+            })?;
         dumps::dump(inner, &found, false, Some("Final backup".into())).await?;
     }
     match docker::connect().await {
@@ -569,6 +572,7 @@ async fn delete_host(inner: &Arc<Inner>, id: &str) -> Result<()> {
         s.databases.retain(|d| d.host != id);
         s.readers
             .retain(|r| !databases.iter().any(|d| d.id == r.database));
+        s.patches.retain(|p| p.host != id);
         Ok(())
     })?;
     for d in &databases {

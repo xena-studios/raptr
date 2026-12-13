@@ -218,7 +218,10 @@ pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, backup_name: &str) -> 
     } else {
         host::Setup::Normal
     };
-    host::start_with(inner, id, &|_| {}, setup).await?;
+    // A patch update cut short (or one that couldn't go back) isn't picked up first: the
+    // host goes on its image from before it, and the backup puts its data back.
+    let patched = super::updates::old_image_for_restore(inner, id)?;
+    host::start_now(inner, id, &|_| {}, setup).await?;
     let host = host::host(inner, id)?;
     // Unless it was just set up empty (a new mark), what's there now is kept first.
     if host.volume_mark == before.volume_mark {
@@ -226,6 +229,9 @@ pub(crate) async fn restore(inner: &Arc<Inner>, id: &str, backup_name: &str) -> 
     }
     let dir = temp_dir(&inner.paths, id);
     let result = load(inner, &host, backup_name, &dir).await;
+    if patched && result.is_ok() {
+        super::updates::forget_patch(inner, id)?;
+    }
     let _ = std::fs::remove_dir_all(&dir);
     let _ = host::refresh_sizes(inner, id).await;
     drop(one);
