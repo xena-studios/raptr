@@ -201,6 +201,16 @@ fn restart_waits_while_a_job_holds_the_server() {
 }
 
 #[test]
+fn only_one_core_holds_the_data_folder_lock() {
+    let (dir, owner) = core_with_server();
+    let guest = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+    let lock = owner.lock_data_folder().expect("the first one gets it");
+    assert!(guest.lock_data_folder().is_none());
+    drop(lock);
+    assert!(guest.lock_data_folder().is_some());
+}
+
+#[test]
 fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
@@ -219,7 +229,11 @@ fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
     std::fs::write(temp.join("OpenJDK21.tar.gz.part"), "half").unwrap();
     let own = format!("import-{}-1", std::process::id());
     std::fs::create_dir_all(temp.join(&own)).unwrap();
-    let _core = Core::new(paths).unwrap();
+    let core = Core::new(paths).unwrap();
+    // Only the data folder's owner clears it: a CLI command's core must not delete the
+    // app's downloads in progress.
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 8);
+    core.start_owner_jobs();
     let mut left: Vec<String> = std::fs::read_dir(&temp)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

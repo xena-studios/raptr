@@ -191,6 +191,8 @@ pub struct Server {
     _stop: watch::Sender<()>,
     endpoint: PathBuf,
     ctx: Arc<Ctx>,
+    /// The data folder's lock, let go with the server.
+    _lock: crate::server::FolderLock,
 }
 
 /// How many events a subscriber may fall behind before it's told it lagged.
@@ -250,9 +252,13 @@ impl Server {
     /// [`StartError::AlreadyRunning`] when another live owner answers there.
     /// `on_show` handles `show_window` (the app brings its window forward).
     pub fn start(core: &Core, on_show: Option<Hook>) -> Result<Server, StartError> {
+        // The lock first: a second owner is refused even if it races this one to the
+        // endpoint.
+        let lock = core.lock_data_folder().ok_or(StartError::AlreadyRunning)?;
         let listener = bind(core.paths())?;
-        // This process owns the data folder now: it alone runs the playit agent.
-        core.inner.playit.take_ownership();
+        // This process owns the data folder now: it alone runs the playit agent, the
+        // schedules and the other background jobs.
+        core.start_owner_jobs();
         let (stop_tx, stop) = watch::channel(());
         let consoles = Arc::new(Consoles::default());
         let (events, _) = broadcast::channel(EVENT_BUFFER);
@@ -279,6 +285,7 @@ impl Server {
             _stop: stop_tx,
             endpoint: listener.endpoint,
             ctx,
+            _lock: lock,
         })
     }
 }

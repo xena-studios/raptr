@@ -115,6 +115,18 @@ pub(crate) struct Inner {
     /// This `Inner`, for starting background work from `&self` (schedules set off by a
     /// state change).
     me: std::sync::Weak<Inner>,
+    /// Set once this core owns the data folder ([`Core::start_owner_jobs`]).
+    owner: std::sync::atomic::AtomicBool,
+}
+
+/// The data folder's lock, held by its owner (see [`Core::lock_data_folder`]).
+pub(crate) struct FolderLock(#[allow(dead_code)] Option<std::fs::File>);
+
+impl Inner {
+    /// Whether this core owns the data folder (see [`Core::start_owner_jobs`]).
+    pub(crate) fn is_owner(&self) -> bool {
+        self.owner.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 /// A second listener for the core's events, called on the emitting thread: keep it quick.
@@ -189,7 +201,6 @@ impl Core {
             .enable_all()
             .build()
             .map_err(Error::io("start runtime", paths.root()))?;
-        remove_stale_staging(&paths);
         let recipes = recipe::load_all(&paths.eggs());
 
         let mut servers = HashMap::new();
@@ -242,6 +253,7 @@ impl Core {
         );
         let inner = Arc::new_cyclic(|me| Inner {
             me: me.clone(),
+            owner: Default::default(),
             awake: crate::runtime::awake::KeepAwake::new(keep_awake),
             stats_wake: tokio::sync::Notify::new(),
             dbs,
@@ -262,20 +274,62 @@ impl Core {
             recent: Default::default(),
         });
         runtime.spawn(stats::run(inner.clone()));
-        runtime.spawn(crate::schedules::scheduler(inner.clone()));
-        runtime.spawn(blueprint::watcher(inner.clone()));
-        runtime.spawn(blueprint::dev_watcher(inner.clone()));
         runtime.spawn(find_orphan_containers(inner.clone()));
-        // Database hosts' daily dumps (it does nothing while there are none).
-        {
-            let _guard = runtime.enter();
-            crate::databases::dumps::ensure_schedule(&inner);
-        }
         Ok(Self {
             inner,
             runtime: Arc::new(runtime),
             events: rx,
         })
+    }
+
+    /// Takes the data folder's lock (`<data>/owner.lock`), held until the returned value
+    /// is dropped. `None` while another process holds it. Where the file system can't
+    /// lock, it goes ahead without one (the control endpoint still decides the owner).
+    pub(crate) fn lock_data_folder(&self) -> Option<FolderLock> {
+        let path = self.inner.paths.root().join("owner.lock");
+        let _ = std::fs::create_dir_all(self.inner.paths.root());
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(e) => {
+                tracing::warn!("couldn't open {}: {e}", path.display());
+                return Some(FolderLock(None));
+            }
+        };
+        match file.try_lock() {
+            Ok(()) => Some(FolderLock(Some(file))),
+            Err(std::fs::TryLockError::WouldBlock) => None,
+            Err(std::fs::TryLockError::Error(e)) => {
+                tracing::warn!("couldn't lock {}: {e}", path.display());
+                Some(FolderLock(None))
+            }
+        }
+    }
+
+    /// Starts what only the data folder's owner runs: schedules and emptying the trash,
+    /// blueprint watching, database hosts' launch check and daily dumps, the playit.gg
+    /// agent, and clearing what an earlier run left in `tmp/`. `control::Server::start`
+    /// calls it once it owns the folder; a CLI command's own core never does, so it can't
+    /// undo or delete what the owner is doing. Later calls do nothing.
+    pub fn start_owner_jobs(&self) {
+        use std::sync::atomic::Ordering;
+        if self.inner.owner.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        remove_stale_staging(&self.inner.paths);
+        self.inner.playit.take_ownership();
+        let inner = &self.inner;
+        self.runtime.spawn(crate::schedules::scheduler(inner.clone()));
+        self.runtime.spawn(blueprint::watcher(inner.clone()));
+        self.runtime.spawn(blueprint::dev_watcher(inner.clone()));
+        // Database hosts' daily dumps (it does nothing while there are none).
+        let _guard = self.runtime.enter();
+        crate::databases::dumps::ensure_schedule(inner);
     }
 
     /// The event stream. Every event goes to exactly one receiver, so the app should

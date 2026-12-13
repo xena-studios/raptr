@@ -583,6 +583,8 @@ FORWARDING_SECRET = { generate = true }
 #[test]
 fn dev_mode_picks_up_a_new_build() {
     let (dir, core, id) = setup();
+    // The watcher runs in the data folder's owner.
+    core.start_owner_jobs();
     let repo = dir.path().join("dev");
     write(
         &repo,

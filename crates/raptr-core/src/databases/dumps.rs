@@ -683,10 +683,15 @@ async fn put_back_in(
 /// Data folders whose schedule runs (one per data folder, for this process).
 static SCHEDULED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-/// Starts the hourly look at hosts' dumps, once per data folder: a running host whose
+/// Starts the hourly look at hosts' dumps, once per data folder and only in its owner: a running host whose
 /// newest automatic dump is a day old gets a new one, and deleted hosts' backups go after
 /// 30 days.
 pub(crate) fn ensure_schedule(inner: &Arc<Inner>) {
+    // Only the data folder's owner: a CLI command's core must not undo a move or an
+    // update the owner is doing, or stop hosts it uses.
+    if !inner.is_owner() {
+        return;
+    }
     {
         let mut started = SCHEDULED.lock().unwrap_or_else(|e| e.into_inner());
         let root = inner.paths.root().to_path_buf();

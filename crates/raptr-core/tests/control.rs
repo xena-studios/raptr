@@ -192,7 +192,7 @@ fn control_round_trip() {
 
 /// Only the process that owns the data folder (won the control endpoint) ends a
 /// playit agent left behind: a CLI command, or a second app, must not end the agent
-/// of the app that runs.
+/// of the app that runs (nor clears its `tmp/`).
 #[test]
 fn only_the_owner_touches_the_playit_agent() {
     use raptr_core::Core;
@@ -203,6 +203,9 @@ fn only_the_owner_touches_the_playit_agent() {
     let pid_file = dir.path().join("playit/playitd.pid");
     std::fs::create_dir_all(pid_file.parent().unwrap()).unwrap();
     std::fs::write(&pid_file, std::process::id().to_string()).unwrap();
+    // A download in progress, as the owner's `tmp/` holds it.
+    let download = paths.temp().join("extract-x");
+    std::fs::create_dir_all(&download).unwrap();
 
     let guest = Core::new(paths.clone()).unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -211,11 +214,21 @@ fn only_the_owner_touches_the_playit_agent() {
         pid_file.exists(),
         "a core that doesn't own the folder ended the agent"
     );
+    assert!(download.exists(), "a guest core cleaned the owner's tmp");
     drop(guest);
 
-    let owner = Core::new(paths).unwrap();
-    let _server = Server::start(&owner, None).unwrap();
+    let owner = Core::new(paths.clone()).unwrap();
+    let server = Server::start(&owner, None).unwrap();
     assert!(!pid_file.exists());
+    assert!(!download.exists());
+
+    // A second owner is refused while the first holds the folder.
+    let second = Core::new(paths).unwrap();
+    assert!(matches!(
+        Server::start(&second, None),
+        Err(raptr_core::integrations::control::StartError::AlreadyRunning)
+    ));
+    drop(server);
 }
 
 /// `subscribe`: events arrive on the same connection between replies, numbered console
