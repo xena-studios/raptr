@@ -82,6 +82,29 @@ fn last_run_stops_a_second_run_in_the_same_minute() {
 }
 
 #[test]
+fn a_run_missed_while_closed_or_asleep_is_found_once() {
+    let mut s = daily("04:00", &WEEK);
+    let first = at(2026, 12, 8, 9, 0);
+    // Never ran: nothing to catch up on.
+    assert_eq!(run::missed_run(&s, None, first), None);
+    s.last_run = Local.from_local_datetime(&at(2026, 12, 7, 4, 0)).earliest();
+    // Opened at 9:00 the next day: today's 04:00 was missed.
+    let missed = run::missed_run(&s, None, first).unwrap();
+    assert_eq!(missed.format("%d %H:%M").to_string(), "08 04:00");
+    // Raptr ran until 08:00 (and skipped it for a reason of its own): not missed.
+    assert_eq!(
+        run::missed_run(&s, Some(at(2026, 12, 8, 8, 0)), first),
+        None
+    );
+    // Off, or already run: nothing.
+    s.enabled = false;
+    assert_eq!(run::missed_run(&s, None, first), None);
+    s.enabled = true;
+    s.last_run = Local.from_local_datetime(&at(2026, 12, 8, 4, 0)).earliest();
+    assert_eq!(run::missed_run(&s, None, first), None);
+}
+
+#[test]
 fn plain_words() {
     assert_eq!(
         daily("04:00", &WEEK).when.describe(),

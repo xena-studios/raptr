@@ -34,6 +34,19 @@ fn wait_until(core: &Core, console: &mut Vec<String>, secs: u64, done: impl Fn(&
     drain(core, console);
 }
 
+/// Waits until the console has shown `line`.
+fn wait_for_line(core: &Core, console: &mut Vec<String>, secs: u64, line: &str) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while !console.iter().any(|l| l == line) {
+        assert!(
+            Instant::now() < deadline,
+            "no {line:?} in the console: {console:#?}"
+        );
+        drain(core, console);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn state(core: &Core, id: &str) -> ServerState {
     core.server(id).unwrap().state
 }
@@ -162,7 +175,8 @@ fn a_started_schedule_runs_each_time_the_server_starts() {
     wait_until(&core, &mut console, 10, |c| {
         c.schedules(&id).unwrap()[0].last_ok.is_some()
     });
-    assert!(console.iter().any(|l| l == "echo: hello"), "{console:#?}");
+    // The echo can arrive after the run is recorded.
+    wait_for_line(&core, &mut console, 10, "echo: hello");
     assert_eq!(core.schedules(&id).unwrap()[0].last_ok, Some(true));
     assert!(!core.schedule_running(&id, &s.id));
 
@@ -236,6 +250,56 @@ fn the_scheduler_runs_due_schedules_and_skips_stopped_servers() {
     wait_until(&core, &mut console, 10, |c| {
         state(c, &id) == ServerState::Offline
     });
+}
+
+/// Opened after runs were missed (Raptr closed, the computer asleep): a backup runs
+/// once now; anything else is only noted in the activity log.
+#[test]
+fn missed_runs_are_caught_up_or_noted_at_launch() {
+    let (dir, core, id) = setup();
+    let daily = When::daily("04:00", &WEEK);
+    let mut backup = schedule("Nightly backup", daily.clone(), vec![Step::Backup]);
+    backup.only_when_running = false;
+    let backup = core.add_schedule(&id, backup).unwrap();
+    let mut hello = schedule("Nightly hello", daily, vec![command("hello")]);
+    hello.only_when_running = false;
+    core.add_schedule(&id, hello).unwrap();
+    drop(core);
+    // Both last ran the day before.
+    let day = NaiveDate::from_ymd_opt(2030, 1, 7).unwrap();
+    let paths = raptr_core::storage::paths::Paths::at(dir.path().to_path_buf());
+    let mut config = store::load(&paths, &id).unwrap();
+    for s in &mut config.schedules {
+        s.last_run = chrono::TimeZone::from_local_datetime(
+            &chrono::Local,
+            &day.pred_opt().unwrap().and_hms_opt(4, 0, 0).unwrap(),
+        )
+        .earliest();
+    }
+    store::save(&paths, &config).unwrap();
+
+    let core = Core::new(paths).unwrap();
+    let mut console = Vec::new();
+    core.block_on(core.tick_schedules_at(day.and_hms_opt(9, 0, 0).unwrap()));
+    wait_until(&core, &mut console, 20, |c| {
+        !c.schedule_running(&id, &backup.id) && c.backups(&id).len() == 1
+    });
+    assert!(
+        console
+            .iter()
+            .any(|l| l.contains("missed its run at Jan 7, 4:00 AM")),
+        "{console:#?}"
+    );
+    let log = log(&core, &id);
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("Schedule \"Nightly hello\" didn't run at Jan 7, 4:00 AM")),
+        "{log:#?}"
+    );
+    // The next minute finds nothing new to catch up on.
+    core.block_on(core.tick_schedules_at(day.and_hms_opt(9, 1, 0).unwrap()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(core.backups(&id).len(), 1);
 }
 
 #[test]
