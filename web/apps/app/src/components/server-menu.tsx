@@ -107,7 +107,8 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
   const power = usePower(server.id);
   const ask = useAskIfPlaying(server.players?.online);
   const { confirm, prompt } = useConfirm();
-  const fileManager = useQuery(q.tools()).data?.file_manager ?? "the file manager";
+  const fileManager =
+    useQuery({ ...q.tools(), enabled: can("tools_list") }).data?.file_manager ?? "the file manager";
   const id = server.id;
   const up = isUp(server.state);
   const busy = server.state === "starting" || server.state === "stopping";

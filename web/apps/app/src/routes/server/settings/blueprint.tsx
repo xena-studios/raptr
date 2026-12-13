@@ -44,7 +44,7 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { ago } from "@/lib/format";
 import { Link } from "@/lib/link";
-import { useMachine } from "@/lib/machine";
+import { useCan, useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { lookAgain, SecretInput, SyncDialog, shortCommit, useBlueprint } from "../blueprint";
@@ -81,6 +81,7 @@ export function isFolder(repo: string | null): boolean {
 
 export function BlueprintPart({ server }: { server: ServerDetails }) {
   const machine = useMachine();
+  const can = useCan();
   const id = server.id;
   const { status, preview } = useBlueprint(id);
   const [linking, setLinking] = useState(false);
@@ -119,9 +120,11 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
             this server in line with it, whenever you like.
           </p>
           <div className="flex gap-2">
-            <Button variant="ghost" onClick={() => setSaving(true)}>
-              Save as blueprint
-            </Button>
+            {can("blueprint_save") && (
+              <Button variant="ghost" onClick={() => setSaving(true)}>
+                Save as blueprint
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setLinking(true)}>
               Link a blueprint
             </Button>
@@ -168,6 +171,7 @@ function Linked({
   onSync: () => void;
 }) {
   const { raptr, q, queryClient } = useMachine();
+  const can = useCan();
   const id = server.id;
   const { confirm } = useConfirm();
   const settings = useAction({
@@ -362,7 +366,7 @@ function Linked({
             aria-label="I trust this blueprint"
           />
         </Row>
-        {isFolder(b.repo) && (
+        {isFolder(b.repo) && can("blueprint_dev") && (
           <Row
             icon={<Code className="size-4" />}
             label="Dev mode"

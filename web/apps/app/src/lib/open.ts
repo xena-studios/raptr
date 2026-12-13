@@ -7,8 +7,8 @@ import { message } from "./errors";
 
 /** This computer's file manager, by name: "Finder", "Explorer", "Files". */
 export function useFileManagerName(): string {
-  const { q } = useMachine();
-  return useQuery(q.tools()).data?.file_manager ?? "Finder";
+  const { q, remote } = useMachine();
+  return useQuery({ ...q.tools(), enabled: !remote }).data?.file_manager ?? "Finder";
 }
 
 export async function openWith(

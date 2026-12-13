@@ -56,6 +56,7 @@ import {
 import { type FileSettings, setFileSettings, useFileSettings } from "./settings";
 import { LinkDialog, SftpDialog, TransfersStrip } from "./transfers";
 import { Tree } from "./tree";
+import { UploadsStrip } from "./uploads";
 
 const EditorPane = lazy(() => import("./editor-pane"));
 

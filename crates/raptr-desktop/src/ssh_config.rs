@@ -81,9 +81,9 @@ fn expand(ssh_dir: &Path, pattern: &str) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = entries
         .filter_map(|e| e.ok())
         .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(prefix) && n.ends_with(suffix) && n.len() >= name.len() - 1)
+            e.file_name().to_str().is_some_and(|n| {
+                n.starts_with(prefix) && n.ends_with(suffix) && n.len() >= name.len() - 1
+            })
         })
         .map(|e| e.path())
         .filter(|p| p.is_file())

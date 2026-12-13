@@ -100,7 +100,7 @@ export function NewMenu() {
     <DropdownMenu>
       <Tip label="New server or machine">
         <DropdownMenuTrigger
-          aria-label="New"
+          aria-label="New server or machine"
           className="grid size-8 shrink-0 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground data-popup-open:bg-sidebar-row-active"
         >
           <Plus className="size-4" />
@@ -207,12 +207,14 @@ export function MachineSection({ id, children }: { id: string; children: ReactNo
     >
       <MachineDot state={state} />
       <span className="truncate">{shown}</span>
-      <span className="sr-only">, {connectionText(state)}</span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs font-normal text-sidebar-muted">
-        {!usable && state.state !== "connected" ? (
+        {!usable ? (
           <span>{connectionText(state)}</span>
         ) : (
-          v && <span className={cn(compat !== "ok" && "text-warn-text")}>{v}</span>
+          <>
+            <span className="sr-only">{connectionText(state)}, Raptr</span>
+            {v && <span className={cn(compat !== "ok" && "text-warn-text")}>{v}</span>}
+          </>
         )}
         <ChevronDown className={cn("size-3 transition-transform", folded && "-rotate-90")} />
       </span>
@@ -372,7 +374,7 @@ function AddMachineDialog({
     });
   }, [runningId]);
   useEffect(() => {
-    output.current?.scrollTo({ top: output.current.scrollHeight });
+    if (lines.length) output.current?.scrollTo({ top: output.current.scrollHeight });
   }, [lines]);
 
   const unused = hosts.filter((h) => !list.some((m) => m.ssh?.host === h));
@@ -521,6 +523,7 @@ function AddMachineDialog({
             {(step.kind === "running" || step.kind === "failed") && (
               <pre
                 ref={output}
+                role="log"
                 aria-label="Output"
                 className="max-h-48 min-h-20 overflow-auto rounded-md bg-terminal p-3 font-mono text-xs text-terminal-text selectable"
               >

@@ -49,22 +49,18 @@ export async function upload(
     while (offset < file.size) {
       if (signal?.aborted) throw new DOMException("Stopped", "AbortError");
       const bytes = new Uint8Array(await file.slice(offset, offset + size).arrayBuffer());
+      const data = toBase64(bytes);
       let received: number;
       try {
-        ({ received } = await raptr.call("file_upload_chunk", {
-          upload: id,
-          offset,
-          data: toBase64(bytes),
-        }));
+        ({ received } = await raptr.call("file_upload_chunk", { upload: id, offset, data }));
       } catch {
-        // Once more, after asking where it got to (the connection may have dropped).
+        // The connection may have dropped: ask how much arrived, and carry on from there
+        // (the piece made it, or it's sent again).
         ({ received } = await raptr.call("file_upload_chunk", { upload: id, offset: 0, data: "" }));
-        if (received !== offset) throw new Error("The upload lost its place; try again.");
-        ({ received } = await raptr.call("file_upload_chunk", {
-          upload: id,
-          offset,
-          data: toBase64(bytes),
-        }));
+        if (received === offset)
+          ({ received } = await raptr.call("file_upload_chunk", { upload: id, offset, data }));
+        else if (received !== offset + bytes.length)
+          throw new Error("The upload lost its place; try again.");
       }
       hash.update(bytes);
       offset += bytes.length;

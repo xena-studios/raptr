@@ -50,14 +50,14 @@ function MachinePicker() {
   if (remotes.length === 0) return null;
   const choices = [{ id: LOCAL, name: thisComputer() }, ...remotes];
   return (
-    <div role="radiogroup" aria-label="Machine" className="flex flex-wrap items-center gap-1.5">
+    <fieldset className="flex flex-wrap items-center gap-1.5">
+      <legend className="sr-only">Machine</legend>
       <span className="mr-1 text-sm text-muted-foreground">On</span>
       {choices.map((m) => (
         <button
           key={m.id}
           type="button"
-          role="radio"
-          aria-checked={m.id === id}
+          aria-pressed={m.id === id}
           onClick={() =>
             void navigate({
               to: "/new",
@@ -74,7 +74,7 @@ function MachinePicker() {
           {m.name}
         </button>
       ))}
-    </div>
+    </fieldset>
   );
 }
 

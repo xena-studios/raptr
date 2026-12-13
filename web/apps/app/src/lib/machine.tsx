@@ -5,6 +5,7 @@ import {
   type ConnectionState,
   isUsable,
   LOCAL,
+  LOCAL_ONLY,
   type Machines,
   type MethodName,
   type RaptrClient,
@@ -19,7 +20,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type DbSample, Live, localLive, type Sample } from "./live";
-import { LOCAL_ONLY } from "./local-only";
 import {
   q as localQ,
   queryClient as localQueryClient,

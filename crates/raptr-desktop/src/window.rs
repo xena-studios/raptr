@@ -103,7 +103,9 @@ fn open_main(app: &AppHandle, command: Option<&str>) -> bool {
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Started {
                 crate::engine::drop_subscriptions(&window.state::<crate::engine::Engine>());
-                window.state::<crate::remote::Remotes>().drop_subscriptions();
+                window
+                    .state::<crate::remote::Remotes>()
+                    .drop_subscriptions();
             }
         })
         .visible(true);

@@ -555,7 +555,10 @@ fn wants(filter: &Subscribe, event: &Value) -> bool {
             | "diagnosis"
             | "activity"
     );
-    match (&filter.servers, about_server.then(|| event.get("id")).flatten()) {
+    match (
+        &filter.servers,
+        about_server.then(|| event.get("id")).flatten(),
+    ) {
         (Some(servers), Some(Value::String(id))) => servers.iter().any(|s| s == id),
         _ => true,
     }
@@ -594,18 +597,30 @@ mod tests {
         let smp_console = sub(Some(&["smp"]), true, false);
         let line = json!({ "type": "console", "id": "smp", "line": {} });
         assert!(wants(&smp_console, &line));
-        assert!(!wants(&smp_console, &json!({ "type": "console", "id": "other" })));
-        assert!(!wants(&smp_console, &json!({ "type": "stats", "id": "smp" })));
+        assert!(!wants(
+            &smp_console,
+            &json!({ "type": "console", "id": "other" })
+        ));
+        assert!(!wants(
+            &smp_console,
+            &json!({ "type": "stats", "id": "smp" })
+        ));
         // Not about a server: always.
         assert!(wants(&smp_console, &json!({ "type": "servers_changed" })));
         // A newer engine's event: passes.
-        assert!(wants(&smp_console, &json!({ "type": "something_new", "id": "x" })));
+        assert!(wants(
+            &smp_console,
+            &json!({ "type": "something_new", "id": "x" })
+        ));
     }
 
     #[test]
     fn states_read_as_the_web_app_expects() {
         assert_eq!(
-            serde_json::to_value(ConnState::Offline { reason: "no".into() }).unwrap(),
+            serde_json::to_value(ConnState::Offline {
+                reason: "no".into()
+            })
+            .unwrap(),
             json!({ "state": "offline", "reason": "no" })
         );
         assert_eq!(

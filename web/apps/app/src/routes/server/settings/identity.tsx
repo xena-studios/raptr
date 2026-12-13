@@ -16,7 +16,7 @@ export function Identity({ server, s }: { server: ServerDetails; s: Settings }) 
   const machine = useMachine();
   const { q } = machine;
   const change = useChange(server.id);
-  const tools = useQuery(q.tools()).data;
+  const tools = useQuery({ ...q.tools(), enabled: !machine.remote }).data;
   return (
     <Part id="server" title="Server">
       <div className="divide-y rounded-lg border bg-card">
