@@ -1,6 +1,7 @@
 # 0009: Server blueprints (servers from Git)
 
-Status: accepted (2026-12-11); built in #67–#75 (stages 1 to 3)
+Status: accepted (2026-12-11); built in #67–#75 (stages 1 to 3). Trust, and what's not
+built yet, corrected after the December 2026 audit (marked below).
 
 ## Context
 
@@ -31,9 +32,12 @@ know it's Git or TOML. Advanced users get the file, the CLI and CI.
 
 ### Principles
 
-1. **Declarative, never scripts.** Raptr never runs code from a repo: no install
-   scripts, no Git hooks, no build commands. Everything those scripts did is something
-   you declare. That's what makes it safe to link anyone's repo.
+1. **Declarative, never scripts.** Raptr never runs a repo's scripts: no install
+   scripts, no Git hooks, no build commands, nothing a folder's `.git/config` names.
+   Everything those scripts did is something you declare, so it can be previewed,
+   checked and rolled back. But a blueprint's jars and plugins are code that runs
+   wherever its servers run, so declaring isn't enough to make anyone's repo safe: see
+   [Trust](#trust).
 2. **The lock decides what's installed.** Every jar Raptr installs (the server software
    and each plugin) is an exact file with a checksum in the lock. The blueprint says what
    you want; the lock says exactly what you get, like `Cargo.lock`.
@@ -178,8 +182,14 @@ plugin's file name, URL and sha512. Raptr installs exactly that. It's made two w
   workflow that opens a pull request with the changes replaces Renovate for plugins.
   AnchoredSMP's "tested-latest" is exactly this.
 
-A plugin from `github` changes with every commit, so its hash goes in the lock when Raptr
-syncs that commit, and the sync's preview shows the commit it came from.
+A plugin from `github` changes with every commit, so it's looked up when Raptr syncs that
+commit: a release by its tag, or an Actions artifact from a push run for the synced
+commit (or, built in another repo, the newest push run on that repo's default branch;
+never a pull request's run, which anyone with a fork can make). Its file's hash is kept
+with the release, not in the lock, and rolling back to that release installs exactly
+that file again. The GitHub sign-in only ever goes to GitHub's API for the repo the
+blueprint names; a lock pin with no checksum, or an address that isn't `https://`, is
+refused.
 
 ### Eggs in the repo
 
@@ -206,12 +216,18 @@ FORWARDING_SECRET = { generate = true }   # made once; the same on every server 
 ```
 
 - **`ask`**: asked for once when the blueprint is linked, kept in Raptr's data folder
-  (readable only by the user), never in Git and never in exports.
+  (readable only by the user), never in Git and never in exports. One that's
+  `optional` and left unset is empty.
 - **`generate`**: Raptr makes a random value once. Every server in the blueprint that
   names it gets the same one: Velocity's forwarding secret, a shared API key.
 - They reach the server as the egg's variables of the same name and in `.tmpl` files as
   `${NAME}`. `${NAME:-default}` gives a default. There's no other templating: no
-  conditionals, no loops.
+  conditionals, no loops, and no escaping: a value goes in as it is, so quote it in
+  the file as its format needs (a password with a `"` in a JSON file needs care). A
+  file filled in with a secret is never saved back into a blueprint.
+- A template sees only what the blueprint declares for its server: its `variables`,
+  its `secrets`, its `databases`, and the built-ins below. The server's other settings
+  and other databases stay out of reach.
 - **Built in:** `${SERVER_NAME}`, `${MEMORY}`, `${PORT}`, and each other server's
   `${servers.<name>.port}` and `${servers.<name>.address}`.
 
@@ -226,10 +242,10 @@ A blueprint with several servers is a network, and Raptr treats it as one:
   proxy's `velocity.toml.tmpl` lists its backends without hard-coded ports. Each
   server's port is filled in even when Raptr had to move it.
 - **Shared secrets** with `generate`, above.
-- **Restarts one at a time.** "Restart all" and a sync that needs restarts go server by
-  server, each waiting for its `check` before the next. Players on a game server can be
-  sent to `limbo` first, when the blueprint names one:
-  `[network] proxy = "proxy", fallback = "limbo"`.
+- **Restarts one at a time.** "Start all", "Restart all" and a sync that needs restarts
+  go server by server, each waiting for its `check` before the next. Players on a game
+  server are sent to `limbo` first (the proxy's `send` command, when both run here),
+  when the blueprint names one: `[network] proxy = "proxy", fallback = "limbo"`.
 
 ### Linking, syncing and releases
 
@@ -249,11 +265,16 @@ Folia 26.3, 2 eggs from the repo".
    "at the next restart", or "restart now" (warning players and waiting until it's
    empty, as schedules do).
 5. **Check**: watch the log for `check`. If it doesn't start, everything is put back
-   by itself and the sync is marked failed.
+   by itself and the sync is marked failed. A sync that fails while it's being written
+   is put back too. A server synced while stopped is checked at its next start: a
+   failed check is said and logged and marks the release failed, but isn't undone by
+   itself (roll back from the history).
 
 **When it syncs**, each opt-in: by hand, before every start, as a "Sync" schedule step,
 or when new commits are found (Raptr looks every few minutes; a desktop app can't take
-webhooks).
+webhooks). Syncing new commits at the next start, and dev mode, skip the preview, so
+they're for trusted blueprints only. The preview lists the `once` commands a sync
+will run.
 
 **Releases.** Each sync is a release: the commit, the lock, what changed and whether it
 started. The server's page shows "main · a1b2c3d · 2 behind".
@@ -284,9 +305,9 @@ them, and is the easiest way in.
 1. **What it runs.** The egg, version, memory, Java flags, the egg's variables, and
    Raptr's own schedules and backup settings.
 2. **Its plugins (and mods).** Each jar is looked up by its hash on Modrinth (Raptr does
-   this already for the Add-ons tab), then Hangar. Found: a named plugin pinned to that
-   exact version, and its line in the lock. Not found: listed for you to choose: commit
-   the jar to the repo (`path`), give a URL, or leave it out.
+   this already for the Add-ons tab; Hangar isn't looked at yet). Found: a named plugin
+   pinned to that exact version, and its line in the lock. Not found: left out, and
+   listed for you to add: commit the jar to the repo (`path`) or give a URL.
 3. **Its configs, as overlays.** Raptr makes a throwaway copy of the same egg and version,
    starts it once to get the default files, and keeps only the keys that differ, with
    their comments. Files with no defaults to compare to (your own plugin's config) are
@@ -294,14 +315,15 @@ them, and is the easiest way in.
 4. **Secrets taken out.** Values that look secret are never written: the egg's hidden
    variables, and config keys like `password`, `token`, `secret`, `key` or database
    URLs with a password in them. Each becomes a `${NAME}` in a `.tmpl` file and a
-   `[secrets]` entry. The preview lists every one it found, so nothing secret reaches
-   Git by accident.
+   `[secrets]` entry. JSON and XML are read whole, whatever their layout; a JSON or
+   XML file it can't read is left out rather than kept with a secret in it. The result
+   lists every secret it found, so nothing secret reaches Git by accident.
 5. **Left out by default:** worlds, logs, caches, libraries, plugin data (databases,
    `userdata/`, `playerdata/`), and anything bigger than 1 MB. The preview is a tree of
    what's in and what's out, and you can tick or untick anything.
-6. **Where it goes:** a folder on this computer, or a **new private GitHub repo** that
-   Raptr creates, commits and pushes. Either way the server is then linked to it, so the
-   next change can come from the blueprint.
+6. **Where it goes:** a folder on this computer, and the server is then linked to it
+   (trusted: it's your own), so the next change can come from the blueprint. (Not built
+   yet: a **new private GitHub repo** that Raptr creates, commits and pushes.)
 
 **Several servers at once** make one blueprint with a server each. Raptr also spots what a
 network has in common:
@@ -312,22 +334,33 @@ network has in common:
   `${servers.<name>.port}`
 - the order to start them in, from what points at what
 
-**Saving later changes.** For a server linked to a folder on this computer (dev mode, or
-a blueprint you saved there), **Save changes to blueprint** writes what's changed on the
-server since the last sync back into that folder, as the same overlays. You review and
-commit them with your own Git tools. Raptr never commits or pushes for you after the
-first save.
+**Saving later changes** (not built yet). For a server linked to a folder on this
+computer (dev mode, or a blueprint you saved there), **Save changes to blueprint** would
+write what's changed on the server since the last sync back into that folder, as the
+same overlays. You'd review and commit them with your own Git tools. Raptr never commits
+or pushes for you.
 
 `raptr blueprint init <server…> [--into <folder>] [--whole-files]` does the same from the
 command line.
 
 ### Trust
 
-Plugins, eggs and configs from a repo are code. So by default a blueprint's servers run
-in Docker, its eggs' `native:` blocks are ignored, and every change goes through the
-preview. **Trusting a repo** (a setting per link, off by default) allows running on this
-computer and syncing new commits without a preview. Your own repos can be trusted;
-someone else's shouldn't be.
+Plugins, eggs and configs from a repo are code. Basic users shouldn't be forced into
+containers for their own blueprints, and nobody should run a stranger's plugins as
+themselves without saying so. So each link has a **trusted** setting, off by default:
+
+- **New servers from a blueprint** first show what it brings (its plugins, eggs from the
+  repo, `once` commands) and say plainly that its jars and plugins are code. Untrusted,
+  its servers run in containers (an egg's `native:` block is ignored). With no container
+  engine running, nothing is made until you tick "I trust this blueprint"; then they run
+  on this computer.
+- **Linking** a server shows the preview first. A server that runs on this computer only
+  syncs from a blueprint you trust; the preview says so, and why.
+- Trusted, a blueprint can also sync new commits at the next start, and use dev mode.
+  Untrusted, every change goes through the preview.
+- Your own are easy to trust: the checkbox starts ticked for a folder on this computer,
+  and Save as blueprint links the server trusted. Trust someone else's only when you'd
+  run their plugins anyway. An AI tool can't trust a blueprint without asking you.
 
 Git runs as the computer's `git`, with hooks turned off, so SSH keys and saved sign-ins
 work for private repos. GitHub releases and Actions artifacts need a token: sign in to
@@ -357,9 +390,8 @@ first when an AI tool starts them.
 
 Left out on purpose; each can come later if someone needs it:
 
-- **Committing server changes for you.** "Save changes to blueprint" writes them into a
-  local folder; committing and pushing them stays with your own Git tools (the first
-  save to a new GitHub repo is the one exception).
+- **Committing server changes for you.** Committing and pushing stays with your own Git
+  tools.
 - **Building in Raptr.** CI builds, and dev mode picks up your local builds.
 - **Panels and remote machines** (panel uuids, nodes, allocations, A/B proxies). That's
   `provision.py`'s job until Raptr's remote servers.
@@ -470,8 +502,8 @@ DB_PASSWORD = { ask = "The PostgreSQL password" }
    MostWanted runs on this.
 2. **CI and releases.** GitHub releases and Actions artifacts, `test`, the GitHub Action,
    releases with follow/pin, promote and roll back, finding new commits. Save as
-   blueprint gets overlays (from a throwaway copy's defaults), a new private GitHub repo,
-   and **Save changes to blueprint**.
+   blueprint gets overlays (from a throwaway copy's defaults). (Not built yet: a new
+   private GitHub repo, and **Save changes to blueprint**.)
 3. **Networks and dev mode.** Several servers per blueprint, `after`, Start/Stop all,
    `${servers.*}`, generated secrets shared between servers, one-at-a-time restarts with
    a fallback, and dev mode. Save as blueprint for a group, with shared layers, secrets
