@@ -251,7 +251,8 @@ while building it; the wire is [the Link protocol](../link-protocol.md):
   somewhere. A test checks that every method is one or the other, so a new method can't
   slip past. Lists and events show only servers the caller has `status` on.
   `create_server` stays `admin`: choosing an egg, ports and disk is running code on the
-  machine, so operators don't add servers.
+  machine, so operators don't add servers. Moving a server to another sidebar group needs
+  `admin` too, since group grants follow the group.
 - **Protected servers.** A server setting, off by default, that only `admin` changes. On
   one, kill, delete, restoring a backup, changing the version, updating and reinstalling
   need `protected` in the token (owners and admins have it; the machine's own user
@@ -259,9 +260,10 @@ while building it; the wire is [the Link protocol](../link-protocol.md):
   until one is given), which the activity log keeps. The app asks for it.
 - **Changes apply at once, not just within 10 minutes.** Removing a member, changing a
   role or grants, and moving a machine close the person's live sessions through the relay
-  and send the engine `{"t":"revoke","user"}`, which also refuses that user's tokens
-  minted before it; the app reconnects with a fresh token and the new rights. Revoking an
-  API token is a device revoke.
+  (close code 4014) and send the engine `{"t":"revoke","user"}`, which also refuses that
+  user's tokens minted before it (`access_changed`). Unlike a revoked device (4003), the
+  app and the desktop reconnect with a fresh token and the new rights; a removed member
+  stops at Cloud's 404. Revoking an API token is a device revoke.
 - **Service accounts and API tokens** (`rat_<id>.<secret>.<key>`, shown once): the
   third part is the token's P-256 key, made by Cloud at creation and never stored there
   (only its public half, as the token's device key), so API-token sessions are end-to-end
@@ -276,6 +278,10 @@ while building it; the wire is [the Link protocol](../link-protocol.md):
   keeps 90 days and exports as JSON or CSV. The engine's activity log says what was done
   on the machine, credits "Bea (operator) via Raptr Cloud (Bea's phone)", and exports
   with `activity_export`.
+- **Personal orgs stay simple.** Friends can be invited into one, but it has exactly one
+  owner and can't be deleted. Sign-ins are recorded but never shown in an org's audit log,
+  so a member's addresses don't reach every org they join. Audit and activity CSVs escape
+  cells that a spreadsheet would run as a formula.
 - **No team UI for a personal user.** Settings shows a single "Working with others?"
   line until they create an org or invite someone. Invites work into the personal org
   too, so sharing an SMP with friends needs no second org.
