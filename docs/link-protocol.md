@@ -382,9 +382,14 @@ sessions and the engine gets `{"t":"revoke","device":"apt_…"}`.
 
 When a member is removed, their role or grants change, or a machine is transferred, Cloud
 tells each affected machine's relay at once: the relay closes every client socket of that
-user (or service account) with 4003 and sends the engine `{"t":"revoke","user"}`, so the
-engine drops their sessions and refuses their older tokens. Their clients reconnect with a
-fresh token, so new perms apply right away; tokens live 10 minutes at most anyway.
+user (or service account) with **4014** and sends the engine `{"t":"revoke","user"}`, so
+the engine drops their sessions (`close` reason `access_changed`) and refuses their older
+tokens (`refused` reason `access_changed`). Unlike 4003 and `revoked`, these don't stop a
+client: it mints a fresh token and reconnects, so new perms apply right away, and a member
+who was removed gets `404` (or `403` with no perms left) from `POST /machines/:id/token`
+and stops there. A token minted in the same second as the revoke is refused once; the
+client's next try (after its backoff) gets a newer one. Tokens live 10 minutes at most
+anyway.
 
 ### Audit log
 
@@ -480,7 +485,12 @@ method needing permission P on server S passes when P is in `machine`, in `serve
 in `groups[g]` for the group g that S is in; methods needing `admin` need it in `machine`
 (`create_server` is one). On a protected server, `kill`, deleting, restoring backups and
 changing the version or egg need `protected: true`, and power actions by a Link caller
-need a reason. Server lists and events show only servers the caller has `status` on. The
+need a `reason` param (until one is given the engine answers JSON-RPC error **-32005**,
+"reason required"; missing rights are -32004). Methods without a server `id` (lists, the
+catalog, `subscribe`) need P in any scope. Changing a server's `protected` setting or its
+`group` needs `admin` in `machine` (group grants follow the group). `hello` returns the
+caller's normalized perms as `caller: { kind, perms, role, name }` so clients can hide what
+would be refused. Server lists and events show only servers the caller has `status` on. The
 activity log credits "`<name>` (`<role>`) via Raptr Cloud (`<dn>`)".
 
 **Tickets** (for the browser WebSocket URL) are the same JWS with `typ: "raptr-ticket"`,
@@ -535,9 +545,10 @@ machines too.
 | `{"t":"close","session","reason"?}` | The engine ends the session (`idle`, `token_expired`, …). |
 | `{"t":"unlink"}` | The machine unlinked itself (`raptr unlink`): Cloud marks it unlinked, as `DELETE /machines/:id` does, and closes everything with 4004. |
 
-The engine's reasons today: `refused` with `bad_token`, `expired`, `revoked`, `forbidden`
-(a token granting no permission) or `too_many_sessions`; `close` with `idle`,
-`token_expired`, `bad_token` (a failed renewal), `revoked`, `e2e_required`, `bad_hello`
+The engine's reasons today: `refused` with `bad_token`, `expired`, `revoked`,
+`access_changed` (a token from before its user's `revoke`), `forbidden` (a token granting
+no permission) or `too_many_sessions`; `close` with `idle`, `token_expired`, `bad_token` (a
+failed renewal), `revoked`, `access_changed`, `e2e_required`, `bad_hello`
 (a first message that isn't a hello), an E2E error (`malformed`, `bad_direction`,
 `bad_counter`, `bad_tag`, `bad_key`), `too_busy` (more than 64 requests queued),
 `too_slow` (its output couldn't leave for 30 s) or `gone`.
@@ -578,7 +589,7 @@ the relay; each WebSocket message is at most 1 MiB.
 | 1000 | Normal close; the reason may be the engine's (`idle`, `token_expired`, …) |
 | 4001 | Unauthorized: engine auth failed or timed out, or a bad link token |
 | 4002 | Protocol error: a non-JSON frame, binary, or a frame out of order |
-| 4003 | The device was revoked, or the user's access changed (removed, new role, new grants, machine transferred) |
+| 4003 | The device (or API token) was revoked |
 | 4004 | The machine was unlinked |
 | 4008 | Too many sessions (or too many unauthenticated engine connections) |
 | 4009 | A frame over 1 MiB |
@@ -586,6 +597,7 @@ the relay; each WebSocket message is at most 1 MiB.
 | 4011 | The engine refused the session |
 | 4012 | Timed out waiting for `open` or `opened` |
 | 4013 | Replaced by a newer engine connection |
+| 4014 | The user's access changed (removed, new role or grants, machine transferred): reconnect with a fresh token |
 
 ### Limits and flow control
 

@@ -483,8 +483,9 @@ impl Serve {
         {
             return self.refuse(session, "revoked");
         }
+        // Not "revoked": the client should get a fresh token and come back with its new rights.
         if self.user_revoked(&claims) {
-            return self.refuse(session, "revoked");
+            return self.refuse(session, "access_changed");
         }
         if claims.perms.is_empty() {
             return self.refuse(session, "forbidden");
@@ -642,7 +643,7 @@ impl Serve {
             _ => return self.close(id, "bad_token"),
         };
         if revoked {
-            return self.close(id, "revoked");
+            return self.close(id, "access_changed");
         }
         if claims.perms.is_empty() {
             return self.close(id, "forbidden");
@@ -691,7 +692,7 @@ impl Serve {
             .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
-            self.close(&id, "revoked");
+            self.close(&id, "access_changed");
         }
     }
 

@@ -963,9 +963,9 @@ fn api_tokens_get_their_teams_permissions() {
             }
         }
     };
-    assert!(ended.to_string().contains("revoked"), "{ended}");
+    assert!(ended.to_string().contains("access changed"), "{ended}");
     match connect() {
-        Err(ControlError::Cloud(why)) => assert!(why.contains("revoked"), "{why}"),
+        Err(ControlError::Cloud(why)) => assert!(why.contains("access changed"), "{why}"),
         Err(e) => panic!("{e}"),
         Ok(_) => panic!("an older token was accepted"),
     }

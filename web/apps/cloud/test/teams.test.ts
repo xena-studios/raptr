@@ -365,7 +365,7 @@ describe("members and roles", () => {
     expect((await owner.api.del(`/v1/orgs/${orgId}/members/${bob.userId}`)).body).toEqual({
       ok: true,
     });
-    expect((await live.client.waitClose()).code).toBe(4003);
+    expect((await live.client.waitClose()).code).toBe(4014);
     expect(await engine.next("revoke")).toEqual({ t: "revoke", user: bob.userId });
     expect((await owner.api.get(`/v1/orgs/${orgId}/grants`)).body).toEqual([]);
 
@@ -389,7 +389,7 @@ describe("members and roles", () => {
     const bob = await join(owner, orgId, "operator");
     const live = await openE2ESession(bob, machine, engine, await cloudKey());
     await owner.api.patch(`/v1/orgs/${orgId}/members/${bob.userId}`, { role: "viewer" });
-    expect((await live.client.waitClose()).code).toBe(4003);
+    expect((await live.client.waitClose()).code).toBe(4014);
     expect(await engine.next("revoke")).toEqual({ t: "revoke", user: bob.userId });
     expect((await perms(bob, machine)).claims?.perms).toEqual({
       machine: ["status", "console.read"],
@@ -570,7 +570,7 @@ describe("grants and token perms", () => {
     await grant(["status", "console.read"]);
     const live = await openE2ESession(guest, machine, engine, await cloudKey());
     await grant(["status"]);
-    expect((await live.client.waitClose()).code).toBe(4003);
+    expect((await live.client.waitClose()).code).toBe(4014);
     expect(await engine.next("revoke")).toEqual({ t: "revoke", user: guest.userId });
   });
 
@@ -620,7 +620,7 @@ describe("transfer", () => {
       org_name: "Network",
       role: "owner",
     });
-    expect((await live.client.waitClose()).code).toBe(4003);
+    expect((await live.client.waitClose()).code).toBe(4014);
     const revoked = new Set<string>();
     for (let i = 0; i < 3; i++) revoked.add((await engine.next("revoke")).user);
     expect(revoked).toEqual(new Set([owner.userId, operator.userId, admin.userId]));

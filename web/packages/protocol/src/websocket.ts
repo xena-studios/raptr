@@ -527,6 +527,7 @@ function cloudFailure(error: unknown): string | SessionStop {
   const e = error instanceof CloudError ? error : toCloudError(error);
   if (e.status === 401) return new Stop("Sign in to Raptr Cloud again to reach this machine.");
   if (e.status === 404) return new Stop("This machine isn't in your Raptr Cloud account any more.");
+  if (e.status === 403) return new Stop("Your account isn't allowed to use this machine.");
   if (e.code === "device_key_missing")
     return new Stop("This device has no encryption key yet. Sign in to Raptr Cloud again.");
   return e.code === "network" ? "Couldn't reach Raptr Cloud." : e.message;
@@ -553,6 +554,7 @@ function describe(code: number, reason: string): string {
   if (reason === "too_many_sessions" || code === CloseCode.tooManySessions)
     return "Too many sessions are open to this machine.";
   if (reason === "token_expired") return "The session ran out.";
+  if (reason === "access_changed") return "Your access to this machine changed.";
   if (reason === "timeout" || code === CloseCode.timeout) return "The machine didn't answer.";
   if (reason === "e2e_failed") return "The encrypted session didn't start.";
   return reason && !/^[a-z_]+$/.test(reason) ? reason : "The connection dropped.";

@@ -272,6 +272,9 @@ async fn next_frame(socket: &mut Socket) -> Result<Value, String> {
 fn ended(code: u16, reason: &str) -> String {
     match (code, reason) {
         (4003, _) | (_, "revoked") => "This API token was revoked.".into(),
+        (4014, _) | (_, "access_changed") => {
+            "This API token's access changed; start it again for its new rights.".into()
+        }
         (4004, _) => "The machine was unlinked from Raptr Cloud.".into(),
         (_, "forbidden") => "This API token isn't allowed to use this machine.".into(),
         (4010, _) | (_, "offline") => {
@@ -643,6 +646,7 @@ mod tests {
         );
         assert!(ended(4003, "").contains("revoked"));
         assert!(ended(1000, "revoked").contains("revoked"));
+        assert!(ended(4014, "").contains("access changed"));
         assert!(ended(4011, "forbidden").contains("isn't allowed"));
         assert!(ended(4010, "").contains("isn't connected"));
     }

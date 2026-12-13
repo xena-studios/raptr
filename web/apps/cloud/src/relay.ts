@@ -34,6 +34,8 @@ export const Close = {
   refused: 4011,
   timeout: 4012,
   replaced: 4013,
+  /** The user's access changed (removed, new role or grants): reconnect with a fresh token. */
+  accessChanged: 4014,
 } as const;
 
 interface EngineAttachment {
@@ -471,7 +473,7 @@ export class MachineRelay extends DurableObject<Env> {
     const set = new Set(users);
     for (const ws of this.ctx.getWebSockets("client")) {
       const att = ws.deserializeAttachment() as ClientAttachment;
-      if (set.has(att.user)) this.endClient(ws, Close.revoked, "access changed", false);
+      if (set.has(att.user)) this.endClient(ws, Close.accessChanged, "access_changed", false);
     }
     const engine = this.engine();
     if (engine) for (const user of set) send(engine, { t: "revoke", user });

@@ -229,6 +229,19 @@ describe("CloudSession", () => {
     expect((session.state as { reason: string }).reason).toMatch(/Sign in to Raptr Cloud again/);
   });
 
+  it("reconnects with a fresh token when the user's access changes (4014)", async () => {
+    const { session, cloud, sockets } = await setup();
+    session.subscribe({ servers: null, console: false, stats: false }, () => {});
+    await until(() => session.state.state === "connected");
+    const before = sockets.length;
+    // A new role closes the session as the relay does (4014, access_changed).
+    cloud.actAs("viewer");
+    await until(() => sockets.length > before && session.state.state === "connected", 5000);
+    const hello = (await session.call("hello", {})) as { caller: { role: string | null } };
+    expect(hello.caller.role).toBe("viewer");
+    session.close();
+  });
+
   it("stops for good when the machine's hello isn't signed by its key", async () => {
     const { session } = await setup();
     // A relay that swapped the machine's key (a hostile Cloud) can't pass the pin: here

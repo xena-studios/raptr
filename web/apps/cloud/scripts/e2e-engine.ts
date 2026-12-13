@@ -318,7 +318,7 @@ console.log("A viewer's power actions are refused by the engine");
 const beaId = (await bea.api("GET", "/v1/me")).user.id;
 await api("DELETE", `/v1/orgs/${personal.id}/members/${beaId}`);
 const closed = await viewer.next("socket_closed");
-if (closed.code !== 4003) fail(`removing Bea closed her session with ${JSON.stringify(closed)}`);
+if (closed.code !== 4014) fail(`removing Bea closed her session with ${JSON.stringify(closed)}`);
 const after = await bea.api("GET", "/v1/machines");
 if (after.some((m: { id: string }) => m.id === machine.id))
   fail(`Bea still sees the machine: ${JSON.stringify(after)}`);
