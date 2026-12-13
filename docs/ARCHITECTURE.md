@@ -65,10 +65,39 @@ The shell, the protocol and the screens are done ([roadmap](ROADMAP.md), phases 
 
 | Where | What lives there |
 |---|---|
-| `crates/raptr-desktop` | `main.rs` (startup, owning the data folder, quitting, logs), `engine.rs` (the `rpc`, `subscribe` and `unsubscribe` commands over `control::Server::call` and `events`), `window.rs` (made on demand, destroyed on close), `tray.rs`, `notify.rs`, `tauri.conf.json` and `capabilities/` (what the web view may call). No app logic. |
+| `crates/raptr-desktop` | `main.rs` (startup, owning the data folder, quitting, logs), `engine.rs` (the `rpc`, `subscribe` and `unsubscribe` commands, each for a machine: `local` goes to `control::Server::call` and `events`, another to `remote.rs`), `remote.rs` (one `ssh … raptr proxy` connection per other machine), `machine_cmds.rs` (connection states, `~/.ssh/config` hosts, a terminal on a machine, saving downloads), `window.rs` (made on demand, destroyed on close), `tray.rs`, `notify.rs`, `tauri.conf.json` and `capabilities/` (what the web view may call). No app logic. |
 | `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). |
 | `web/packages/protocol` | `protocol.json` (every method's JSON Schema, written by the engine's tests) and the TypeScript generated from it (never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine for UI work and tests), later `websocket`. |
 | `web/packages/tokens` | The design tokens, shared with the site. |
+
+#### Other machines in the app
+
+The app talks to more than one engine: this computer's (the machine `local`) and each
+machine added over SSH ([decision 0011](decisions/0011-beta-and-remote-machines.md)).
+
+- **One client, cache and event stream per machine.** `lib/machine.tsx` makes each
+  machine's `RaptrClient`, its own TanStack `QueryClient` (so the same server id on two
+  machines never shares a cache entry) and its `Live` (the event subscription that patches
+  that cache), and `<MachineProvider>` hands them to the screens. Screens use
+  `useMachine()`, never a module-level client; outside a provider it's this computer's, so
+  with no machines added the app behaves as it always did.
+- **Routes.** This computer's servers keep `/servers/$id/…`; another machine's are
+  `/m/$machine/servers/$id/…`, rendering the same components inside that machine's
+  provider. `lib/link.tsx` wraps the router's `Link`, `Navigate` and `useNavigate` so a
+  screen's links stay on its machine.
+- **Local-only methods.** The protocol marks methods that need the computer you're at
+  (`LOCAL_ONLY`, generated); `useCan()` hides them on other machines, and the files tab and
+  New server use the chunked upload and download methods instead of paths.
+- **The desktop's connections.** For a machine other than `local`, `remote.rs` opens
+  `ssh … raptr proxy` (through `integrations::machines`) the first time it's needed,
+  matches replies to requests by JSON-RPC id, sends the engine one subscription that
+  covers every subscriber and gives each the events its filter wants, reconnects with a
+  growing pause, and closes after five idle minutes with no subscribers. Its state
+  (`connecting`, `connected`, `reconnecting`, `offline`, `not_installed`, `not_running`,
+  `update_needed`) reaches the window as `machine-state` events. The web view never runs
+  `ssh` itself.
+- **The fake engine** has two made-up machines (`FakeMachines`: `box` with servers of its
+  own, `pi` without Raptr), so dev mode (`?machines`) and e2e cover all of this.
 
 ## The core handle, its runtime, and events
 
