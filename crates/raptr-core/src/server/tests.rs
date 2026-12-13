@@ -288,6 +288,8 @@ fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
         "import-4294967294-1",
         "import-4294967294",
         "world-upload-4294967294-1",
+        "backup-4294967294-smp-1a2b",
+        "backup-smp-1a2b",
         "extract-x",
         "java-21-extract",
         "unrelated",
@@ -300,7 +302,7 @@ fn stale_unpacked_imports_and_uploads_are_removed_at_startup() {
     let core = Core::new(paths).unwrap();
     // Only the data folder's owner clears it: a CLI command's core must not delete the
     // app's downloads in progress.
-    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 8);
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 10);
     core.start_owner_jobs();
     let mut left: Vec<String> = std::fs::read_dir(&temp)
         .unwrap()

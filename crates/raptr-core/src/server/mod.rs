@@ -553,8 +553,9 @@ impl Entry {
     }
 }
 
-/// At startup: removes unpacked imports and world uploads (`tmp/import-<pid>…`,
-/// `tmp/world-upload-<pid>-…`) left behind when Raptr quit or an install was stopped.
+/// At startup: removes unpacked imports, world uploads and backups' database dumps
+/// (`tmp/import-<pid>…`, `tmp/world-upload-<pid>-…`, `tmp/backup-<pid>-…`) left behind
+/// when Raptr quit or an install was stopped.
 /// Ones whose process still runs (another Raptr on the same data folder) are kept.
 /// Half-unpacked downloads (`tmp/java-*-extract`, `tmp/extract-*`) and half-finished
 /// ones (`*.part`) go too.
@@ -576,7 +577,7 @@ fn remove_stale_staging(paths: &Paths) {
             };
             continue;
         }
-        let Some(rest) = ["import-", "world-upload-"]
+        let Some(rest) = ["import-", "world-upload-", "backup-"]
             .iter()
             .find_map(|prefix| name.strip_prefix(prefix))
         else {

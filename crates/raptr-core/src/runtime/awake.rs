@@ -39,11 +39,20 @@ impl KeepAwake {
     pub fn update(&self, servers_running: bool) {
         let want = servers_running && self.enabled.load(Ordering::Relaxed);
         let mut state = self.state.lock().unwrap();
+        // systemd-inhibit exits at once when polkit refuses it: then it isn't holding.
+        if want
+            && let Hold::On(guard) = &mut *state
+            && guard.ended()
+        {
+            tracing::warn!("couldn't keep the computer awake: the request was refused");
+            *state = Hold::Failed;
+            return;
+        }
         match (&*state, want) {
             (Hold::Off, true) => {
                 *state = match Guard::take() {
                     Some(guard) => {
-                        tracing::info!("keeping the computer awake while servers run");
+                        tracing::info!("asked to keep the computer awake while servers run");
                         Hold::On(guard)
                     }
                     None => Hold::Failed,
@@ -142,6 +151,17 @@ impl Guard {
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     fn take() -> Option<Self> {
         None
+    }
+
+    /// Whether the helper process has exited, so the request no longer holds.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn ended(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    fn ended(&mut self) -> bool {
+        false
     }
 }
 
