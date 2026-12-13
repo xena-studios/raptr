@@ -423,13 +423,16 @@ for it; what differs is below.
   (never code), and readiness is `db.adminCommand({ping: 1}).ok`. `mongosh` keeps no logs
   and sends no telemetry (`/etc/mongosh.conf`).
 - **Databases and users.** Each database's user lives in that database, so `authSource`
-  is the database itself, and has `readWrite` and `dbAdmin` on it and nothing else. Names
-  `admin`, `local` and `config` are MongoDB's own. Sizes are `dbStats`' storage and index
-  sizes. Deleting a database drops its users first (dropping a database leaves them).
+  is the database itself, and has `readWrite` and `dbAdmin` on it and nothing else.
+  Names `admin`, `local` and `config` are MongoDB's own (refused for MongoDB databases
+  only). Sizes are `dbStats`' storage and index sizes. Deleting a database drops its
+  users first (dropping a database leaves them).
 - **Linked servers.** `…_DB_HOST`, `…_DB_PORT`, `…_DB_NAME`, `…_DB_USER`,
   `…_DB_PASSWORD`, `…_DATABASE_URL` and `…_MONGODB_URI`, the URL being
   `mongodb://user:password@host:port/<database>?authSource=<database>`; the same
-  `{{db.<label>.*}}` templates and networks as the others.
+  `{{db.<label>.*}}` templates and networks as the others. A server's first MongoDB
+  database also gets `MONGODB_URI` unprefixed; the unprefixed `DB_*` and `DATABASE_URL`
+  stay its first SQL database's, whatever order they were linked in.
 - **Backups.** `mongodump --archive --gzip` of each database alone (its collections,
   indexes and views, never its users), a file per database as MariaDB's and MySQL's now
   are: `<database>.archive` in a host's backups and

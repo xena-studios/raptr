@@ -147,13 +147,15 @@ pub(crate) fn checked_mongo_import_file(file: &str) -> Result<(PathBuf, u64, boo
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let lower = name.to_lowercase();
-    let stem = lower.strip_suffix(".gz").unwrap_or(&lower).to_string();
-    let kind = if stem.ends_with(".archive") || lower.ends_with(".gz") && !stem.ends_with(".json") {
+    let gz = strip_suffix_ignoring_case(&name, ".gz");
+    let stem = gz.unwrap_or(&name);
+    let json = strip_suffix_ignoring_case(stem, ".json");
+    let kind = if strip_suffix_ignoring_case(stem, ".archive").is_some()
+        || (gz.is_some() && json.is_none())
+    {
         MongoFile::Archive
-    } else if stem.ends_with(".json") {
-        // The collection keeps the name's own case.
-        let base = &name[..stem.len() - ".json".len()];
+    } else if let Some(base) = json {
+        // The collection keeps the name's own case (and letters).
         let collection = super::browse::documents::checked_collection(base)?;
         MongoFile::Json { collection }
     } else {
@@ -181,6 +183,13 @@ pub(crate) fn checked_mongo_import_file(file: &str) -> Result<(PathBuf, u64, boo
         .is_ok()
         && magic == [0x1f, 0x8b];
     Ok((path, meta.len(), gzipped, kind))
+}
+
+/// `name` without `suffix` (ASCII, matched in any case) at its end. Cut on the name
+/// itself, never on a lowercase copy (which can be longer or shorter: `K`, `İ`).
+fn strip_suffix_ignoring_case<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    let at = name.len().checked_sub(suffix.len())?;
+    (name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(suffix)).then(|| &name[..at])
 }
 
 /// Whether a JSON file is an array of documents (its first character that isn't space is
@@ -831,6 +840,24 @@ mod tests {
         assert!(json_array(&path, gzipped).unwrap());
         let lines = file("bans.json", b"{\"_id\": 1}\n{\"_id\": 2}\n");
         assert!(!json_array(Path::new(&lines), false).unwrap());
+        // Names whose lowercase is another length: cut on the name itself.
+        for (named, collection) in [
+            ("\u{212a}.json", "\u{212a}"),
+            ("\u{130}x.json", "\u{130}x"),
+            ("\u{130}x.JSON.GZ", "\u{130}x"),
+            ("Players.Json", "Players"),
+        ] {
+            let (_, _, _, kind) = checked_mongo_import_file(&file(named, b"[]")).unwrap();
+            assert_eq!(
+                kind,
+                MongoFile::Json {
+                    collection: collection.into()
+                },
+                "{named}"
+            );
+        }
+        assert_eq!(strip_suffix_ignoring_case("é", ".json"), None);
+        assert_eq!(strip_suffix_ignoring_case("a\u{130}", "\u{130}"), Some("a"));
         for bad in ["dump.sql", "system.users.json", "notes.txt"] {
             assert!(
                 checked_mongo_import_file(&file(bad, b"x")).is_err(),

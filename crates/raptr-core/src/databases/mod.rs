@@ -332,14 +332,21 @@ const RESERVED: &[&str] = &[
     "root",
     "healthcheck",
     "default",
-    "admin",
-    "local",
-    "config",
 ];
+
+/// MongoDB's own databases: never a MongoDB database's name (other engines' databases
+/// may be called so).
+const MONGODB_RESERVED: &[&str] = &["admin", "local", "config"];
 
 /// Whether `name` (checked, lowercase) is one an engine keeps for itself.
 pub fn reserved_name(name: &str) -> bool {
     RESERVED.contains(&name) || name.starts_with("pg_")
+}
+
+/// [`reserved_name`], and the names `engine` keeps besides (MongoDB's `admin`, `local`
+/// and `config`).
+pub fn reserved_name_for(engine: DbEngine, name: &str) -> bool {
+    reserved_name(name) || (engine == DbEngine::Mongodb && MONGODB_RESERVED.contains(&name))
 }
 
 #[cfg(test)]
@@ -358,14 +365,25 @@ mod tests {
             "template1",
             "pg_anything",
             "default",
-            "admin",
-            "local",
-            "config",
         ] {
             assert!(reserved_name(name), "{name}");
+            assert!(reserved_name_for(DbEngine::Mongodb, name), "{name}");
         }
         for name in ["luckperms", "mysql_data", "pgdata", "postgres2", "system"] {
             assert!(!reserved_name(name), "{name}");
+        }
+        // MongoDB's own databases are its alone to keep.
+        for name in ["admin", "local", "config"] {
+            assert!(reserved_name_for(DbEngine::Mongodb, name), "{name}");
+            assert!(!reserved_name(name), "{name}");
+            for other in [
+                DbEngine::Mariadb,
+                DbEngine::Mysql,
+                DbEngine::Postgres,
+                DbEngine::Valkey,
+            ] {
+                assert!(!reserved_name_for(other, name), "{other:?} {name}");
+            }
         }
     }
 

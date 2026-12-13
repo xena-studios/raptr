@@ -543,3 +543,43 @@ fn the_published_blueprint_schema_is_current() {
         "schemas/raptr-blueprint.schema.json is out of date: run RAPTR_WRITE_SCHEMA=1 cargo test -p raptr-core schema"
     );
 }
+
+/// The schema offers every engine Raptr runs for `[databases.<label>] engine`, so an
+/// editor checking a blueprint against it takes each one.
+#[test]
+fn the_schema_offers_every_engine() {
+    fn find_engine_enum(v: &serde_json::Value) -> Option<Vec<String>> {
+        match v {
+            serde_json::Value::Object(map) => {
+                if let Some(list) = map
+                    .get("engine")
+                    .and_then(|e| e.get("enum"))
+                    .and_then(|e| e.as_array())
+                {
+                    return Some(
+                        list.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect(),
+                    );
+                }
+                map.values().find_map(find_engine_enum)
+            }
+            serde_json::Value::Array(items) => items.iter().find_map(find_engine_enum),
+            _ => None,
+        }
+    }
+    let schema: serde_json::Value = serde_json::from_str(&schema()).unwrap();
+    let offered = find_engine_enum(&schema).expect("the engine's list");
+    for engine in [
+        crate::databases::DbEngine::Mariadb,
+        crate::databases::DbEngine::Mysql,
+        crate::databases::DbEngine::Postgres,
+        crate::databases::DbEngine::Valkey,
+        crate::databases::DbEngine::Mongodb,
+    ] {
+        assert!(
+            offered.iter().any(|e| e == engine.id()),
+            "{engine:?}: {offered:?}"
+        );
+    }
+}

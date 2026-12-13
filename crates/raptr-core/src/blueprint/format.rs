@@ -51,7 +51,7 @@ pub struct Database {
     /// The engine: `mariadb` (the default), `mysql`, `postgres`, `valkey` or `mongodb`, as
     /// far as this Raptr runs them.
     #[serde(default)]
-    #[schemars(extend("enum" = ["mariadb", "mysql", "postgres", "valkey"]))]
+    #[schemars(extend("enum" = ["mariadb", "mysql", "postgres", "valkey", "mongodb"]))]
     pub engine: Option<String>,
     /// Plugins Raptr sets up to use it on the servers that list it (`luckperms`), as
     /// "Use for LuckPerms" does.

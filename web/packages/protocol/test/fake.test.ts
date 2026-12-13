@@ -344,12 +344,18 @@ describe("the fake engine", () => {
     expect(conn.variables).toEqual(
       expect.arrayContaining(["SHOP_DB_HOST", "SHOP_DATABASE_URL", "SHOP_MONGODB_URI"]),
     );
-    // MariaDB's LuckPerms came first: it has the unprefixed DB_ ones.
-    expect(conn.variables).not.toContain("MONGODB_URI");
+    // The first MongoDB database gets MONGODB_URI unprefixed; the unprefixed DB_ ones
+    // stay an SQL database's.
+    expect(conn.variables).toContain("MONGODB_URI");
+    expect(conn.variables).not.toContain("DB_HOST");
+    expect(conn.variables).not.toContain("DATABASE_URL");
     const reserved = await raptr
       .call("database_create", { label: "admin", engine: "mongodb" })
       .catch((e) => e);
     expect((reserved as RpcError).message).toMatch(/keep for themselves/);
+    // Only MongoDB keeps it: a MariaDB database may be called admin.
+    const maria = await raptr.call("database_create", { label: "admin", engine: "mariadb" });
+    expect(maria).toMatchObject({ name: "admin", engine: "mariadb" });
     const updates = await raptr.call("db_host_updates", { id: "mongodb" });
     expect(updates.majors).toEqual(["9.0"]);
 

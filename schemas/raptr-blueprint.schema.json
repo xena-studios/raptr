@@ -580,7 +580,8 @@
             "mariadb",
             "mysql",
             "postgres",
-            "valkey"
+            "valkey",
+            "mongodb"
           ]
         },
         "plugins": {

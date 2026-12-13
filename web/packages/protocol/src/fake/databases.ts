@@ -333,10 +333,10 @@ const RESERVED = [
   "root",
   "healthcheck",
   "default",
-  "admin",
-  "local",
-  "config",
 ];
+
+/** MongoDB's own databases: reserved for MongoDB databases only. */
+const MONGODB_RESERVED = ["admin", "local", "config"];
 
 /** A blueprint database's name: `network_luckperms`. */
 function dbName(blueprint: string, label: string): string {
@@ -1230,7 +1230,12 @@ export class FakeDatabases {
     const lower = label.toLowerCase();
     if (server) this.world.server(server);
     const name = server ? `${server}_${lower}` : lower;
-    if (RESERVED.includes(name) || name.startsWith("pg_"))
+    const wanted = host ? this.host(host).engine : (engine ?? "mariadb");
+    if (
+      RESERVED.includes(name) ||
+      name.startsWith("pg_") ||
+      (wanted === "mongodb" && MONGODB_RESERVED.includes(name))
+    )
       throw failed(`"${name}" is a name the database engines keep for themselves. Choose another.`);
     if (server && this.list({ server }).some((d) => d.links.some((l) => l.label === lower)))
       throw failed(`This server already has a database called ${lower}.`);
@@ -1312,10 +1317,11 @@ export class FakeDatabases {
       if (link) {
         const prefix = link.label.toUpperCase();
         variables = spec.variables.map((k) => `${prefix}_${k}`);
-        // The first of its kind (DB_: SQL or MongoDB; or Valkey) also gets them unprefixed.
-        const kind = (e: Engine) => ENGINES[e].variables[0];
-        if (links.find((l) => kind(l.engine) === kind(h.engine))?.id === id)
-          variables.push(...spec.variables);
+        // The first of its family (SQL, Valkey or MongoDB) also gets them unprefixed:
+        // MongoDB only MONGODB_URI, since its DB_* names are an SQL database's.
+        const family = (e: Engine) => (e === "valkey" || e === "mongodb" ? e : "sql");
+        if (links.find((l) => family(l.engine) === family(h.engine))?.id === id)
+          variables.push(...(h.engine === "mongodb" ? ["MONGODB_URI"] : spec.variables));
       }
     }
     const at = `${d.user}@${address}:${port}`;
