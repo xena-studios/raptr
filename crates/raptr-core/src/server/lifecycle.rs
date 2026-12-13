@@ -138,6 +138,7 @@ impl Core {
                 return Err(Error::io("delete", &folder)(e));
             }
             let _ = tokio::fs::remove_dir_all(inner.paths.blueprint(&id)).await;
+            crate::storage::store::remove_record(&inner.paths, &id);
             // Its trash goes with it; backups stay.
             let (paths, trashed) = (inner.paths.clone(), id.clone());
             let _ = blocking(move || trash::empty(&paths, &trashed)).await;
@@ -178,6 +179,15 @@ impl Core {
             ));
         }
         Ok(())
+    }
+
+    /// Says yes to starting a server that came from a file (see
+    /// [`ServerConfig::ask_before_start`](crate::ServerConfig)), so it can start.
+    pub fn allow_start(&self, id: &str) -> Result<()> {
+        self.inner.modify_config(id, |c| {
+            c.ask_before_start = false;
+            Ok(())
+        })
     }
 
     /// Starts the server once without getting its linked databases ready: for when a
@@ -226,6 +236,10 @@ impl Core {
     }
 }
 
+/// Why a server that came from a file waits for a yes before its first start.
+pub(crate) const FROM_A_FILE: &str =
+    "This server came from a file. Starting it runs its programs on your computer.";
+
 impl Inner {
     pub fn start(self: &Arc<Self>, id: &str) -> Result<()> {
         self.start_as(id, false, true)
@@ -247,6 +261,9 @@ impl Inner {
             }
             if entry.leftover {
                 return Err(Error::InvalidState(super::state::LEFTOVER.into()));
+            }
+            if entry.config.ask_before_start {
+                return Err(Error::InvalidState(FROM_A_FILE.into()));
             }
             if !entry.state.can_start() {
                 return Err(Error::InvalidState(format!(

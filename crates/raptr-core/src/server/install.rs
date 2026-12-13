@@ -9,6 +9,7 @@ use crate::catalog::recipe::{ProviderKind, RuntimeKind};
 use crate::model::BackendKind;
 use crate::runtime::download::ProgressGate;
 use crate::runtime::{archive, docker, java, steam, supervisor};
+use crate::storage::files;
 use crate::{Error, Installed, Result, ServerState};
 
 use super::{Inner, lock};
@@ -99,10 +100,11 @@ pub(super) async fn install(inner: &Arc<Inner>, id: &str, extras: &Extras) -> Re
             (None, false) => "server.jar",
         };
         let mut gate = ProgressGate::new();
-        crate::runtime::download::download(
+        crate::runtime::download::download_inside(
             &inner.http,
             &resolved.url,
             resolved.checksum.as_ref(),
+            &folder,
             &folder.join(file),
             |p| {
                 if let Some(msg) = gate.step(&recipe.name, p) {
@@ -169,14 +171,18 @@ pub(super) async fn install(inner: &Arc<Inner>, id: &str, extras: &Extras) -> Re
         })
         .await?;
     }
-    for dir in &recipe.folders {
-        let path = folder.join(dir);
-        if !dir.contains("..") {
-            std::fs::create_dir_all(&path).map_err(Error::io("create folder", &path))?;
-        }
+    // The egg's folders and programs, only inside the server's folder (and never
+    // through a symlink something there left).
+    let real_root = folder.canonicalize().map_err(Error::io("open", &folder))?;
+    for dir in recipe.folders.iter().filter(|d| files::plain_rel(d)) {
+        files::make_dir_inside(&real_root, &folder.join(dir))?;
     }
-    for exe in &recipe.executables {
-        archive::make_executable(&folder.join(exe));
+    for exe in recipe.executables.iter().filter(|e| files::plain_rel(e)) {
+        let path = folder.join(exe);
+        let plain = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+        if plain && files::ensure_inside(&real_root, &path).is_ok() {
+            archive::make_executable(&path);
+        }
     }
     if config.modpack.is_some() {
         config.installed = Some(installed.clone());

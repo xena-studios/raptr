@@ -8,7 +8,7 @@ use crate::Core;
 use crate::minecraft::players::Action;
 use crate::protocol as p;
 
-use super::methods::{confirm, parse, reply, server};
+use super::methods::{confirm, confirm_if_ai, parse, reply, server};
 use super::{RpcError, RpcResult};
 
 pub const METHODS: &[&str] = &[
@@ -30,6 +30,15 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         "player_action" => {
             let q: p::PlayerAction = parse(params)?;
             server(core, &q.id)?;
+            if matches!(
+                q.action,
+                p::PlayerActionKind::Op | p::PlayerActionKind::Deop
+            ) {
+                confirm_if_ai(
+                    q.confirm,
+                    "Making a player an operator (or taking it away) changes who controls the server.",
+                )?;
+            }
             let action = Action::from(q.action);
             let player = match (&q.player, action.needs_player()) {
                 (Some(player), true) => player.as_str(),

@@ -713,13 +713,21 @@ impl Inner {
         let java = self.java_for(id, &fetched.loaded, &self.link(id)?.server)?;
         let commit = fetched.commit.clone();
         let subject = fetched.subject.clone();
+        // Keys are the blueprint's egg's settings; values follow the server's own egg.
+        let recipe = self.recipe(&self.config(id)?.recipe);
+        let egg = fetched.loaded.recipe(&self.link(id)?.server).ok();
         self.modify_config(id, |c| {
             for (key, value, _) in &settings {
                 if key == JAVA_KEY {
                     c.java = java.clone();
                 } else {
+                    check_variable(egg.as_ref().or(recipe.as_ref()), key, value)?;
                     c.values.insert(key.clone(), value.clone());
                 }
+            }
+            // The egg's own rules, as for a value typed in Settings.
+            if let Some(recipe) = &recipe {
+                recipe.check_values(&c.values)?;
             }
             if let Some(link) = &mut c.blueprint {
                 link.sync_at_next_start = false;
@@ -2057,6 +2065,7 @@ fn boot_once(
         backend: Some(config.backend),
         modpack: None,
         loader_version: config.loader_version.clone(),
+        trust_native: false,
     })?;
     let wait = |want: &[ServerState], minutes: u64| -> Result<()> {
         let began = Instant::now();
@@ -2300,7 +2309,7 @@ impl Core {
             let recipe = match &s.egg {
                 bp::EggRef::Library(egg) => self.egg_recipe(egg, None)?,
                 bp::EggRef::Repo { path } => {
-                    let (recipe, _) = self.import_egg(&fetched.loaded.root.join(path))?;
+                    let (recipe, _) = self.import_egg_contained(&fetched.loaded.root.join(path))?;
                     let egg = recipe.id.trim_end_matches("-native").to_string();
                     // A repo's egg runs in a container, never on this computer.
                     self.egg_recipe(&egg, Some(crate::model::BackendKind::Docker))
@@ -2333,6 +2342,7 @@ impl Core {
                     .then_some(crate::model::BackendKind::Docker),
                 modpack: None,
                 loader_version: None,
+                trust_native: false,
             })?;
             let mut linked = link.clone();
             linked.server = name.clone();
@@ -2546,5 +2556,42 @@ pub(crate) async fn once_after_start(inner: Arc<Inner>, id: String) {
         .is_ok()
     {
         run_once(&inner, &id).await;
+    }
+}
+
+/// A blueprint's `variables` entry: one of the egg's variables, on one line.
+fn check_variable(
+    recipe: Option<&crate::catalog::recipe::Recipe>,
+    key: &str,
+    value: &str,
+) -> Result<()> {
+    if value.contains(['\n', '\r', '\0']) {
+        return Err(Error::InvalidState(format!(
+            "The blueprint's {key} has more than one line."
+        )));
+    }
+    // The memory is Raptr's own (the container's limit), whether or not the egg has it.
+    if let Some(recipe) = recipe
+        && key != "MEMORY"
+        && !recipe.variables.iter().any(|v| v.key == key)
+    {
+        return Err(Error::InvalidState(format!(
+            "The blueprint sets {key}, which isn't one of {}'s settings.",
+            recipe.name
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod variable_tests {
+    #[test]
+    fn blueprint_variables_must_be_the_eggs_on_one_line() {
+        let recipe = crate::catalog::library::recipe("minecraft/paper").unwrap();
+        let key = recipe.variables[0].key.clone();
+        assert!(super::check_variable(Some(&recipe), &key, "x").is_ok());
+        assert!(super::check_variable(Some(&recipe), "MEMORY", "4096").is_ok());
+        assert!(super::check_variable(Some(&recipe), &key, "a\nb").is_err());
+        assert!(super::check_variable(Some(&recipe), "LD_PRELOAD", "/x.so").is_err());
     }
 }

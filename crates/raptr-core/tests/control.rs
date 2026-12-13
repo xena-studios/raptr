@@ -104,6 +104,33 @@ fn control_round_trip() {
         json!(["native", "container"]),
         "native: came along in x-raptr: {ours}"
     );
+    // "Automatic" runs an imported egg in its container; its native block only on
+    // purpose, after a yes.
+    assert_eq!(
+        core.egg_recipe("egg-our-paper", None).unwrap().id,
+        "egg-our-paper"
+    );
+    let native = core
+        .egg_recipe("egg-our-paper", Some(raptr_core::BackendKind::Native))
+        .unwrap();
+    assert!(core.native_egg_warning(&native).is_some());
+    assert!(
+        core.native_egg_warning(&core.recipe("minecraft-paper").unwrap())
+            .is_none()
+    );
+    // The same egg again keeps its id; a different egg with the same name gets its own.
+    let again = client.call("egg_import", json!({ "path": file })).unwrap();
+    assert_eq!(again["egg"], "egg-our-paper", "{again}");
+    std::fs::write(
+        &file,
+        json_text
+            .replace("Minecraft: Paper", "Our Paper")
+            .replace("-jar", "-Devil=1 -jar"),
+    )
+    .unwrap();
+    let other = client.call("egg_import", json!({ "path": file })).unwrap();
+    assert_eq!(other["egg"], "egg-our-paper-2", "{other}");
+    assert!(core.recipe("egg-our-paper-native").is_some());
 
     // Bad input is an error, never a crash.
     let err = client.call("start", json!({})).unwrap_err();
@@ -111,10 +138,24 @@ fn control_round_trip() {
     let err = client.call("no_such_method", json!({})).unwrap_err();
     assert!(matches!(err, ControlError::Remote { code: -32601, .. }));
 
+    // The fake egg runs its own command on this computer: it says what, and waits for
+    // a yes (from the app too).
+    let port = free_port();
+    let err = client
+        .call(
+            "create_server",
+            json!({ "name": "Fake One", "egg": "fake", "values": { "PORT": port } }),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, ControlError::Remote { code: -32001, .. })
+            && err.to_string().contains("raptr-fake-server"),
+        "{err}"
+    );
     let created = client
         .call(
             "create_server",
-            json!({ "name": "Fake One", "egg": "fake", "values": { "PORT": free_port() } }),
+            json!({ "name": "Fake One", "egg": "fake", "values": { "PORT": port }, "confirm": true }),
         )
         .unwrap();
     let id = created["id"].as_str().unwrap().to_string();
@@ -607,4 +648,53 @@ fn ai_tools_must_ask_before_risky_methods() {
         .join("missing.txt");
     assert!(err.contains(&shown.display().to_string()), "{err}");
     assert!(!err.contains(&dir.path().display().to_string()), "{err}");
+}
+
+/// AI tools ask before files that run or change how the server starts, before op and
+/// deop, and before commands that hand out powers; everyday writes and commands don't.
+#[test]
+fn ai_tools_ask_before_what_hands_out_control() {
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _server = Server::start(&core, None).unwrap();
+    let mut ai = Client::connect_as(&paths, "mcp").unwrap();
+    let mut you = Client::connect(&paths).unwrap();
+    let asks = |e: ControlError| matches!(e, ControlError::Remote { code: -32001, .. });
+
+    for path in ["user_jvm_args.txt", "unix_args.txt", "start.sh", "run.BAT"] {
+        let write = json!({ "id": id, "path": path, "content": "-javaagent:x.jar" });
+        assert!(
+            asks(ai.call("write_file", write.clone()).unwrap_err()),
+            "{path}"
+        );
+        // The app writes them as before.
+        you.call("write_file", write.clone()).unwrap();
+        let mut confirmed = write;
+        confirmed["confirm"] = json!(true);
+        ai.call("write_file", confirmed).unwrap();
+    }
+    ai.call(
+        "write_file",
+        json!({ "id": id, "path": "server.properties", "content": "motd=hi" }),
+    )
+    .unwrap();
+
+    for command in [
+        "op Steve",
+        "/deop Steve",
+        "lp user Steve permission set *",
+        "minecraft:op Alex",
+    ] {
+        let send = json!({ "id": id, "command": command });
+        assert!(
+            asks(ai.call("send_command", send).unwrap_err()),
+            "{command}"
+        );
+    }
+    // An everyday command isn't asked about (it fails here only because the fake
+    // server isn't running).
+    let err = ai
+        .call("send_command", json!({ "id": id, "command": "say hi" }))
+        .unwrap_err();
+    assert!(!asks(err));
 }

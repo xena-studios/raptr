@@ -766,6 +766,7 @@ fn core_with_server() -> (tempfile::TempDir, crate::Core) {
         install_pending: None,
         blueprint: None,
         java: None,
+        ask_before_start: false,
     };
     crate::storage::store::save(&paths, &config).unwrap();
     let core = crate::Core::new(paths).unwrap();

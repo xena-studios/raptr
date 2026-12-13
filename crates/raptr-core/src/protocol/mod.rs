@@ -50,6 +50,9 @@ pub struct Method {
     /// away: AI tools must ask the user and pass `"confirm": true` (the app's own
     /// buttons needn't).
     pub ask_first: bool,
+    /// Needs `"confirm": true` for some calls only (its description and its `confirm`
+    /// parameter say which); everyday calls go through without it.
+    pub asks_sometimes: bool,
     params: fn() -> Value,
     result: fn() -> Value,
 }
@@ -105,6 +108,7 @@ const fn method<P: JsonSchema, R: JsonSchema>(
         read_only: false,
         destructive: false,
         ask_first: false,
+        asks_sometimes: false,
         params: schema_of::<P>,
         result: output_schema_of::<R>,
     }
@@ -123,6 +127,11 @@ impl Method {
 
     const fn ask_first(mut self) -> Self {
         self.ask_first = true;
+        self
+    }
+
+    const fn asks_sometimes(mut self) -> Self {
+        self.asks_sometimes = true;
         self
     }
 
@@ -163,8 +172,9 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<CreateServer, Created>(
         "create_server",
-        "Make a new server from an egg (or a preset) and start installing it (downloads happen in the background). Returns its id. Poll server_status until it's \"stopped\" (installed) or \"install_failed\". If it has a EULA, show it to the user and only pass accept_eula when they agree.",
-    ),
+        "Make a new server from an egg (or a preset) and start installing it (downloads happen in the background). Returns its id. Poll server_status until it's \"stopped\" (installed) or \"install_failed\". If it has a EULA, show it to the user and only pass accept_eula when they agree. An imported egg that runs on this computer needs confirm: the call fails saying what it runs; show the user first.",
+    )
+    .asks_sometimes(),
     method::<ImportServer, ImportStarted>(
         "import_server",
         "Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). Raptr detects the type (Paper, Purpur, Spigot, Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock; other jars run as a custom Java server; Steam games by their Steam app, Terraria, tModLoader, tShock and Factorio, made from their eggs) and version, copies the files in (never moving the original) with its worlds, plugins, mods and settings, then installs. If it has a EULA, show it to the user and only pass accept_eula when they agree. Its files can run on this computer: ask the user first and pass confirm.",
@@ -185,14 +195,16 @@ pub static METHODS: &[Method] = &[
         "Delete a stopped server and its whole folder, worlds included. Backups are kept. Destructive: ask the user first.",
     )
     .destructive(),
-    method::<ServerId, ServerSummary>(
+    method::<StartServer, ServerSummary>(
         "start",
-        "Start a server. It goes to \"starting\", then \"running\" when ready; poll server_status and read console_tail.",
-    ),
-    method::<ServerId, ServerSummary>(
+        "Start a server. It goes to \"starting\", then \"running\" when ready; poll server_status and read console_tail. A server that came from a file and runs on this computer needs confirm once: ask the user first.",
+    )
+    .asks_sometimes(),
+    method::<StartServer, ServerSummary>(
         "start_without_databases",
-        "Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work.",
-    ),
+        "Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work. Needs confirm like start.",
+    )
+    .asks_sometimes(),
     method::<ServerId, ServerSummary>(
         "stop",
         "Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it).",
@@ -207,8 +219,9 @@ pub static METHODS: &[Method] = &[
     ),
     method::<SendCommand, Sent>(
         "send_command",
-        "Type a command into a running server's console, in the game's own words (Minecraft: \"say hi\", \"op Steve\"; ARK: \"ServerChat hi\"; Source games: \"say hi\"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since.",
-    ),
+        "Type a command into a running server's console, in the game's own words (Minecraft: \"say hi\", \"op Steve\"; ARK: \"ServerChat hi\"; Source games: \"say hi\"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since. Commands that hand out powers (op, deop, lp/luckperms, permission commands) need confirm: ask the user first.",
+    )
+    .asks_sometimes(),
     method::<ConsoleTail, ConsoleLines>(
         "console_tail",
         "Recent console output of a server. Without since: the last N lines. With since (a cursor from an earlier call): only newer lines. Returns a cursor to pass next time.",
@@ -226,8 +239,9 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<WriteFile, Written>(
         "write_file",
-        "Write a text file in a server's folder. An existing file is replaced whole, with no undo: read it first, and tell the user before replacing one they didn't ask you to change. Config changes apply on the next start. Stop the server before editing world files.",
-    ),
+        "Write a text file in a server's folder. An existing file is replaced whole, with no undo: read it first, and tell the user before replacing one they didn't ask you to change. Config changes apply on the next start. Stop the server before editing world files. Java argument files, scripts and programs need confirm: ask the user first.",
+    )
+    .asks_sometimes(),
     method::<DeleteFile, Trashed>(
         "delete_file",
         "Move a file or folder in a server's folder to its trash (restorable for 7 days). Ask the user first.",
@@ -635,8 +649,9 @@ pub static METHODS: &[Method] = &[
     .read_only(),
     method::<PlayerAction, crate::minecraft::players::Reply>(
         "player_action",
-        "Change a Minecraft player's access: kick, ban, unban, op, deop, whitelist_add, whitelist_remove, or whitelist_on/whitelist_off (no player). Uses console commands while the server runs and edits its files while it's stopped. Returns outcome (done, unchanged, failed, sent) and the server's message. Bedrock: allowlist and kick only.",
-    ),
+        "Change a Minecraft player's access: kick, ban, unban, op, deop, whitelist_add, whitelist_remove, or whitelist_on/whitelist_off (no player). Uses console commands while the server runs and edits its files while it's stopped. Returns outcome (done, unchanged, failed, sent) and the server's message. Bedrock: allowlist and kick only. op and deop need confirm: ask the user first.",
+    )
+    .asks_sometimes(),
     method::<ServerId, crate::server::worlds::Worlds>(
         "worlds_list",
         "A Minecraft server's worlds (folders with level.dat): name, folders, size, last played, which one is active, and the seed set for new worlds.",

@@ -2,6 +2,7 @@
 // first (the engine refuses it without `confirm: true`).
 import { RpcError } from "@raptr/protocol";
 import { useMutation } from "@tanstack/react-query";
+import { useConfirmIfAny } from "@/components/confirm";
 import { toast } from "@/components/ui/toast";
 import { message } from "./errors";
 import { queryClient } from "./queries";
@@ -10,8 +11,23 @@ import { raptr } from "./raptr";
 export type Power = "start" | "stop" | "restart" | "kill";
 
 export function usePower(id: string) {
+  const asker = useConfirmIfAny();
   return useMutation({
-    mutationFn: (action: Power) => raptr.call(action, { id }),
+    mutationFn: async (action: Power) => {
+      try {
+        return await raptr.call(action, { id });
+      } catch (e) {
+        // A server that came from a file asks once before it first starts.
+        if (action !== "start" || !needsConfirm(e) || !asker) throw e;
+        const yes = await asker.confirm({
+          title: "Start this server?",
+          description: `${askText(e)} Only start it if you trust where it came from.`,
+          confirm: "Start it",
+        });
+        if (!yes) return null;
+        return raptr.call("start", { id, confirm: true });
+      }
+    },
     // Refetch rather than merge the reply: a state event can arrive before the reply,
     // and the reply's older state would win.
     onSuccess: () => {
@@ -20,6 +36,11 @@ export function usePower(id: string) {
     },
     onError: (e, action) => toast.error(`Couldn't ${action} the server`, message(e)),
   });
+}
+
+/** What the engine asks to confirm, without its note for AI tools. */
+export function askText(e: unknown): string {
+  return message(e).replace(/\s*Ask the user, then call again[\s\S]*$/, "");
 }
 
 /** Whether an error is the engine asking for confirmation. */

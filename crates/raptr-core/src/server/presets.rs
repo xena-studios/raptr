@@ -104,6 +104,7 @@ mod tests {
             backend: None,
             modpack: None,
             loader_version: None,
+            trust_native: false,
         };
         let id = core
             .create_from_preset("survival-with-friends", new)
@@ -147,6 +148,7 @@ mod tests {
             backend: Some(crate::BackendKind::Native),
             modpack: None,
             loader_version: None,
+            trust_native: false,
         };
         let id = core
             .create_from_preset("terraria-large-world", new)

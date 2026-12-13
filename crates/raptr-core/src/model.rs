@@ -69,6 +69,10 @@ pub struct ServerConfig {
     /// Java's heap and extra flags, when they're set (a blueprint sets them).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub java: Option<JavaTuning>,
+    /// It came from a file (an exported server) and runs on this computer: the user
+    /// says yes once before its first start, since that runs its programs as them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask_before_start: bool,
 }
 
 /// Java's heap and extra flags for a server.
@@ -462,4 +466,7 @@ pub struct NewServer {
     /// Make it from a Modrinth modpack (with its pinned loader version).
     pub modpack: Option<crate::minecraft::modpack::ModpackRef>,
     pub loader_version: Option<String>,
+    /// The user saw and agreed to what an imported egg's `native:` block runs on this
+    /// computer (see [`crate::Core::native_egg_warning`]).
+    pub trust_native: bool,
 }

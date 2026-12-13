@@ -15,6 +15,7 @@ mod idle;
 pub mod import;
 mod install;
 mod lifecycle;
+pub(crate) use lifecycle::FROM_A_FILE;
 pub mod memory;
 mod network;
 mod players;
@@ -189,12 +190,32 @@ impl Entry {
     }
 }
 
+/// Why saved settings can't run with their egg: a way of running it doesn't have, or
+/// values its variables refuse. `None` when they fit.
+pub(crate) fn settings_problem(recipe: &Recipe, config: &crate::ServerConfig) -> Option<String> {
+    if !recipe.supports(config.backend) {
+        return Some(format!(
+            "This server's settings say it runs {}, which {} can't. Change it in Settings.",
+            config.backend.label().to_lowercase(),
+            recipe.name
+        ));
+    }
+    recipe.check_values(&config.values).err().map(|e| {
+        format!(
+            "This server's settings don't fit {} ({e}). Fix them in Settings.",
+            recipe.name
+        )
+    })
+}
+
 impl Core {
     /// Loads recipes and saved servers from `paths` and starts the background runtime.
     pub fn new(paths: Paths) -> Result<Self> {
         crate::storage::backup::install_tls_provider();
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
+            // Everything Raptr downloads comes over https; a redirect can't drop to http.
+            .https_only(true)
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(30))
             .build()?;
@@ -203,6 +224,7 @@ impl Core {
 
     /// [`Self::new`] with a given HTTP client (tests use one that can't reach anything).
     pub(crate) fn with_http(paths: Paths, http: reqwest::Client) -> Result<Self> {
+        paths.ensure_root()?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("raptr-core")
@@ -238,6 +260,15 @@ impl Core {
                         config.recipe
                     )),
                 )
+            } else if let Some(problem) = recipes
+                .iter()
+                .find(|r| r.id == config.recipe)
+                .and_then(|r| settings_problem(r, &config))
+            {
+                // Settings that don't fit the egg (edited by hand, or by what the server
+                // runs) never reach a start.
+                tracing::warn!("{}: {problem}", config.id);
+                (ServerState::InstallFailed, Some(problem))
             } else if let Some(pending) = &config.install_pending {
                 (ServerState::InstallFailed, Some(pending.message()))
             } else if config.installed.is_none() {

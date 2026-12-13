@@ -429,7 +429,7 @@ export type VersionsResult = {
   stable: boolean;
 }[];
 
-/** Make a new server from an egg (or a preset) and start installing it (downloads happen in the background). Returns its id. Poll server_status until it's "stopped" (installed) or "install_failed". If it has a EULA, show it to the user and only pass accept_eula when they agree. */
+/** Make a new server from an egg (or a preset) and start installing it (downloads happen in the background). Returns its id. Poll server_status until it's "stopped" (installed) or "install_failed". If it has a EULA, show it to the user and only pass accept_eula when they agree. An imported egg that runs on this computer needs confirm: the call fails saying what it runs; show the user first. */
 export interface CreateServerParams {
   /**
    * A name for the server.
@@ -465,6 +465,12 @@ export interface CreateServerParams {
    * when the egg runs that way here.
    */
   runtime?: ("native" | "container") | null;
+  /**
+   * Needed for an imported egg that runs on this computer (its own commands run as
+   * the user): the call fails saying what it runs. Show the user, and pass true only
+   * once they agree.
+   */
+  confirm?: boolean;
 }
 
 export interface CreateServerResult {
@@ -587,12 +593,17 @@ export interface DeleteServerResult {
   deleted: string;
 }
 
-/** Start a server. It goes to "starting", then "running" when ready; poll server_status and read console_tail. */
+/** Start a server. It goes to "starting", then "running" when ready; poll server_status and read console_tail. A server that came from a file and runs on this computer needs confirm once: ask the user first. */
 export interface StartParams {
   /**
    * The server's id, from list_servers.
    */
   id: string;
+  /**
+   * Needed once for a server that came from a file and runs on this computer (the
+   * start fails asking for it): its programs run as the user. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 /**
@@ -632,12 +643,17 @@ export interface StartResult {
   group: string | null;
 }
 
-/** Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work. */
+/** Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work. Needs confirm like start. */
 export interface StartWithoutDatabasesParams {
   /**
    * The server's id, from list_servers.
    */
   id: string;
+  /**
+   * Needed once for a server that came from a file and runs on this computer (the
+   * start fails asking for it): its programs run as the user. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 /**
@@ -812,7 +828,7 @@ export interface KillResult {
   group: string | null;
 }
 
-/** Type a command into a running server's console, in the game's own words (Minecraft: "say hi", "op Steve"; ARK: "ServerChat hi"; Source games: "say hi"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since. */
+/** Type a command into a running server's console, in the game's own words (Minecraft: "say hi", "op Steve"; ARK: "ServerChat hi"; Source games: "say hi"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since. Commands that hand out powers (op, deop, lp/luckperms, permission commands) need confirm: ask the user first. */
 export interface SendCommandParams {
   /**
    * The server's id, from list_servers.
@@ -822,6 +838,11 @@ export interface SendCommandParams {
    * One console command, without a leading slash.
    */
   command: string;
+  /**
+   * Needed from AI tools for commands that hand out powers (op, deop, lp/luckperms,
+   * permission commands). Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface SendCommandResult {
@@ -946,7 +967,7 @@ export interface ReadFileResult {
   binary: boolean;
 }
 
-/** Write a text file in a server's folder. An existing file is replaced whole, with no undo: read it first, and tell the user before replacing one they didn't ask you to change. Config changes apply on the next start. Stop the server before editing world files. */
+/** Write a text file in a server's folder. An existing file is replaced whole, with no undo: read it first, and tell the user before replacing one they didn't ask you to change. Config changes apply on the next start. Stop the server before editing world files. Java argument files, scripts and programs need confirm: ask the user first. */
 export interface WriteFileParams {
   /**
    * The server's id, from list_servers.
@@ -965,6 +986,12 @@ export interface WriteFileParams {
    * written and the call fails with a conflict (-32003).
    */
   expected_modified?: string | null;
+  /**
+   * Needed from AI tools for files that run or change how the server starts: Java
+   * argument files (*args*.txt, user_jvm_args.txt), scripts (.sh, .bat, .cmd, .ps1,
+   * .command) and programs. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface WriteFileResult {
@@ -4777,7 +4804,7 @@ export interface PlayersListResult {
   }[];
 }
 
-/** Change a Minecraft player's access: kick, ban, unban, op, deop, whitelist_add, whitelist_remove, or whitelist_on/whitelist_off (no player). Uses console commands while the server runs and edits its files while it's stopped. Returns outcome (done, unchanged, failed, sent) and the server's message. Bedrock: allowlist and kick only. */
+/** Change a Minecraft player's access: kick, ban, unban, op, deop, whitelist_add, whitelist_remove, or whitelist_on/whitelist_off (no player). Uses console commands while the server runs and edits its files while it's stopped. Returns outcome (done, unchanged, failed, sent) and the server's message. Bedrock: allowlist and kick only. op and deop need confirm: ask the user first. */
 export interface PlayerActionParams {
   /**
    * The server's id, from list_servers.
@@ -4797,6 +4824,10 @@ export interface PlayerActionParams {
    * For kick and ban.
    */
   reason?: string | null;
+  /**
+   * Needed from AI tools for op and deop. Ask the user first.
+   */
+  confirm?: boolean;
 }
 
 export interface PlayerActionResult {

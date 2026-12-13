@@ -34,7 +34,7 @@ fn tool_schemas_are_complete() {
         let confirm = properties.get("confirm");
         assert_eq!(
             confirm.is_some(),
-            m.destructive || m.ask_first,
+            m.destructive || m.ask_first || m.asks_sometimes,
             "{}",
             m.name
         );

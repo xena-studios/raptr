@@ -183,28 +183,41 @@ fn scripts_get_unix_line_endings() {
 
 #[test]
 fn installed_files_are_given_back_by_a_root_chown_container() {
+    let dir = tempfile::tempdir().unwrap();
+    // Nothing installed: nothing to hand over.
+    assert!(chown_container("img", dir.path(), "1000:1000", "x").is_none());
+    std::fs::create_dir(dir.path().join("world")).unwrap();
+    std::fs::write(dir.path().join("server.jar"), "x").unwrap();
+    std::fs::write(dir.path().join("raptr.toml"), "name = \"S\"\n").unwrap();
     let body = chown_container(
         "ghcr.io/pterodactyl/installers:debian",
-        Path::new("/srv/one"),
+        dir.path(),
         "1000:1000",
         "raptr-install-one-chown",
-    );
+    )
+    .unwrap();
     assert_eq!(body.user.as_deref(), Some("0:0"));
     assert_eq!(body.entrypoint, Some(vec!["chown".to_string()]));
+    // Everything but the settings, which it can't reach.
     assert_eq!(
         body.cmd,
         Some(vec![
             "-R".to_string(),
             "-h".to_string(),
             "1000:1000".to_string(),
-            "/mnt/server".to_string()
+            "/mnt/server/server.jar".to_string(),
+            "/mnt/server/world".to_string(),
         ])
     );
     let host = body.host_config.as_ref().unwrap();
     assert_hardened(host);
-    assert_eq!(
-        host.binds.as_deref(),
-        Some(&["/srv/one:/mnt/server".to_string()][..])
+    let binds = host.binds.as_deref().unwrap();
+    assert_eq!(binds.len(), 2, "{binds:?}");
+    assert!(binds[0].ends_with(":/mnt/server"), "{binds:?}");
+    assert!(
+        binds[1].ends_with("raptr.toml:/mnt/server/raptr.toml:ro")
+            || binds[1].ends_with("raptr.toml:/mnt/server/raptr.toml:ro,z"),
+        "{binds:?}"
     );
 }
 

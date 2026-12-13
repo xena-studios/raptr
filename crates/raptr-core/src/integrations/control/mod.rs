@@ -344,8 +344,14 @@ fn bind(paths: &Paths) -> Result<Bound, StartError> {
     let token = random_token();
     let endpoint = paths.root().join(ENDPOINT_FILE);
     let body = json!({ "port": port, "token": token, "pid": std::process::id() });
-    // The data folder is in the user's own profile, which other users can't read.
+    // The data folder is normally in the user's own profile, which other users can't
+    // read. Elsewhere (RAPTR_HOME), the token's file is made readable by this user only.
+    // (Before the token is in it.)
     let tmp = endpoint.with_extension("json.tmp");
+    std::fs::write(&tmp, "").map_err(io)?;
+    if !paths.in_user_profile() {
+        only_this_user(&tmp).map_err(io)?;
+    }
     std::fs::write(&tmp, body.to_string()).map_err(io)?;
     std::fs::rename(&tmp, &endpoint).map_err(io)?;
     Ok(Bound {
@@ -353,6 +359,32 @@ fn bind(paths: &Paths) -> Result<Bound, StartError> {
         endpoint,
         token: Some(token),
     })
+}
+
+/// Takes away everyone's access to `file` but this user's (Windows' `icacls`).
+#[cfg(not(unix))]
+fn only_this_user(file: &std::path::Path) -> std::io::Result<()> {
+    let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+        (Ok(domain), Ok(name)) if !domain.is_empty() => format!("{domain}\\{name}"),
+        (_, Ok(name)) => name,
+        _ => return Err(std::io::Error::other("couldn't tell who you are")),
+    };
+    let mut icacls = std::process::Command::new("icacls");
+    icacls
+        .arg(file)
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(format!("{user}:F"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut icacls, 0x0800_0000);
+    if icacls.status()?.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            "couldn't make control.json private (icacls failed)",
+        ))
+    }
 }
 
 /// 128 random-enough bits from the standard library's seeded hasher (no `rand`).

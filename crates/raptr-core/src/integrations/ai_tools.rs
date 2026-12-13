@@ -153,6 +153,16 @@ fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
+/// A config to change: `None` if there's none yet. Any other failure (no permission,
+/// not text) is an error, so a file Raptr can't read is never replaced.
+fn read_for_edit(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::io("read", path)(e)),
+    }
+}
+
 /// Every AI tool Raptr knows, and how each stands. Reads a few small files and looks
 /// for commands: call it off the UI thread.
 pub fn statuses(found: &Detected, app: &Path) -> Vec<AiTool> {
@@ -289,7 +299,7 @@ pub fn set_up(tool: &AiTool, found: &Detected, app: &Path) -> Result<String> {
         Format::Json { container, typed } => {
             let path = config_of(tool)?;
             let merged = merge_json(
-                read(&path).as_deref(),
+                read_for_edit(&path)?.as_deref(),
                 container,
                 NAME,
                 json_entry(app, typed),
@@ -305,7 +315,7 @@ pub fn set_up(tool: &AiTool, found: &Detected, app: &Path) -> Result<String> {
         Format::Toml => {
             let path = config_of(tool)?;
             let merged = merge_toml(
-                read(&path).as_deref(),
+                read_for_edit(&path)?.as_deref(),
                 NAME,
                 &app.to_string_lossy(),
                 &["mcp"],
@@ -497,7 +507,8 @@ pub fn write_config(path: &Path, text: &str) -> Result<()> {
             std::fs::copy(&path, &backup).map_err(Error::io("back up", &backup))?;
         }
     }
-    crate::storage::store::write_atomic(&path, text.as_bytes())
+    // Its permissions stay as they were (a private config stays private).
+    crate::storage::store::write_atomic_keeping_mode(&path, text.as_bytes())
 }
 
 #[cfg(test)]
@@ -593,6 +604,27 @@ mod tests {
         let backup = std::fs::read_to_string(dir.path().join("cfg/mcp.json.raptr-backup")).unwrap();
         assert_eq!(backup, "{}\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":2}\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_keeps_a_private_config_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "model = \"x\"\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write_config(&path, "model = \"y\"\n").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_config_that_cant_be_read_isnt_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_for_edit(&dir.path().join("none.json")).unwrap(), None);
+        // A folder where the file should be can't be read as one.
+        assert!(read_for_edit(dir.path()).is_err());
     }
 
     #[test]

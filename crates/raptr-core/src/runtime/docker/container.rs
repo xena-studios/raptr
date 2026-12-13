@@ -248,29 +248,43 @@ fn host_owner() -> Option<String> {
 
 /// A one-shot container (as root, on the install image) that gives the server's
 /// folder to `owner` (`uid:gid`). Symlinks are changed themselves, never followed.
+/// The settings (`raptr.toml`) are mounted read-only and left out, as for the install
+/// script: nothing the image holds can change them. `None` when there's nothing to do.
 pub(super) fn chown_container(
     image: &str,
     folder: &Path,
     owner: &str,
     name: &str,
-) -> ContainerCreateBody {
-    ContainerCreateBody {
+) -> Option<ContainerCreateBody> {
+    // What's at the top of the folder, but not the settings (chown would fail on the
+    // read-only mount).
+    let mut items: Vec<String> = std::fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !crate::storage::store::is_config_name(n))
+        .map(|n| format!("/mnt/server/{n}"))
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    items.sort();
+    let mut cmd = vec!["-R".to_string(), "-h".to_string(), owner.to_string()];
+    cmd.extend(items);
+    Some(ContainerCreateBody {
         image: Some(canonical_image(image)),
         user: Some("0:0".into()),
         entrypoint: Some(vec!["chown".into()]),
-        cmd: Some(vec![
-            "-R".into(),
-            "-h".into(),
-            owner.into(),
-            "/mnt/server".into(),
-        ]),
+        cmd: Some(cmd),
         labels: Some(HashMap::from([(LABEL.to_string(), name.to_string())])),
         host_config: Some(hardened(
             256,
-            vec![format!("{}:/mnt/server", host_path(folder))],
+            std::iter::once(format!("{}:/mnt/server", host_path(folder)))
+                .chain(settings_read_only(folder, "/mnt/server"))
+                .collect(),
         )),
         ..Default::default()
-    }
+    })
 }
 
 /// Removes the install's containers and scratch folder if the install is cancelled
@@ -616,7 +630,9 @@ async fn give_to_owner(
     name: &str,
 ) -> Result<()> {
     remove_if_exists(docker, name).await;
-    let body = chown_container(image, folder, owner, name);
+    let Some(body) = chown_container(image, folder, owner, name) else {
+        return Ok(());
+    };
     let outcome = async {
         docker
             .create_container(Some(create_options(name, platform)), body)

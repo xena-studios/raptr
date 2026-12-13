@@ -205,6 +205,9 @@ async fn run_inner(inner: &Arc<Inner>, id: &str, databases: bool) -> Result<()> 
     let recipe = inner
         .recipe(&config.recipe)
         .ok_or_else(|| Error::Other(format!("the recipe {} isn't installed", config.recipe)))?;
+    if let Some(problem) = crate::server::settings_problem(&recipe, &config) {
+        return Err(Error::InvalidState(problem));
+    }
     let folder = inner.paths.server(id);
     // Its databases first: no point starting a server whose database isn't there.
     let dbs = if databases {

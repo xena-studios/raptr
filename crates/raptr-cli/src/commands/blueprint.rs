@@ -442,6 +442,7 @@ fn test(
                 backend: None,
                 modpack: None,
                 loader_version: None,
+                trust_native: false,
             })?;
             print!("Installing… ");
             wait(

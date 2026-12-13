@@ -28,6 +28,7 @@ fn core_with_server() -> (tempfile::TempDir, Core) {
         install_pending: None,
         blueprint: None,
         java: None,
+        ask_before_start: false,
     };
     store::save(&paths, &config).unwrap();
     let core = Core::new(paths).unwrap();
@@ -422,4 +423,31 @@ fn a_world_upload_waits_while_a_job_holds_the_server() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("Wait until it's done"), "{err}");
+}
+
+/// An egg from a blueprint's repo never brings a way to run on this computer, and never
+/// replaces an egg the user imported under the same name.
+#[test]
+fn repo_eggs_only_run_in_a_container() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+    let paper = crate::catalog::library::egg("minecraft/paper").unwrap();
+    let install = crate::catalog::library::install_script("minecraft/paper", &paper);
+    let json = crate::catalog::egg::ptdl::export(&paper, install, false)
+        .replace("Minecraft: Paper", "Shared");
+    let file = dir.path().join("shared.json");
+    std::fs::write(&file, &json).unwrap();
+
+    let (mine, _) = core.import_egg(&file).unwrap();
+    assert_eq!(mine.id, "egg-shared");
+    let (repo, _) = core.import_egg_contained(&file).unwrap();
+    // Not the same egg (no native block), so not the same id.
+    assert_eq!(repo.id, "egg-shared-2");
+    assert!(core.recipe("egg-shared-2-native").is_none());
+    assert!(core.recipe("egg-shared-native").is_some());
+    // And not after a restart either.
+    drop(core);
+    let core = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+    assert!(core.recipe("egg-shared-2-native").is_none());
+    assert!(core.recipe("egg-shared-2").is_some());
 }
