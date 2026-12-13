@@ -352,6 +352,10 @@
             "protected": {
               "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
               "type": "boolean"
+            },
+            "native": {
+              "description": "True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).",
+              "type": "boolean"
             }
           },
           "required": [
@@ -364,7 +368,8 @@
             "port",
             "players",
             "group",
-            "protected"
+            "protected",
+            "native"
           ]
         },
         "type": "array"
@@ -401,6 +406,7 @@
           "players",
           "group",
           "protected",
+          "native",
           "recipe_name",
           "runtime",
           "last_error",
@@ -515,6 +521,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).",
             "type": "boolean"
           },
           "recipe_name": {
@@ -1699,7 +1709,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -1794,6 +1805,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).",
             "type": "boolean"
           }
         },
@@ -1844,7 +1859,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -1939,6 +1955,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).",
             "type": "boolean"
           }
         },
@@ -1985,7 +2005,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -2080,6 +2101,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).",
             "type": "boolean"
           }
         },
@@ -2126,7 +2151,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -2222,6 +2248,10 @@
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
             "type": "boolean"
+          },
+          "native": {
+            "description": "True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).",
+            "type": "boolean"
           }
         },
         "description": "A server, briefly.",
@@ -2267,7 +2297,8 @@
           "port",
           "players",
           "group",
-          "protected"
+          "protected",
+          "native"
         ],
         "properties": {
           "id": {
@@ -2362,6 +2393,10 @@
           },
           "protected": {
             "description": "Kill, delete, restore and version changes are for owners and admins only, and\npower actions through Raptr Cloud need a reason.",
+            "type": "boolean"
+          },
+          "native": {
+            "description": "True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).",
             "type": "boolean"
           }
         },

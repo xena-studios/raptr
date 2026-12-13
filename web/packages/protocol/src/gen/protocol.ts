@@ -222,6 +222,10 @@ export type ListServersResult = {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).
+   */
+  native: boolean;
 }[];
 
 /** One server in detail: state, last error and (after a crash or failed install) a diagnosis in plain words with a suggested fix, players (with names), port and the address to join, memory and CPU, folder, and which add-on kinds it takes. */
@@ -272,6 +276,10 @@ export interface ServerStatusResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).
+   */
+  native: boolean;
   /**
    * The server type's name: `Paper`, `Valheim`.
    */
@@ -795,6 +803,10 @@ export interface StartResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).
+   */
+  native: boolean;
 }
 
 /** Start a server once without getting its linked databases ready, for when a database host won't start (start failed saying so). The server gets no database settings this time, so plugins that need one may not work. Needs confirm like start. */
@@ -855,6 +867,10 @@ export interface StartWithoutDatabasesResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).
+   */
+  native: boolean;
 }
 
 /** Stop a server gracefully (it saves first). It's killed if it hasn't exited in time (30 seconds, longer for games that need it). */
@@ -913,6 +929,10 @@ export interface StopResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).
+   */
+  native: boolean;
 }
 
 /** Stop a server gracefully, then start it again. */
@@ -971,6 +991,10 @@ export interface RestartResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).
+   */
+  native: boolean;
 }
 
 /** End a server's process right away. Unsaved changes are lost; use stop unless it's stuck. */
@@ -1029,6 +1053,10 @@ export interface KillResult {
    * power actions through Raptr Cloud need a reason.
    */
   protected: boolean;
+  /**
+   * True when it runs on the computer itself, false in a container. Through Raptr Cloud, people without machine-wide `admin` can't change what runs on such a server (its files, add-ons and the settings that change what runs).
+   */
+  native: boolean;
 }
 
 /** Type a command into a running server's console, in the game's own words (Minecraft: "say hi", "op Steve"; ARK: "ServerChat hi"; Source games: "say hi"). Some games take none (Valheim, Satisfactory): then it fails and says so. Read the answer with console_tail, passing the returned cursor as since. Commands that hand out powers (op, deop, lp/luckperms, permission commands) need confirm: ask the user first. */

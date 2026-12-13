@@ -5,9 +5,11 @@ import { useQuery } from "@tanstack/react-query";
 import { FileCog, FolderCog, Gauge, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
+import { NativeNotice } from "@/components/native-notice";
 import { Section } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useNativeLocked } from "@/lib/caller";
 import { Link } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
@@ -21,10 +23,16 @@ import { useAnswers } from "./tuning/store";
 import { useServerProperties } from "./use-config";
 
 export default function ConfigTab({ server }: { server: ServerDetails }) {
-  return has(server, "properties") ? (
-    <MinecraftConfig server={server} />
-  ) : (
-    <GameConfig server={server} />
+  const locked = useNativeLocked()(server.id);
+  return (
+    <>
+      {locked && <NativeNotice className="mx-6 mt-6" />}
+      {has(server, "properties") ? (
+        <MinecraftConfig server={server} />
+      ) : (
+        <GameConfig server={server} />
+      )}
+    </>
   );
 }
 

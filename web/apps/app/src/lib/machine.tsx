@@ -3,6 +3,7 @@
 // everything is this computer's engine, exactly as before there were machines.
 import {
   type ConnectionState,
+  changesWhatRuns,
   isCloudMachine,
   isUsable,
   LOCAL,
@@ -21,7 +22,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { usePerm } from "./caller";
+import { useNativeLocked, usePerm } from "./caller";
 import { type DbSample, Live, localLive, type Sample } from "./live";
 import {
   q as localQ,
@@ -161,8 +162,11 @@ export function useMachine(): Machine {
 export function useCan(): (method: MethodName, server?: string) => boolean {
   const { remote } = useMachine();
   const can = usePerm();
+  const locked = useNativeLocked();
   return (method, server) =>
-    (!remote || !LOCAL_ONLY.has(method)) && can(PERMISSIONS[method], server);
+    (!remote || !LOCAL_ONLY.has(method)) &&
+    can(PERMISSIONS[method], server) &&
+    !(server && locked(server) && changesWhatRuns(method, {}));
 }
 
 /** A server's recent stats; re-renders on each new sample. */

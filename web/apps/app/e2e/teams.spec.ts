@@ -3,7 +3,8 @@
 // account's API token (shown once, with the MCP command and what it may do); joining
 // Bea's organisation from her invite link; and friends-box as a viewer, an operator and
 // a protected server's owner (its sessions carry that role's permissions, enforced by
-// the fake engine as the real one does).
+// the fake engine as the real one does), and what a team member can't change on a server
+// that runs on the computer itself.
 import { expect, type Page, test } from "@playwright/test";
 
 function watchErrors(page: Page): string[] {
@@ -16,7 +17,7 @@ function watchErrors(page: Page): string[] {
 }
 
 type FakeCloud = {
-  actAs: (role: string) => void;
+  actAs: (role: string, grants?: { target: string; permissions: string[] }[]) => void;
   engineOf: (id: string) => { call: (m: string, p: object) => Promise<unknown> } | undefined;
 };
 
@@ -116,13 +117,17 @@ test("a machine moved in, and an API token shown once with what it may do", asyn
   await account.getByRole("button", { name: "Create" }).click();
   const card = settings.getByRole("listitem", { name: "Status bot" });
   await expect(card).toContainText("Viewer: See it, Read the console");
+  await expect(card).toContainText("Made by Ada");
 
   await card.getByRole("button", { name: "New token" }).click();
   const named = page.getByRole("dialog", { name: "New token for Status bot" });
   await named.getByLabel("Token name").fill("status-page");
   await named.getByRole("button", { name: "Create" }).click();
   const shown = page.getByRole("dialog", { name: "status-page is ready" });
-  await expect(shown.getByLabel("API token")).toHaveValue(/^rat_apt_/);
+  // rat_<id>.<secret> from Cloud, then the key this app made: `.<d>` (32 bytes, base64url).
+  await expect(shown.getByLabel("API token")).toHaveValue(
+    /^rat_apt_[a-z0-9]+\.[a-z0-9]+\.[A-Za-z0-9_-]{43}$/,
+  );
   await expect(shown).toContainText("only time it's shown");
   await expect(shown).toContainText("raptr mcp --cloud friends-box --token-file <path>");
   const scope = shown.getByRole("region", { name: "What it can do" });
@@ -191,6 +196,50 @@ test("an operator runs the server but can't delete it", async ({ page }) => {
   await box.getByText("Friends SMP").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Stop" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: /^Delete/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("an operator can't change what runs on a server on the computer itself", async ({ page }) => {
+  const errors = watchErrors(page);
+  const native =
+    "This server runs on the computer itself. Team members who can change its files could run programs as you. Run it in a container to share it safely.";
+  await openCloud(page, (cloud) => cloud.actAs("operator"));
+  await openFriends(page);
+  const tabs = page.getByRole("navigation", { name: "Server", exact: true });
+  // Friends SMP runs on the computer itself: files read-only, add-ons not here, and why.
+  await tabs.getByRole("link", { name: "Files" }).click();
+  await expect(page.getByRole("note")).toHaveText(native);
+  await expect(page.getByRole("button", { name: "New", exact: true })).toHaveCount(0);
+  await tabs.getByRole("link", { name: "Add-ons" }).click();
+  await expect(page.getByRole("note")).toHaveText(native);
+
+  // Crew Valheim runs in a container: the same operator changes its files.
+  await page
+    .getByRole("navigation", { name: "Servers" })
+    .getByRole("region", { name: "friends-box" })
+    .getByText("Crew Valheim")
+    .click();
+  await expect(page.getByRole("heading", { name: "Crew Valheim" })).toBeVisible();
+  await tabs.getByRole("link", { name: "Files" }).click();
+  await expect(page.getByRole("button", { name: "New", exact: true })).toBeVisible();
+  await expect(page.getByRole("note")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("settings that change what runs show why, for an operator with settings", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openCloud(page, (cloud) =>
+    cloud.actAs("operator", [{ target: "machine", permissions: ["settings"] }]),
+  );
+  await openFriends(page);
+  const tabs = page.getByRole("navigation", { name: "Server", exact: true });
+  await tabs.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("note")).toContainText("This server runs on the computer itself.");
+  await expect(page.getByRole("heading", { name: "Game settings" })).toHaveCount(0);
+  await expect(page.getByLabel("Java", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reinstall" })).toHaveCount(0);
+  // What doesn't change what runs stays theirs.
+  await expect(page.getByRole("heading", { name: "Automation" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

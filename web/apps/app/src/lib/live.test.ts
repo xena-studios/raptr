@@ -15,6 +15,7 @@ const summary: ServerSummary = {
   players: null,
   group: null,
   protected: false,
+  native: true,
 };
 
 describe("live events patch the cache", () => {

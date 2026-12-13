@@ -3,7 +3,7 @@
 // method needing permission P on server S passes when P is machine-wide, or granted on S,
 // or on S's sidebar group; `admin` (the app-level things) only machine-wide. The engine is
 // the authority; the app uses the same rule to leave out what would fail.
-import type { HelloResult, Permission } from "./gen/protocol";
+import { type HelloResult, type MethodName, PERMISSIONS, type Permission } from "./gen/protocol";
 
 /** Who's calling (`hello.caller`): the owner, or someone through Raptr Cloud. */
 export type Caller = HelloResult["caller"];
@@ -111,4 +111,41 @@ export function grantsNothing(perms: CallerPerms): boolean {
     Object.keys(perms.servers).length === 0 &&
     Object.keys(perms.groups).length === 0
   );
+}
+
+// --- Servers that run on the computer itself --------------------------------------------
+
+/** What the engine answers (FORBIDDEN), and the app shows, when someone through Raptr
+ *  Cloud without machine-wide `admin` would change what runs on a native server. */
+export const NATIVE_REFUSAL =
+  "This server runs on the computer itself. Team members who can change its files could run programs as you. Run it in a container to share it safely.";
+
+/** Permissions not held on a native server by Link callers without machine-wide `admin`. */
+export const NATIVE_LOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "files.write",
+  "addons",
+]);
+
+/** `settings` methods that change what runs (refused there the same way). */
+const NATIVE_LOCKED_METHODS = new Set<string>(["change_version", "reinstall", "update_server"]);
+
+/** `server_settings_set` fields that change what runs: the game's values and Java. */
+export const NATIVE_LOCKED_SETTINGS = ["values", "java"] as const;
+
+/** Whether this caller is kept from changing what runs on this server: through Raptr
+ *  Cloud, without machine-wide `admin`, on a server that runs on the computer itself. */
+export function nativeLocked(caller: Caller, server: { native?: boolean } | null | undefined) {
+  return (
+    caller.kind === "link" && server?.native === true && !caller.perms.machine.includes("admin")
+  );
+}
+
+/** Whether a call changes what runs on its server (files, add-ons, the settings above). */
+export function changesWhatRuns(method: string, params: object): boolean {
+  const perm = PERMISSIONS[method as MethodName];
+  if (!perm) return false;
+  if (NATIVE_LOCKED.has(perm) || NATIVE_LOCKED_METHODS.has(method)) return true;
+  if (method !== "server_settings_set") return false;
+  const p = params as Record<string, unknown>;
+  return NATIVE_LOCKED_SETTINGS.some((k) => p[k] !== undefined && p[k] !== null);
 }

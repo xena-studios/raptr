@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpCircle } from "lucide-react";
 import { useAskIfPlaying } from "@/components/power";
 import { Button } from "@/components/ui/button";
-import { useMayGuarded, usePerm } from "@/lib/caller";
+import { useMayGuarded, useNativeLocked, usePerm } from "@/lib/caller";
 import { useMachine } from "@/lib/machine";
 import { serverLine } from "@/lib/servers";
 import type { ServerDetails } from "@/lib/types";
@@ -26,7 +26,8 @@ export function UpdateBanner({ server }: { server: ServerDetails }) {
     failed: "Couldn't update it",
     refresh: [["update-check", server.id]],
   });
-  const may = usePerm()("settings", server.id) && mayGuarded(server);
+  const locked = useNativeLocked()(server.id);
+  const may = usePerm()("settings", server.id) && mayGuarded(server) && !locked;
   const next = check.data?.new_build;
   if (!next || server.busy || !may) return null;
   return (

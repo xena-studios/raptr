@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Trash2, Wrench } from "lucide-react";
 import { useConfirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
-import { useMayGuarded, usePerm } from "@/lib/caller";
+import { useMayGuarded, useNativeLocked, usePerm } from "@/lib/caller";
 import { bytes } from "@/lib/format";
 import { useNavigate } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
@@ -70,7 +70,9 @@ export function Danger({ server, stopped }: { server: ServerDetails; stopped: bo
   const stopFirst = stopped ? undefined : "Stop the server first.";
   const may = usePerm();
   const guarded = useMayGuarded()(server);
-  const mayReinstall = guarded;
+  // Reinstalling changes what runs: not for non-admins through Cloud on a native server.
+  const locked = useNativeLocked()(id);
+  const mayReinstall = guarded && !locked;
   const mayDelete = may("delete", id) && guarded;
   if (!mayReinstall && !mayDelete) return null;
 
