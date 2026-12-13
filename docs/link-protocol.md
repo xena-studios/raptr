@@ -178,8 +178,9 @@ The token is long-lived, stored hashed (SHA-256) by Cloud and 0600 by the deskto
 
 **Revoking** a device (or signing out) deletes its browser sessions, voids its desktop
 token, and tells every machine in the user's orgs: the relay closes the device's sessions
-(close code 4003) and sends the engine `{"t":"revoke","device"}`. New link tokens can't be
-minted for it.
+(close code 4003) and sends the engine `{"t":"revoke","device","at"}` (`at` is Cloud's
+time; an engine that's offline hears it when it reconnects, see
+[Engine socket](#engine-socket)). New link tokens can't be minted for it.
 
 ### Pairing
 
@@ -297,11 +298,13 @@ All need a signed-in person (no API tokens).
 | `POST /orgs` | yes | `{ name }` | that org (role `owner`) |
 | `PATCH /orgs/:id` | owner/admin | `{ name }` | the org |
 | `DELETE /orgs/:id` | owner | | `{ ok: true }`; not a personal org (`403`); `409 org_not_empty` while it has machines |
-| `GET /orgs/:id/members` | member | | `[{ user_id, name, email, role, created_at, you }]` |
+| `GET /orgs/:id/members` | member | | `[{ user_id, name, email, role, created_at, you }]`; `email` is `null` unless the caller is an owner or admin |
 | `PATCH /orgs/:id/members/:user` | owner/admin | `{ role }` | the member |
 | `DELETE /orgs/:id/members/:user` | owner/admin, or the member themselves | | `{ ok: true }` |
 
-`name` is at most 100 characters. Removing a member also deletes their grants in the org.
+`name` is at most 100 characters. Removing a member (or leaving) also deletes their grants
+in the org and the pending invites they made; demoting one below admin deletes their
+invites, and demoting an owner to admin deletes their owner invites.
 Removing a member and changing a role each [close their sessions](#revoking-a-user) on
 every machine of the org.
 
@@ -321,7 +324,10 @@ Cloud keeps only the SHA-256 of `token`. Email invites wait for an email sender.
 Only owners invite owners. Each grant's machine must be a linked machine of the org
 (`404` otherwise); at most 100 grants. Accepting deletes the invite in the same step that
 claims it, so only one accept wins; the rest get `404 invalid_invite`, as do unknown,
-revoked and expired invites. Someone already in the org gets `409 already_member` and the
+revoked and expired invites. An invite is only as good as its maker: previewing or
+accepting it also checks that whoever made it is still in the org as an owner (any
+invite) or an admin (any but an owner invite), else `404 invalid_invite`. Someone already
+in the org gets `409 already_member` and the
 invite stays usable. Grants on machines that left the org since are skipped. The app's
 `/invite/<token>` page shows the preview, then signs in or up with a passkey and accepts.
 
@@ -356,17 +362,23 @@ Its API tokens work like devices.
 
 | Method and path | Who | Request | Response |
 |---|---|---|---|
-| `GET /orgs/:id/service-accounts` | owner/admin | | `[{ id, name, role, created_at, tokens: [{ id, name, created_at, last_used_at, expires_at }] }]` |
+| `GET /orgs/:id/service-accounts` | owner/admin | | `[{ id, name, role, created_by_name, created_at, tokens: [{ id, name, created_at, last_used_at, expires_at }] }]` |
 | `POST /orgs/:id/service-accounts` | owner/admin | `{ name, role }` | the service account (`tokens: []`) |
 | `DELETE /service-accounts/:id` | owner/admin | | `{ ok: true }`: deletes it, its grants and its tokens |
-| `POST /service-accounts/:id/tokens` | owner/admin | `{ name?, expires_in_days? }` | `{ id, name, token, created_at, expires_at }` |
+| `POST /service-accounts/:id/tokens` | owner/admin | `{ name?, expires_in_days?, public_key }` | `{ id, name, token: "rat_<id>.<secret>", created_at, expires_at }` |
 | `DELETE /api-tokens/:id` | owner/admin | | `{ ok: true }`: revokes it |
 
-`expires_in_days` is 1 to 3650; without it the token never expires (`expires_at: null`).
-**The token is shown once:** `rat_<id>.<secret>.<key>`, where `<id>` is the token id
-(`apt_…`), `<secret>` 32 random bytes and `<key>` the 32-byte P-256 private scalar, both
-base64url. Cloud makes the key pair at creation, registers the public key as the token's
-device key, and keeps only that and the SHA-256 of `<secret>`.
+`created_by_name` is the name of the person who created the service account (`null` if
+they deleted their account). `expires_in_days` is 1 to 3650; without it the token never
+expires (`expires_at: null`). A full API token is `rat_<id>.<secret>.<key>`, where `<id>`
+is the token id (`apt_…`), `<secret>` 32 random bytes and `<key>` the 32-byte P-256
+private scalar, both base64url. **The client makes the key pair**, not Cloud: it sends
+only `public_key` (required; the raw 65-byte point, base64url, checked like a
+[device key](#devices), else `400 bad_request`), and Cloud registers it as the token's
+device key and keeps only that and the SHA-256 of `<secret>`. Cloud's response carries
+`rat_<id>.<secret>`; the client appends `.<key>` and shows the full token once. The app
+makes the key with WebCrypto (`newApiTokenKey()` in `@raptr/protocol/link`). No CLI
+command creates tokens today.
 
 Clients send `Authorization: Bearer rat_<id>.<secret>` (a third part is accepted and
 ignored). An API token can only call `GET /machines` (its org's), `POST
@@ -376,13 +388,15 @@ service account id, `dev` = the token id, `name` = the service account's name, `
 token's name, `role` = the service account's role, and `dk` = the token's key, so the
 client does E2E with `<key>`. `last_used_at` is written at most every 5 minutes. Revoking
 a token (or deleting its service account) uses the device path: the relay closes its
-sessions and the engine gets `{"t":"revoke","device":"apt_…"}`.
+sessions and the engine gets `{"t":"revoke","device":"apt_…","at"}`.
 
 ### Revoking a user
 
 When a member is removed, their role or grants change, or a machine is transferred, Cloud
 tells each affected machine's relay at once: the relay closes every client socket of that
-user (or service account) with **4014** and sends the engine `{"t":"revoke","user"}`, so
+user (or service account) with **4014** and sends the engine `{"t":"revoke","user","at"}`
+(`at` is Cloud's time, replayed to an engine that's offline; see
+[Engine socket](#engine-socket)), so
 the engine drops their sessions (`close` reason `access_changed`) and refuses their older
 tokens (`refused` reason `access_changed`). Unlike 4003 and `revoked`, these don't stop a
 client: it mints a fresh token and reconnects, so new perms apply right away, and a member
@@ -531,9 +545,18 @@ machines too.
 | `{"t":"open","session","token"}` | A client session starts. Verify the token, then answer `opened` or `refused`. |
 | `{"t":"data","session","body"}` | One message from the client (see [E2E](#end-to-end-encryption)). |
 | `{"t":"close","session","reason"?}` | The client went away (`reason` may be `timeout`, `frame_too_large`, `gone`…). |
-| `{"t":"revoke","device"}` | Close every session of that device (or API token), and refuse new `open`s from it for the next 10 minutes (the longest a token can live). |
-| `{"t":"revoke","user"}` | Close every session whose token's `sub` is that user (or service account), and refuse their tokens issued (`iat`) at or before now for the next 11 minutes. Sent when their membership, role or grants change ([Revoking a user](#revoking-a-user)). |
+| `{"t":"revoke","device","at"}` | Close every session of that device (or API token) whose token was issued (`iat`) at or before `at`, and refuse its tokens with `iat <= at` from then on. |
+| `{"t":"revoke","user","at"}` | The same for every token whose `sub` is that user (or service account). Sent when their membership, role or grants change ([Revoking a user](#revoking-a-user)). |
 | `{"t":"unlink"}` | Delete `link.toml` and stop the Link client. |
+
+`at` in a `revoke` is Cloud's time (unix seconds) when it revoked, so the engine compares
+it with a token's `iat`, both from Cloud's clock, and its own clock doesn't matter. The
+engine keeps each entry about 11 minutes by its own clock, only to prune them (a token
+lives 10 minutes at most). A `revoke` without `at` (an older relay) counts as the
+engine's now. The relay keeps every revocation it sends in its storage for 600 s and
+replays the still-fresh ones right after `ready` when an engine connects, so an engine
+that was offline (or restarted and forgot its list) still refuses those tokens. Replays
+are harmless: applying one twice changes nothing.
 
 **Engine → relay**
 
