@@ -305,7 +305,8 @@ const caller = viewerHello.result?.caller;
 if (caller?.kind !== "link" || caller?.role !== "viewer" || caller.perms.machine.includes("power"))
   fail(`the viewer's caller: ${JSON.stringify(caller)}`);
 const viewerList = await viewer.call("list_servers");
-if (!Array.isArray(viewerList.result)) fail(`a viewer's list_servers: ${JSON.stringify(viewerList)}`);
+if (!Array.isArray(viewerList.result))
+  fail(`a viewer's list_servers: ${JSON.stringify(viewerList)}`);
 for (const method of ["start", "stop", "restart", "kill"]) {
   const power = await viewer.call(method, { id: "smp" });
   if (power.error?.code !== -32004)
@@ -352,16 +353,17 @@ const mcpOut = execFileSync(
   .trim()
   .split("\n")
   .map((line) => JSON.parse(line));
-const tools: string[] = mcpOut.find((r) => r.id === 2)?.result?.tools?.map(
-  (t: { name: string }) => t.name,
-);
+const tools: string[] = mcpOut
+  .find((r) => r.id === 2)
+  ?.result?.tools?.map((t: { name: string }) => t.name);
 if (!tools?.includes("list_servers") || !tools.includes("console_tail"))
   fail(`the token's tools miss reads: ${JSON.stringify(tools)}`);
 for (const hidden of ["start", "stop", "kill", "delete_server", "create_server", "write_file"]) {
   if (tools.includes(hidden)) fail(`a viewer token was offered ${hidden}`);
 }
 const listed = mcpOut.find((r) => r.id === 3)?.result;
-if (!listed || listed.isError) fail(`list_servers over raptr mcp --cloud: ${JSON.stringify(listed)}`);
+if (!listed || listed.isError)
+  fail(`list_servers over raptr mcp --cloud: ${JSON.stringify(listed)}`);
 console.log(`raptr mcp --cloud with a viewer token: ${tools.length} tools, no power or writes`);
 
 // --- Unlinking from the machine takes it off the account ------------------------------------
