@@ -7,12 +7,15 @@ const [tag, dir] = process.argv.slice(2);
 if (!tag || !dir) throw new Error("usage: updater-manifest.mjs <tag> <sig folder>");
 const base = `https://github.com/xena-studios/raptr/releases/download/${tag}`;
 
-// Updater bundle -> Tauri's platform keys.
+// Updater bundle -> Tauri's platform keys. The updater looks for
+// `{os}-{arch}-{bundle type}` first, then `{os}-{arch}`: a .deb install must find the
+// .deb (installed with pkexec, which asks for the password), not the AppImage.
 const PLATFORMS = {
   "raptr-macos-arm64.app.tar.gz": ["darwin-aarch64"],
   "raptr-macos-x64.app.tar.gz": ["darwin-x86_64"],
   "raptr-windows-x64-setup.exe": ["windows-x86_64"],
-  "raptr-linux-x64.AppImage": ["linux-x86_64"],
+  "raptr-linux-x64.AppImage": ["linux-x86_64-appimage", "linux-x86_64"],
+  "raptr-linux-x64.deb": ["linux-x86_64-deb"],
 };
 
 const platforms = {};
