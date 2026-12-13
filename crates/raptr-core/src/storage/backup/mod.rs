@@ -271,6 +271,12 @@ impl Manifest {
     }
 }
 
+/// Each snapshots folder's manifest tops, by file name, with the size and modified time
+/// they were read at (see [`list`]).
+type HeaderCache = HashMap<PathBuf, HashMap<String, ((u64, SystemTime), ManifestHeader)>>;
+static HEADERS: std::sync::LazyLock<Mutex<HeaderCache>> =
+    std::sync::LazyLock::new(Default::default);
+
 /// Just the top of a manifest, for listing without keeping every entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct ManifestHeader {
@@ -396,7 +402,13 @@ pub fn list(paths: &Paths, id: &str) -> Vec<BackupInfo> {
             });
         }
     }
-    if let Ok(entries) = std::fs::read_dir(snapshots_dir(paths, id)) {
+    let dir = snapshots_dir(paths, id);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        // Reading a manifest means parsing all of it (every file's chunks), so each
+        // one's top is remembered until the file changes.
+        let mut cache = HEADERS.lock().unwrap_or_else(|e| e.into_inner());
+        let known = cache.remove(&dir).unwrap_or_default();
+        let mut seen = HashMap::new();
         for entry in entries.flatten() {
             let file = entry.file_name().to_string_lossy().into_owned();
             let Some(name) = file.strip_suffix(".json") else {
@@ -405,15 +417,26 @@ pub fn list(paths: &Paths, id: &str) -> Vec<BackupInfo> {
             if checked_name(name).is_err() {
                 continue;
             }
-            let header: Option<ManifestHeader> = File::open(entry.path())
+            let stamp = entry
+                .metadata()
                 .ok()
-                .and_then(|f| serde_json::from_reader(std::io::BufReader::new(f)).ok());
+                .map(|m| (m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+            let header = match (stamp, known.get(&file)) {
+                (Some(stamp), Some((was, header))) if *was == stamp => Some(header.clone()),
+                _ => File::open(entry.path())
+                    .ok()
+                    .and_then(|f| serde_json::from_reader(std::io::BufReader::new(f)).ok()),
+            };
             let Some(header) = header else {
                 tracing::warn!("skipping an unreadable backup manifest: {file}");
                 continue;
             };
             list.push(header.info(name));
+            if let Some(stamp) = stamp {
+                seen.insert(file, (stamp, header));
+            }
         }
+        cache.insert(dir, seen);
     }
     list.sort_by_key(|b| std::cmp::Reverse(b.created));
     list

@@ -671,18 +671,19 @@ impl Inner {
 
 async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()> {
     let name = name.to_string();
-    // Opening it first checks it exists and can be read, with every piece there.
-    {
+    // Opening it first checks it exists and can be read, with every piece there. Off
+    // the runtime's threads: it reads whole manifests.
+    let when = {
         let (paths, id, name) = (inner.paths.clone(), id.to_string(), name.clone());
         tokio::task::spawn_blocking(move || {
             let mut source = Source::open(&paths, &id, &name)?;
             let items = source.items();
-            source.check_complete(&items)
+            source.check_complete(&items)?;
+            Ok::<_, Error>(backup_when(&paths, &id, &name))
         })
         .await
-        .map_err(|e| Error::Other(format!("restore task failed: {e}")))??;
-    }
-    let when = backup_when(&inner.paths, id, &name);
+        .map_err(|e| Error::Other(format!("restore task failed: {e}")))??
+    };
     inner.say(id, "Backing up the current files before restoring…".into());
     run_backup_labeled(
         inner,
