@@ -1,9 +1,15 @@
 packages:
   - apps/*
   - packages/*
-# Install scripts allowed to run: esbuild fetches its native binary (Vite and Vitest).
+# Install scripts allowed to run: esbuild and workerd fetch their native binaries (Vite and
+# Vitest; wrangler and the Workers test pool for Raptr Cloud).
 allowBuilds:
   esbuild: true
+  workerd: true
 # monaco-editor pins an older DOMPurify with known template-bypass advisories.
 overrides:
   dompurify: 3.5.0
+# Two-week rule: these transitive releases were newer than two weeks when Raptr Cloud
+# added them (simplewebauthn and wrangler); hold the previous release until they mature.
+  "@simplewebauthn/server>@levischuck/tiny-cbor": 0.2.11
+  "@types/node-fetch>form-data": 4.0.6

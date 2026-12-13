@@ -4,6 +4,8 @@
 node_modules/
 web/**/dist/
 web/**/.astro/
+web/**/.wrangler/
+web/**/.dev.vars
 *.log
 .env
 .env.*
