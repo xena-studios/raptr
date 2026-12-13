@@ -14,6 +14,9 @@
 //! - **Who's asking.** `hello` may carry `"client"`: `"mcp"` for AI tools (`raptr mcp`).
 //!   Like the token, it belongs to the connection, not the method: the activity log
 //!   credits that connection's changes to an AI tool, and everything else to the person.
+//! - **Who may.** Every method needs a permission ([`proto::Permission`], in the
+//!   protocol's method table); [`authorize`] checks the connection's [`Caller`] before
+//!   anything runs. Today every caller is the machine's owner, who may do everything.
 //! - **Safety.** Destructive methods (`delete_server`, `backup_restore`, `delete_file`)
 //!   need `"confirm": true`. Files are confined to the server's folder by
 //!   [`crate::storage::files`].
@@ -30,8 +33,10 @@ mod databases;
 mod db_health;
 mod eggs;
 mod game;
+mod machines;
 mod manage;
 mod methods;
+mod transfer;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -141,6 +146,8 @@ impl RpcError {
     const UNAUTHORIZED: i64 = -32002;
     /// It changed since the caller read it (`write_file` with `expected_modified`).
     pub const CONFLICT: i64 = -32003;
+    /// The caller isn't allowed to do this.
+    pub const FORBIDDEN: i64 = -32004;
 
     fn new(code: i64, message: impl Into<String>) -> Self {
         Self {
@@ -166,14 +173,62 @@ impl From<crate::Error> for RpcError {
 
 type RpcResult = Result<Value, RpcError>;
 
+// Callers ------------------------------------------------------------------------
+
+/// Who a connection's requests come from. Steps 2 and 3 of decision 0011 add callers
+/// with a device token or a team role; the check below stays the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// The machine's own user: the local socket (owner-only), `raptr proxy` over SSH
+    /// (signed in as that user), and the desktop app's window. May do everything.
+    Owner,
+    /// Only these permissions (for testing the check until real callers come).
+    #[cfg(test)]
+    Granted(Vec<proto::Permission>),
+}
+
+impl Caller {
+    /// Whether this caller may do what `permission` covers.
+    #[cfg_attr(not(test), allow(unused_variables))]
+    pub fn allows(&self, permission: proto::Permission) -> bool {
+        match self {
+            Caller::Owner => true,
+            #[cfg(test)]
+            Caller::Granted(granted) => granted.contains(&permission),
+        }
+    }
+}
+
+/// Refuses `method` unless `caller` holds the permission it needs. An unknown method
+/// passes (dispatch says there's no such method).
+fn authorize(caller: &Caller, method: &str) -> Result<(), RpcError> {
+    let Some(m) = proto::method_named(method) else {
+        return Ok(());
+    };
+    let needed = m.needs_permission();
+    if caller.allows(needed) {
+        Ok(())
+    } else {
+        Err(RpcError::new(
+            RpcError::FORBIDDEN,
+            format!(
+                "you aren't allowed to do that ({method} needs the {} permission)",
+                needed.name()
+            ),
+        ))
+    }
+}
+
 /// Runs a method for whoever the connection is for. Paths in errors are shown from the
 /// data folder ("servers/smp/world"), not the person's home folder.
 async fn call_as(
     ctx: &Ctx,
+    caller: &Caller,
     actor: crate::storage::activity::Actor,
     method: &str,
     params: &Value,
 ) -> RpcResult {
+    authorize(caller, method)?;
     let result = crate::storage::activity::acting_as(actor, dispatch(ctx, method, params)).await;
     result.map_err(|mut e| {
         let mut root = ctx.core.paths().root().display().to_string();
@@ -220,6 +275,7 @@ impl Server {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, CallError> {
         call_as(
             &self.ctx,
+            &Caller::Owner,
             crate::storage::activity::Actor::You,
             method,
             &params,
@@ -275,9 +331,11 @@ impl Server {
             events: events.clone(),
             token: listener.token.clone(),
             on_show,
+            uploads: Arc::default(),
         });
         core.set_event_tap(Some(event_tap(&consoles, events)));
         drop(core.spawn(accept_loop(listener.inner, ctx.clone(), stop)));
+        drop(core.spawn(sweep_uploads(Arc::downgrade(&ctx))));
         // Refresh each server's CLAUDE.md, unless someone edited it.
         for server in core.servers() {
             if let Some(recipe) = core.recipe(&server.config.recipe) {
@@ -514,11 +572,26 @@ struct Ctx {
     events: broadcast::Sender<proto::Event>,
     token: Option<String>,
     on_show: Option<Hook>,
+    /// Chunked uploads in progress.
+    uploads: Arc<crate::storage::files::upload::Uploads>,
+}
+
+/// Drops idle uploads every minute, until the server is gone.
+async fn sweep_uploads(ctx: std::sync::Weak<Ctx>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let Some(ctx) = ctx.upgrade() else { return };
+        let (uploads, paths) = (ctx.uploads.clone(), ctx.core.paths().clone());
+        drop(ctx);
+        let _ = tokio::task::spawn_blocking(move || uploads.sweep(&paths)).await;
+    }
 }
 
 /// One connection's state.
 struct Conn {
     authed: bool,
+    /// Who's calling, which decides what they may do.
+    caller: Caller,
     /// Who the connection's requests are for, from `hello`'s `client`.
     actor: crate::storage::activity::Actor,
     /// Lines to write: replies, and events once it subscribed.
@@ -541,6 +614,7 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream: 
     let mut reader = tokio::io::BufReader::new(read);
     let mut conn = Conn {
         authed: ctx.token.is_none(),
+        caller: Caller::Owner,
         actor: crate::storage::activity::Actor::You,
         out,
         subscription: None,
@@ -677,7 +751,11 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
             .and_then(|fields| fields.remove("client"));
         conn.actor =
             crate::storage::activity::Actor::of_client(client.as_ref().and_then(Value::as_str));
-        if let Some(token) = &ctx.token {
+        // A connection that's already signed in may say hello again without the token
+        // (`raptr proxy` on Windows says the first hello for its client).
+        if let Some(token) = &ctx.token
+            && !conn.authed
+        {
             if params.get("token").and_then(Value::as_str) != Some(token.as_str()) {
                 return reply(
                     id,
@@ -698,6 +776,9 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
     // The token is the connection's, not the method's.
     if let Some(fields) = params.as_object_mut() {
         fields.remove("token");
+    }
+    if let Err(e) = authorize(&conn.caller, method) {
+        return reply(id, Err(e));
     }
     if method == "subscribe" {
         let result = methods::parse::<proto::Subscribe>(&params).map(|filter| {
@@ -728,7 +809,10 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
         });
         return reply(id, result);
     }
-    reply(id, call_as(ctx, conn.actor, method, &params).await)
+    reply(
+        id,
+        call_as(ctx, &conn.caller, conn.actor, method, &params).await,
+    )
 }
 
 // Params --------------------------------------------------------------------------
