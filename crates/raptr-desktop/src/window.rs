@@ -2,7 +2,7 @@
 //! all, so a Raptr that only runs servers in the background costs the engine and the tray
 //! and nothing more.
 
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const MAIN: &str = "main";
@@ -82,7 +82,17 @@ pub fn show_main(app: &AppHandle) {
             }
             NewWindowResponse::Deny
         })
+        // A reload (or any new page) starts over with no listeners: end the old page's
+        // event subscriptions, or the engine keeps feeding them.
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                crate::engine::drop_subscriptions(&window.state::<crate::engine::Engine>());
+            }
+        })
         .visible(true);
+    // WebView2's own keys (F5 and Ctrl+R reload, Ctrl+P print, Ctrl+F find) aren't Raptr's.
+    #[cfg(windows)]
+    let builder = builder.browser_accelerator_keys(false);
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
