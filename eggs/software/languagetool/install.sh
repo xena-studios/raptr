@@ -59,7 +59,7 @@ for lang in ${TRAIN_MODELS:-}; do
     unzip -q "$work/$file" -d models.new
     [ -d "models.new/$lang" ] || { echo "The $lang n-gram download didn't have the expected $lang folder."; exit 1; }
     mv "models.new/$lang" "models/$lang"
-    rm -rf models.new "$work/$file"
+    rm -rf models.new "${work:?}/${file:?}"
 done
 
 if [ ! -f config.properties ]; then

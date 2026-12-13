@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::catalog::recipe::{GameMods, ModSource, Recipe, Workshop};
+use crate::storage::files;
 use crate::{Error, Result};
 
 use super::{Core, Inner};
@@ -130,8 +131,10 @@ pub fn umod_info(source: &str) -> Option<(String, String)> {
 /// Unpacks a Thunderstore package (a zip) for BepInEx: its `plugins/` (or, without
 /// one, its own files) into `dest`, `config/` next to the plugins folder where there's
 /// nothing yet, and `patchers/` into `patchers/<name>`. Keeps its `manifest.json` in
-/// `dest` so the list knows its name and version.
-pub fn unpack_package(zip: &[u8], plugins: &Path, name: &str) -> Result<()> {
+/// `dest` so the list knows its name and version. Everything is written inside the
+/// server folder `root`, never through a symlink that leads out of it.
+pub fn unpack_package(zip: &[u8], root: &Path, plugins: &Path, name: &str) -> Result<()> {
+    let name = checked_id(name)?;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip))
         .map_err(|e| Error::Other(format!("the package isn't a zip: {e}")))?;
     let base = plugins.parent().unwrap_or(plugins);
@@ -143,7 +146,7 @@ pub fn unpack_package(zip: &[u8], plugins: &Path, name: &str) -> Result<()> {
             .and_then(|f| f.enclosed_name())
             .is_some_and(|p| p.starts_with("plugins"))
     });
-    std::fs::create_dir_all(&dest).map_err(Error::io("create folder", &dest))?;
+    make_dir_inside(root, &dest)?;
     for i in 0..archive.len() {
         let mut file = archive
             .by_index(i)
@@ -164,7 +167,7 @@ pub fn unpack_package(zip: &[u8], plugins: &Path, name: &str) -> Result<()> {
             "plugins" => dest.join(&rest),
             "config" => {
                 let to = base.join("config").join(&rest);
-                if to.exists() {
+                if std::fs::symlink_metadata(&to).is_ok() {
                     continue; // the server's own settings stay
                 }
                 to
@@ -176,15 +179,64 @@ pub fn unpack_package(zip: &[u8], plugins: &Path, name: &str) -> Result<()> {
             _ if has_plugins => continue,
             _ => dest.join(&path),
         };
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
-        }
         let mut data = Vec::new();
-        file.read_to_end(&mut data)
+        (&mut file)
+            .take(MAX_DOWNLOAD + 1)
+            .read_to_end(&mut data)
             .map_err(|e| Error::Other(format!("the package is damaged: {e}")))?;
-        std::fs::write(&target, data).map_err(Error::io("write", &target))?;
+        if data.len() as u64 > MAX_DOWNLOAD {
+            return Err(Error::Other("a file in that package is too big".into()));
+        }
+        files::write_inside(root, &target, &data)?;
     }
     Ok(())
+}
+
+/// Makes `dir` (and its parents) in the server folder `root`, refusing one that is, or
+/// is reached through, a symlink leading out of it.
+fn make_dir_inside(root: &Path, dir: &Path) -> Result<()> {
+    let real_root = root.canonicalize().map_err(Error::io("open", root))?;
+    files::ensure_inside(&real_root, dir)?;
+    std::fs::create_dir_all(dir).map_err(Error::io("create folder", dir))?;
+    files::ensure_inside(&real_root, dir)
+}
+
+/// Removes a package's folder in `parent` (`plugins/<name>`, `patchers/<name>`), when
+/// `parent` is really in the server folder `root`. A symlink is removed, not followed.
+fn remove_package_dir(root: &Path, parent: &Path, name: &str) -> Result<()> {
+    let real_root = root.canonicalize().map_err(Error::io("open", root))?;
+    let dir = parent.join(checked_id(name)?);
+    if std::fs::symlink_metadata(&dir).is_err() {
+        return Ok(());
+    }
+    files::ensure_inside(&real_root, parent)?;
+    let removed = if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        std::fs::remove_dir_all(&dir)
+    } else {
+        std::fs::remove_file(&dir)
+    };
+    removed.map_err(Error::io("remove", &dir))
+}
+
+/// Where a Thunderstore package installed at `path` (`BepInEx/plugins/<name>`, relative
+/// to the server's folder) keeps its patchers: `BepInEx/patchers/<name>`.
+fn patchers_of(path: &str, name: &str) -> Option<String> {
+    let plugins = path.strip_suffix(&format!("/{name}"))?;
+    Some(match plugins.rsplit_once('/') {
+        Some((base, _)) => format!("{base}/patchers/{name}"),
+        None => format!("patchers/{name}"),
+    })
+}
+
+/// Whether `url` is a download from Thunderstore itself (`thunderstore.io` or one of
+/// its own hosts), over HTTPS.
+fn is_thunderstore_url(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.port().is_none()
+            && u.host_str()
+                .is_some_and(|h| h == "thunderstore.io" || h.ends_with(".thunderstore.io"))
+    })
 }
 
 /// `Namespace-Name-1.2.3` → `Namespace-Name`.
@@ -227,14 +279,28 @@ async fn download(http: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|e| Error::Other(format!("couldn't download {url}: {e}")))?;
-    if response.content_length().is_some_and(|n| n > MAX_DOWNLOAD) {
-        return Err(Error::Other("that download is too big".into()));
+    read_capped(response, MAX_DOWNLOAD).await
+}
+
+/// A response's body, refused once it passes `max` bytes, whatever its Content-Length
+/// says (or when it says nothing).
+async fn read_capped(mut response: reqwest::Response, max: u64) -> Result<Vec<u8>> {
+    let too_big = || Error::Other("that download is too big".into());
+    if response.content_length().is_some_and(|n| n > max) {
+        return Err(too_big());
     }
-    let bytes = response
-        .bytes()
+    let mut out = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|e| Error::Other(format!("the download broke off: {e}")))?;
-    Ok(bytes.to_vec())
+        .map_err(|e| Error::Other(format!("the download broke off: {e}")))?
+    {
+        if (out.len() + chunk.len()) as u64 > max {
+            return Err(too_big());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 fn str_of(v: &Value, key: &str) -> String {
@@ -351,12 +417,14 @@ async fn install_thunderstore(
     plugins: &Path,
     package: &str,
 ) -> Result<Vec<String>> {
+    let root = inner.paths.server(id);
     let skip: BTreeSet<String> = mods.skip.iter().map(|s| s.to_lowercase()).collect();
     let mut queue = vec![package.to_string()];
     let mut done = BTreeSet::new();
     let mut added = Vec::new();
     while let Some(next) = queue.pop() {
-        let name = without_version(&next).to_string();
+        // Dependencies come from Thunderstore's answer: checked like what's typed.
+        let name = checked_id(without_version(&next))?.to_string();
         if !done.insert(name.to_lowercase()) || skip.contains(&name.to_lowercase()) {
             continue;
         }
@@ -378,7 +446,7 @@ async fn install_thunderstore(
         let latest = &info["latest"];
         let url = latest["download_url"]
             .as_str()
-            .filter(|u| u.starts_with(THUNDERSTORE))
+            .filter(|u| is_thunderstore_url(u))
             .ok_or_else(|| Error::Other(format!("Thunderstore has no download for {name}")))?;
         inner.say(
             id,
@@ -388,10 +456,14 @@ async fn install_thunderstore(
             ),
         );
         let zip = download(&inner.http, url).await?;
-        let (plugins_dir, folder) = (plugins.to_path_buf(), name.clone());
+        let (root, plugins_dir, folder) = (root.clone(), plugins.to_path_buf(), name.clone());
         tokio::task::spawn_blocking(move || {
-            let _ = std::fs::remove_dir_all(plugins_dir.join(&folder));
-            unpack_package(&zip, &plugins_dir, &folder)
+            // An update starts clean: what the old version had is gone.
+            remove_package_dir(&root, &plugins_dir, &folder)?;
+            if let Some(base) = plugins_dir.parent() {
+                remove_package_dir(&root, &base.join("patchers"), &folder)?;
+            }
+            unpack_package(&zip, &root, &plugins_dir, &folder)
         })
         .await
         .map_err(|e| Error::Other(e.to_string()))??;
@@ -495,7 +567,8 @@ impl Core {
         self.spawn(async move {
             let mod_id = mod_id?;
             let (mods, dir) = inner.mods_dir(&id)?;
-            std::fs::create_dir_all(&dir).map_err(Error::io("create folder", &dir))?;
+            let root = inner.paths.server(&id);
+            make_dir_inside(&root, &dir)?;
             let added = match mods.mods.source {
                 ModSource::Thunderstore => {
                     install_thunderstore(&inner, &id, &mods.mods, &dir, &mod_id).await?
@@ -510,7 +583,7 @@ impl Core {
                             Error::Other(format!("uMod has no plugin called {mod_id}"))
                         })?;
                     let file = dir.join(format!("{mod_id}.cs"));
-                    std::fs::write(&file, text).map_err(Error::io("write", &file))?;
+                    files::write_inside(&root, &file, text.as_bytes())?;
                     vec![mod_id.clone()]
                 }
             };
@@ -535,7 +608,14 @@ impl Core {
             .iter()
             .find(|m| m.id == mod_id)
             .ok_or_else(|| Error::InvalidState(format!("{mod_id} isn't installed")))?;
-        crate::storage::trash::delete(&self.inner.paths, id, std::slice::from_ref(&found.path))?;
+        let mut paths = vec![found.path.clone()];
+        if let Some(patchers) = patchers_of(&found.path, mod_id)
+            && std::fs::symlink_metadata(self.inner.paths.server(id).join(&patchers))
+                .is_ok_and(|m| m.is_dir())
+        {
+            paths.push(patchers);
+        }
+        crate::storage::trash::delete(&self.inner.paths, id, &paths)?;
         self.inner.log(
             id,
             crate::storage::activity::Event::new(
@@ -740,7 +820,7 @@ mod tests {
             ("config/new.cfg", "new"),
             ("patchers/Patch.dll", "patch"),
         ]);
-        unpack_package(&package, &plugins, "RandyKnapp-EpicLoot").unwrap();
+        unpack_package(&package, dir.path(), &plugins, "RandyKnapp-EpicLoot").unwrap();
         let read = |p: &str| std::fs::read_to_string(dir.path().join(p)).ok();
         assert_eq!(
             read("BepInEx/plugins/RandyKnapp-EpicLoot/EpicLoot.dll").as_deref(),
@@ -760,15 +840,114 @@ mod tests {
         );
         // A package with its dll at the top.
         let flat = zip(&[("manifest.json", "{}"), ("Jotunn.dll", "dll")]);
-        unpack_package(&flat, &plugins, "ValheimModding-Jotunn").unwrap();
+        unpack_package(&flat, dir.path(), &plugins, "ValheimModding-Jotunn").unwrap();
         assert_eq!(
             read("BepInEx/plugins/ValheimModding-Jotunn/Jotunn.dll").as_deref(),
             Some("dll")
         );
         // A path out of the folder is never written.
         let evil = zip(&[("../../evil.dll", "x")]);
-        unpack_package(&evil, &plugins, "Bad-Pkg").unwrap();
+        unpack_package(&evil, dir.path(), &plugins, "Bad-Pkg").unwrap();
         assert!(!dir.path().join("evil.dll").exists());
+    }
+
+    #[test]
+    fn a_package_s_patchers_go_with_it() {
+        assert_eq!(
+            patchers_of("BepInEx/plugins/A-B", "A-B").as_deref(),
+            Some("BepInEx/patchers/A-B")
+        );
+        assert_eq!(
+            patchers_of("plugins/A-B", "A-B").as_deref(),
+            Some("patchers/A-B")
+        );
+        assert_eq!(patchers_of("oxide/plugins/Kits.cs", "Kits"), None);
+    }
+
+    #[test]
+    fn thunderstore_downloads_must_come_from_thunderstore() {
+        assert!(is_thunderstore_url(
+            "https://thunderstore.io/package/download/A/B/1.0.0/"
+        ));
+        assert!(is_thunderstore_url(
+            "https://gcdn.thunderstore.io/live/x.zip"
+        ));
+        for bad in [
+            "https://thunderstore.io.evil.com/x.zip",
+            "https://evilthunderstore.io/x.zip",
+            "http://thunderstore.io/x.zip",
+            "https://thunderstore.io:8443/x.zip",
+            "https://user@evil.com/thunderstore.io",
+            "not a url",
+        ] {
+            assert!(!is_thunderstore_url(bad), "{bad}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn packages_never_write_through_symlinks_out_of_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = dir.path().join("server");
+        std::fs::create_dir_all(root.join("BepInEx")).unwrap();
+        // The plugins folder leads out of the server's folder.
+        std::os::unix::fs::symlink(outside.path(), root.join("BepInEx/plugins")).unwrap();
+        let package = zip(&[("manifest.json", "{}"), ("plugins/A.dll", "dll")]);
+        let plugins = root.join("BepInEx/plugins");
+        assert!(unpack_package(&package, &root, &plugins, "A-B").is_err());
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+
+        // A file in the package's folder that's a symlink is replaced, not written through.
+        std::fs::remove_file(root.join("BepInEx/plugins")).unwrap();
+        std::fs::create_dir_all(root.join("BepInEx/plugins/A-B")).unwrap();
+        let target = outside.path().join("victim");
+        std::fs::write(&target, "mine").unwrap();
+        std::os::unix::fs::symlink(&target, root.join("BepInEx/plugins/A-B/A.dll")).unwrap();
+        unpack_package(&package, &root, &plugins, "A-B").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine");
+        assert_eq!(
+            std::fs::read_to_string(root.join("BepInEx/plugins/A-B/A.dll")).unwrap(),
+            "dll"
+        );
+
+        // Names that aren't ids are refused before anything is joined or removed.
+        assert!(unpack_package(&package, &root, &plugins, "../../x").is_err());
+        assert!(remove_package_dir(&root, &plugins, "..").is_err());
+        // A package folder that's a symlink is removed itself, not what it points at.
+        std::os::unix::fs::symlink(outside.path(), plugins.join("C-D")).unwrap();
+        remove_package_dir(&root, &plugins, "C-D").unwrap();
+        assert!(target.exists());
+    }
+
+    #[tokio::test]
+    async fn downloads_are_capped_without_a_content_length() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                // Chunked: no Content-Length to go by.
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+                    .await;
+                for _ in 0..4 {
+                    let _ = socket.write_all(b"400\r\n").await;
+                    let _ = socket.write_all(&[b'x'; 0x400]).await;
+                    let _ = socket.write_all(b"\r\n").await;
+                }
+                let _ = socket.write_all(b"0\r\n\r\n").await;
+            }
+        });
+        let http = reqwest::Client::new();
+        let get = || http.get(format!("http://{addr}/")).send();
+        let response = get().await.unwrap();
+        assert!(response.content_length().is_none());
+        assert!(read_capped(response, 1024).await.is_err());
+        let response = get().await.unwrap();
+        assert_eq!(read_capped(response, 8192).await.unwrap().len(), 4096);
     }
 }
 
@@ -810,7 +989,7 @@ mod live {
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let plugins = dir.path().join("BepInEx/plugins");
-        unpack_package(&zip, &plugins, "ValheimModding-JsonDotNET").unwrap();
+        unpack_package(&zip, dir.path(), &plugins, "ValheimModding-JsonDotNET").unwrap();
         let files: Vec<_> = walkdir::WalkDir::new(plugins.join("ValheimModding-JsonDotNET"))
             .into_iter()
             .flatten()

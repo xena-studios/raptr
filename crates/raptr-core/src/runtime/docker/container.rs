@@ -21,7 +21,7 @@ use crate::model::Stats;
 use crate::runtime::backend::{Exit, Launch, ServerChild, Spawned};
 use crate::{Error, Result};
 
-use super::image::{canonical_image, ensure_image};
+use super::image::{Pull, canonical_image, ensure_image};
 use super::{
     CONTAINER_HOME, DEFAULT_INSTALL_TIMEOUT, DEFAULT_MEMORY_MB, DROPPED_CAPS,
     INSTALL_MIN_MEMORY_MB, LABEL, PIDS_LIMIT,
@@ -40,8 +40,13 @@ fn host_path(path: &Path) -> String {
 /// Servers never run as root, as on Pterodactyl's Wings (eggs are written for that,
 /// and some servers, like InspIRCd, refuse to start as root). On Linux it's the user
 /// who owns the files, so they don't end up owned by root; Docker Desktop and OrbStack
-/// map ownership themselves, so Wings' own user id does.
+/// map ownership themselves, so Wings' own user id does. Rootless Docker is the
+/// exception: there root in the container *is* the user (any other id would be one of
+/// their subordinate ids, which they can't edit files as), so servers run as root.
 fn container_user() -> String {
+    if rootless_docker() {
+        return "0:0".into();
+    }
     #[cfg(target_os = "linux")]
     {
         // SAFETY: getuid/getgid can't fail.
@@ -238,12 +243,17 @@ pub(super) fn install_container(
 fn host_owner() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
-        Some(container_user())
+        // Rootless Docker: root's files in a container are already the user's.
+        (!rootless_docker()).then(container_user)
     }
     #[cfg(not(target_os = "linux"))]
     {
         None
     }
+}
+
+fn rootless_docker() -> bool {
+    super::engine::current().is_some_and(|e| e.rootless_docker)
 }
 
 /// A one-shot container (as root, on the install image) that gives the server's
@@ -294,6 +304,17 @@ pub(super) struct InstallCleanup {
     pub(super) names: Vec<String>,
     pub(super) scratch: std::path::PathBuf,
     pub(super) armed: bool,
+    /// Files to give back to the user once the containers are gone (rootful Docker on
+    /// Linux), when the install is cancelled.
+    pub(super) chown: Option<ChownLater>,
+}
+
+/// A [`give_to_owner`] still to do.
+pub(super) struct ChownLater {
+    pub(super) image: String,
+    pub(super) platform: Option<String>,
+    pub(super) folder: std::path::PathBuf,
+    pub(super) name: String,
 }
 
 impl Drop for InstallCleanup {
@@ -305,9 +326,24 @@ impl Drop for InstallCleanup {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let docker = self.docker.clone();
             let names = std::mem::take(&mut self.names);
+            let chown = self.chown.take();
             runtime.spawn(async move {
                 for name in names {
                     remove_if_exists(&docker, &name).await;
+                }
+                if let Some(c) = chown
+                    && let Some(owner) = host_owner()
+                    && let Err(e) = give_to_owner(
+                        &docker,
+                        &c.image,
+                        c.platform.as_deref(),
+                        &c.folder,
+                        &owner,
+                        &c.name,
+                    )
+                    .await
+                {
+                    tracing::warn!("{e}");
                 }
             });
         }
@@ -548,13 +584,14 @@ pub(crate) async fn run_install(
     name: &str,
     mut say: impl FnMut(String),
 ) -> Result<()> {
-    ensure_image(docker, &install.container, platform, &mut say).await?;
+    ensure_image(docker, &install.container, platform, Pull::Always, &mut say).await?;
     // Stop or Kill aborts this task; the container and scratch folder still go.
     let mut cleanup = InstallCleanup {
         docker: docker.clone(),
         names: vec![name.to_string()],
         scratch: scratch.to_path_buf(),
         armed: true,
+        chown: None,
     };
     std::fs::create_dir_all(scratch).map_err(Error::io("create folder", scratch))?;
     let script_path = scratch.join("install.sh");
@@ -566,6 +603,16 @@ pub(crate) async fn run_install(
     let timeout = install
         .timeout_secs
         .map_or(DEFAULT_INSTALL_TIMEOUT, Duration::from_secs);
+    let owner = host_owner();
+    if owner.is_some() {
+        // A cancelled install (Stop or Kill) still gives back what the script wrote.
+        cleanup.chown = Some(ChownLater {
+            image: install.container.clone(),
+            platform: platform.map(str::to_string),
+            folder: folder.to_path_buf(),
+            name: format!("{name}-chown"),
+        });
+    }
     let outcome = tokio::time::timeout(timeout, async {
         let options = create_options(name, platform);
         docker
@@ -601,12 +648,13 @@ pub(crate) async fn run_install(
             code.map_or("unknown".into(), |c| c.to_string())
         ))),
     };
-    if result.is_ok()
-        && let Some(owner) = host_owner()
-    {
+    // Whatever the outcome: a failed or timed-out script leaves files too, and they
+    // mustn't stay root's.
+    if let Some(owner) = owner {
         let chown_name = format!("{name}-chown");
+        // Cancelled during the handover, it's started again once this one is gone.
         cleanup.names = vec![chown_name.clone()];
-        give_to_owner(
+        let given = give_to_owner(
             docker,
             &install.container,
             platform,
@@ -614,7 +662,10 @@ pub(crate) async fn run_install(
             &owner,
             &chown_name,
         )
-        .await?;
+        .await;
+        cleanup.armed = false;
+        // The script's own failure says more than the handover's.
+        return result.and(given);
     }
     cleanup.armed = false;
     result

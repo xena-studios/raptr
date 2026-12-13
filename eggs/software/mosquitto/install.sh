@@ -37,7 +37,10 @@ else
     echo "Downloading Mosquitto $version"
     (cd "$work/debs" && apt-get -qq "${opts[@]}" download "${pkgs[@]}") || fail "The download failed. Reinstall to try again."
     for deb in "$work"/debs/*.deb; do dpkg-deb -x "$deb" "$work/root"; done
-    triplet=$(ls "$work/root/usr/lib" | grep -- '-linux-gnu$' | head -n 1)
+    triplet=''
+    for dir in "$work"/root/usr/lib/*-linux-gnu; do
+        [ -d "$dir" ] && { triplet=${dir##*/}; break; }
+    done
     mkdir -p "$work/new/bin" "$work/new/lib"
     cp -a "$work/root/usr/sbin/mosquitto" "$work"/root/usr/bin/mosquitto_* "$work/new/bin/"
     cp -a "$work/root/usr/lib/$triplet/." "$work/new/lib/"

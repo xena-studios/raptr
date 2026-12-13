@@ -84,7 +84,7 @@ else
 fi
 
 # yt-dlp: the newest release.
-case "$arch" in amd64) yta=yt-dlp_linux ;; arm64) yta=yt-dlp_linux_aarch64 ;; esac
+case "$arch" in amd64) yta='yt-dlp_linux' ;; arm64) yta='yt-dlp_linux_aarch64' ;; esac
 yt=https://github.com/yt-dlp/yt-dlp/releases/latest/download
 ytsum=$(curl -fsSL "$yt/SHA2-256SUMS" | awk -v n="$yta" '$2 == n { print $1 }') || true
 [ -n "$ytsum" ] || fail "yt-dlp's releases can't be reached right now. Reinstall to try again."

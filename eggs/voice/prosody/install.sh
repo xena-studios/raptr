@@ -36,8 +36,7 @@ SRC
 }
 
 case "$(uname -m)" in
-    x86_64) triplet=x86_64-linux-gnu ;;
-    aarch64) triplet=aarch64-linux-gnu ;;
+    x86_64 | aarch64) ;;
     *) fail "Prosody isn't packaged for this CPU ($(uname -m))." ;;
 esac
 domain="${XMPP_DOMAIN:-localhost}"

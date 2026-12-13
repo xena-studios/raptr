@@ -166,9 +166,13 @@ pub(super) async fn install(inner: &Arc<Inner>, id: &str, extras: &Extras) -> Re
         }
         // Pull the image now, so the first start is quick.
         let image = supervisor::docker_image(&recipe, &config, installed.java_major)?;
-        docker::ensure_image(&docker, &image, platform.as_deref(), |line| {
-            inner.say(id, line)
-        })
+        docker::ensure_image(
+            &docker,
+            &image,
+            platform.as_deref(),
+            docker::Pull::Always,
+            |line| inner.say(id, line),
+        )
         .await?;
     }
     // The egg's folders and programs, only inside the server's folder (and never

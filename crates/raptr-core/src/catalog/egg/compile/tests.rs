@@ -186,3 +186,44 @@ fn eggs_without_a_ready_line_run_after_a_while() {
         Some(std::time::Duration::from_secs(5))
     );
 }
+
+#[test]
+fn an_egg_names_its_admin_ports() {
+    let with = PAPER_EGG.replace(
+        r#""x-raptr": {"arch": ["x86_64"]"#,
+        r#""x-raptr": {"arch": ["x86_64"], "admin_ports": ["QUERY_PORT"]"#,
+    );
+    let recipe = convert(&with).unwrap();
+    assert!(var(&recipe, "QUERY_PORT").admin);
+    let values = recipe.default_values();
+    assert_eq!(recipe.admin_ports(&values), [27016]);
+    assert!(
+        !recipe
+            .public_ports(&values)
+            .iter()
+            .any(|(p, _)| *p == 27016)
+    );
+    // Without it, a player query port is public.
+    let recipe = convert(PAPER_EGG).unwrap();
+    assert!(recipe.admin_ports(&recipe.default_values()).is_empty());
+}
+
+#[test]
+fn admin_ports_are_known_by_name() {
+    use crate::catalog::recipe::is_admin_port;
+    for key in [
+        "RCON_PORT",
+        "TELNET_PORT",
+        "WEB_ADMIN_PORT",
+        "TXHOST_TXA_PORT",
+        "TSSERVER_QUERY_SSH_PORT",
+        "TSSERVER_QUERY_HTTPS_PORT",
+        "MANAGEMENT_PORT",
+        "REMOTEAPI_PORT",
+    ] {
+        assert!(is_admin_port(key), "{key}");
+    }
+    for key in ["PORT", "QUERY_PORT", "SSH_PORT", "HTTP_PORT", "STEAM_PORT"] {
+        assert!(!is_admin_port(key), "{key}");
+    }
+}

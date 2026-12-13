@@ -10,9 +10,9 @@ use crate::storage::paths::Paths;
 
 #[cfg(not(unix))]
 use super::ENDPOINT_FILE;
-#[cfg(unix)]
-use super::socket_path;
 use super::{ControlError, RpcError};
+#[cfg(unix)]
+use super::{socket_folder, socket_path};
 
 #[cfg(unix)]
 type Stream = std::os::unix::net::UnixStream;
@@ -201,6 +201,11 @@ impl Client {
 #[cfg(unix)]
 fn open(paths: &Paths) -> Result<(Stream, Option<String>), ControlError> {
     let path = socket_path(paths);
+    // A socket outside the data folder (its path is long) must be in this user's own
+    // folder, so nobody else can stand in for the app.
+    if path.parent().is_some_and(std::path::Path::exists) {
+        socket_folder(paths, &path).map_err(|e| ControlError::Io(e.to_string()))?;
+    }
     match Stream::connect(&path) {
         Ok(stream) => Ok((stream, None)),
         Err(e)

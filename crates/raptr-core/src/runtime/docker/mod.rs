@@ -22,8 +22,8 @@ use crate::{Error, Result};
 pub(crate) use container::{
     DockerChild, is_running, remove, run_install, running_labelled, spawn, stats,
 };
-pub use image::ensure_image;
 pub(crate) use image::platform_for;
+pub use image::{Pull, ensure_image};
 
 /// Where the server's folder appears inside the container (Pterodactyl's layout).
 pub const CONTAINER_HOME: &str = "/home/container";

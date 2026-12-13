@@ -131,6 +131,25 @@ impl Paths {
     }
 }
 
+/// Makes `folder` readable by its owner only, or checks one already there is ours
+/// (owned like `ours`, not a symlink, closed to others).
+#[cfg(unix)]
+pub(crate) fn private_folder(folder: &Path, ours: &Path) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(folder);
+    let uid = std::fs::metadata(ours)
+        .map_err(Error::io("open", ours))?
+        .uid();
+    let meta = std::fs::symlink_metadata(folder).map_err(Error::io("create folder", folder))?;
+    if !meta.is_dir() || meta.uid() != uid || meta.permissions().mode() & 0o077 != 0 {
+        return Err(Error::Other(format!(
+            "{} isn't a private folder of yours; delete it and try again.",
+            folder.display()
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

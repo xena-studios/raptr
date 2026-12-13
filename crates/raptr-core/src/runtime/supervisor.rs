@@ -241,9 +241,13 @@ async fn run_inner(inner: &Arc<Inner>, id: &str, databases: bool) -> Result<()> 
                 config.installed.as_ref().and_then(|i| i.java_major),
             )?;
             let platform = crate::runtime::docker::platform_for(&docker, &recipe.arch).await?;
-            crate::runtime::docker::ensure_image(&docker, &image, platform.as_deref(), |line| {
-                inner.say(id, line)
-            })
+            crate::runtime::docker::ensure_image(
+                &docker,
+                &image,
+                platform.as_deref(),
+                crate::runtime::docker::Pull::InBackground,
+                |line| inner.say(id, line),
+            )
             .await?;
             Backend::Docker {
                 docker,

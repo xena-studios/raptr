@@ -241,6 +241,7 @@ fn a_cancelled_install_still_cleans_up() {
                 names: vec!["raptr-install-one".into()],
                 scratch,
                 armed: true,
+                chown: None,
             };
             std::future::pending::<()>().await;
         });
@@ -347,4 +348,15 @@ fn containers_get_the_settings_read_only() {
             || binds[1].ends_with("raptr.toml:/home/container/raptr.toml:ro,z"),
         "{binds:?}"
     );
+}
+
+#[test]
+fn images_built_over_a_week_ago_are_looked_at_again() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-12T12:00:00Z")
+        .unwrap()
+        .to_utc();
+    assert!(is_stale(Some("2026-12-01T00:00:00.123456789Z"), now));
+    assert!(!is_stale(Some("2026-12-10T00:00:00Z"), now));
+    assert!(!is_stale(None, now), "an unknown age is left alone");
+    assert!(!is_stale(Some("yesterday"), now));
 }

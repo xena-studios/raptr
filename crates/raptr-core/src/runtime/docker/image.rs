@@ -67,21 +67,44 @@ pub(crate) fn canonical_image(image: &str) -> String {
     }
 }
 
-/// Pulls `image` unless it's already there, reporting progress in words. With a
-/// `platform` (`linux/amd64`), that build is pulled, even over another build already
-/// here; without one, it checks first that the image has a build for this CPU. Retries
-/// a pull that breaks off.
+/// When [`ensure_image`] pulls an image that's already here. Images are named by tags
+/// that are rebuilt (Raptr's yolks every week, for security fixes), so the copy here
+/// gets old.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pull {
+    /// Only when it's missing.
+    IfMissing,
+    /// Every time: installs and updates get the tag's newest build. When the pull fails
+    /// (offline, the registry is down), the copy here is used.
+    Always,
+    /// For a start, which never waits on a download when there's a copy here: it's used
+    /// straight away, and when it was built over a week ago the tag is pulled again in
+    /// the background, for the next start.
+    InBackground,
+}
+
+/// How old a copy may be before a start looks for a newer one.
+const STALE_AFTER: chrono::TimeDelta = chrono::TimeDelta::days(7);
+/// How often a start looks again for an image that stays old (one nobody rebuilds).
+const RECHECK_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Pulls `image` when `pull` says, reporting progress in words. With a `platform`
+/// (`linux/amd64`), that build is pulled, even over another build already here;
+/// without one, it checks first that the image has a build for this CPU. Retries a
+/// pull that breaks off. An image pinned by digest is never pulled again.
 pub async fn ensure_image(
     docker: &Docker,
     image: &str,
     platform: Option<&str>,
+    pull_when: Pull,
     mut say: impl FnMut(String),
 ) -> Result<()> {
     let image = &canonical_image(image);
+    let pinned = image.contains('@');
     // With containerd's image store, an image holding several builds inspects as the
     // native one even when the wanted build is there too: then the pull below only
     // checks the registry, and when that fails (offline) the image here is used.
-    let mut here = false;
+    let mut here = None;
     if let Ok(local) = docker
         .inspect_image(
             image,
@@ -92,29 +115,51 @@ pub async fn ensure_image(
         let wanted = platform.and_then(|p| p.split('/').nth(1));
         let have = local.architecture.as_deref().map(normalize_arch);
         if wanted.is_none_or(|w| have.as_deref() == Some(w)) {
-            return Ok(());
+            match pull_when {
+                _ if pinned => return Ok(()),
+                Pull::IfMissing => return Ok(()),
+                Pull::InBackground => {
+                    if is_stale(local.created.as_deref(), chrono::Utc::now())
+                        && due_for_recheck(image)
+                    {
+                        refresh_in_background(docker.clone(), image.clone(), platform);
+                    }
+                    return Ok(());
+                }
+                Pull::Always => {}
+            }
         }
-        here = true;
+        here = Some(local.id.unwrap_or_default());
     }
     let platform = match platform {
         Some(platform) => {
-            if !here {
+            if here.is_none() {
                 say(format!(
                     "{image} runs as {platform} under emulation on this computer, which is slower."
                 ));
             }
             Some(platform.to_string())
         }
+        // It's here and runs: only its newer build is wanted.
+        None if here.is_some() => None,
         None => check_platform(docker, image, &mut say).await?,
     };
-    if !here {
+    if here.is_none() {
         say(format!("Downloading {image}…"));
     }
     let mut attempt = 1;
     loop {
         match pull(docker, image, platform.as_deref(), &mut say).await {
-            Ok(()) => return Ok(()),
-            Err(_) if here => return Ok(()),
+            Ok(()) => {
+                if let Some(old) = &here {
+                    forget_old_build(docker, image, old).await;
+                }
+                return Ok(());
+            }
+            Err(e) if here.is_some() => {
+                tracing::info!("using the copy of {image} here: {e}");
+                return Ok(());
+            }
             Err(e) if attempt < PULL_ATTEMPTS && retryable(&e) => {
                 say(format!("Downloading {image} failed ({e}); trying again…"));
                 tokio::time::sleep(Duration::from_secs(3 * u64::from(attempt))).await;
@@ -122,6 +167,84 @@ pub async fn ensure_image(
             }
             Err(e) => return Err(Error::Other(format!("couldn't download {image}: {e}"))),
         }
+    }
+}
+
+/// Whether an image built at `created` (Docker's RFC 3339 time) is over a week old.
+/// An image whose age is unknown is left alone.
+pub(super) fn is_stale(created: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> bool {
+    created
+        .and_then(|c| chrono::DateTime::parse_from_rfc3339(c).ok())
+        .is_some_and(|built| now.signed_duration_since(built) > STALE_AFTER)
+}
+
+/// Whether a start should look for a newer `image`: once a day at most, so an image
+/// nobody rebuilds doesn't ask the registry at every start.
+fn due_for_recheck(image: &str) -> bool {
+    static CHECKED: std::sync::Mutex<Option<HashMap<String, Instant>>> =
+        std::sync::Mutex::new(None);
+    let mut checked = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    let checked = checked.get_or_insert_with(HashMap::new);
+    if checked
+        .get(image)
+        .is_some_and(|at| at.elapsed() < RECHECK_AFTER)
+    {
+        return false;
+    }
+    checked.insert(image.to_string(), Instant::now());
+    true
+}
+
+/// Pulls `image` again without holding up the start; the next start uses it.
+fn refresh_in_background(docker: Docker, image: String, platform: Option<&str>) {
+    let platform = platform.map(str::to_string);
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    rt.spawn(async move {
+        let old = docker
+            .inspect_image(
+                &image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+            .ok()
+            .and_then(|i| i.id);
+        match pull(&docker, &image, platform.as_deref(), &mut |_| {}).await {
+            Ok(()) => {
+                if let Some(old) = old {
+                    forget_old_build(&docker, &image, &old).await;
+                }
+            }
+            Err(e) => tracing::info!("couldn't look for a newer {image}: {e}"),
+        }
+    });
+}
+
+/// After a pull brought a newer build of `image`, removes the build it replaced
+/// (`old`, an image id) so old builds don't pile up. One a container still uses stays.
+async fn forget_old_build(docker: &Docker, image: &str, old: &str) {
+    let new = docker
+        .inspect_image(
+            image,
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
+        .await
+        .ok()
+        .and_then(|i| i.id);
+    if old.is_empty() || new.as_deref().is_none_or(|new| new == old) {
+        return;
+    }
+    if docker
+        .remove_image(
+            old,
+            None::<bollard::query_parameters::RemoveImageOptions>,
+            None,
+        )
+        .await
+        .is_ok()
+    {
+        tracing::info!("removed the older build of {image}");
     }
 }
 
