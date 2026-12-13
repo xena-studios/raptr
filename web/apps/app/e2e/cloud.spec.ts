@@ -63,7 +63,9 @@ test("sign in, and a Cloud machine's servers come through end to end", async ({ 
   await expect(box.getByText("Connected")).toBeAttached();
   await box.getByText("Friends SMP").click();
   await page.waitForURL(/#\/m\/mch_fakefriendsbox\/servers\/friends\/console/);
-  await expect(page.getByRole("heading", { name: "Friends SMP" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Friends SMP", exact: true }),
+  ).toBeVisible();
   // Its files, read through the sealed session.
   await page
     .getByRole("navigation", { name: "Server" })
@@ -177,7 +179,9 @@ test.describe("the web app", () => {
     await expect(nav.getByText("Survival SMP")).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Databases" })).toHaveCount(0);
     await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-    await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
+    await expect(
+      page.getByRole("main").getByRole("heading", { name: "Machines", exact: true }),
+    ).toBeVisible();
     const card = page.getByRole("listitem").filter({ hasText: "friends-box" });
     await expect(card.getByText("Friends SMP")).toBeVisible();
     await expect(nav.getByRole("region", { name: "friends-box" })).toBeVisible();
@@ -191,7 +195,9 @@ test.describe("the web app", () => {
     await page.getByRole("button", { name: "Sign in with a passkey" }).click();
     await expect(page.getByLabel("Code")).toHaveValue("WXYZ-2345");
     await page.getByRole("button", { name: "Add machine" }).click();
-    await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
+    await expect(
+      page.getByRole("main").getByRole("heading", { name: "Machines", exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole("listitem").filter({ hasText: "adas-pc" })).toBeVisible();
     expect(errors).toEqual([]);
   });
@@ -224,7 +230,9 @@ test.describe("on a phone", () => {
   test("the sidebar is a drawer, and a server's page fits", async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto("/?web&cloud#/");
-    await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
+    await expect(
+      page.getByRole("main").getByRole("heading", { name: "Machines", exact: true }),
+    ).toBeVisible();
     await fits(page);
     // The sidebar starts closed; the toggle opens it over the screen.
     const nav = page.getByRole("navigation", { name: "Servers" });
@@ -234,7 +242,9 @@ test.describe("on a phone", () => {
     await nav.getByRole("region", { name: "friends-box" }).getByText("Friends SMP").click();
     // Going somewhere closes it.
     await expect(nav).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Friends SMP" })).toBeVisible();
+    await expect(
+      page.getByRole("main").getByRole("heading", { level: 1, name: "Friends SMP", exact: true }),
+    ).toBeVisible();
     await fits(page);
     // The tabs scroll sideways rather than widening the page.
     await page

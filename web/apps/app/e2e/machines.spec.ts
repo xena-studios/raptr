@@ -51,7 +51,9 @@ test("add a machine from Settings, and browse its servers", async ({ page }) => 
   // Its server opens under the machine's address, with its own data.
   await box.getByText("Network Lobby").click();
   await page.waitForURL(/#\/m\/box\/servers\/lobby\/console/);
-  await expect(page.getByRole("heading", { name: "Network Lobby" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Network Lobby", exact: true }),
+  ).toBeVisible();
   // Tabs stay on the machine.
   await page
     .getByRole("navigation", { name: "Server" })
@@ -65,7 +67,9 @@ test("add a machine from Settings, and browse its servers", async ({ page }) => 
 test("things that need this computer are hidden on another machine", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/?machines#/m/box/servers/lobby/files");
-  await expect(page.getByRole("heading", { name: "Network Lobby" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Network Lobby", exact: true }),
+  ).toBeVisible();
   // No "open the folder here" menu in the header.
   await expect(page.getByRole("button", { name: "Open the server's folder" })).toHaveCount(0);
   // A file's menu: no editor, Finder or terminal; Download instead of Save a copy.
@@ -85,7 +89,9 @@ test("things that need this computer are hidden on another machine", async ({ pa
 test("upload a file to another machine's server, with progress", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/?machines#/m/box/servers/lobby/files");
-  await expect(page.getByRole("heading", { name: "Network Lobby" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Network Lobby", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "New", exact: true }).click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "Upload files…" }).click();
@@ -98,7 +104,9 @@ test("upload a file to another machine's server, with progress", async ({ page }
   await expect(page.getByText("notes.txt").first()).toBeVisible();
   // It's on box, not here.
   await page.goto("/?machines#/servers/smp/files");
-  await expect(page.getByRole("heading", { name: "Survival SMP" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Survival SMP", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("notes.txt")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -132,7 +140,9 @@ test("a machine without Raptr offers to install it", async ({ page }) => {
 test("an offline machine keeps its servers, greyed, and reconnects", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/?machines#/m/box/servers/lobby/console");
-  await expect(page.getByRole("heading", { name: "Network Lobby" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Network Lobby", exact: true }),
+  ).toBeVisible();
   await page.evaluate(() =>
     (
       globalThis as unknown as {
@@ -147,7 +157,9 @@ test("an offline machine keeps its servers, greyed, and reconnects", async ({ pa
   await expect(box.getByText("Network Lobby")).toBeVisible();
   await expect(box.getByText("Reconnecting…")).toBeVisible();
   // Still the page, not an error.
-  await expect(page.getByRole("heading", { name: "Network Lobby" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Network Lobby", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Reconnect now" }).click();
   await expect(page.getByText("can't be reached right now")).toBeHidden();
   expect(errors).toEqual([]);
@@ -185,7 +197,9 @@ test("make a server on another machine", async ({ page }) => {
   await expect(picker.getByRole("button", { name: "box" })).toHaveAttribute("aria-pressed", "true");
   // Importing on a machine elsewhere means uploading an archive.
   await page.getByRole("button", { name: "Import" }).click();
-  await expect(page.getByRole("heading", { name: "Upload a server (.zip)" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Upload a server (.zip)", exact: true }),
+  ).toBeVisible();
   await expect(page).toHaveURL(/machine=box/);
   expect(errors).toEqual([]);
 });
@@ -201,7 +215,9 @@ test("another machine's databases are its own, without local-only tools", async 
   await page.getByRole("menuitem", { name: "Databases" }).click();
   await page.waitForURL(/#\/m\/box\/databases$/);
   // A database made on box's host is on box, not here.
-  await expect(page.getByRole("heading", { name: "Databases", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Databases", exact: true }),
+  ).toBeVisible();
   // Its links stay on box.
   await page.getByRole("main").locator('a[href*="/m/box/databases/"]').first().click();
   await page.waitForURL(/#\/m\/box\/databases\/mariadb$/);
@@ -228,7 +244,9 @@ test("another machine's databases are its own, without local-only tools", async 
 test("a server deleted on another machine leaves its open page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/?machines#/m/box/servers/creative/console");
-  await expect(page.getByRole("heading", { name: "Creative World" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Creative World", exact: true }),
+  ).toBeVisible();
   // Deleted there (from its own command line, say).
   await page.evaluate(() =>
     (

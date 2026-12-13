@@ -11,10 +11,44 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
+/**
+ * Opens one of Survival SMP's pages once it has settled. The fake engine is still starting
+ * it when a page opens; once it runs, a banner (an update is ready) comes in above the tab
+ * and moves everything under it down. Playwright checks what's under the pointer only at
+ * the press, so a click whose press and release straddle that move lands on whatever is
+ * there by the release (another row, or nothing), and the flow goes on as if it worked.
+ */
+async function openSmp(page: Page, path: string) {
+  await page.goto(`/#/servers/smp/${path}`);
+  await expect(page.getByRole("main").getByText(/^An update for .+ is ready\./)).toBeVisible({
+    timeout: 10_000,
+  });
+}
+
+/**
+ * The open file's lines in the editor, once Monaco shows them. Monaco is a multi-megabyte
+ * chunk loaded the first time a page opens a file: the dev server builds it and the
+ * browser compiles it then, which on a busy machine (CI, or many workers) takes longer
+ * than an assertion's usual 5 s. So wait for the editor itself, not for what's in it.
+ */
+async function editorLines(page: Page) {
+  const lines = page.locator(".monaco-editor .view-lines");
+  await expect(lines).toHaveText(/\S/, { timeout: 15_000 });
+  return lines;
+}
+
+/** Opens a file from the folder's list, and waits for the editor. */
+async function openFile(page: Page, name: string) {
+  await page.getByRole("grid").getByText(name, { exact: true }).click();
+  return editorLines(page);
+}
+
 test("the overview lists the servers", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/");
-  await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Servers", exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Servers" }).getByText("Survival SMP"),
   ).toBeVisible();
@@ -71,7 +105,9 @@ test("hide the sidebar, and go back and forward", async ({ page }) => {
   await nav.getByText("Vikings").click();
   await page.waitForURL(/servers\/valheim/);
   await page.getByRole("button", { name: "Back" }).click();
-  await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Servers", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Forward" }).click();
   await page.waitForURL(/servers\/valheim/);
   await expect(page.getByRole("button", { name: "Forward" })).toBeDisabled();
@@ -107,7 +143,10 @@ test("make a server from the library", async ({ page }) => {
   await page.getByRole("checkbox").last().click();
   await make.click();
   await page.waitForURL(/servers\/weekend\/console/);
-  await expect(page.getByRole("heading", { name: "Weekend" })).toBeVisible();
+  // In the page, not the "Weekend is installing" toast (a heading too).
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: "Weekend", exact: true }),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -122,7 +161,9 @@ test("a game's yes/no settings are switches when making a server", async ({ page
 
 test("ready-made setups include other games", async ({ page }) => {
   await page.goto("/#/new");
-  await expect(page.getByRole("heading", { name: "Ready-made" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Ready-made", exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: /^Valheim with friends/ })).toBeVisible();
   await page.getByRole("button", { name: /^Valheim with friends/ }).click();
   await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(
@@ -159,12 +200,13 @@ test("another game's worlds: switch, make and delete", async ({ page }) => {
 
 test("start and stop from the server page", async ({ page }) => {
   await page.goto("/#/servers/valheim/console");
-  // The sidebar says the state too, so look in the server's header.
+  // The sidebar says the state too, and the console has a Start button of its own once it
+  // loads: use the server's header.
   const header = page.getByRole("main").locator("header").first();
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await header.getByRole("button", { name: "Start", exact: true }).click();
   await expect(header.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
   // Nobody's playing, so it stops without asking.
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await header.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(header.getByText("Stopped", { exact: true })).toBeVisible({ timeout: 10_000 });
 });
 
@@ -198,7 +240,7 @@ test("a game without console commands says so", async ({ page }) => {
 });
 
 test("save a schedule", async ({ page }) => {
-  await page.goto("/#/servers/smp/schedules");
+  await openSmp(page, "schedules");
   await page.getByRole("button", { name: /New schedule/ }).click();
   await page.getByRole("button", { name: /Start from scratch/ }).click();
   await page.getByLabel("Name").fill("Hourly backup");
@@ -224,7 +266,7 @@ test("schedules: start from a ready-made one, cron, and an event", async ({ page
   await expect(page.getByRole("region", { name: "The week ahead" })).toBeVisible();
 
   // A cron timing: a wrong one says so, an example fixes it and shows the next runs.
-  await page.goto("/#/servers/smp/schedules");
+  await openSmp(page, "schedules");
   await page.getByRole("button", { name: /New schedule/ }).click();
   await page.getByRole("button", { name: /Restart every night/ }).click();
   await page.getByRole("button", { name: "Cron", exact: true }).click();
@@ -254,7 +296,7 @@ test("schedules: start from a ready-made one, cron, and an event", async ({ page
 });
 
 test("change an existing schedule", async ({ page }) => {
-  await page.goto("/#/servers/smp/schedules");
+  await openSmp(page, "schedules");
   await page.getByRole("button", { name: /^Nightly restart/ }).click();
   await page.getByLabel("Name").fill("Nightly restart at five");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -265,7 +307,7 @@ test("change an existing schedule", async ({ page }) => {
 
 test("add-ons: browse, read a page, install", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/addons");
+  await openSmp(page, "addons");
   // Installed, with its icon and an update waiting.
   const essentials = page.getByRole("listitem").filter({ hasText: "EssentialsX" }).first();
   await expect(essentials.locator("img")).toBeVisible();
@@ -278,8 +320,12 @@ test("add-ons: browse, read a page, install", async ({ page }) => {
 
   // Its page: the description, safely; the gallery; the versions.
   await page.getByRole("link", { name: "LuckPerms" }).click();
-  await expect(page.getByRole("heading", { name: "LuckPerms", level: 1 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Permissions, made simple" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "LuckPerms", level: 1, exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Permissions, made simple" }),
+  ).toBeVisible();
   await expect(page.getByRole("cell", { name: "Opens the web editor" })).toBeVisible();
   expect(
     await page.evaluate(() => (window as { __addonScriptRan?: boolean }).__addonScriptRan),
@@ -304,7 +350,7 @@ test("add-ons: browse, read a page, install", async ({ page }) => {
 test("add-ons: what one needs comes with it, and one that doesn't fit says so", async ({
   page,
 }) => {
-  await page.goto("/#/servers/smp/addons/essentialsx-chat?kind=plugin");
+  await openSmp(page, "addons/essentialsx-chat?kind=plugin");
   await expect(page.getByText("Needs", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /EssentialsX installed/ })).toBeVisible();
   await page.getByRole("button", { name: "Install plugin" }).click();
@@ -312,7 +358,7 @@ test("add-ons: what one needs comes with it, and one that doesn't fit says so", 
     page.getByText(/EssentialsX Chat installed.*It loads at the next start\./),
   ).toBeVisible();
 
-  await page.goto("/#/servers/smp/addons/classic-map");
+  await openSmp(page, "addons/classic-map");
   await expect(page.getByText("No version fits this server's game version.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Install", exact: true })).toBeDisabled();
 });
@@ -320,7 +366,7 @@ test("add-ons: what one needs comes with it, and one that doesn't fit says so", 
 test("settings: memory advice, a taken port, the list message, a group", async ({ page }) => {
   const errors = watchErrors(page);
   // Game settings need the server stopped.
-  await page.goto("/#/servers/smp/settings");
+  await openSmp(page, "settings");
   await expect(page.getByText("Stop the server to change these.")).toBeVisible();
   // Once people are playing, stopping asks first.
   await expect(
@@ -374,10 +420,14 @@ test("settings: memory advice, a taken port, the list message, a group", async (
 });
 
 test("edit and save a file", async ({ page }) => {
-  await page.goto("/#/servers/smp/files");
-  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
-  await page.locator(".monaco-editor .view-lines").click();
-  await page.keyboard.type("# edited\n");
+  await openSmp(page, "files");
+  const lines = await openFile(page, "server.properties");
+  await lines.click();
+  // A line of its own, with Enter before the text: Enter after it would take whatever
+  // word Monaco suggests by then.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("# edited");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Saved server.properties")).toBeVisible();
 });
@@ -402,9 +452,8 @@ test("files: last time's changes come back, unsaved until looked at, and can be 
   const errors = watchErrors(page);
   // Based on the file as it is (the fake engine's files date from 2026-12-07 10:00).
   await seedDraft(page, "2026-12-07T10:00:00.000Z");
-  await page.goto("/#/servers/smp/files");
-  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
-  const lines = page.locator(".monaco-editor .view-lines");
+  await openSmp(page, "files");
+  const lines = await openFile(page, "server.properties");
   await expect(page.getByText("Your unsaved changes from last time are back.")).toBeVisible();
   await expect(lines).toContainText("Old draft");
   await expect(page.getByText(/changed on disk/)).toHaveCount(0);
@@ -418,7 +467,7 @@ test("files: last time's changes come back, unsaved until looked at, and can be 
   await expect(lines).toContainText("accepts-transfers=false");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Close the file" }).click();
-  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
+  await openFile(page, "server.properties");
   await expect(lines).toContainText("accepts-transfers=false");
   await expect(page.getByText("Your unsaved changes from last time are back.")).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -427,9 +476,8 @@ test("files: last time's changes come back, unsaved until looked at, and can be 
 test("files: the last keys typed are kept when the page changes straight away", async ({
   page,
 }) => {
-  await page.goto("/#/servers/smp/files");
-  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
-  await page.locator(".monaco-editor .view-lines").click();
+  await openSmp(page, "files");
+  await (await openFile(page, "server.properties")).click();
   // On a line of its own, and no Enter after it: Enter would take whatever word Monaco
   // suggests by then (on a slow machine "now" became "network").
   await page.keyboard.press("End");
@@ -438,29 +486,29 @@ test("files: the last keys typed are kept when the page changes straight away", 
   await page.getByRole("link", { name: "Console" }).click();
   await expect(page.locator(".xterm")).toBeVisible();
   await page.getByRole("link", { name: "Files" }).click();
-  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
+  const lines = await openFile(page, "server.properties");
   await expect(page.getByText("Your unsaved changes from last time are back.")).toBeVisible();
-  await expect(page.locator(".monaco-editor .view-lines")).toContainText("# typed just now");
+  await expect(lines).toContainText("# typed just now");
 });
 
 test("files: last time's changes to a file that changed since are a conflict", async ({ page }) => {
   // Based on an older version of the file.
   await seedDraft(page, "2026-12-01T10:00:00.000Z");
-  await page.goto("/#/servers/smp/files");
-  await page.getByRole("grid").getByText("server.properties", { exact: true }).click();
+  await openSmp(page, "files");
+  const lines = await openFile(page, "server.properties");
   await expect(page.getByText("Your unsaved changes from last time are back.")).toBeVisible();
   await expect(page.getByText(/changed on disk since these changes were made/)).toBeVisible();
   // Saving by hand doesn't overwrite the newer file either.
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved server.properties")).toHaveCount(0);
   await page.getByRole("button", { name: "Load theirs" }).click();
-  await expect(page.locator(".monaco-editor .view-lines")).not.toContainText("Old draft");
+  await expect(lines).not.toContainText("Old draft");
   await expect(page.getByText(/changed on disk/)).toHaveCount(0);
 });
 
 test("files: preview an image, download from a link, check an SFTP host", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/files");
+  await openSmp(page, "files");
   const grid = page.getByRole("grid");
 
   await grid.getByText("server-icon.png", { exact: true }).click();
@@ -486,9 +534,8 @@ test("files: preview an image, download from a link, check an SFTP host", async 
 });
 
 test("editing keeps what was saved: save twice, reopen, both are there", async ({ page }) => {
-  await page.goto("/#/servers/smp/files");
-  await page.getByRole("grid").getByText("bukkit.yml", { exact: true }).click();
-  const lines = page.locator(".monaco-editor .view-lines");
+  await openSmp(page, "files");
+  const lines = await openFile(page, "bukkit.yml");
   await lines.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("\n# first");
@@ -502,7 +549,7 @@ test("editing keeps what was saved: save twice, reopen, both are there", async (
   await expect(lines).toContainText("# second");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Close the file" }).click();
-  await page.getByRole("grid").getByText("bukkit.yml", { exact: true }).click();
+  await openFile(page, "bukkit.yml");
   await expect(lines).toContainText("# first");
   await expect(lines).toContainText("# second");
 });
@@ -511,7 +558,7 @@ test("backups: back up with a note, see it copied, browse it, delete it here onl
   page,
 }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/backups");
+  await openSmp(page, "backups");
   await page.getByRole("button", { name: "More ways to back up" }).click();
   await page.getByRole("menuitem", { name: "Back up with a note…" }).click();
   await page.getByLabel("Note", { exact: true }).fill("Before the big build");
@@ -544,7 +591,7 @@ test("backups: back up with a note, see it copied, browse it, delete it here onl
 
 test("backups: add a destination, which checks it first, and copy to it", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/backups");
+  await openSmp(page, "backups");
   await page.getByRole("button", { name: /Add a destination/ }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: /Cloudflare R2/ }).click();
@@ -570,7 +617,7 @@ test("backups: add a destination, which checks it first, and copy to it", async 
 
 test("players: add someone, find them, ban and unban", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/players");
+  await openSmp(page, "players");
   await page.getByRole("button", { name: "Add a player" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Herobrine");
   await page.getByText("Make them an operator").click();
@@ -597,8 +644,10 @@ test("players: add someone, find them, ban and unban", async ({ page }) => {
 
 test("worlds: pick a play style, change a world setting", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/worlds");
-  await expect(page.getByRole("heading", { name: "world", exact: true })).toBeVisible();
+  await openSmp(page, "worlds");
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "world", exact: true }),
+  ).toBeVisible();
   const peaceful = page.getByRole("button", { name: /Peaceful/ });
   await peaceful.click();
   await expect(peaceful).toHaveAttribute("aria-pressed", "true");
@@ -614,7 +663,7 @@ test("worlds: pick a play style, change a world setting", async ({ page }) => {
 
 test("config: answer the optimizer, adjust its plan, apply it", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/config");
+  await openSmp(page, "config");
   await page.getByRole("button", { name: "Tune it" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: /^Survival/ }).click();
@@ -631,17 +680,19 @@ test("config: answer the optimizer, adjust its plan, apply it", async ({ page })
   await dialog.getByRole("checkbox", { name: "Change Faster explosions" }).click();
   await dialog.getByRole("button", { name: /^Apply \d+ changes$/ }).click();
   await expect(page.getByText("Tuned", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /Tuned for survival/ })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: /Tuned for survival/ }),
+  ).toBeVisible();
 
   // The files say so.
   await page.getByRole("link", { name: /spigot\.yml/ }).click();
-  await expect(page.locator(".monaco-editor")).toContainText("mob-spawn-range: 6");
+  await expect(await editorLines(page)).toContainText("mob-spawn-range: 6");
   expect(errors).toEqual([]);
 });
 
 test("config: edit a setting, open a config file", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/config");
+  await openSmp(page, "config");
   await page.getByLabel("Find a setting").fill("most players");
   await page.getByLabel("Most players at once").fill("12");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -650,13 +701,13 @@ test("config: edit a setting, open a config file", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Restart now" })).toBeVisible();
   await page.getByRole("link", { name: /bukkit\.yml/ }).click();
   await expect(page).toHaveURL(/\/files$/);
-  await expect(page.locator(".monaco-editor")).toContainText("spawn-limits");
+  await expect(await editorLines(page)).toContainText("spawn-limits");
   expect(errors).toEqual([]);
 });
 
 test("network: check the connection, fix it, set a domain", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/network");
+  await openSmp(page, "network");
   await expect(page.getByText("People join with")).toBeVisible();
   await expect(
     page.getByRole("main").locator("header").first().getByText("Running", { exact: true }),
@@ -692,7 +743,7 @@ test("network: a taken port suggests a free one", async ({ page }) => {
 
 test("activity: the week, folded repeats, a crash's details, search", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/activity");
+  await openSmp(page, "activity");
   await expect(page.getByText("Uptime", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Crashed: ran out of memory/ })).toBeVisible();
   await expect(page.getByText("Java heap space")).toBeVisible();
@@ -712,7 +763,9 @@ test("activity: the week, folded repeats, a crash's details, search", async ({ p
 test("databases: the host, its databases and settings", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/databases");
-  await expect(page.getByRole("heading", { name: "Databases", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Databases", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(/MariaDB 11\.4 · port 13306 on this computer/)).toBeVisible();
   await page
     .getByRole("main")
@@ -726,7 +779,7 @@ test("databases: the host, its databases and settings", async ({ page }) => {
 });
 
 test("databases: a server's linked database, with its variables", async ({ page }) => {
-  await page.goto("/#/servers/smp/databases");
+  await openSmp(page, "databases");
   const card = page
     .getByRole("listitem")
     .filter({ has: page.getByRole("button", { name: "Unlink smp_luckperms" }) });
@@ -737,7 +790,7 @@ test("databases: a server's linked database, with its variables", async ({ page 
 });
 
 test("databases: make one from a server, and show its password", async ({ page }) => {
-  await page.goto("/#/servers/smp/databases");
+  await openSmp(page, "databases");
   const name = page.getByRole("textbox", { name: "New database's name" });
   // The first installed plugin without a database of its own.
   await expect(name).toHaveValue("coreprotect");
@@ -754,7 +807,7 @@ test("databases: make one from a server, and show its password", async ({ page }
 
 test("databases: make a PostgreSQL one and a Valkey one from a server", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/databases");
+  await openSmp(page, "databases");
   const name = page.getByRole("textbox", { name: "New database's name" });
   const engine = page.getByRole("combobox", { name: "Engine" });
 
@@ -790,16 +843,20 @@ test("databases: make a PostgreSQL one and a Valkey one from a server", async ({
     .getByRole("main")
     .getByRole("link", { name: /^Valkey smp_cache/ })
     .click();
-  await expect(page.getByRole("heading", { name: "Database", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Database", exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "New database", exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
 test("databases: browse a table and edit a row by its primary key", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/databases");
+  await openSmp(page, "databases");
   await page.getByRole("button", { name: "Browse smp_luckperms" }).click();
-  await expect(page.getByRole("heading", { name: /smp_luckperms/ })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: /smp_luckperms/ }),
+  ).toBeVisible();
   const tables = page.getByRole("list", { name: "Tables" });
   await tables.getByRole("button", { name: /luckperms_players/ }).click();
   const grid = page.getByRole("table", { name: "Rows of luckperms_players" });
@@ -890,7 +947,7 @@ test("databases: a read-only user, and browsing as it", async ({ page }) => {
 
 test("databases: a Valkey database's keys", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/databases");
+  await openSmp(page, "databases");
   await page.getByRole("combobox", { name: "Engine" }).selectOption("valkey");
   await page.getByRole("textbox", { name: "New database's name" }).fill("cache");
   await page.getByRole("button", { name: "New database", exact: true }).click();
@@ -967,7 +1024,7 @@ test("databases: update a host, move one to a newer version and go back", async 
   await expect(page.getByText(/Stop Survival SMP first.*move it to/).first()).toBeVisible();
 
   // With the SMP stopped, the update goes through.
-  await page.goto("/#/servers/smp/console");
+  await openSmp(page, "console");
   const header = page.getByRole("main").locator("header").first();
   await expect(header.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
   await header.getByRole("button", { name: "Stop", exact: true }).click();
@@ -1014,7 +1071,7 @@ test("databases: update a host, move one to a newer version and go back", async 
 });
 
 test("databases: use one for CoreProtect, whose old data stays", async ({ page }) => {
-  await page.goto("/#/servers/smp/databases");
+  await openSmp(page, "databases");
   const plugins = page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Use for a plugin" }) });
@@ -1045,7 +1102,7 @@ test("databases: use one for CoreProtect, whose old data stays", async ({ page }
 
 test("databases: make a MySQL one and use it for a plugin that works with it", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/databases");
+  await openSmp(page, "databases");
   const plugins = page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Use for a plugin" }) });
@@ -1121,7 +1178,7 @@ test("databases: make a MySQL one and use it for a plugin that works with it", a
 
 test("backups: restore one with its database, or without it", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/backups");
+  await openSmp(page, "backups");
   // Restoring needs the server stopped (asking first if people are playing).
   const header = page.getByRole("main").locator("header").first();
   await expect(header.getByText("Running", { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -1160,7 +1217,7 @@ test("backups: restore one with its database, or without it", async ({ page }) =
   await page.getByRole("combobox", { name: "Database" }).selectOption("mariadb/smp_luckperms");
   await page.getByRole("button", { name: "Link", exact: true }).click();
   await expect(page.getByRole("button", { name: "Unlink smp_luckperms" })).toBeVisible();
-  await page.goto("/#/servers/smp/backups");
+  await openSmp(page, "backups");
   await row.getByRole("button", { name: "Restore" }).click();
   dialog = page.getByRole("dialog", { name: "Restore this backup?" });
   await expect(dialog.getByText("Shared with Vikings")).toBeVisible();
@@ -1217,7 +1274,9 @@ test("databases: export, import (and stop one), and restore a database", async (
 test("databases: a host's health, live, its activity, alerts and checks", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/databases/mariadb");
-  await expect(page.getByRole("heading", { name: "Health" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Health", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Live while this page is open.")).toBeVisible();
   await expect(page.getByText(/^\d+ of 102$/)).toBeVisible();
   await expect(page.getByText(/^\d+ MB of 512 MB$/)).toBeVisible();
@@ -1473,7 +1532,7 @@ test("blueprints: use what another server on the same blueprint runs", async ({ 
   const errors = watchErrors(page);
   await linkAndSync(page, "valheim");
 
-  await page.goto("/#/servers/smp/settings");
+  await openSmp(page, "settings");
   const part = page.getByRole("region", { name: "Blueprint" });
   await expect(part.getByText("Use what Vikings runs")).toHaveCount(0);
   await part.getByRole("button", { name: "Link a blueprint" }).click();
@@ -1576,7 +1635,7 @@ test("blueprints: a network's servers share its LuckPerms database", async ({ pa
 
 test("blueprints: a server keeps its own database when its blueprint has one", async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto("/#/servers/smp/settings");
+  await openSmp(page, "settings");
   const part = page.getByRole("region", { name: "Blueprint" });
   await part.getByRole("button", { name: "Link a blueprint" }).click();
   const link = page.getByRole("dialog", { name: "Link a blueprint" });
