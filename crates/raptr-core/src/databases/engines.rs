@@ -198,30 +198,56 @@ const VALKEY_AOF_FILE: &str = "appendonly.aof";
 /// The container's command: the engine's server with `args` (its image's entrypoint
 /// starts it). Valkey's first makes its `dump.rdb` the base of its append-only file when
 /// it has none (a host from before Raptr turned it on) or [`VALKEY_LOAD_MARK`] asks for
-/// it, since with the file on, Valkey reads only it and would start empty. Then its
-/// entrypoint gives the data to its own user and starts it as that user.
+/// it, since with the file on, Valkey reads only it and would start empty
+/// ([`valkey_start_script`]). Then its entrypoint gives the data to its own user and
+/// starts it as that user.
 pub fn container_cmd(engine: DbEngine, args: Vec<String>) -> Vec<String> {
     match engine {
         DbEngine::Mariadb | DbEngine::Postgres => args,
         DbEngine::Valkey => {
-            let (dir, file) = (VALKEY_AOF_DIR, VALKEY_AOF_FILE);
-            let script = format!(
-                "set -e; cd {data}; \
-                 if [ -f {mark} ] || {{ [ ! -f {dir}/{file}.manifest ] && [ -f {dump} ]; }}; then \
-                 rm -rf {dir}.raptr && mkdir {dir}.raptr; \
-                 if [ -f {dump} ]; then cp {dump} {dir}.raptr/{file}.1.base.rdb && \
-                 printf 'file {file}.1.base.rdb seq 1 type b\\n' > {dir}.raptr/{file}.manifest; fi; \
-                 rm -rf {dir} && mv {dir}.raptr {dir} && rm -f {mark}; fi; \
-                 exec docker-entrypoint.sh valkey-server \"$@\"",
-                data = VALKEY.data_dir,
-                mark = VALKEY_LOAD_MARK,
-                dump = VALKEY_DUMP_FILE,
+            let script = valkey_start_script(
+                VALKEY.data_dir,
+                "exec docker-entrypoint.sh valkey-server \"$@\"",
             );
             let mut cmd = vec!["sh".to_string(), "-c".into(), script, "raptr".into()];
             cmd.extend(args);
             cmd
         }
     }
+}
+
+/// The shell script Valkey's container starts with (in `data`, then `then`). The new
+/// append-only folder is made beside the old one, checked (its base the same size as
+/// `dump.rdb`, its manifest there) and flushed to disk before it takes the old one's
+/// place; any step that fails stops the start with the old folder untouched, so Valkey
+/// never starts empty over data it had. A load asked for without a `dump.rdb` (or with
+/// an empty one) stops it too.
+pub fn valkey_start_script(data: &str, then: &str) -> String {
+    let (dir, file) = (VALKEY_AOF_DIR, VALKEY_AOF_FILE);
+    let (mark, dump) = (VALKEY_LOAD_MARK, VALKEY_DUMP_FILE);
+    let new = format!("{dir}.raptr");
+    let base = format!("{new}/{file}.1.base.rdb");
+    let manifest = format!("{new}/{file}.manifest");
+    format!(
+        "set -e\n\
+         fail() {{ echo \"raptr: $1, so Valkey isn't started (its data is as it was)\" >&2; exit 1; }}\n\
+         cd '{data}' || fail \"can't open {data}\"\n\
+         if [ -f {mark} ] || {{ [ ! -f {dir}/{file}.manifest ] && [ -f {dump} ]; }}; then\n\
+         [ -s {dump} ] || fail \"{dump} to load is missing or empty\"\n\
+         rm -rf {new} || fail \"can't remove {new}\"\n\
+         mkdir {new} || fail \"can't make {new}\"\n\
+         cp {dump} {base} || fail \"can't copy {dump}\"\n\
+         printf 'file {file}.1.base.rdb seq 1 type b\\n' > {manifest} || fail \"can't write the manifest\"\n\
+         [ -s {base} ] && [ -s {manifest} ] || fail \"the new append-only file is incomplete\"\n\
+         [ \"$(wc -c < {dump})\" = \"$(wc -c < {base})\" ] || fail \"the copy of {dump} is incomplete\"\n\
+         sync || fail \"can't flush to disk\"\n\
+         rm -rf {dir} || fail \"can't remove the old {dir}\"\n\
+         mv {new} {dir} || fail \"can't move {new} into place\"\n\
+         sync || fail \"can't flush to disk\"\n\
+         rm -f {mark} || fail \"can't remove {mark}\"\n\
+         fi\n\
+         {then}\n"
+    )
 }
 
 /// The environment for the container. `init` when the volume is new: then the admin's
@@ -1262,10 +1288,91 @@ mod tests {
         assert!(
             script.contains("[ ! -f appendonlydir/appendonly.aof.manifest ] && [ -f dump.rdb ]")
         );
-        assert!(script.contains("cp dump.rdb appendonlydir.raptr/appendonly.aof.1.base.rdb"));
-        assert!(script.contains("'file appendonly.aof.1.base.rdb seq 1 type b\\n'"));
         // Started by the image's entrypoint, so as its own user.
-        assert!(script.ends_with("exec docker-entrypoint.sh valkey-server \"$@\""));
+        assert!(script.ends_with("exec docker-entrypoint.sh valkey-server \"$@\"\n"));
+    }
+
+    /// Runs the start script in `dir` with `bin` first on the PATH; whether it got to
+    /// its end, and what it said.
+    #[cfg(unix)]
+    fn start_in(dir: &std::path::Path, bin: &std::path::Path) -> (bool, String) {
+        let script = valkey_start_script(&dir.to_string_lossy(), "echo started");
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = std::process::Command::new("sh")
+            .args(["-c", &script, "raptr"])
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success() && said.contains("started"), said)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn valkey_never_starts_empty_when_its_snapshot_cant_become_its_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, bin) = (tmp.path().join("data"), tmp.path().join("bin"));
+        std::fs::create_dir_all(dir.join("appendonlydir")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let old = dir.join("appendonlydir/appendonly.aof.manifest");
+        let old_text = "file old.rdb seq 1 type b\n";
+        std::fs::write(&old, old_text).unwrap();
+        std::fs::write(dir.join("dump.rdb"), b"REDIS0011 restored data").unwrap();
+        std::fs::write(dir.join(VALKEY_LOAD_MARK), "").unwrap();
+        // A cp that fails (a full disk): nothing changes, and it doesn't start.
+        let cp = bin.join("cp");
+        std::fs::write(
+            &cp,
+            "#!/bin/sh\necho 'cp: No space left on device' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&cp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (started, said) = start_in(&dir, &bin);
+        assert!(!started, "{said}");
+        assert!(said.contains("can't copy dump.rdb"), "{said}");
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), old_text);
+        assert!(dir.join(VALKEY_LOAD_MARK).exists());
+        // A cp that copies only part of it, and says it worked: the same.
+        std::fs::write(&cp, "#!/bin/sh\nprintf REDIS > \"$2\"\n").unwrap();
+        let (started, said) = start_in(&dir, &bin);
+        assert!(!started && said.contains("incomplete"), "{said}");
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), old_text);
+        // With a cp that works, the snapshot becomes the log's base.
+        std::fs::remove_file(&cp).unwrap();
+        let (started, said) = start_in(&dir, &bin);
+        assert!(started, "{said}");
+        assert_eq!(
+            std::fs::read(dir.join("appendonlydir/appendonly.aof.1.base.rdb")).unwrap(),
+            b"REDIS0011 restored data"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("appendonlydir/appendonly.aof.manifest")).unwrap(),
+            "file appendonly.aof.1.base.rdb seq 1 type b\n"
+        );
+        assert!(!dir.join(VALKEY_LOAD_MARK).exists());
+        assert!(!dir.join("appendonlydir.raptr").exists());
+        // Its log there: left alone, and it starts.
+        let (started, said) = start_in(&dir, &bin);
+        assert!(started, "{said}");
+        // A load asked for without a snapshot: it doesn't start, and the log stays.
+        std::fs::remove_file(dir.join("dump.rdb")).unwrap();
+        std::fs::write(dir.join(VALKEY_LOAD_MARK), "").unwrap();
+        let (started, said) = start_in(&dir, &bin);
+        assert!(!started && said.contains("missing or empty"), "{said}");
+        assert!(dir.join("appendonlydir/appendonly.aof.1.base.rdb").exists());
+        // A new host, with neither: it just starts.
+        let fresh = tmp.path().join("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        assert!(start_in(&fresh, &bin).0);
     }
 
     #[test]
