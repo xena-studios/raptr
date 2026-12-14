@@ -166,9 +166,8 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
   description={`Everything Raptr does: ${library.count} games and apps in the server library, first-class Minecraft, presets and imports, a crash explainer, safe updates, players and worlds, files, backups, schedules, Modrinth add-ons, sharing online through playit.gg, servers on your other machines over SSH, Raptr Cloud for the web and your phone, teams with roles, and AI tools (Claude Code, Codex, Gemini CLI, Cursor and more) through raptr mcp.`}
 >
   <section class="wrap pt-14 pb-10 sm:pt-20">
-    <p class="kicker">Features</p>
-    <h1 class="mt-4 max-w-3xl text-[clamp(2.2rem,5vw,3.5rem)] leading-[1.06] font-bold">Everything you need to run a server. Nothing you have to learn first.</h1>
-    <p class="mt-5 max-w-2xl text-lg text-text-muted">
+    <h1 class="h-page max-w-3xl">Everything you need to run a server. Nothing you have to learn first.</h1>
+    <p class="lede mt-5">
       Raptr does the fiddly parts for you: downloading the server, finding the right Java, writing the config, opening it up
       to friends. When you want more control, it's all there.
     </p>
@@ -203,9 +202,8 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
 
   <!-- Library -->
   <section id="library" class="wrap scroll-mt-20 py-12" aria-labelledby="library-title">
-    <p class="kicker">The server library</p>
-    <h2 id="library-title" class="mt-3 text-3xl font-bold sm:text-4xl">{library.count} games and apps</h2>
-    <p class="mt-4 max-w-2xl text-text-muted">
+    <h2 id="library-title" class="h-section">{library.count} games and apps</h2>
+    <p class="lede mt-5">
       Built-in recipes run natively on your computer: Minecraft, Terraria and popular Steam games. The rest of the library
       runs in Docker, with each game's own installer, exactly as Pterodactyl does it, so any Pterodactyl egg works too.
     </p>
@@ -217,7 +215,7 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
             <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 [&::-webkit-details-marker]:hidden">
               <span class="font-semibold">{g.title}</span>
               <span class="font-mono text-xs text-text-muted">
-                {g.entries.length} <span class="inline-block transition-transform group-open:rotate-90" aria-hidden="true">›</span>
+                {g.entries.length} <svg class="inline-block size-3 transition-transform group-open:rotate-90" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.75" stroke-linecap="square"></path></svg>
               </span>
             </summary>
             <ul class="columns-1 gap-6 border-t border-rule px-5 py-4 text-[0.9375rem] text-text-muted xs:columns-2 md:columns-3 lg:columns-4">
@@ -235,11 +233,10 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
   </section>
 
   <!-- Minecraft -->
-  <section id="minecraft" class="scroll-mt-20 border-y border-rule bg-sunken" aria-labelledby="minecraft-title">
+  <section id="minecraft" class="scroll-mt-20 border-t border-rule" aria-labelledby="minecraft-title">
     <div class="wrap grid gap-10 py-16 md:grid-cols-[1fr_1.3fr]">
       <div>
-        <p class="kicker">Minecraft, first-class</p>
-        <h2 id="minecraft-title" class="mt-3 text-3xl font-bold sm:text-4xl">Every flavour, no Java hunting.</h2>
+        <h2 id="minecraft-title" class="h-section">Every flavour, no Java hunting.</h2>
         <p class="mt-4 text-text-muted">
           Pick a type and a version; Raptr downloads the server and the Java it needs (Eclipse Temurin), accepts the EULA
           with you, and fills in the settings you care about: the world, the MOTD and the server icon. Switch types or
@@ -265,8 +262,8 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
       {
         sections.map((s) => (
           <article id={s.id} class="card scroll-mt-20 p-6 sm:p-7">
-            <p class="kicker">{s.kicker}</p>
-            <h2 class="mt-3 text-2xl font-bold">{s.title}</h2>
+            <h2 class="text-2xl font-bold">{s.kicker}</h2>
+            <p class="mt-1 font-medium text-text-muted">{s.title}</p>
             <ul class="mt-4 space-y-2.5 text-[0.9375rem] text-text-muted">
               {s.points.map((p) => (
                 <li class="flex gap-3">
@@ -279,8 +276,8 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
         ))
       }
       <article class="card p-6 sm:p-7">
-        <p class="kicker">Menu bar</p>
-        <h2 class="mt-3 text-2xl font-bold">Runs quietly in the background</h2>
+        <h2 class="text-2xl font-bold">Menu bar</h2>
+        <p class="mt-1 font-medium text-text-muted">Runs quietly in the background</p>
         <ul class="mt-4 space-y-2.5 text-[0.9375rem] text-text-muted">
           <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>A menu bar (macOS) or system tray (Windows) icon with every server's state.</span></li>
           <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Close the window and servers keep running; open Raptr at login if you like.</span></li>
@@ -293,10 +290,9 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
   </section>
 
   <!-- Share -->
-  <section id="share" class="scroll-mt-20 border-y border-rule bg-sunken" aria-labelledby="share-title">
+  <section id="share" class="scroll-mt-20 border-t border-rule" aria-labelledby="share-title">
     <div class="wrap py-16">
-      <p class="kicker">Share online</p>
-      <h2 id="share-title" class="mt-3 max-w-2xl text-3xl font-bold sm:text-4xl">Three ways for friends to join</h2>
+      <h2 id="share-title" class="h-section max-w-2xl">Three ways for friends to join</h2>
       <ol class="mt-8 grid gap-4 md:grid-cols-3">
         <li class="card p-6">
           <p class="font-mono text-xs text-accent">01 · SAME NETWORK</p>
@@ -323,14 +319,13 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
 
   <!-- Beyond this computer -->
   <section class="wrap py-16" aria-labelledby="beyond-title">
-    <p class="kicker">Beyond this computer</p>
-    <h2 id="beyond-title" class="mt-3 max-w-2xl text-3xl font-bold sm:text-4xl">Every machine you own, in one app</h2>
+    <h2 id="beyond-title" class="h-section max-w-2xl">Every machine you own, in one app</h2>
     <div class="mt-8 grid gap-4 md:grid-cols-3">
       {
         beyond.map((b) => (
           <article id={b.id} class="card flex scroll-mt-20 flex-col p-6 sm:p-7">
-            <p class="kicker">{b.kicker}</p>
-            <h3 class="mt-3 text-xl font-bold">{b.title}</h3>
+            <h3 class="text-xl font-bold">{b.kicker}</h3>
+            <p class="mt-1 font-medium text-text-muted">{b.title}</p>
             <ul class="mt-4 flex-1 space-y-2.5 text-[0.9375rem] text-text-muted">
               {b.points.map((p) => (
                 <li class="flex gap-3">
@@ -352,8 +347,7 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
   <section id="ai" class="wrap scroll-mt-20 py-16" aria-labelledby="ai-title">
     <div class="grid gap-10 md:grid-cols-2 md:items-start">
       <div>
-        <p class="kicker">AI tools</p>
-        <h2 id="ai-title" class="mt-3 text-3xl font-bold sm:text-4xl">Built to be driven by AI, safely.</h2>
+        <h2 id="ai-title" class="h-section">Built to be driven by AI, safely.</h2>
         <p class="mt-4 text-text-muted">
           <code class="font-mono text-[0.9em] text-text">raptr mcp</code> gives AI tools the same controls you have: list,
           make and import servers, start and stop them, read the console, send commands, edit files, install add-ons, take
@@ -386,8 +380,7 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
   <!-- Platforms -->
   <section id="everywhere" class="scroll-mt-20 border-t border-rule" aria-labelledby="platforms-title">
     <div class="wrap py-16">
-      <p class="kicker">Platforms</p>
-      <h2 id="platforms-title" class="mt-3 text-3xl font-bold sm:text-4xl">Mac, Windows, Linux, and headless</h2>
+      <h2 id="platforms-title" class="h-section">Mac, Windows, Linux, and headless</h2>
       <div class="mt-8 overflow-x-auto rounded-md border border-rule" tabindex="0" role="region" aria-label="What runs where">
         <table class="w-full min-w-[36rem] text-left text-[0.9375rem]">
           <caption class="sr-only">What runs where</caption>

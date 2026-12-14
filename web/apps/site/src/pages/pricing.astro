@@ -1,4 +1,5 @@
 ---
+import Check from "../components/Check.astro";
 import { latestRelease } from "../data/release";
 import Base from "../layouts/Base.astro";
 
@@ -25,9 +26,8 @@ const cloud = [
   description="Raptr is free and open source. Raptr Cloud, for the web and phone app and teams, comes with Raptr 0.1, with no paid plans."
 >
   <section class="wrap pt-14 pb-10 sm:pt-20">
-    <p class="kicker">Pricing</p>
-    <h1 class="mt-4 max-w-3xl text-[clamp(2.2rem,5vw,3.5rem)] leading-[1.06] font-bold">Raptr is free and open source.</h1>
-    <p class="mt-5 max-w-2xl text-lg text-text-muted">
+    <h1 class="h-page max-w-3xl">Raptr is free and open source.</h1>
+    <p class="lede mt-5">
       Raptr Cloud, for reaching your machines from a browser or your phone and working as a team, comes with Raptr 0.1. It has
       no paid plans.
     </p>
@@ -45,7 +45,7 @@ const cloud = [
           {
             free.map((f) => (
               <li class="flex gap-3">
-                <span class="mt-[0.55em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                <Check class="mt-1" />
                 <span>{f}</span>
               </li>
             ))
@@ -63,14 +63,14 @@ const cloud = [
           {
             cloud.map((f) => (
               <li class="flex gap-3">
-                <span class="mt-[0.55em] size-1.5 shrink-0 rounded-full bg-text-muted" aria-hidden="true" />
+                <Check class="mt-1" />
                 <span>{f}</span>
               </li>
             ))
           }
         </ul>
         <p class="mt-6 text-sm text-text-muted">
-          Planned for a later release: addresses of our own for sharing online, like
+          Planned for a later release: addresses of our own for sharing online, like{" "}
           <span class="font-mono text-text">yourserver.raptr.games</span>.
         </p>
         <a href="/docs/raptr-cloud/" class="btn mt-6 self-start">How it works</a>
@@ -79,7 +79,7 @@ const cloud = [
   </section>
 
   <section class="wrap py-16" aria-labelledby="faq-title">
-    <h2 id="faq-title" class="text-2xl font-bold">Questions</h2>
+    <h2 id="faq-title" class="text-3xl font-bold tracking-tight">Questions</h2>
     <dl class="mt-6 grid gap-8 md:grid-cols-2">
       <div>
         <dt class="font-semibold">Why is it free?</dt>
