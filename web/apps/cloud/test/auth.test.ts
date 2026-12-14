@@ -1,18 +1,19 @@
-// Accounts: passkey sign-up and sign-in, sessions, CSRF, CORS, passkeys, keys and health.
+// Accounts: email sign-up, passkey sign-in, sessions, CSRF, CORS, passkeys, keys and health.
 import { env, exports } from "cloudflare:workers";
 import { generateP256, rawPublic } from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
 import { Api, signUp } from "./helpers/api.ts";
+import { lastLink } from "./helpers/mailbox.ts";
 import { ORIGIN, Passkey } from "./helpers/passkey.ts";
 import vectors from "./vectors/e2e.json";
 
 describe("sign-up and sign-in", () => {
-  it("signs up with a passkey, makes a personal org, and starts a session", async () => {
+  it("signs up by email, makes a personal org, and starts a session", async () => {
     const ada = await signUp("Ada");
     expect(ada.api.cookie).toMatch(/^__Host-raptr_session=/);
     const me = await ada.api.get("/v1/me");
     expect(me.status).toBe(200);
-    expect(me.body.user).toMatchObject({ id: ada.userId, name: "Ada" });
+    expect(me.body.user).toMatchObject({ id: ada.userId, name: "Ada", email: ada.email });
     expect(me.body.org).toMatchObject({ name: "Ada", role: "owner" });
     expect(me.body.device_id).toBe(ada.deviceId);
     expect(me.body.passkeys).toHaveLength(1);
@@ -24,11 +25,9 @@ describe("sign-up and sign-in", () => {
 
   it("sets a Secure, HttpOnly, SameSite=Lax cookie", async () => {
     const api = new Api();
-    const passkey = await Passkey.create();
-    const opts = await api.post("/v1/auth/register/options", { name: "Cookie" });
-    const res = await api.post("/v1/auth/register/verify", {
-      flow_id: opts.body.flow_id,
-      response: await passkey.register(opts.body.options),
+    await api.post("/v1/auth/email/start", { email: "cookie@example.com" });
+    const res = await api.post("/v1/auth/email/verify", {
+      token: lastLink("cookie@example.com").token,
     });
     const cookie = res.headers.get("set-cookie") ?? "";
     expect(cookie).toContain("HttpOnly");
@@ -79,8 +78,8 @@ describe("sign-up and sign-in", () => {
     expect(again.body.error).toBe("webauthn_failed");
 
     const evil = await Passkey.create("https://evil.example");
-    const opts2 = await api.post("/v1/auth/register/options", { name: "Eve" });
-    const r2 = await api.post("/v1/auth/register/verify", {
+    const opts2 = await ada.api.post("/v1/auth/passkeys/options");
+    const r2 = await ada.api.post("/v1/auth/passkeys", {
       flow_id: opts2.body.flow_id,
       response: await evil.register(opts2.body.options),
     });
@@ -105,19 +104,19 @@ describe("sign-up and sign-in", () => {
     expect(r4.body.error).toBe("webauthn_failed");
   });
 
-  it("requires user verification, signing up and signing in", async () => {
+  it("requires user verification, adding a passkey and signing in", async () => {
     const api = new Api();
     const lazy = await Passkey.create();
     lazy.verified = false;
-    const opts = await api.post("/v1/auth/register/options", { name: "Lazy" });
+    const ada = await signUp();
+    const opts = await ada.api.post("/v1/auth/passkeys/options");
     expect(opts.body.options.authenticatorSelection.userVerification).toBe("required");
-    const r = await api.post("/v1/auth/register/verify", {
+    const r = await ada.api.post("/v1/auth/passkeys", {
       flow_id: opts.body.flow_id,
       response: await lazy.register(opts.body.options),
     });
     expect(r.body.error).toBe("webauthn_failed");
 
-    const ada = await signUp();
     ada.passkey.verified = false;
     const login = await api.post("/v1/auth/login/options");
     expect(login.body.options.userVerification).toBe("required");
@@ -150,7 +149,7 @@ describe("sign-up and sign-in", () => {
 });
 
 describe("passkeys", () => {
-  it("adds another passkey, signs in with it, and won't remove the last one", async () => {
+  it("adds another passkey, signs in with it, and asks before removing the last one", async () => {
     const ada = await signUp();
     const second = await Passkey.create();
     const opts = await ada.api.post("/v1/auth/passkeys/options");
@@ -163,7 +162,8 @@ describe("passkeys", () => {
       name: "Phone",
     });
     expect(added.status).toBe(200);
-    expect(added.body).toEqual({ id: second.id, name: "Phone" });
+    // Not the first second factor: no new recovery codes.
+    expect(added.body).toEqual({ id: second.id, name: "Phone", recovery_codes: null });
 
     const api = new Api();
     const login = await api.post("/v1/auth/login/options");
@@ -174,9 +174,20 @@ describe("passkeys", () => {
     expect(res.status).toBe(200);
 
     expect((await ada.api.del(`/v1/auth/passkeys/${ada.passkey.id}`)).status).toBe(200);
+    // The last one turns 2FA off: a fresh check first.
     const last = await ada.api.del(`/v1/auth/passkeys/${second.id}`);
-    expect(last.status).toBe(409);
-    expect(last.body.error).toBe("last_passkey");
+    expect(last.status).toBe(403);
+    expect(last.body.error).toBe("second_factor_required");
+    const re = await ada.api.post("/v1/auth/reauth/options");
+    const off = await ada.api.del(`/v1/auth/passkeys/${second.id}`, {
+      passkey: {
+        flow_id: re.body.flow_id,
+        response: await second.authenticate(re.body.options, ada.userId),
+      },
+    });
+    expect(off.body).toEqual({ ok: true, two_factor: false });
+    const me = await ada.api.get("/v1/me");
+    expect(me.body).toMatchObject({ passkeys: [], two_factor: false, recovery_codes_left: 0 });
     expect((await ada.api.del("/v1/auth/passkeys/nope")).status).toBe(404);
   });
 
@@ -222,7 +233,7 @@ describe("request hygiene", () => {
   it("refuses bodies that aren't small JSON objects", async () => {
     const api = new Api();
     expect((await api.req("POST", "/v1/pair/start", "[1]")).body.error).toBe("bad_request");
-    const big = await api.post("/v1/auth/register/options", { name: "x".repeat(70_000) });
+    const big = await api.post("/v1/auth/email/start", { name: "x".repeat(70_000) });
     expect(big.status).toBe(413);
   });
 

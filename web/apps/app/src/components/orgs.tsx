@@ -115,7 +115,7 @@ export function Organisations() {
         </summary>
         <div className="mt-3 flex flex-col gap-3">
           <p className="text-sm text-muted-foreground">
-            Share your machines with friends or staff. Each person signs in with their own passkey
+            Share your machines with friends or staff. Each person signs in with their own account
             and gets a role: an operator can start, stop and fix servers; a viewer can only watch.
           </p>
           <div className="flex flex-wrap gap-2">
@@ -136,7 +136,7 @@ export function Organisations() {
   return (
     <Section
       title="Organisations"
-      description="People you share machines with. Everyone signs in with their own passkey; their role says what they can do."
+      description="People you share machines with. Everyone signs in with their own account; their role says what they can do."
       actions={
         <Button size="sm" variant="outline" onClick={() => setMaking(true)}>
           <Plus data-icon="inline-start" /> New organisation
@@ -515,8 +515,8 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
         <DialogHeader>
           <DialogTitle>Invite someone to {org.name}</DialogTitle>
           <DialogDescription>
-            Send them a link. It works once, for 7 days; they sign in or make an account with a
-            passkey.
+            Send them a link. It works once, for 7 days; they sign in, or make an account with their
+            email.
           </DialogDescription>
         </DialogHeader>
         {url ? (

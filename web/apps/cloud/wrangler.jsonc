@@ -14,7 +14,14 @@
     "CLOUD_URL": "https://api.raptr.dev",
     "APP_ORIGIN": "https://app.raptr.dev",
     "RP_ID": "raptr.dev",
-    "RP_NAME": "Raptr"
+    "RP_NAME": "Raptr",
+    // Accounts are email-based: sign-in links are sent from here through Resend, with
+    // RESEND_API_KEY as a secret (without it, email sign-in answers 503).
+    "EMAIL_FROM": "Raptr <signin@raptr.dev>"
+    // Optional providers, each off until set (docs/link-protocol.md, "Deploying"):
+    // "GITHUB_CLIENT_ID", "GOOGLE_CLIENT_ID", "DISCORD_CLIENT_ID" here or as secrets, with
+    // GITHUB_CLIENT_SECRET, GOOGLE_CLIENT_SECRET and DISCORD_CLIENT_SECRET as secrets
+    // (callback: https://api.raptr.dev/v1/auth/oauth/<github|google|discord>/callback).
   },
   "d1_databases": [
     {

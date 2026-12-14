@@ -7,6 +7,10 @@ import {
   CloudError,
   type CloudMachine,
   type CloudMe,
+  type CloudProvider,
+  type CloudSecondStep,
+  type CloudSignInMethods,
+  type CloudSignInResult,
   type DeviceCode,
   isCloudMachine,
   toCloudError,
@@ -57,6 +61,13 @@ export const cloudQ = {
     queryOptions({
       queryKey: ["cloud", "url"],
       queryFn: async () => (await cloudBackend).url(),
+    }),
+  /** The ways in this Cloud offers (passkeys always; the rest when it's set up for them). */
+  methods: () =>
+    queryOptions({
+      queryKey: ["cloud", "methods"],
+      queryFn: async () => (await api()).request<CloudSignInMethods>("GET", "/v1/auth/methods"),
+      staleTime: 5 * 60_000,
     }),
 };
 
@@ -155,7 +166,8 @@ async function passkey(kind: "register" | "login", options: unknown): Promise<un
   }
 }
 
-/** Signs in with a passkey (the web app; the desktop app signs in through the browser). */
+/** Signs in with a passkey alone (the web app; the desktop app signs in through the
+ *  browser). No second step: a passkey is two factors already. */
 export async function signIn(): Promise<void> {
   const cloud = await api();
   const { flow_id, options } = await cloud.request<{ flow_id: string; options: unknown }>(
@@ -175,23 +187,206 @@ export async function signIn(): Promise<void> {
   await refreshCloud();
 }
 
-/** Makes an account with a new passkey, and signs in. */
-export async function signUp(name: string, email?: string): Promise<void> {
+export const PROVIDER_LABEL: Record<CloudProvider, string> = {
+  github: "GitHub",
+  google: "Google",
+  discord: "Discord",
+};
+
+/** What this browser tells Cloud when it signs in: the device it had, its name and key. */
+async function signingIn() {
+  const device = savedDevice();
+  return {
+    ...(device ? { device_id: device } : {}),
+    device: { name: deviceName(), public_key: await devicePublicKey() },
+  };
+}
+
+/** Where Cloud sends this browser back to (the web app's own origin). */
+async function returnOrigin(): Promise<{ origin?: string }> {
+  return (await cloudBackend).kind === "web" ? { origin: location.origin } : {};
+}
+
+/** A sign-in that went through (keep the device), or the second step's flow id. */
+async function signedIn(r: CloudSignInResult): Promise<{ mfa: string } | null> {
+  if ("mfa" in r) return { mfa: r.mfa };
+  saveDevice(r.device_id);
+  await refreshCloud();
+  return null;
+}
+
+/** Goes to GitHub, Google or Discord to sign in (`login`) or to connect it (`link`). It
+ *  comes back to /signin with `?done=1`, `?mfa=`, `?linked=` or `?error=`. */
+export async function startOAuth(provider: CloudProvider, intent: "login" | "link") {
+  const { url } = await (await api()).request<{ url: string }>(
+    "POST",
+    `/v1/auth/oauth/${provider}/start`,
+    { intent, ...(await returnOrigin()), ...(await signingIn()) },
+  );
+  location.assign(url);
+}
+
+/** Back from a provider, signed in: remember this browser's device. */
+export async function finishRedirectSignIn(): Promise<void> {
+  await refreshCloud();
+  const me = await queryClient.fetchQuery(cloudQ.me());
+  if (me) saveDevice(me.device_id);
+}
+
+/** Emails a sign-in link: how accounts are made (named `name`, or the part before @) and
+ *  signed in to. */
+export async function sendSignInLink(email: string, name?: string): Promise<void> {
+  await (await api()).request("POST", "/v1/auth/email/start", {
+    email,
+    ...(name ? { name } : {}),
+    ...(await returnOrigin()),
+    ...(await signingIn()),
+  });
+}
+
+/** Opens an emailed sign-in link's token: signed in, or the second step's flow id. */
+export async function openSignInLink(token: string): Promise<{ mfa: string } | null> {
+  const r = await (await api()).request<CloudSignInResult>("POST", "/v1/auth/email/verify", {
+    token,
+    ...(await signingIn()),
+  });
+  return signedIn(r);
+}
+
+/** What the second step can take for this account (and its passkey prompt's options). */
+export async function secondStepOptions(flowId: string): Promise<CloudSecondStep> {
+  return (await api()).request<CloudSecondStep>("POST", "/v1/auth/mfa/options", {
+    flow_id: flowId,
+  });
+}
+
+/** The second step: an authenticator or recovery code, or the account's passkey. */
+export async function verifySecondStep(
+  flowId: string,
+  with_: { code: string } | { passkeyOptions: unknown },
+): Promise<void> {
+  const proof =
+    "code" in with_
+      ? { code: with_.code }
+      : { response: await passkey("login", with_.passkeyOptions) };
+  const r = await (await api()).request<CloudSignInResult>("POST", "/v1/auth/mfa/verify", {
+    flow_id: flowId,
+    ...proof,
+    ...(await signingIn()),
+  });
+  await signedIn(r);
+}
+
+/** A fresh check before a sensitive change: a code (authenticator or recovery), or the
+ *  account's passkey (asked for here). */
+export type Proof = { code: string } | "passkey";
+
+async function proofBody(proof: Proof | undefined): Promise<object> {
+  if (!proof) return {};
+  if (proof !== "passkey") return { code: proof.code };
   const cloud = await api();
   const { flow_id, options } = await cloud.request<{ flow_id: string; options: unknown }>(
     "POST",
-    "/v1/auth/register/options",
-    { name, ...(email ? { email } : {}) },
+    "/v1/auth/reauth/options",
+    {},
+  );
+  return { passkey: { flow_id, response: await passkey("login", options) } };
+}
+
+/** An emailed sign-in link's token, taken out of the address at startup (main.tsx): the
+ *  token to sign in with, or `confirm` for a new email address. */
+let emailLink: { kind: "token" | "confirm"; token: string } | null = null;
+
+export function holdEmailLink(link: { kind: "token" | "confirm"; token: string }): void {
+  emailLink = link;
+}
+
+/** The link held at startup (kept in memory only, so a reload forgets it). */
+export function heldEmailLink(): { kind: "token" | "confirm"; token: string } | null {
+  return emailLink;
+}
+
+// The account's ways in ----------------------------------------------------------------------
+
+const me = async <T>(work: Promise<T>): Promise<T> => {
+  const r = await work;
+  await queryClient.invalidateQueries({ queryKey: ["cloud", "me"] });
+  return r;
+};
+
+/** Adds a passkey made on this device; the recovery codes if it's the first second
+ *  factor (else null). */
+export async function addPasskey(): Promise<string[] | null> {
+  const cloud = await api();
+  const { flow_id, options } = await cloud.request<{ flow_id: string; options: unknown }>(
+    "POST",
+    "/v1/auth/passkeys/options",
+    {},
   );
   const response = await passkey("register", options);
-  const r = await cloud.request<{ device_id: string }>("POST", "/v1/auth/register/verify", {
-    flow_id,
-    response,
-    passkey_name: deviceName(),
-    device: { name: deviceName(), public_key: await devicePublicKey() },
+  const r = await me(
+    cloud.request<{ recovery_codes: string[] | null }>("POST", "/v1/auth/passkeys", {
+      flow_id,
+      response,
+      name: deviceName(),
+    }),
+  );
+  return r.recovery_codes;
+}
+
+/** Removes a passkey (the last second factor needs `proof`). */
+export async function removePasskey(id: string, proof?: Proof): Promise<void> {
+  const body = await proofBody(proof);
+  await me((await api()).request("DELETE", `/v1/auth/passkeys/${encodeURIComponent(id)}`, body));
+}
+
+export async function disconnectProvider(provider: CloudProvider): Promise<void> {
+  await me((await api()).request("DELETE", `/v1/auth/identities/${provider}`));
+}
+
+/** Sends a link to `email`; opening it (signed in) makes it the account's email. With 2FA
+ *  on, `proof` first. */
+export async function changeEmail(email: string, proof?: Proof): Promise<void> {
+  await (await api()).request("POST", "/v1/auth/email/change", {
+    email,
+    ...(await returnOrigin()),
+    ...(await proofBody(proof)),
   });
-  saveDevice(r.device_id);
-  await refreshCloud();
+}
+
+export async function confirmEmail(token: string): Promise<string> {
+  const r = await me(
+    (await api()).request<{ email: string }>("POST", "/v1/auth/email/confirm", { token }),
+  );
+  return r.email;
+}
+
+/** A new authenticator secret, pending until `enableTotp` sees a code from it. */
+export async function setUpTotp(): Promise<{ secret: string; uri: string }> {
+  return (await api()).request("POST", "/v1/auth/totp/setup", {});
+}
+
+/** Turns the authenticator on; the recovery codes if it's the first second factor. */
+export async function enableTotp(code: string): Promise<string[] | null> {
+  const r = await me(
+    (await api()).request<{ recovery_codes: string[] | null }>("POST", "/v1/auth/totp/enable", {
+      code,
+    }),
+  );
+  return r.recovery_codes;
+}
+
+export async function renewRecoveryCodes(proof: Proof): Promise<string[]> {
+  const body = await proofBody(proof);
+  const r = await me(
+    (await api()).request<{ recovery_codes: string[] }>("POST", "/v1/auth/recovery-codes", body),
+  );
+  return r.recovery_codes;
+}
+
+export async function disableTotp(proof: Proof): Promise<void> {
+  const body = await proofBody(proof);
+  await me((await api()).request("DELETE", "/v1/auth/totp", body));
 }
 
 /** Signs out: Cloud revokes this device, and its machines' connections go. */

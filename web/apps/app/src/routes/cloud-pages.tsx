@@ -1,5 +1,6 @@
 // The web app's own pages (app.raptr.dev): its home (the account's machines, or signing
-// in), the sign-in page, `/pair?code=` (a machine's pairing code, from its QR or link),
+// in), the sign-in page (and where GitHub, Google, Discord and emailed links come back
+// to, with the second step when 2FA is on), `/pair?code=` (a machine's pairing code, from its QR or link),
 // `/device?code=` (approving a desktop app's sign-in) and `/invite/<token>` (joining
 // someone's organisation). They work in the desktop app too, where /pair and /device are
 // reached from Settings instead.
@@ -7,14 +8,25 @@ import { isUsable, type OrgRole, toCloudError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Cloud, Plus, Server, Users } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ClaimCodeForm, DeviceApproval, SignIn } from "@/components/cloud";
 import { Failed, Loading } from "@/components/empty";
 import { connectionText, MachineDot, openAddMachine } from "@/components/machines";
 import { ScreenHeader } from "@/components/page";
+import { SecondStepForm, signInErrorText } from "@/components/sign-in-methods";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { usePerm } from "@/lib/caller";
-import { cloudQ, useCloudMachines, useCloudMe } from "@/lib/cloud";
+import {
+  cloudQ,
+  confirmEmail,
+  finishRedirectSignIn,
+  heldEmailLink,
+  openSignInLink,
+  PROVIDER_LABEL,
+  useCloudMachines,
+  useCloudMe,
+} from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { isUp } from "@/lib/format";
@@ -58,8 +70,41 @@ function SignedIn({ why, children }: { why: string; children: ReactNode }) {
   return children;
 }
 
+/** `/signin`: the sign-in screen, and where a provider sends the browser back: `?done=1`
+ *  (signed in), `?mfa=<flow>` (the second step), `?linked=<provider>` (connected, from
+ *  Settings) or `?error=<code>`. */
 export function SignInPage() {
+  const search = useSearch({ from: "/signin" });
+  const navigate = useNavigate();
   const me = useCloudMe();
+  const said = useRef(false);
+  useEffect(() => {
+    if (search.done) void finishRedirectSignIn().then(() => navigate({ to: "/", replace: true }));
+  }, [search.done, navigate]);
+  // Connecting a provider (or failing to) started in Settings: say so, and go back there.
+  const fromSettings = Boolean(me && (search.linked || search.error));
+  useEffect(() => {
+    if (!fromSettings || said.current) return;
+    said.current = true;
+    const label = PROVIDER_LABEL[search.linked as keyof typeof PROVIDER_LABEL];
+    if (search.linked) toast.success(`Connected ${label ?? search.linked}`);
+    else toast.error("Couldn't connect it", signInErrorText(search.error ?? ""));
+    void navigate({ to: "/", search: { settings: "cloud" }, replace: true });
+  }, [fromSettings, search.linked, search.error, navigate]);
+  if (search.mfa && !me)
+    return (
+      <Page title="One more step">
+        <p className="text-sm text-muted-foreground">
+          Your account has two-factor authentication on. Finish signing in with your passkey or a
+          code.
+        </p>
+        <SecondStepForm
+          flowId={search.mfa}
+          onDone={() => void navigate({ to: "/", replace: true })}
+        />
+      </Page>
+    );
+  if (search.done || fromSettings) return <Loading />;
   if (me) return <Navigate to="/" replace />;
   return (
     <Page title="Sign in to Raptr Cloud">
@@ -67,7 +112,107 @@ export function SignInPage() {
         Your servers, from any browser or your phone. Machines connect out to Raptr Cloud, and
         everything between you and them is end-to-end encrypted.
       </p>
+      {search.error && (
+        <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
+          {signInErrorText(search.error)}
+        </p>
+      )}
       <SignIn />
+    </Page>
+  );
+}
+
+/** Each emailed link is used once, even if the page renders twice. */
+const opening = new Map<string, Promise<{ mfa: string } | null>>();
+const confirming = new Map<string, Promise<string>>();
+
+/** `/signin/email`: an emailed link, to sign in or to confirm a new email address (its
+ *  token was taken out of the address at startup). */
+export function EmailLinkPage() {
+  const [link] = useState(heldEmailLink);
+  const navigate = useNavigate();
+  const me = useCloudMe();
+  const [state, setState] = useState<"working" | "confirmed" | "failed">("working");
+  const [error, setError] = useState("");
+  const kind = link?.kind;
+  const token = link?.token;
+  useEffect(() => {
+    if (kind !== "token" || !token) return;
+    let p = opening.get(token);
+    if (!p) {
+      p = openSignInLink(token);
+      opening.set(token, p);
+    }
+    p.then(
+      (r) =>
+        navigate(
+          r ? { to: "/signin", search: { mfa: r.mfa }, replace: true } : { to: "/", replace: true },
+        ),
+      (e) => {
+        setState("failed");
+        setError(message(e));
+      },
+    );
+  }, [kind, token, navigate]);
+  const signedIn = Boolean(me);
+  useEffect(() => {
+    if (kind !== "confirm" || !token || !signedIn) return;
+    let p = confirming.get(token);
+    if (!p) {
+      p = confirmEmail(token);
+      confirming.set(token, p);
+    }
+    p.then(
+      () => setState("confirmed"),
+      (e) => {
+        setState("failed");
+        setError(message(e));
+      },
+    );
+  }, [kind, token, signedIn]);
+  if (!link)
+    return (
+      <Page title="Email link">
+        <p role="alert" className="rounded-lg border bg-card p-4 text-sm">
+          This link is incomplete or was opened already. Open it again from the email, or ask for a
+          new one.
+        </p>
+      </Page>
+    );
+  if (state === "failed")
+    return (
+      <Page title={link.kind === "token" ? "Sign in to Raptr Cloud" : "Confirm your email"}>
+        <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
+          {error}
+        </p>
+        <Link to="/signin" className={cn(buttonVariants({ size: "sm" }), "self-start")}>
+          Back to sign in
+        </Link>
+      </Page>
+    );
+  if (link.kind === "confirm")
+    return (
+      <Page title="Confirm your email">
+        {state === "confirmed" ? (
+          <div role="status" className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
+            <p className="font-medium">Your email is confirmed.</p>
+            <p className="text-muted-foreground">
+              Sign-in links can go there now, and it gets you back in if you lose your passkeys.
+            </p>
+            <Link to="/" className={cn(buttonVariants({ size: "sm" }), "self-start")}>
+              Go to your machines
+            </Link>
+          </div>
+        ) : (
+          <SignedIn why="Sign in to the account this email is for, and it's confirmed.">
+            <Loading />
+          </SignedIn>
+        )}
+      </Page>
+    );
+  return (
+    <Page title="Sign in to Raptr Cloud">
+      <Loading />
     </Page>
   );
 }
@@ -185,7 +330,7 @@ export function InvitePage() {
       ) : me === null ? (
         <>
           <p className="text-sm text-muted-foreground">
-            Sign in to Raptr Cloud, or make an account with a passkey, to join.
+            Sign in to Raptr Cloud, or make an account with your email, to join.
           </p>
           <SignIn />
         </>

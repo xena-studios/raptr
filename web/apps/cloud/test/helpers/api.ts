@@ -12,6 +12,7 @@ import {
   rawPublic,
   signText,
 } from "@raptr/protocol/link";
+import { lastLink } from "./mailbox.ts";
 import { ORIGIN, Passkey } from "./passkey.ts";
 
 export const BASE = "https://api.raptr.dev";
@@ -33,6 +34,8 @@ export const freshIp = () =>
 
 export class Api {
   cookie: string | undefined;
+  /** The OAuth binding cookie (`__Host-raptr_oauth`), while a provider sign-in is going. */
+  oauthCookie: string | undefined;
   bearer: string | undefined;
   ip = freshIp();
   origin: string | undefined = ORIGIN;
@@ -46,18 +49,21 @@ export class Api {
     const h = new Headers({ "cf-connecting-ip": this.ip, ...headers });
     if (method !== "GET" && !("x-raptr" in headers)) h.set("x-raptr", "1");
     if (body !== undefined) h.set("content-type", "application/json");
-    if (this.cookie) h.set("cookie", this.cookie);
+    const cookies = [this.cookie, this.oauthCookie].filter(Boolean).join("; ");
+    if (cookies && !("cookie" in headers)) h.set("cookie", cookies);
     if (this.bearer) h.set("authorization", `Bearer ${this.bearer}`);
     if (this.origin) h.set("origin", this.origin);
     const res = await fetchWorker(`${BASE}${path}`, {
       method,
       headers: h,
       body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "manual",
     });
-    const set = res.headers.get("set-cookie");
-    if (set?.startsWith("__Host-raptr_session=")) {
+    for (const set of res.headers.getSetCookie()) {
       const value = set.split(";")[0] as string;
-      this.cookie = value === "__Host-raptr_session=" ? undefined : value;
+      const empty = value.endsWith("=");
+      if (value.startsWith("__Host-raptr_session=")) this.cookie = empty ? undefined : value;
+      if (value.startsWith("__Host-raptr_oauth=")) this.oauthCookie = empty ? undefined : value;
     }
     const text = await res.text();
     let parsed: Json = text;
@@ -73,31 +79,60 @@ export class Api {
   post = (path: string, body: unknown = {}) => this.req("POST", path, body);
   patch = (path: string, body: unknown) => this.req("PATCH", path, body);
   put = (path: string, body: unknown) => this.req("PUT", path, body);
-  del = (path: string) => this.req("DELETE", path);
+  del = (path: string, body?: unknown) => this.req("DELETE", path, body);
 }
 
 export interface User {
   api: Api;
   userId: string;
   deviceId: string;
+  email: string;
+  /** Its passkey (2FA is on), unless signed up with `{ passkey: false }`. */
   passkey: Passkey;
+  /** The recovery codes adding the passkey made. */
+  recoveryCodes: string[];
   /** The browser's P-256 device key (E2E). */
   deviceKey: CryptoKeyPair;
 }
 
-export async function signUp(name = "Ada"): Promise<User> {
+let people = 0;
+
+/** Makes an account the way people do: an email link (named `name`), then by default a
+ *  passkey added from the signed-in browser. */
+export async function signUp(name = "Ada", opts: { passkey?: boolean } = {}): Promise<User> {
   const api = new Api();
-  const passkey = await Passkey.create();
   const deviceKey = await generateP256();
-  const opts = await api.post("/v1/auth/register/options", { name });
-  if (opts.status !== 200) throw new Error(`register/options: ${JSON.stringify(opts.body)}`);
-  const verify = await api.post("/v1/auth/register/verify", {
+  const email = `${name.toLowerCase().replace(/\W/g, "")}${++people}@example.com`;
+  const device = { name: `${name}'s browser`, public_key: await rawPublic(deviceKey.publicKey) };
+  const start = await api.post("/v1/auth/email/start", { email, name, device });
+  if (start.status !== 200) throw new Error(`email/start: ${JSON.stringify(start.body)}`);
+  const verify = await api.post("/v1/auth/email/verify", { token: lastLink(email).token });
+  if (verify.status !== 200) throw new Error(`email/verify: ${JSON.stringify(verify.body)}`);
+  const passkey = await Passkey.create();
+  let recoveryCodes: string[] = [];
+  if (opts.passkey !== false) recoveryCodes = await addPasskey(api, passkey);
+  return {
+    api,
+    userId: verify.body.user_id,
+    deviceId: verify.body.device_id,
+    email,
+    passkey,
+    recoveryCodes,
+    deviceKey,
+  };
+}
+
+/** Adds `passkey` to the signed-in account; the recovery codes if it was the first factor. */
+export async function addPasskey(api: Api, passkey: Passkey, name = "Passkey"): Promise<string[]> {
+  const opts = await api.post("/v1/auth/passkeys/options");
+  if (opts.status !== 200) throw new Error(`passkeys/options: ${JSON.stringify(opts.body)}`);
+  const added = await api.post("/v1/auth/passkeys", {
     flow_id: opts.body.flow_id,
     response: await passkey.register(opts.body.options),
-    device: { name: `${name}'s browser`, public_key: await rawPublic(deviceKey.publicKey) },
+    name,
   });
-  if (verify.status !== 200) throw new Error(`register/verify: ${JSON.stringify(verify.body)}`);
-  return { api, userId: verify.body.user.id, deviceId: verify.body.device_id, passkey, deviceKey };
+  if (added.status !== 200) throw new Error(`passkeys: ${JSON.stringify(added.body)}`);
+  return added.body.recovery_codes ?? [];
 }
 
 export interface Machine {

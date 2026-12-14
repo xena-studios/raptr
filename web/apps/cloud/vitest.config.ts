@@ -13,6 +13,15 @@ export default defineConfig(async () => {
           bindings: {
             TEST_MIGRATIONS: migrations,
             LINK_SIGNING_KEY: pemFromPkcs8(pkcs8FromSeed(TEST_SIGNING_SEED)),
+            // Every sign-in provider on (their HTTP calls are stubbed in tests).
+            GITHUB_CLIENT_ID: "gh-client",
+            GITHUB_CLIENT_SECRET: "gh-secret",
+            GOOGLE_CLIENT_ID: "google-client",
+            GOOGLE_CLIENT_SECRET: "google-secret",
+            DISCORD_CLIENT_ID: "discord-client",
+            DISCORD_CLIENT_SECRET: "discord-secret",
+            // Emails are logged, not sent (helpers/setup.ts keeps them).
+            EMAIL_DEV_LOG: "1",
           },
         },
       }),

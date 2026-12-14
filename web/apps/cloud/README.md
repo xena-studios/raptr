@@ -1,6 +1,8 @@
 # @raptr/cloud
 
-Raptr Cloud at `api.raptr.dev`: accounts with passkeys, pairing machines by code, the
+Raptr Cloud at `api.raptr.dev`: email-based accounts (email links; GitHub, Google and
+Discord when set up; passkeys and an authenticator app as second factors), pairing
+machines by code, the
 desktop sign-in, devices and revocation, and the Link relay that carries end-to-end
 encrypted sessions between clients and engines. Optional: Raptr works fully without it.
 AGPL-3.0 and self-hostable on your own Cloudflare account.
@@ -23,12 +25,18 @@ pnpm --filter @raptr/cloud keygen    # a new LINK_SIGNING_KEY
 pnpm cloud                           # wrangler dev on http://localhost:8787 (see .dev.vars.example)
 ```
 
-| Path           | What                                                                                          |
-| -------------- | --------------------------------------------------------------------------------------------- |
-| `src/index.ts` | the Worker: CORS, CSRF, errors, `/v1/keys`, `/v1/me`, the hourly cleanup                      |
-| `src/routes/`  | auth (passkeys), devices (desktop sign-in, revoke, keys), machines (pairing, tokens, sockets) |
-| `src/relay.ts` | the per-machine Durable Object                                                                |
-| `src/link/`    | the protocol's crypto: base64url, Ed25519, tokens, E2E (pure WebCrypto)                       |
-| `migrations/`  | D1 schema                                                                                     |
+| Path              | What                                                                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`    | the Worker: CORS, CSRF, errors, `/v1/keys`, `/v1/me`, the hourly cleanup                                                                      |
+| `src/routes/`     | auth (passkeys), oauth, email, mfa (2FA), devices (desktop sign-in, revoke, keys), machines (pairing, tokens, sockets), orgs, invites, tokens |
+| `src/accounts.ts` | what every sign-in shares: new accounts, devices, sessions or the second step                                                                 |
+| `src/relay.ts`    | the per-machine Durable Object                                                                                                                |
+| `src/link/`       | the protocol's crypto: base64url, Ed25519, tokens, E2E (pure WebCrypto)                                                                       |
+| `migrations/`     | D1 schema                                                                                                                                     |
+
+Secrets: `LINK_SIGNING_KEY` and `RESEND_API_KEY` (email sign-in; tests and `wrangler dev`
+log emails instead). Optional, each turning on a provider: `GITHUB_CLIENT_SECRET`,
+`GOOGLE_CLIENT_SECRET`, `DISCORD_CLIENT_SECRET` (with their `*_CLIENT_ID` vars). See
+"Deploying" in the protocol doc.
 
 Player traffic never goes through here: that's the relay (`crates/raptr-relay`, later).

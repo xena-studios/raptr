@@ -1,8 +1,9 @@
-// Raptr Cloud against the made-up Cloud (@raptr/protocol/fake): signing in (a pretend
-// passkey), its machine "friends-box" reached through the real `websocket` transport
+// Raptr Cloud against the made-up Cloud (@raptr/protocol/fake): signing in (an email link,
+// GitHub, a pretend passkey, and the second step), the account, its providers and security, its machine "friends-box" reached through the real `websocket` transport
 // (the end-to-end handshake and sealing run in the page), adding a machine by its
 // pairing code, the devices list, linking this computer, the web app (`?web`: no engine
 // of its own) with its /pair and /device pages, and the phone layout at 390 px.
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
 function watchErrors(page: Page): string[] {
@@ -29,6 +30,21 @@ async function signIn(page: Page) {
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(settings.getByText("Signed in as Ada")).toBeVisible();
+}
+
+/** No WCAG A/AA violations on the page (or in its open dialog). */
+async function accessible(page: Page) {
+  await page.waitForTimeout(800);
+  const modal = (await page.locator('[role="dialog"]').count()) > 0;
+  let builder = new AxeBuilder({ page });
+  if (modal) builder = builder.include('[role="dialog"]');
+  const results = await builder
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .exclude("[data-base-ui-focus-guard]")
+    .analyze();
+  expect(
+    results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
+  ).toEqual([]);
 }
 
 test("signed out, Raptr Cloud shows only in Settings", async ({ page }) => {
@@ -214,6 +230,112 @@ test.describe("the web app", () => {
     await expect(page.getByText("Lyon, FR · 203.0.113.7")).toBeVisible();
     await page.getByRole("button", { name: "Approve" }).click();
     await expect(page.getByRole("status")).toContainText("is signed in");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("email-based accounts", () => {
+  test("the sign-in page leads with email, and an emailed link signs in", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/signin?web");
+    const main = page.getByRole("main");
+    for (const p of ["GitHub", "Google", "Discord"])
+      await expect(main.getByRole("button", { name: `Continue with ${p}` })).toBeVisible();
+    await expect(main.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+    await accessible(page);
+    await main.getByLabel("Email").fill("ada@example.com");
+    await main.getByRole("button", { name: "Continue with email" }).click();
+    await expect(main.getByRole("status")).toContainText("Check your email");
+    // The link from the email: its token is read from the fragment, then dropped.
+    await page.goto("/signin/email?web#token=fake-email-link");
+    await expect(main.getByRole("heading", { name: "Machines", exact: true })).toBeVisible();
+    expect(page.url()).not.toContain("fake-email-link");
+    expect(errors).toEqual([]);
+  });
+
+  test("with 2FA on, the link asks for a passkey, a code or a recovery code", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/signin/email?web#token=fake-email-2fa");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { name: "One more step" })).toBeVisible();
+    await expect(main.getByRole("button", { name: "Use your passkey" })).toBeVisible();
+    await accessible(page);
+    await main.getByLabel("Code from your authenticator app").fill("000000");
+    await main.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(main.getByRole("alert")).toContainText("isn't right");
+    await main.getByRole("button", { name: "Use a recovery code" }).click();
+    await main.getByLabel("Recovery code").fill("ABCD EFGH JKMN");
+    await main.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(main.getByRole("heading", { name: "Machines", exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("the passkey finishes the second step too", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/signin?web&mfa=mfa_fakeflow");
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(main.getByRole("heading", { name: "Machines", exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("Continue with GitHub signs in; a provider's error is explained", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/signin?web&error=email_unverified");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("alert")).toContainText("no verified email");
+    await main.getByRole("button", { name: "Continue with GitHub" }).click();
+    await expect(main.getByRole("heading", { name: "Machines", exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("Settings: account, connecting GitHub, and security", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/?cloud#/");
+    await openSettings(page, "Raptr Cloud");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings.getByText("ada@example.com")).toBeVisible();
+    await settings
+      .getByRole("list", { name: "Connected accounts" })
+      .getByRole("button", { name: "Connect GitHub" })
+      .click();
+    await expect(page.getByText("Connected GitHub")).toBeVisible();
+    await expect(
+      page.getByRole("dialog", { name: "Settings" }).getByRole("button", {
+        name: "Disconnect GitHub",
+      }),
+    ).toBeVisible();
+
+    // Changing the email with 2FA on asks for a second factor first.
+    await settings.getByRole("button", { name: "Change email" }).click();
+    await settings.getByLabel("New email").fill("ada@new.example");
+    await settings.getByRole("button", { name: "Send the link" }).click();
+    await settings.getByLabel("Recovery code").fill("abcd-efgh-jkmn");
+    await settings.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(settings.getByRole("status")).toContainText("We sent a link to ada@new.example");
+
+    // The only passkey is the only second factor: removing it turns 2FA off, after a check.
+    const security = settings.getByRole("list", { name: "Security" });
+    await security.getByRole("button", { name: "Remove iCloud Keychain" }).click();
+    await settings.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(security.getByText("iCloud Keychain")).toHaveCount(0);
+
+    // The authenticator app, the first factor again: recovery codes, shown once.
+    await security.getByRole("button", { name: "Set up" }).click();
+    await expect(
+      settings.getByRole("img", { name: "QR code for your authenticator app" }),
+    ).toBeVisible();
+    await expect(settings.getByText("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")).toBeVisible();
+    await accessible(page);
+    await settings.getByLabel("Code from the app").fill("123456");
+    await settings.getByRole("button", { name: "Turn on" }).click();
+    const codes = settings.getByRole("list", { name: "Recovery codes" });
+    await expect(codes.getByRole("listitem")).toHaveCount(10);
+    await accessible(page);
+    await settings.getByRole("button", { name: "I saved them" }).click();
+    await expect(
+      settings.getByRole("list", { name: "Security" }).getByText("10 left"),
+    ).toBeVisible();
     expect(errors).toEqual([]);
   });
 });

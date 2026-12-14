@@ -1,10 +1,12 @@
 -- Raptr Cloud, first schema. Times are unix seconds. Ids are opaque strings.
 -- Live per-machine state lives in each machine's Durable Object, not here.
 
+-- An account is its email: required, verified (by a link, or a provider that verified it),
+-- one per account, stored lowercased.
 CREATE TABLE users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  email TEXT,
+  email TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL
 );
 
@@ -25,7 +27,8 @@ CREATE TABLE org_members (
 );
 CREATE INDEX org_members_user ON org_members(user_id);
 
--- WebAuthn credentials. id is the credential id (base64url).
+-- WebAuthn credentials: sign in on their own, or a second step after an email link or a
+-- provider. id is the credential id (base64url).
 CREATE TABLE passkeys (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

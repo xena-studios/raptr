@@ -29,6 +29,9 @@ notes](docs/releases/v0.1.0.md).
 - **Updates and releases:** the app updates itself from signed GitHub releases (stable
   and beta); crash reports stay on your computer with Copy report; the release workflow
   builds macOS, Windows and Linux with `raptr` inside.
+- **Raptr Cloud accounts:** email-based (sign in with an emailed link, or GitHub, Google
+  or Discord where a Cloud sets them up), with optional two-factor authentication by
+  passkey or authenticator app and recovery codes; a passkey also signs in on its own.
 - **Quality:** Playwright flows and axe checks on the fake engine, contract tests against
   a real engine, fuzzed egg parsing, and measured [performance budgets](docs/PERFORMANCE.md).
 

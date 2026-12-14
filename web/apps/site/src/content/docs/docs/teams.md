@@ -1,11 +1,11 @@
 ---
 title: Teams
-description: Share machines with friends or staff through Raptr Cloud. Everyone signs in with their own passkey and gets a role; per-server access, protected servers, API tokens for scripts and AI tools, and an audit log.
+description: Share machines with friends or staff through Raptr Cloud. Everyone signs in with their own account and gets a role; per-server access, protected servers, API tokens for scripts and AI tools, and an audit log.
 ---
 
 Running an SMP with friends, or a network with staff? Raptr Cloud lets you share your
 machines without sharing a password. Everyone signs in with their own
-[passkey](/docs/raptr-cloud/#signing-in), and their **role** says what they can do. Each
+[account](/docs/raptr-cloud/#signing-in), and their **role** says what they can do. Each
 machine checks every request itself, so a role is enforced on the machine, not just hidden
 in the app.
 
@@ -53,7 +53,7 @@ that server.
 **Invite** makes a link (`https://app.raptr.dev/invite/…`) with a role, and optionally
 extra access on a machine. Send it to one person: it works once, for 7 days. Opening it
 shows who invited them, to which organisation and as what; they sign in or make an
-account with a passkey and choose **Join**. Pending invites are listed under **Invites**,
+account with their email and choose **Join**. Pending invites are listed under **Invites**,
 where you can revoke them.
 
 ## Removing someone

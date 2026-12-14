@@ -59,7 +59,7 @@ describe("pairing", () => {
       cloud_public_key: vectors.tokens.cloud_key.public,
       cloud_url: "https://api.raptr.dev",
       // Who claimed it, for the machine's owner to confirm.
-      account: { id: expect.any(String), name: "Ada", email: null },
+      account: { id: ada.userId, name: "Ada", email: ada.email },
     });
     // The code is spent.
     expect((await ada.api.post("/v1/pair/claim", { code: res.body.code })).body.error).toBe(

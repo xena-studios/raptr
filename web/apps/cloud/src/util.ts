@@ -159,6 +159,12 @@ export const LIMITS = {
    *  accounts stops here (the alphabet has 31^8 codes, a few hundred live at once). */
   pairClaimFailed: { bucket: "pair-claim-failed", max: 1000, window: 600 },
   deviceToken: { bucket: "device-token", max: 600, window: 600 },
+  /** Email sign-in links per address (and email changes per account); and emails to one
+   *  address, wherever they're asked from (keyed by a hash of it). */
+  emailStart: { bucket: "email-start", max: 10, window: 3600 },
+  emailTarget: { bucket: "email-target", max: 5, window: 3600 },
+  /** Authenticator and recovery codes per account: signing in, and changing 2FA. */
+  mfaUser: { bucket: "mfa-user", max: 10, window: 600 },
 } satisfies Record<string, Limit>;
 
 /** Throws 429 if `limit` for `who` is already full, without counting a hit. */

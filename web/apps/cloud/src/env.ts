@@ -12,6 +12,26 @@ export interface Env {
   /** The passkey relying party id (raptr.dev). */
   RP_ID: string;
   RP_NAME: string;
+  // Optional sign-in providers: each is off until its settings are there
+  // (docs/link-protocol.md, "Deploying"). OAuth callbacks are
+  // `${CLOUD_URL}/v1/auth/oauth/<provider>/callback`.
+  /** A GitHub OAuth app's client id (a var) and secret (a secret). */
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
+  /** A Google OAuth client (web application) id and secret. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  /** A Discord application's OAuth2 client id and secret. */
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  /** Resend's API key (a secret). Accounts are email-based: without a sender, email
+   *  sign-in answers 503 `email_not_configured`. */
+  RESEND_API_KEY?: string;
+  /** Who emails come from, like `Raptr <signin@raptr.dev>` (a domain verified at Resend). */
+  EMAIL_FROM?: string;
+  /** "1": write emails to the log instead of sending them (tests, local development; a
+   *  loopback CLOUD_URL without a sender does the same). */
+  EMAIL_DEV_LOG?: string;
 }
 
 export interface Principal {

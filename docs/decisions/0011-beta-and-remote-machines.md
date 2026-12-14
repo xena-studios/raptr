@@ -223,6 +223,15 @@ while building it; the wire is [the Link protocol](../link-protocol.md):
   newcomer and never routes to a replaced one; unencrypted sessions only through a Cloud
   on the same computer; the desktop's Cloud URL is https (http only for loopback) and a
   sign-in keeps the Cloud it started with. The shared vectors gained the failure cases.
+- **Accounts are email-based, with optional 2FA** (decided after the first build): an
+  account is its email, required and verified. An emailed link makes it and signs in to
+  it; GitHub, Google and Discord (optional, each on when set up) need a verified email
+  from the provider and join the account with that address. Passkeys and an
+  authenticator app (TOTP, secrets sealed with a key derived from the signing key) are
+  second factors: with either, every email-link or provider sign-in finishes with one
+  (or a recovery code, made with the first factor). A passkey still signs in on its own.
+  Turning 2FA off and changing the email need a fresh check
+  ([the Link protocol](../link-protocol.md), "Accounts and sign-in").
 
 **Step 3: teams.** [0005](0005-organisations.md) as written:
 - organisations that own machines;
