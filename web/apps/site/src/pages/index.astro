@@ -51,7 +51,7 @@ const steps: { title: string; text: string; href: string; link: string; cloud: b
 const cloudFacts: [title: string, text: string][] = [
   ["No ports to open", "Machines connect out to Raptr Cloud, so it works behind any router, CGNAT included."],
   ["End-to-end encrypted", "Your device and the machine agree on a key Raptr Cloud never has. It forwards sealed messages, never your consoles or files."],
-  ["Passkeys, no passwords", "Sign in with your fingerprint, face or PIN. Linking a machine needs a yes on the machine itself."],
+  ["Your account, secured your way", "Sign in with email, GitHub, Google or Discord, and add a passkey or 2FA. Linking a machine needs a yes on the machine itself."],
   ["Optional, and yours to run", "Raptr works fully without it. It's open source too, so you can run your own."],
 ];
 
@@ -304,8 +304,8 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
         <p class="kicker">Teams</p>
         <h2 id="teams-title" class="mt-3 text-3xl font-bold sm:text-4xl">Share the work, not your password.</h2>
         <p class="mt-4 text-text-muted">
-          Running an SMP with friends or a network with staff? Invite them with a link. Everyone signs in with their own
-          passkey, and changes to who can do what apply at once.
+          Running an SMP with friends or a network with staff? Invite them with a link. Everyone signs in to their own
+          account, and changes to who can do what apply at once.
         </p>
         <dl class="mt-8 grid gap-x-8 gap-y-6 sm:grid-cols-2">
           {
