@@ -1,0 +1,62 @@
+---
+// An organisation's members with their roles and extra access, and a line from a
+// protected server's activity log. Drawn in HTML and CSS from the app's Raptr Cloud
+// settings and Activity tab. Decorative to assistive tech; the figure's label says
+// what it shows.
+interface Props {
+  class?: string;
+}
+const { class: className } = Astro.props;
+
+const members: { name: string; access: string; role: string; bot?: boolean }[] = [
+  { name: "Alex", access: "Everything", role: "Owner" },
+  { name: "Kim", access: "Every machine, and the people", role: "Admin" },
+  { name: "Bea", access: "Start, stop, console, files, backups", role: "Operator" },
+  { name: "Sam", access: "Status and console, read only", role: "Viewer" },
+  { name: "Jo", access: "Event server: console, start and stop", role: "Guest" },
+  { name: "deploy-ci", access: "API token · rat_…", role: "Operator", bot: true },
+];
+---
+
+<figure
+  class:list={["card overflow-hidden", className]}
+  role="img"
+  aria-label="An organisation called SMP staff with six members: Alex the owner, Kim an admin, Bea an operator, Sam a viewer, Jo a guest with access to the event server only, and a service account with an API token. Below, the protected Lobby server's activity log: Bea, an operator, restarted it from her phone through Raptr Cloud, with the reason “plugin update, back in a minute”."
+>
+  <div aria-hidden="true" class="select-none">
+    <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule px-4 py-3 sm:px-5">
+      <p class="kicker text-[0.6875rem]">SMP staff · Members</p>
+      <span class="font-mono text-[0.6875rem] tracking-wider text-text-muted">+ INVITE</span>
+    </div>
+    <ul class="divide-y divide-rule">
+      {
+        members.map((m) => (
+          <li class="flex items-center gap-3 px-4 py-2.5 sm:px-5">
+            <span
+              class:list={[
+                "grid size-7 shrink-0 place-items-center rounded-full font-mono text-[0.6875rem] font-medium",
+                m.bot ? "border border-dashed border-rule text-text-muted" : "bg-accent-wash text-accent",
+              ]}
+            >
+              {m.bot ? "CI" : m.name[0]}
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-sm font-semibold">{m.name}</span>
+              <span class="block truncate text-[0.75rem] text-text-muted">{m.access}</span>
+            </span>
+            <span class:list={["chip shrink-0 text-[0.625rem]", m.role === "Owner" ? "text-accent" : "text-text-muted"]}>{m.role}</span>
+          </li>
+        ))
+      }
+    </ul>
+    <div class="border-t border-rule bg-sunken px-4 py-3.5 sm:px-5">
+      <p class="flex flex-wrap items-baseline gap-x-2 font-mono text-[0.6875rem] tracking-wider text-text-muted uppercase">
+        Lobby · Activity <span class="chip text-[0.625rem] text-warn">Protected</span>
+      </p>
+      <p class="mt-2 font-mono text-[0.75rem] leading-relaxed">
+        <span class="text-text-muted">21:52</span> Bea (operator) via Raptr Cloud (Bea's phone) restarted Lobby
+      </p>
+      <p class="mt-1 font-mono text-[0.75rem] leading-relaxed text-text-muted">Reason: “plugin update, back in a minute”</p>
+    </div>
+  </div>
+</figure>

@@ -89,8 +89,8 @@ const og = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" v
   </g>
   <text x="${W - pad}" y="${pad + 44}" text-anchor="end" ${mono} font-size="22" letter-spacing="0.9" fill="${c.ok}">[ RUNNING ]</text>
   <text x="${pad}" y="330" ${mono} font-size="22" letter-spacing="1.8" fill="${c["text-muted"]}"><tspan fill="${c.accent}">//</tspan> RAPTR.DEV</text>
-  <text x="${pad}" y="412" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.text}">Game servers on your</text>
-  <text x="${pad}" y="498" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.accent}">own computer.</text>
+  <text x="${pad}" y="412" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.text}">Your own game server,</text>
+  <text x="${pad}" y="498" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.accent}">in a couple of clicks.</text>
   <text x="${pad}" y="${H - 64}" ${sans} font-size="26" fill="${c["text-muted"]}">Minecraft and ${count}+ games  ·  macOS, Windows, Linux  ·  Free and open source</text>
 </svg>`;
 writeFileSync(join(site, "public/og.png"), new Resvg(og, { font }).render().asPng());

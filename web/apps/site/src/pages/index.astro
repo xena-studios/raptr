@@ -2,8 +2,11 @@
 import CopyCommand from "../components/CopyCommand.astro";
 import GameGrid from "../components/GameGrid.astro";
 import OsDetect from "../components/OsDetect.astro";
+import MachinesMock from "../components/MachinesMock.astro";
 import Mark from "../components/Mark.astro";
+import PhoneMock from "../components/PhoneMock.astro";
 import Screenshot from "../components/Screenshot.astro";
+import TeamMock from "../components/TeamMock.astro";
 import serverDark from "../assets/screens/server-dark.png";
 import serverLight from "../assets/screens/server-light.png";
 import library from "../data/library.json";
@@ -12,6 +15,52 @@ import Base from "../layouts/Base.astro";
 
 const release = await latestRelease();
 const more = library.count - library.featured.length;
+
+// The way Raptr grows: this computer, your other machines, anywhere, your team.
+const steps: { title: string; text: string; href: string; link: string; cloud: boolean }[] = [
+  {
+    title: "This computer",
+    text: "Make a server and press Start. Nothing to sign up for, nothing to set up first.",
+    href: "/docs/getting-started/first-server/",
+    link: "Your first server",
+    cloud: false,
+  },
+  {
+    title: "Your other machines",
+    text: "Add a spare PC, a home lab or a rented Linux box over SSH. Raptr offers to install itself there, and its servers show up next to yours.",
+    href: "/docs/other-machines/",
+    link: "Servers on another machine",
+    cloud: false,
+  },
+  {
+    title: "Anywhere",
+    text: "Link a machine to Raptr Cloud and run it from a browser or your phone, with no ports to open.",
+    href: "/docs/raptr-cloud/",
+    link: "Raptr Cloud",
+    cloud: true,
+  },
+  {
+    title: "Your team",
+    text: "Invite friends or staff. Each gets a role, and only the servers you give them.",
+    href: "/docs/teams/",
+    link: "Teams",
+    cloud: true,
+  },
+];
+
+const cloudFacts: [title: string, text: string][] = [
+  ["No ports to open", "Machines connect out to Raptr Cloud, so it works behind any router, CGNAT included."],
+  ["End-to-end encrypted", "Your device and the machine agree on a key Raptr Cloud never has. It forwards sealed messages, never your consoles or files."],
+  ["Passkeys, no passwords", "Sign in with your fingerprint, face or PIN. Linking a machine needs a yes on the machine itself."],
+  ["Optional, and yours to run", "Raptr works fully without it. It's open source too, so you can run your own."],
+];
+
+const teamFacts: [title: string, text: string][] = [
+  ["Roles", "Owner, admin, operator, viewer or guest, checked by each machine itself, not just hidden in the app."],
+  ["Per-server access", "Give someone one server, one group or a whole machine, with the permissions you pick."],
+  ["Protected servers", "Only owners and admins can force stop, restore or delete, and anyone restarting one through Raptr Cloud says why."],
+  ["API tokens and an audit log", "Scoped tokens for scripts, CI and AI tools, and a log of who did what, from which device."],
+];
 
 const tools: { kicker: string; title: string; text: string }[] = [
   {
@@ -73,21 +122,21 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
 
 <Base
   title="Raptr"
-  description="Raptr is the easiest way to host a game server on your own computer: Minecraft and 350+ other games, with backups, schedules, mods and one-toggle sharing. Free and open source for macOS, Windows and Linux."
+  description={`Raptr is the easiest way to host a game server: Minecraft and ${library.count - (library.count % 50)}+ other games on your own computer, on your other machines over SSH, or from anywhere through Raptr Cloud, with backups, schedules, mods, sharing online and teams. Free and open source for macOS, Windows and Linux.`}
 >
   <!-- Hero -->
   <section class="relative overflow-hidden">
     <div class="wrap pt-14 pb-12 sm:pt-20 md:pt-24">
       <div class="max-w-3xl">
         <Mark class="h-auto w-24 text-accent sm:w-28" />
-        <p class="kicker mt-8">Game servers on your own computer</p>
+        <p class="kicker mt-8">Host your own game servers</p>
         <h1 class="mt-4 text-[clamp(2.4rem,6.2vw,4.25rem)] leading-[1.04] font-bold">
           Your own game server, <span class="text-accent">in a couple of clicks.</span>
         </h1>
         <p class="mt-6 max-w-2xl text-lg text-text-muted sm:text-xl">
           Pick a game, press Start. Raptr downloads the server and everything it needs, then gives you a console, backups,
-          mods and a way for friends to join. Minecraft and {library.count - (library.count % 50)}+ more, on your Mac,
-          Windows or Linux PC.
+          mods and a way for friends to join. Minecraft and {library.count - (library.count % 50)}+ more, on this computer,
+          your other machines, and from your phone.
         </p>
         <div class="mt-9 flex flex-wrap items-center gap-3">
           <a href="/download/" class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
@@ -113,6 +162,39 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
         light={serverLight}
         label="Raptr's server page: a sidebar of servers (Survival SMP running with 2 of 20 players, Vikings stopped, Uptime Kuma crashed), the server's name, state and address, Restart and Stop, tabs for Console, Files, Players, Worlds, Add-ons, Backups, Schedules, Network, Activity and Settings, a notice offering a new build, CPU, memory and players with small graphs, and the live Minecraft console."
       />
+    </div>
+  </section>
+
+  <!-- Grows with you -->
+  <section class="border-y border-rule bg-sunken" aria-labelledby="grow-title">
+    <div class="wrap grid gap-12 py-16 sm:py-20 lg:grid-cols-[1.15fr_1fr] lg:items-center">
+      <div>
+        <p class="kicker">One app, as far as you need</p>
+        <h2 id="grow-title" class="mt-3 max-w-xl text-3xl font-bold sm:text-4xl">Starts on your computer. Grows when you do.</h2>
+        <p class="mt-4 max-w-xl text-text-muted">
+          Most people only ever need the first step. When the SMP becomes a network, it's the same app, with every server in
+          one sidebar.
+        </p>
+        <ol class="mt-9 ml-1 border-l border-rule">
+          {
+            steps.map((s, i) => (
+              <li class="relative pb-8 pl-7 last:pb-0">
+                <span class="absolute top-[0.45rem] -left-[0.3125rem] size-2.5 rounded-xs bg-accent" aria-hidden="true" />
+                <p class="flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-[0.6875rem] tracking-wider text-text-muted uppercase">
+                  <span class="text-accent">{String(i + 1).padStart(2, "0")}</span>
+                  <span class:list={["chip text-[0.625rem]", s.cloud ? "text-text-muted" : "text-text"]}>{s.cloud ? "With Raptr Cloud" : "No account"}</span>
+                </p>
+                <h3 class="mt-1 text-xl font-bold">{s.title}</h3>
+                <p class="mt-1.5 text-[0.9375rem] text-text-muted">{s.text}</p>
+                <a href={s.href} class="link mt-2 inline-block text-[0.9375rem]">
+                  {s.link}
+                </a>
+              </li>
+            ))
+          }
+        </ol>
+      </div>
+      <MachinesMock class="mx-auto w-full max-w-md" />
     </div>
   </section>
 
@@ -188,6 +270,59 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
     </div>
   </section>
 
+  <!-- Raptr Cloud -->
+  <section class="border-y border-rule bg-sunken" aria-labelledby="cloud-title">
+    <div class="wrap grid gap-12 py-16 sm:py-20 md:grid-cols-[1.3fr_1fr] md:items-center">
+      <div>
+        <p class="kicker">Raptr Cloud{!release && <span class="chip ml-2 text-warn">Coming in 0.1</span>}</p>
+        <h2 id="cloud-title" class="mt-3 text-3xl font-bold sm:text-4xl">Your servers, from any browser or your phone.</h2>
+        <p class="mt-4 text-text-muted">
+          Link a machine once, then open the web app at <span class="font-mono text-[0.9em] text-text">app.raptr.dev</span>
+          anywhere, or add it to your phone's home screen. Players still connect straight to your server; Raptr Cloud only
+          carries what you do in the app.
+        </p>
+        <dl class="mt-8 grid gap-x-8 gap-y-6 sm:grid-cols-2">
+          {
+            cloudFacts.map(([title, text]) => (
+              <div>
+                <dt class="font-bold">{title}</dt>
+                <dd class="mt-1 text-[0.9375rem] text-text-muted">{text}</dd>
+              </div>
+            ))
+          }
+        </dl>
+        <a href="/docs/raptr-cloud/" class="link mt-8 inline-block">How Raptr Cloud works</a>
+      </div>
+      <PhoneMock />
+    </div>
+  </section>
+
+  <!-- Teams -->
+  <section class="wrap py-16 sm:py-20" aria-labelledby="teams-title">
+    <div class="grid gap-12 md:grid-cols-[1fr_1.15fr] md:items-center">
+      <div class="md:order-2">
+        <p class="kicker">Teams</p>
+        <h2 id="teams-title" class="mt-3 text-3xl font-bold sm:text-4xl">Share the work, not your password.</h2>
+        <p class="mt-4 text-text-muted">
+          Running an SMP with friends or a network with staff? Invite them with a link. Everyone signs in with their own
+          passkey, and changes to who can do what apply at once.
+        </p>
+        <dl class="mt-8 grid gap-x-8 gap-y-6 sm:grid-cols-2">
+          {
+            teamFacts.map(([title, text]) => (
+              <div>
+                <dt class="font-bold">{title}</dt>
+                <dd class="mt-1 text-[0.9375rem] text-text-muted">{text}</dd>
+              </div>
+            ))
+          }
+        </dl>
+        <a href="/docs/teams/" class="link mt-8 inline-block">Working with a team</a>
+      </div>
+      <TeamMock class="md:order-1" />
+    </div>
+  </section>
+
   <!-- AI tools -->
   <section class="border-y border-rule bg-sunken" aria-labelledby="ai-title">
     <div class="wrap grid gap-10 py-16 sm:py-20 md:grid-cols-[1fr_1.2fr] md:items-center">
@@ -199,6 +334,10 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
           Settings in one click, and Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed or Windsurf can make servers,
           install mods, read the console, fix crashes, update servers, manage players and take backups. Anything destructive
           asks you first.
+        </p>
+        <p class="mt-4 text-text-muted">
+          It reaches your other machines over SSH too, and through Raptr Cloud with an API token that only allows what its
+          role does.
         </p>
         <a href="/docs/ai-tools/" class="link mt-5 inline-block">Set up your AI tools</a>
       </div>
@@ -231,8 +370,8 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
         <p class="kicker">Open source</p>
         <h2 class="mt-3 text-xl font-bold">Yours to read and change.</h2>
         <p class="mt-2 text-[0.9375rem] text-text-muted">
-          Raptr is free and open source under the AGPL-3.0. No account, no telemetry, and your servers never leave your
-          computer.
+          Raptr and Raptr Cloud are free and open source under the AGPL-3.0. No telemetry, and no account needed: your
+          servers stay on your machines.
         </p>
         <a href={REPO_URL} class="link mt-4 inline-block text-[0.9375rem]">Source on GitHub</a>
       </li>
@@ -240,7 +379,8 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
         <p class="kicker">Headless</p>
         <h2 class="mt-3 text-xl font-bold">Got a spare Linux box?</h2>
         <p class="mt-2 text-[0.9375rem] text-text-muted">
-          The same engine runs without a window as <code class="font-mono text-[0.9em] text-text">raptr serve</code>.
+          The same engine runs without a window as <code class="font-mono text-[0.9em] text-text">raptr serve</code>. Add
+          the box to the app over SSH, or let the app install it for you.
         </p>
         <CopyCommand command={INSTALL_COMMAND} class="mt-4 text-[0.75rem]" />
       </li>

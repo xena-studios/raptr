@@ -117,11 +117,53 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
     ],
   },
 ];
+
+const beyond: { id: string; kicker: string; title: string; points: string[]; href: string; link: string }[] = [
+  {
+    id: "machines",
+    kicker: "Other machines",
+    title: "A spare PC, a home lab, a VPS",
+    points: [
+      "Add a machine over SSH with the keys you already use. No account, no ports, no passwords kept.",
+      "Raptr offers to install itself there as a service, and its servers join your sidebar.",
+      "Uploads and downloads in pieces that resume, so a big world arrives whole.",
+      "The raptr command and AI tools reach it too, with --machine.",
+    ],
+    href: "/docs/other-machines/",
+    link: "Servers on another machine",
+  },
+  {
+    id: "cloud",
+    kicker: "Raptr Cloud",
+    title: "From any browser or your phone",
+    points: [
+      "Machines connect out, so there's nothing to open on your router.",
+      "The web app installs on your phone's home screen.",
+      "End-to-end encrypted: Raptr Cloud forwards sealed messages it can't read.",
+      "Passkeys instead of passwords. Optional, open source and self-hostable.",
+    ],
+    href: "/docs/raptr-cloud/",
+    link: "Raptr Cloud",
+  },
+  {
+    id: "teams",
+    kicker: "Teams",
+    title: "Friends and staff, with roles",
+    points: [
+      "Organisations, with owner, admin, operator, viewer and guest roles.",
+      "Extra access per server, per sidebar group or per machine.",
+      "Protected servers: the risky actions stay with owners and admins, and restarts through Cloud need a reason.",
+      "API tokens for scripts, CI and AI tools, and an audit log you can export.",
+    ],
+    href: "/docs/teams/",
+    link: "Teams",
+  },
+];
 ---
 
 <Base
   title="Features"
-  description={`Everything Raptr does: ${library.count} games and apps in the server library, first-class Minecraft, presets and imports, a crash explainer, safe updates, players and worlds, files, backups, schedules, Modrinth add-ons, sharing online through playit.gg, and AI tools (Claude Code, Codex, Gemini CLI, Cursor and more) through raptr mcp.`}
+  description={`Everything Raptr does: ${library.count} games and apps in the server library, first-class Minecraft, presets and imports, a crash explainer, safe updates, players and worlds, files, backups, schedules, Modrinth add-ons, sharing online through playit.gg, servers on your other machines over SSH, Raptr Cloud for the web and your phone, teams with roles, and AI tools (Claude Code, Codex, Gemini CLI, Cursor and more) through raptr mcp.`}
 >
   <section class="wrap pt-14 pb-10 sm:pt-20">
     <p class="kicker">Features</p>
@@ -145,6 +187,9 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
           ["#backups", "Backups"],
           ["#schedules", "Schedules"],
           ["#share", "Share online"],
+          ["#machines", "Other machines"],
+          ["#cloud", "Raptr Cloud"],
+          ["#teams", "Teams"],
           ["#ai", "AI tools"],
           ["#everywhere", "Platforms"],
         ].map(([href, label]) => (
@@ -272,7 +317,34 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
           <p class="mt-2 text-[0.9375rem] text-text-muted">Raptr can ask your router to forward the port, and tells you if your provider makes that impossible.</p>
         </li>
       </ol>
-      <p class="mt-6 text-sm text-text-muted">Coming with Raptr Cloud: addresses of our own, like <span class="font-mono text-text">yourserver.raptr.games</span>.</p>
+      <p class="mt-6 text-sm text-text-muted">Planned for a later release: addresses of our own, like <span class="font-mono text-text">yourserver.raptr.games</span>.</p>
+    </div>
+  </section>
+
+  <!-- Beyond this computer -->
+  <section class="wrap py-16" aria-labelledby="beyond-title">
+    <p class="kicker">Beyond this computer</p>
+    <h2 id="beyond-title" class="mt-3 max-w-2xl text-3xl font-bold sm:text-4xl">Every machine you own, in one app</h2>
+    <div class="mt-8 grid gap-4 md:grid-cols-3">
+      {
+        beyond.map((b) => (
+          <article id={b.id} class="card flex scroll-mt-20 flex-col p-6 sm:p-7">
+            <p class="kicker">{b.kicker}</p>
+            <h3 class="mt-3 text-xl font-bold">{b.title}</h3>
+            <ul class="mt-4 flex-1 space-y-2.5 text-[0.9375rem] text-text-muted">
+              {b.points.map((p) => (
+                <li class="flex gap-3">
+                  <span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                  <span>{p}</span>
+                </li>
+              ))}
+            </ul>
+            <a class="link mt-5 inline-block text-[0.9375rem]" href={b.href}>
+              {b.link}
+            </a>
+          </article>
+        ))
+      }
     </div>
   </section>
 
@@ -316,12 +388,12 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
     <div class="wrap py-16">
       <p class="kicker">Platforms</p>
       <h2 id="platforms-title" class="mt-3 text-3xl font-bold sm:text-4xl">Mac, Windows, Linux, and headless</h2>
-      <div class="mt-8 overflow-x-auto rounded-md border border-rule">
+      <div class="mt-8 overflow-x-auto rounded-md border border-rule" tabindex="0" role="region" aria-label="What runs where">
         <table class="w-full min-w-[36rem] text-left text-[0.9375rem]">
           <caption class="sr-only">What runs where</caption>
           <thead class="bg-sunken font-mono text-xs tracking-wider text-text-muted uppercase">
             <tr>
-              <th scope="col" class="px-4 py-3 font-medium"></th>
+              <th scope="col" class="px-4 py-3 font-medium"><span class="sr-only">Game or feature</span></th>
               <th scope="col" class="px-4 py-3 font-medium">macOS 12.3+</th>
               <th scope="col" class="px-4 py-3 font-medium">Windows 10/11</th>
               <th scope="col" class="px-4 py-3 font-medium">Linux x64</th>
@@ -365,7 +437,7 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
         <CopyCommand command={INSTALL_COMMAND} />
       </div>
       <p class="mt-10 text-text-muted">
-        Raptr is free and open source under the AGPL-3.0, with no account and no telemetry. <a class="link" href={REPO_URL}>Read the source</a>.
+        Raptr is free and open source under the AGPL-3.0, with no telemetry and no account needed. <a class="link" href={REPO_URL}>Read the source</a>.
       </p>
     </div>
   </section>

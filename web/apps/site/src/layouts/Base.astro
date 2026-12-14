@@ -17,7 +17,7 @@ interface Props {
 
 const { title, description, type = "website", noindex = false } = Astro.props;
 const canonical = new URL(Astro.url.pathname, Astro.site);
-const fullTitle = title === "Raptr" ? "Raptr: game servers on your own computer" : `${title} · Raptr`;
+const fullTitle = title === "Raptr" ? "Raptr: your own game server, in a couple of clicks" : `${title} · Raptr`;
 const og = new URL("/og.png", Astro.site);
 ---
 
@@ -44,7 +44,7 @@ const og = new URL("/og.png", Astro.site);
     <meta property="og:image" content={og} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The Raptr logo: game servers on your own computer." />
+    <meta property="og:image:alt" content="The Raptr logo: your own game server, in a couple of clicks." />
     <meta name="twitter:card" content="summary_large_image" />
     <slot name="head" />
   </head>
