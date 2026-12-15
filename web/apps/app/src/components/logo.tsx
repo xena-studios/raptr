@@ -1,3 +1,5 @@
+import { cn } from "@/lib/cn";
+
 // Raptr's mark (assets/icons/mark.svg), in the current colour.
 export function Logo({ className }: { className?: string }) {
   return (
@@ -30,7 +32,7 @@ export function Dino({ className }: { className?: string }) {
 
 // The full logo: the raptor in brand red beside "RAPTR". `lg` is for standalone screens
 // such as signing in.
-export function Wordmark({ size = "sm" }: { size?: "sm" | "lg" }) {
+export function Wordmark({ size = "sm", label }: { size?: "sm" | "lg"; label?: string }) {
   const lg = size === "lg";
   return (
     <span className={lg ? "inline-flex items-center gap-3" : "inline-flex items-center gap-2.5"}>
@@ -43,6 +45,17 @@ export function Wordmark({ size = "sm" }: { size?: "sm" | "lg" }) {
       >
         <path fill="currentColor" d={WORDMARK} />
       </svg>
+      {label && (
+        // Which part of Raptr this is, as the docs show "Docs": a rule, then a mono label.
+        <span
+          className={cn(
+            "border-l border-border pl-3 font-mono font-medium tracking-[0.08em] text-muted-foreground uppercase",
+            lg ? "ml-0.5 text-sm" : "text-xs",
+          )}
+        >
+          {label}
+        </span>
+      )}
     </span>
   );
 }
