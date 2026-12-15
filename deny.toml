@@ -21,6 +21,8 @@ ignore = [
   # signs with P-521 that way (SSH signs SHA-512 digests, which the advisory says are safe)
   # and refuses P-521 host keys. Drop with the two lines above.
   { id = "RUSTSEC-2026-0662", reason = "p521 prehash signing bug; unreachable (no prehash signing, P-521 host keys refused) until 0.14.1 is two weeks old (2026-12-24)" },
+  # The same bug, filed against ecdsa (the crate with the defect). Drop with the lines above.
+  { id = "RUSTSEC-2026-0675", reason = "ecdsa 0.17.0 P-521 prehash bug (same as RUSTSEC-2026-0662); unreachable until 0.17.1 is two weeks old (2026-12-23)" },
 ]
 
 [licenses]
