@@ -1,7 +1,9 @@
 // Email links: how accounts are made and signed in to (an account is its email), and
 // changing the account's email. Links carry their token in the fragment
 // (`/signin/email#token=…`, `#confirm=…`), so it stays out of server logs and Referer
-// headers; Cloud keeps only its hash, single use, for 15 minutes.
+// headers; Cloud keeps only its hash, single use, for 15 minutes. Opening a link never uses
+// it: the page asks `/email/link` what it's for, and only its button posts the token (mail
+// scanners open links, and some run scripts).
 
 import { Hono } from "hono";
 import {
@@ -27,6 +29,7 @@ import {
   LIMITS,
   newId,
   newSecret,
+  now,
   rateLimit,
   readBody,
   reqStr,
@@ -35,6 +38,7 @@ import {
 import { checkDeviceKey } from "./devices.ts";
 
 const LINK_TTL = 900;
+const EXPIRES = "This link works once and expires in 15 minutes.";
 
 interface EmailFlow {
   email: string;
@@ -83,25 +87,45 @@ emailRoutes.post("/email/start", async (c) => {
   if (device.publicKey) await checkDeviceKey(device.publicKey);
   const origin = appOrigin(c, body);
   const token = newSecret();
+  const id = await hashSecret(token);
   const data: EmailFlow = {
     email,
     name: str(body, "name", { max: 100, optional: true })?.trim() || null,
     origin,
     device,
   };
-  await saveFlow(c, { id: await hashSecret(token), purpose: "email", data, ttl: LINK_TTL });
+  await saveFlow(c, { id, purpose: "email", data, ttl: LINK_TTL });
   await sendEmail(
     c.env,
     shortEmail({
       to: email,
       subject: "Sign in to Raptr Cloud",
-      intro: "Here's your link to sign in to Raptr Cloud. It works once, for 15 minutes.",
-      link: { action: "Sign in to Raptr Cloud", url: `${origin}/signin/email#token=${token}` },
-      outro:
-        "If you don't have an account yet, this link makes one. If you didn't ask for it, ignore this email.",
+      type: "sign_in",
+      key: id,
+      intro: `Use this link to sign in to Raptr Cloud as ${email}. If you don't have an account yet, it makes one.`,
+      link: {
+        action: "Sign in to Raptr Cloud",
+        url: `${origin}/signin/email#token=${token}`,
+        expires: EXPIRES,
+      },
+      outro: "If you didn't ask for this, ignore this email. Nobody can sign in without the link.",
     }),
   );
   return c.json({ ok: true });
+});
+
+/** What a link is for, without using it: `{ kind: "sign_in" | "email_change", email }`. */
+emailRoutes.post("/email/link", async (c) => {
+  await rateLimit(c.env, LIMITS.auth, ipBucket(clientIp(c)));
+  const body = await readBody(c);
+  const row = await c.env.DB.prepare(
+    "SELECT purpose, data, expires_at FROM challenges WHERE id = ? AND purpose IN ('email', 'email-change')",
+  )
+    .bind(await hashSecret(reqStr(body, "token", 100)))
+    .first<{ purpose: string; data: string | null; expires_at: number }>();
+  if (!row || row.expires_at <= now()) throw badLink();
+  const { email } = JSON.parse(row.data ?? "{}") as { email: string };
+  return c.json({ kind: row.purpose === "email" ? "sign_in" : "email_change", email });
 });
 
 emailRoutes.post("/email/verify", async (c) => {
@@ -142,8 +166,9 @@ emailRoutes.post("/email/change", requireAuth, async (c) => {
   await limitTarget(c.env, email);
   const origin = appOrigin(c, body);
   const token = newSecret();
+  const id = await hashSecret(token);
   await saveFlow(c, {
-    id: await hashSecret(token),
+    id,
     purpose: "email-change",
     userId: p.userId,
     data: { email },
@@ -154,10 +179,16 @@ emailRoutes.post("/email/change", requireAuth, async (c) => {
     shortEmail({
       to: email,
       subject: "Confirm your new email for Raptr Cloud",
-      intro:
-        "Confirm this address for your Raptr Cloud account. Open the link in a browser where you're signed in. It works once, for 15 minutes.",
-      link: { action: "Confirm my email", url: `${origin}/signin/email#confirm=${token}` },
-      outro: "Your email changes only once you do. If you didn't ask for this, ignore this email.",
+      type: "email_change",
+      key: id,
+      intro: `Confirm ${email} as the new email for your Raptr Cloud account. Open the link in a browser where you're signed in.`,
+      link: {
+        action: "Confirm new email",
+        url: `${origin}/signin/email#confirm=${token}`,
+        expires: EXPIRES,
+      },
+      outro:
+        "Your email changes only when you confirm. If you didn't ask for this, ignore this email.",
     }),
   );
   return c.json({ ok: true });
@@ -168,12 +199,8 @@ emailRoutes.post("/email/change", requireAuth, async (c) => {
 emailRoutes.post("/email/confirm", requireAuth, async (c) => {
   const p = c.get("principal");
   const body = await readBody(c);
-  const flow = await takeFlow(
-    c,
-    await hashSecret(reqStr(body, "token", 100)),
-    "email-change",
-    p.userId,
-  );
+  const id = await hashSecret(reqStr(body, "token", 100));
+  const flow = await takeFlow(c, id, "email-change", p.userId);
   if (!flow) throw badLink();
   const { email } = JSON.parse(flow.data ?? "{}") as { email: string };
   const old = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?")
@@ -192,9 +219,11 @@ emailRoutes.post("/email/confirm", requireAuth, async (c) => {
       shortEmail({
         to: old.email,
         subject: "Your Raptr Cloud email was changed",
-        intro: `The email of your Raptr Cloud account is now ${email}. Sign-in links go there from now on.`,
+        type: "email_changed_notice",
+        key: id,
+        intro: `The email for your Raptr Cloud account was changed to ${email}. Sign-in links go there from now on.`,
         outro:
-          "If that wasn't you, sign in with a passkey or a connected account and change it back, then check your devices.",
+          "If that wasn't you, sign in with a passkey or a connected account, change it back and check your devices, or reply to this email.",
       }),
     ).catch((e) => console.error(e));
   }

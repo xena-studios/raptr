@@ -1,6 +1,6 @@
 # @raptr/cloud
 
-Raptr Cloud at `api.raptr.dev`: email-based accounts (email links; GitHub, Google and
+Raptr Cloud at `cloud.raptr.dev`: email-based accounts (email links; GitHub, Google and
 Discord when set up; passkeys and an authenticator app as second factors), pairing
 machines by code, the
 desktop sign-in, devices and revocation, and the Link relay that carries end-to-end

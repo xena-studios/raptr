@@ -5,7 +5,7 @@ export interface Env {
   MACHINE: DurableObjectNamespace<MachineRelay>;
   /** The Ed25519 signing key: a private JWK or PKCS#8 (a Worker secret). */
   LINK_SIGNING_KEY: string;
-  /** This service's public URL, the `iss` of every token (https://api.raptr.dev). */
+  /** This service's public URL, the `iss` of every token (https://cloud.raptr.dev). */
   CLOUD_URL: string;
   /** The web app's origin(s), comma-separated (https://app.raptr.dev): CORS and passkeys. */
   APP_ORIGIN: string;
@@ -27,9 +27,11 @@ export interface Env {
   /** Resend's API key (a secret). Accounts are email-based: without a sender, email
    *  sign-in answers 503 `email_not_configured`. */
   RESEND_API_KEY?: string;
-  /** Who emails come from, like `Raptr Cloud <noreply@cloud.raptr.dev>` (a subdomain verified
-   *  at Resend, with open and click tracking off). */
+  /** Who emails come from, like `Raptr Cloud <notifications@cloud.raptr.dev>` (a subdomain
+   *  verified at Resend, with open and click tracking off). */
   EMAIL_FROM?: string;
+  /** Where replies go: a monitored address (support@raptr.dev), never a no-reply one. */
+  EMAIL_REPLY_TO?: string;
   /** "1": write emails to the log instead of sending them (tests, local development; a
    *  loopback CLOUD_URL without a sender does the same). */
   EMAIL_DEV_LOG?: string;

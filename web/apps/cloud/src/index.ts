@@ -1,4 +1,4 @@
-// Raptr Cloud (api.raptr.dev): email-based accounts (email links; GitHub, Google and Discord
+// Raptr Cloud (cloud.raptr.dev): email-based accounts (email links; GitHub, Google and Discord
 // when set up; passkeys and an authenticator app as second factors), pairing machines, and the Link relay
 // between clients and engines. Hono on Cloudflare Workers, D1, and one Durable Object per
 // machine. The wire contract is docs/link-protocol.md.

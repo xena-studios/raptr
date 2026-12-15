@@ -4,7 +4,7 @@
 // browser (fetch with the session cookie), the desktop (Rust, with the device token) and
 // the fake Cloud all look the same to the screens.
 
-export const DEFAULT_CLOUD_URL = "https://api.raptr.dev";
+export const DEFAULT_CLOUD_URL = "https://cloud.raptr.dev";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 

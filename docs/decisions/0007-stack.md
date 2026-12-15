@@ -75,7 +75,7 @@ the last few megabytes, as long as the desktop stays light.
 
 WebKitGTK is the slowest web view, so Linux is checked from the start, not at the end.
 
-## Raptr Cloud (`api.raptr.dev`, release 2)
+## Raptr Cloud (`cloud.raptr.dev`, release 2)
 Cloudflare **Workers + Hono** (TypeScript). **Durable Objects** per machine (WebSocket
 hibernation) keep live per-machine state in their SQLite; **D1 + Drizzle** holds only
 accounts, orgs and the machine registry. R2, Queues, passkeys (@simplewebauthn), Turnstile,

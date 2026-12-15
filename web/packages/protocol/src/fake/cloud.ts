@@ -331,6 +331,19 @@ export class FakeCloud implements CloudApi {
         return { passkey: true, github: true, google: true, discord: true, email: true };
       case "POST /v1/auth/email/start":
         return { ok: true };
+      case "POST /v1/auth/email/link": {
+        // What a link is for, without using it.
+        const token = String(body.token ?? "");
+        if (token === FAKE_CLOUD_CODES.emailConfirm)
+          return { kind: "email_change", email: this.account.pendingEmail ?? "ada@new.example" };
+        if (token === FAKE_CLOUD_CODES.emailLink || token === FAKE_CLOUD_CODES.emailLinkTwoStep)
+          return { kind: "sign_in", email: "ada@example.com" };
+        throw new CloudError(
+          400,
+          "invalid_token",
+          "That link has expired or was already used. Ask for a new one.",
+        );
+      }
       case "POST /v1/auth/email/verify": {
         const token = String(body.token ?? "");
         if (token === FAKE_CLOUD_CODES.emailLinkTwoStep) return { mfa: FAKE_CLOUD_CODES.mfa };

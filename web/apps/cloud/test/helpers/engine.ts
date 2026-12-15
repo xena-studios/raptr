@@ -61,7 +61,7 @@ export async function engineAcceptOpen(
   const open = await engine.next("open");
   const v = await verifyLinkToken(open.token, {
     publicKey: cloudPublicKey,
-    iss: "https://api.raptr.dev",
+    iss: "https://cloud.raptr.dev",
     aud: machine.id,
     now: nowSec(),
   });

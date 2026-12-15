@@ -15,7 +15,7 @@ import {
 import { lastLink } from "./mailbox.ts";
 import { ORIGIN, Passkey } from "./passkey.ts";
 
-export const BASE = "https://api.raptr.dev";
+export const BASE = "https://cloud.raptr.dev";
 const fetchWorker = (input: string, init?: RequestInit) => exports.default.fetch(input, init);
 
 // biome-ignore lint/suspicious/noExplicitAny: test responses are loose JSON

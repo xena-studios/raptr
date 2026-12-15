@@ -838,8 +838,8 @@ mod tests {
     #[test]
     fn engine_urls() {
         assert_eq!(
-            engine_url("https://api.raptr.dev", "mch_1").unwrap(),
-            "wss://api.raptr.dev/v1/machines/mch_1/engine"
+            engine_url("https://cloud.raptr.dev", "mch_1").unwrap(),
+            "wss://cloud.raptr.dev/v1/machines/mch_1/engine"
         );
         assert_eq!(
             engine_url("http://127.0.0.1:8787", "mch_1").unwrap(),

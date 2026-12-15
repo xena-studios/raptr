@@ -45,7 +45,7 @@ use client::Command;
 use file::LinkFile;
 
 /// The Cloud a machine links to unless told otherwise (`RAPTR_CLOUD_URL` overrides it).
-pub const DEFAULT_CLOUD_URL: &str = "https://api.raptr.dev";
+pub const DEFAULT_CLOUD_URL: &str = "https://cloud.raptr.dev";
 
 /// Unpadded base64url, Link's only binary encoding.
 pub fn b64e(bytes: &[u8]) -> String {
@@ -97,7 +97,7 @@ pub fn is_loopback(url: &str) -> bool {
     matches!(host_of(rest), "localhost" | "127.0.0.1" | "::1")
 }
 
-/// A Cloud URL as given (`https://api.raptr.dev/`), checked and without its trailing
+/// A Cloud URL as given (`https://cloud.raptr.dev/`), checked and without its trailing
 /// slash. Plain http only for this computer itself (a Cloud under `wrangler dev`).
 pub fn cloud_url(given: &str) -> Result<String> {
     let url = given.trim().trim_end_matches('/');

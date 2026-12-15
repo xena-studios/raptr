@@ -269,22 +269,22 @@ mod tests {
         assert_eq!(
             describe(&json!({
                 "state": "linked",
-                "cloud_url": "https://api.raptr.dev",
+                "cloud_url": "https://cloud.raptr.dev",
                 "machine_id": "mch_1",
                 "connection": "connected",
                 "sessions": 2,
             })),
-            "Linked to https://api.raptr.dev as mch_1: connected, 2 sessions open.\n"
+            "Linked to https://cloud.raptr.dev as mch_1: connected, 2 sessions open.\n"
         );
         assert_eq!(
             describe(&json!({
                 "state": "linked",
                 "account": { "id": "usr_1", "name": "Ada", "email": "ada@example.com" },
-                "cloud_url": "https://api.raptr.dev",
+                "cloud_url": "https://cloud.raptr.dev",
                 "machine_id": "mch_1",
                 "connection": "connected",
             })),
-            "Linked to Ada (ada@example.com)'s account on https://api.raptr.dev as mch_1: connected.\n"
+            "Linked to Ada (ada@example.com)'s account on https://cloud.raptr.dev as mch_1: connected.\n"
         );
         assert!(
             describe(&json!({ "state": "confirm", "account": { "name": "Eve" } }))

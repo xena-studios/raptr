@@ -6,7 +6,7 @@
 import { env } from "cloudflare:workers";
 import { b64url, generateP256, rawPublic, sha256 } from "@raptr/protocol/link";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { sendEmail } from "../src/email.ts";
+import { idempotencyKey, sendEmail, shortEmail } from "../src/email.ts";
 import type { Env } from "../src/env.ts";
 import { fromBase32, hotp, stepAt } from "../src/totp.ts";
 import { Api, signUp, type User } from "./helpers/api.ts";
@@ -95,32 +95,96 @@ describe("sign-in methods and the sender", () => {
 
   it("sends through Resend, and says 503 email_not_configured without a sender", async () => {
     const prod = { ...env, EMAIL_DEV_LOG: undefined, CLOUD_URL: "https://api.example.com" };
-    const mail = { to: "a@example.com", subject: "Hi", text: "t", html: "<p>t</p>" };
+    const mail = {
+      to: "a@example.com",
+      subject: "Hi",
+      text: "t",
+      html: "<p>t</p>",
+      type: "sign_in" as const,
+      key: "challenge-1",
+    };
     await expect(sendEmail(prod as Env, mail)).rejects.toMatchObject({
       status: 503,
       code: "email_not_configured",
     });
-    const calls: { url: string; auth: string | null; body: unknown }[] = [];
+    const calls: { url: string; headers: Headers; body: unknown }[] = [];
+    const replies = [
+      new Response('{"id":"e1"}'),
+      new Response(
+        '{"statusCode":429,"name":"daily_quota_exceeded","message":"quota for a@example.com"}',
+        { status: 429 },
+      ),
+      new Response('{"name":"validation_error","message":"bad a@example.com"}', { status: 422 }),
+    ];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = new Request(input, init);
-      calls.push({ url: req.url, auth: req.headers.get("authorization"), body: await req.json() });
-      return new Response("{}", { status: calls.length === 1 ? 200 : 500 });
+      calls.push({ url: req.url, headers: req.headers, body: await req.json() });
+      return replies.shift() ?? new Response("{}", { status: 500 });
     });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const resend = { ...prod, RESEND_API_KEY: "re_k", EMAIL_FROM: "Raptr <s@raptr.dev>" };
+      const resend = {
+        ...prod,
+        RESEND_API_KEY: "re_k",
+        EMAIL_FROM: "Raptr <notifications@raptr.dev>",
+        EMAIL_REPLY_TO: "support@raptr.dev",
+      };
       await sendEmail(resend as Env, mail);
-      expect(calls[0]).toEqual({
-        url: "https://api.resend.com/emails",
-        auth: "Bearer re_k",
-        body: { from: "Raptr <s@raptr.dev>", ...mail },
+      expect(calls[0]?.url).toBe("https://api.resend.com/emails");
+      expect(calls[0]?.headers.get("authorization")).toBe("Bearer re_k");
+      expect(calls[0]?.body).toEqual({
+        from: "Raptr <notifications@raptr.dev>",
+        to: "a@example.com",
+        subject: "Hi",
+        text: "t",
+        html: "<p>t</p>",
+        reply_to: "support@raptr.dev",
+        tags: [{ name: "type", value: "sign_in" }],
       });
-      await expect(sendEmail(resend as Env, mail)).rejects.toMatchObject({
-        status: 502,
-        code: "email_failed",
-      });
+      // The same challenge always gets the same key; another gets another.
+      const key = calls[0]?.headers.get("idempotency-key");
+      expect(key).toBe(await idempotencyKey(mail));
+      expect(key).toMatch(/^sign_in\/[\w-]{43}$/);
+      expect(key).not.toContain("challenge-1");
+      expect(await idempotencyKey({ ...mail, key: "challenge-2" })).not.toBe(key);
+      // A quota (429) and any other failure: 503 email_unavailable, logged without the address.
+      for (let i = 0; i < 2; i++)
+        await expect(sendEmail(resend as Env, mail)).rejects.toMatchObject({
+          status: 503,
+          code: "email_unavailable",
+        });
+      const lines = logged.mock.calls.map((a) => a.join(" "));
+      expect(lines).toEqual([
+        "resend: 429 daily_quota_exceeded (sign_in)",
+        "resend: 422 validation_error (sign_in)",
+      ]);
+      expect(lines.join("\n")).not.toContain("@");
     } finally {
+      logged.mockRestore();
       installProviders();
     }
+  });
+
+  it("writes every email as plain text and HTML, with the link and when it expires", async () => {
+    const email = uniqueEmail("copy");
+    await new Api().post("/v1/auth/email/start", { email });
+    const mail = shortEmail({
+      to: email,
+      subject: "S",
+      type: "sign_in",
+      key: "k",
+      intro: "Sign in as <you>.",
+      link: { action: "Go", url: "https://app.example.com/x#token=a&b", expires: "Soon." },
+      outro: "Ignore it.",
+    });
+    expect(mail.text).toContain("Go:\nhttps://app.example.com/x#token=a&b\n\nSoon.");
+    expect(mail.html).toContain('href="https://app.example.com/x#token=a&amp;b"');
+    expect(mail.html).toContain("Sign in as &lt;you&gt;.");
+    expect(mail.html).not.toMatch(/unsubscribe/i);
+    const text = lastEmail(email).text;
+    expect(text).toContain(`sign in to Raptr Cloud as ${email}`);
+    expect(text).toContain("expires in 15 minutes");
+    expect(text).toContain("If you didn't ask for this, ignore this email.");
   });
 });
 
@@ -183,6 +247,35 @@ describe("email links", () => {
     expect((await api.post("/v1/auth/email/verify", { token: late })).body.error).toBe(
       "invalid_token",
     );
+  });
+
+  it("says what a link is for without using it (mail scanners open links)", async () => {
+    const email = uniqueEmail("scanned");
+    const api = new Api();
+    await api.post("/v1/auth/email/start", { email });
+    const { token } = lastLink(email);
+    // A scanner (or the page itself) can look as often as it likes: nobody is signed in.
+    for (let i = 0; i < 3; i++) {
+      const seen = await new Api().post("/v1/auth/email/link", { token });
+      expect(seen.body).toEqual({ kind: "sign_in", email });
+      expect(seen.headers.get("set-cookie")).toBeNull();
+    }
+    // The button press still has a token to use, once.
+    expect((await api.post("/v1/auth/email/verify", { token })).status).toBe(200);
+    expect((await new Api().post("/v1/auth/email/link", { token })).body.error).toBe(
+      "invalid_token",
+    );
+    // A confirm link too, before and after its 15 minutes.
+    const { api: signedIn } = await emailSignIn(uniqueEmail("changer"));
+    const next = uniqueEmail("changed");
+    await signedIn.post("/v1/auth/email/change", { email: next });
+    const confirm = lastLink(next).token;
+    expect((await new Api().post("/v1/auth/email/link", { token: confirm })).body).toEqual({
+      kind: "email_change",
+      email: next,
+    });
+    tick(901);
+    expect((await new Api().post("/v1/auth/email/link", { token: confirm })).status).toBe(400);
   });
 
   it("refuses what isn't an email address", async () => {
@@ -283,7 +376,7 @@ describe("OAuth", () => {
     expect(url.origin + url.pathname).toBe("https://github.com/login/oauth/authorize");
     const q = url.searchParams;
     expect(q.get("client_id")).toBe("gh-client");
-    expect(q.get("redirect_uri")).toBe("https://api.raptr.dev/v1/auth/oauth/github/callback");
+    expect(q.get("redirect_uri")).toBe("https://cloud.raptr.dev/v1/auth/oauth/github/callback");
     expect(q.get("scope")).toBe("read:user user:email");
     expect(q.get("code_challenge_method")).toBe("S256");
     expect(q.get("state")).toMatch(/^[A-Za-z0-9_-]{43}$/);

@@ -212,7 +212,7 @@ describe("request hygiene", () => {
   });
 
   it("allows CORS with credentials from the app origin only", async () => {
-    const pre = await exports.default.fetch("https://api.raptr.dev/v1/me", {
+    const pre = await exports.default.fetch("https://cloud.raptr.dev/v1/me", {
       method: "OPTIONS",
       headers: {
         origin: ORIGIN,
@@ -223,7 +223,7 @@ describe("request hygiene", () => {
     expect(pre.headers.get("access-control-allow-origin")).toBe(ORIGIN);
     expect(pre.headers.get("access-control-allow-credentials")).toBe("true");
     expect(pre.headers.get("access-control-allow-headers")?.toLowerCase()).toContain("x-raptr");
-    const evil = await exports.default.fetch("https://api.raptr.dev/v1/me", {
+    const evil = await exports.default.fetch("https://cloud.raptr.dev/v1/me", {
       method: "OPTIONS",
       headers: { origin: "https://evil.example", "access-control-request-method": "POST" },
     });
@@ -255,7 +255,7 @@ describe("keys and health", () => {
     const res = await new Api().get("/v1/keys");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
-      issuer: "https://api.raptr.dev",
+      issuer: "https://cloud.raptr.dev",
       keys: [
         {
           kty: "OKP",

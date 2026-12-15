@@ -9,20 +9,22 @@
   "workers_dev": false,
   "preview_urls": false,
   "send_metrics": false,
-  // api.raptr.dev is attached to this Worker by hand (Workers → raptr-cloud → Domains), not
+  // cloud.raptr.dev is attached to this Worker by hand (Workers → raptr-cloud → Domains), not
   // here: the deploy token has no DNS rights.
   "vars": {
-    "CLOUD_URL": "https://api.raptr.dev",
+    "CLOUD_URL": "https://cloud.raptr.dev",
     "APP_ORIGIN": "https://app.raptr.dev",
     "RP_ID": "raptr.dev",
     "RP_NAME": "Raptr",
     // Accounts are email-based: sign-in links are sent from here through Resend, with
-    // RESEND_API_KEY as a secret (without it, email sign-in answers 503).
-    "EMAIL_FROM": "Raptr Cloud <noreply@cloud.raptr.dev>"
+    // RESEND_API_KEY as a secret (without it, email sign-in answers 503). Replies go to
+    // EMAIL_REPLY_TO, a monitored address.
+    "EMAIL_FROM": "Raptr Cloud <notifications@cloud.raptr.dev>",
+    "EMAIL_REPLY_TO": "support@raptr.dev"
     // Optional providers, each off until set (docs/link-protocol.md, "Deploying"):
     // "GITHUB_CLIENT_ID", "GOOGLE_CLIENT_ID", "DISCORD_CLIENT_ID" here or as secrets, with
     // GITHUB_CLIENT_SECRET, GOOGLE_CLIENT_SECRET and DISCORD_CLIENT_SECRET as secrets
-    // (callback: https://api.raptr.dev/v1/auth/oauth/<github|google|discord>/callback).
+    // (callback: https://cloud.raptr.dev/v1/auth/oauth/<github|google|discord>/callback).
   },
   "d1_databases": [
     {

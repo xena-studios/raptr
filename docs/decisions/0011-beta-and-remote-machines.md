@@ -413,7 +413,7 @@ are behind it and the formats freeze. Our own relay and `name.raptr.games` come 
 
 ## What the owner needs to do
 - **For step 1:** nothing new.
-- **For step 2:** a Cloudflare account for Raptr Cloud, `api.raptr.dev` and
+- **For step 2:** a Cloudflare account for Raptr Cloud, `cloud.raptr.dev` and
   `app.raptr.dev` on it, and a budget for Workers, Durable Objects and D1 (small at
   first: billed per request and per connected machine).
 - **For step 3:** an email sender for invites, and a short privacy policy and terms

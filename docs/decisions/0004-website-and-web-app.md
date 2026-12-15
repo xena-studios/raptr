@@ -6,7 +6,7 @@ Status: accepted (2026-12-07); the web app's stack is in [0007](0007-stack.md)
 - `raptr.dev`: an **Astro** site (landing, features, download, pricing, blog), with
   **Starlight** docs at `/docs` (user guide, AI tools, self-hosting). Static, fast, SEO.
 - `app.raptr.dev`: the **web app** as its own build (the React app of [0007](0007-stack.md)), talking to Raptr Cloud. Its own strict CSP and sign-in cookies (passkeys).
-- `api.raptr.dev` (control API) and `raptr.games` (tunnel addresses) per [0002](0002-link-and-tunnel.md).
+- `cloud.raptr.dev` (control API) and `raptr.games` (tunnel addresses) per [0002](0002-link-and-tunnel.md).
 - One shared brand package (colours, fonts, type scale as CSS variables) used by the site
   and the app. "Open app" on the site leads to the app; the download page picks the
   visitor's OS and offers a `raptr://` link to open an installed desktop app.

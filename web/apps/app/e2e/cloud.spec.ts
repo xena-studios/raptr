@@ -246,10 +246,18 @@ test.describe("email-based accounts", () => {
     await main.getByLabel("Email").fill("ada@example.com");
     await main.getByRole("button", { name: "Continue with email" }).click();
     await expect(main.getByRole("status")).toContainText("Check your email");
-    // The link from the email: its token is read from the fragment, then dropped.
+    await expect(main.getByRole("status")).toContainText("Check spam");
+    await expect(main.getByRole("link", { name: "support@raptr.dev" })).toBeVisible();
+    // The link from the email: its token is read from the fragment, then dropped. Opening it
+    // only says who it signs in (mail scanners open links): the button uses it.
     await page.goto("/signin/email?web#token=fake-email-link");
-    await expect(main.getByRole("heading", { name: "Machines", exact: true })).toBeVisible();
     expect(page.url()).not.toContain("fake-email-link");
+    const button = main.getByRole("button", { name: "Sign in as ada@example.com" });
+    await expect(button).toBeVisible();
+    await accessible(page);
+    await expect(main.getByRole("heading", { name: "Machines", exact: true })).toHaveCount(0);
+    await button.click();
+    await expect(main.getByRole("heading", { name: "Machines", exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -257,6 +265,7 @@ test.describe("email-based accounts", () => {
     const errors = watchErrors(page);
     await page.goto("/signin/email?web#token=fake-email-2fa");
     const main = page.getByRole("main");
+    await main.getByRole("button", { name: "Sign in as ada@example.com" }).click();
     await expect(main.getByRole("heading", { name: "One more step" })).toBeVisible();
     await expect(main.getByRole("button", { name: "Use your passkey" })).toBeVisible();
     await accessible(page);
@@ -267,6 +276,19 @@ test.describe("email-based accounts", () => {
     await main.getByLabel("Recovery code").fill("ABCD EFGH JKMN");
     await main.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(main.getByRole("heading", { name: "Machines", exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a new email's link confirms only when the button is pressed", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/signin/email?cloud#confirm=fake-email-confirm");
+    const main = page.getByRole("main");
+    expect(page.url()).not.toContain("fake-email-confirm");
+    await expect(main.getByText("ada@new.example")).toBeVisible();
+    await accessible(page);
+    await expect(main.getByText("Your email is confirmed.")).toHaveCount(0);
+    await main.getByRole("button", { name: "Confirm new email" }).click();
+    await expect(main.getByRole("status")).toContainText("Your email is confirmed.");
     expect(errors).toEqual([]);
   });
 

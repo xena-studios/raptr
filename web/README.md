@@ -6,7 +6,7 @@ The web side of Raptr: a pnpm workspace (Node 24, pnpm from `packageManager`).
 |---|---|
 | [`apps/app`](apps/app) | The Raptr app: React 19 + Vite + Tailwind v4, the desktop UI (inside Tauri) now, web and phone later |
 | [`apps/site`](apps/site) | [raptr.dev](https://raptr.dev): Astro (static) + Starlight docs at `/docs` + Tailwind v4 |
-| [`apps/cloud`](apps/cloud) | Raptr Cloud (`api.raptr.dev`): Cloudflare Workers + Hono, D1 and a Durable Object per machine ([protocol](../docs/link-protocol.md)) |
+| [`apps/cloud`](apps/cloud) | Raptr Cloud (`cloud.raptr.dev`): Cloudflare Workers + Hono, D1 and a Durable Object per machine ([protocol](../docs/link-protocol.md)) |
 | [`packages/protocol`](packages/protocol) | The control protocol for TypeScript: generated types, the typed client, transports |
 | [`packages/tokens`](packages/tokens) | The design tokens: one `tokens.json` → CSS variables and a Tailwind theme |
 
@@ -64,6 +64,6 @@ pnpm --dir web/apps/site dlx wrangler@4 deploy   # after `wrangler login`
 
 Then attach `raptr.dev` as the Worker's custom domain in the Cloudflare dashboard.
 
-Raptr Cloud (`api.raptr.dev`) and the web app (`app.raptr.dev`) deploy from
+Raptr Cloud (`cloud.raptr.dev`) and the web app (`app.raptr.dev`) deploy from
 `.github/workflows/cloud.yml` with the `production` environment's credentials; their
 domains are attached by hand too ([Deploying](../docs/link-protocol.md#deploying)).

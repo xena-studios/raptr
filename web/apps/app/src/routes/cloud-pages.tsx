@@ -20,6 +20,7 @@ import { usePerm } from "@/lib/caller";
 import {
   cloudQ,
   confirmEmail,
+  emailLinkInfo,
   finishRedirectSignIn,
   heldEmailLink,
   openSignInLink,
@@ -122,54 +123,48 @@ export function SignInPage() {
   );
 }
 
-/** Each emailed link is used once, even if the page renders twice. */
-const opening = new Map<string, Promise<{ mfa: string } | null>>();
-const confirming = new Map<string, Promise<string>>();
-
 /** `/signin/email`: an emailed link, to sign in or to confirm a new email address (its
- *  token was taken out of the address at startup). */
+ *  token was taken out of the address at startup). Opening it never uses it: mail
+ *  scanners open links, and some run scripts. The page says what the link is for, and only
+ *  the button posts the token. */
 export function EmailLinkPage() {
   const [link] = useState(heldEmailLink);
   const navigate = useNavigate();
-  const me = useCloudMe();
-  const [state, setState] = useState<"working" | "confirmed" | "failed">("working");
+  const [state, setState] = useState<"ready" | "working" | "confirmed" | "failed">("ready");
   const [error, setError] = useState("");
-  const kind = link?.kind;
   const token = link?.token;
-  useEffect(() => {
-    if (kind !== "token" || !token) return;
-    let p = opening.get(token);
-    if (!p) {
-      p = openSignInLink(token);
-      opening.set(token, p);
-    }
-    p.then(
+  // Asked once, and kept out of ["cloud"]: signing in refreshes those, and the link is used
+  // up by then.
+  const info = useQuery(
+    {
+      queryKey: ["email-link", token],
+      queryFn: () => emailLinkInfo(token as string),
+      enabled: Boolean(token),
+      retry: false,
+      staleTime: Number.POSITIVE_INFINITY,
+    },
+    queryClient,
+  );
+  const fail = (e: unknown) => {
+    setState("failed");
+    setError(message(e));
+  };
+  const signIn = () => {
+    if (!token) return;
+    setState("working");
+    openSignInLink(token).then(
       (r) =>
         navigate(
           r ? { to: "/signin", search: { mfa: r.mfa }, replace: true } : { to: "/", replace: true },
         ),
-      (e) => {
-        setState("failed");
-        setError(message(e));
-      },
+      fail,
     );
-  }, [kind, token, navigate]);
-  const signedIn = Boolean(me);
-  useEffect(() => {
-    if (kind !== "confirm" || !token || !signedIn) return;
-    let p = confirming.get(token);
-    if (!p) {
-      p = confirmEmail(token);
-      confirming.set(token, p);
-    }
-    p.then(
-      () => setState("confirmed"),
-      (e) => {
-        setState("failed");
-        setError(message(e));
-      },
-    );
-  }, [kind, token, signedIn]);
+  };
+  const confirm = () => {
+    if (!token) return;
+    setState("working");
+    confirmEmail(token).then(() => setState("confirmed"), fail);
+  };
   if (!link)
     return (
       <Page title="Email link">
@@ -179,40 +174,59 @@ export function EmailLinkPage() {
         </p>
       </Page>
     );
-  if (state === "failed")
+  const title = link.kind === "token" ? "Sign in to Raptr Cloud" : "Confirm your new email";
+  if (state === "failed" || info.isError)
     return (
-      <Page title={link.kind === "token" ? "Sign in to Raptr Cloud" : "Confirm your email"}>
+      <Page title={title}>
         <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
-          {error}
+          {error || message(info.error)}
         </p>
         <Link to="/signin" className={cn(buttonVariants({ size: "sm" }), "self-start")}>
           Back to sign in
         </Link>
       </Page>
     );
+  if (!info.data)
+    return (
+      <Page title={title}>
+        <Loading />
+      </Page>
+    );
+  const email = info.data.email;
   if (link.kind === "confirm")
     return (
-      <Page title="Confirm your email">
+      <Page title={title}>
         {state === "confirmed" ? (
           <div role="status" className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
             <p className="font-medium">Your email is confirmed.</p>
             <p className="text-muted-foreground">
-              Sign-in links can go there now, and it gets you back in if you lose your passkeys.
+              Sign-in links go to {email} now, and it gets you back in if you lose your passkeys.
             </p>
             <Link to="/" className={cn(buttonVariants({ size: "sm" }), "self-start")}>
               Go to your machines
             </Link>
           </div>
         ) : (
-          <SignedIn why="Sign in to the account this email is for, and it's confirmed.">
-            <Loading />
+          <SignedIn why="Sign in to the account this email is for, then confirm it.">
+            <p className="text-sm">
+              Make <span className="font-medium">{email}</span> the email for your Raptr Cloud
+              account?
+            </p>
+            <Button className="self-start" disabled={state === "working"} onClick={confirm}>
+              {state === "working" ? "Confirming…" : "Confirm new email"}
+            </Button>
           </SignedIn>
         )}
       </Page>
     );
   return (
-    <Page title="Sign in to Raptr Cloud">
-      <Loading />
+    <Page title={title}>
+      <p className="text-sm">
+        Sign in as <span className="font-medium">{email}</span>?
+      </p>
+      <Button className="self-start" disabled={state === "working"} onClick={signIn}>
+        {state === "working" ? "Signing in…" : `Sign in as ${email}`}
+      </Button>
     </Page>
   );
 }

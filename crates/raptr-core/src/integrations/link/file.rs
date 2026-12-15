@@ -13,7 +13,7 @@ pub const FILE: &str = "link.toml";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkFile {
-    /// The Cloud this machine dials (`https://api.raptr.dev`, or a self-hosted one).
+    /// The Cloud this machine dials (`https://cloud.raptr.dev`, or a self-hosted one).
     pub cloud_url: String,
     /// The Cloud's own name for itself, which link tokens carry as `iss` (usually the
     /// same as `cloud_url`).

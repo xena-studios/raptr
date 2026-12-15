@@ -26,7 +26,7 @@ Raptr Cloud is optional: the app and the engine work fully without it.
 - **Codes** people type (pairing and desktop sign-in) are 8 characters from
   `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O, 1/I/L), shown as `ABCD-EFGH`. Input is
   case-insensitive, and spaces and dashes are ignored.
-- The Cloud base URL defaults to `https://api.raptr.dev`; the app has a setting for it, and
+- The Cloud base URL defaults to `https://cloud.raptr.dev`; the app has a setting for it, and
   self-hosters run their own. Below, paths are relative to it.
 
 ## Keys and identities
@@ -104,8 +104,8 @@ All under `/v1`. Rules for every endpoint:
 | 426 | `upgrade_required` | A WebSocket endpoint called without `Upgrade: websocket` |
 | 429 | `rate_limited` | Too many tries; see `Retry-After` (seconds) |
 | 500 | `internal` | Our fault |
-| 502 | `email_failed` | The email sender refused or didn't answer |
 | 503 | `email_not_configured` | Email sign-in on a Cloud with no sender (`RESEND_API_KEY`, `EMAIL_FROM`) |
+| 503 | `email_unavailable` | The sender can't send right now (Resend's quota or rate limit, or any other failure); the app suggests trying again soon or another sign-in method |
 
 ### Rate limits
 
@@ -140,7 +140,7 @@ two factors already).
 
 Email is how Cloud works, so it needs a sender (Resend, [Deploying](#deploying)). In
 tests and local development (`EMAIL_DEV_LOG=1`, or a loopback `CLOUD_URL` without a
-sender) emails are written to the log as `[raptr email] {"to","subject","text"}`
+sender) emails are written to the log as `[raptr email] {"to","subject","text","type"}`
 instead. In production without a sender, email sign-in answers
 `503 email_not_configured`. GitHub, Google and Discord are each on only when set up.
 
@@ -160,10 +160,24 @@ as `signed_up` / `signed_in` with the method (`email`, `github`, `google`, `disc
 **Email links.** Links carry their token in the fragment, so it stays out of logs and
 Referer headers: `<origin>/signin/email#token=…` to sign in, `#confirm=…` to confirm a new
 address. Tokens are 32 random bytes; Cloud keeps their SHA-256 for 15 minutes, single use.
+**Opening a link never uses it:** mail security scanners open links, and some run scripts.
+The page asks `link` what the token is for and shows "Sign in as <email>" (or the new
+address to confirm) with a button; only the button posts the token to `verify` or `confirm`.
+
+Emails are transactional: plain text and HTML (what it is, the link, when it expires, and
+"if you didn't ask for this, ignore it"), from `EMAIL_FROM` with replies to
+`EMAIL_REPLY_TO`, no unsubscribe link and no tracking. Each carries a Resend tag
+`type` (`sign_in`, `email_change`, `email_changed_notice`) and an `Idempotency-Key` made
+from a hash of its challenge, so a retried request can't send the same email twice. A
+Resend failure (a 429 for `daily_quota_exceeded`, `monthly_quota_exceeded` or the rate
+limit, or anything else) answers `503 email_unavailable` and is logged with Resend's
+error name and the email's type, never the address; `start` still answers the same
+whether or not an account has that email.
 
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
 | `POST /auth/email/start` | – | `{ email, name?, origin?, device_id?, device? }` | `{ ok: true }` always, whether or not an account has that email |
+| `POST /auth/email/link` | – | `{ token }` | `{ kind: "sign_in" \| "email_change", email }` without using the token; `400 invalid_token` |
 | `POST /auth/email/verify` | – | `{ token, device_id?, device? }` | `{ user_id, device_id }` and the cookie, or `{ mfa }`; `400 invalid_token` |
 | `POST /auth/email/change` | yes | `{ email, origin?, code? \| passkey? }` | `{ ok: true }`; emails a confirm link to the new address. With 2FA on, a fresh check first |
 | `POST /auth/email/confirm` | yes, the same user | `{ token }` | `{ email }`: the email changes now, and the old address is told; `400 invalid_token`, `409 email_in_use` |
@@ -894,7 +908,7 @@ Where the plan left room, these are the choices, kept simple and standard:
 
 ## Deploying
 
-Nothing is deployed until the owner does this. The Worker serves `api.raptr.dev`; the web
+Nothing is deployed until the owner does this. The Worker serves `cloud.raptr.dev`; the web
 app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
 
 **Owner checklist**
@@ -907,7 +921,7 @@ app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
    it; losing or changing it means re-linking every machine):
    `pnpm --filter @raptr/cloud keygen | pnpm --filter @raptr/cloud exec wrangler secret put LINK_SIGNING_KEY`.
 4. Domains, attached by hand in the dashboard after the first deploy (never in
-   `wrangler.jsonc`: the deploy token has no DNS rights): `api.raptr.dev` on the Worker
+   `wrangler.jsonc`: the deploy token has no DNS rights): `cloud.raptr.dev` on the Worker
    `raptr-cloud`, and `app.raptr.dev` on the web app's static-assets Worker `raptr-app`
    (`web/apps/app/wrangler.jsonc`, deployed from `dist-web/` by the same workflow).
 5. The GitHub environment `production` (deployments from `main` only) for
@@ -919,32 +933,44 @@ app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
    migrations and deploys both Workers; "Run workflow" does it by hand.
 6. A budget: Workers, Durable Objects (billed per request and per connected machine; idle
    machines hibernate) and D1.
-7. **Email** (required: accounts are email-based): a [Resend](https://resend.com) account
-   with the sending subdomain `cloud.raptr.dev` verified (a subdomain, as Resend advises,
-   keeps the root domain's reputation apart) and **open and click tracking off** for it
-   (click tracking would rewrite the sign-in links). Its API key, `worker-raptr-cloud-email`,
-   goes in with `wrangler secret put RESEND_API_KEY`; `EMAIL_FROM`
-   (`Raptr Cloud <noreply@cloud.raptr.dev>`) is a var in `wrangler.jsonc`. Until the key is
-   set the Worker runs as usual and email sign-in answers `503 email_not_configured`.
+7. **Email** (required: accounts are email-based), through [Resend](https://resend.com):
+   - **Domain:** `cloud.raptr.dev`, verified at Resend: its DKIM and SPF records, with the
+     return path `send.cloud` (a subdomain, as Resend advises, keeps the root domain's
+     reputation apart). **Open and click tracking are off** for it (click tracking would
+     rewrite the sign-in links).
+   - **DMARC** is inherited from `raptr.dev` (`p=reject`, strict alignment), which the
+     DKIM signature and the return path on `cloud.raptr.dev` both pass.
+   - **The key:** `worker-raptr-cloud-email`, sending access only and to this domain only,
+     goes in with `wrangler secret put RESEND_API_KEY`. Until it's set the Worker runs as
+     usual and email sign-in answers `503 email_not_configured`.
+   - **Sender and replies:** `EMAIL_FROM` (`Raptr Cloud <notifications@cloud.raptr.dev>`)
+     and `EMAIL_REPLY_TO` (`support@raptr.dev`, a monitored Workspace group: Resend counts
+     no-reply addresses against trust and deliverability) are vars in `wrangler.jsonc`.
+   - **Limits:** Resend's free plan sends 100 emails a day and 3,000 a month. Past them,
+     Resend answers 429 and Cloud `503 email_unavailable` (logged as
+     `resend: 429 daily_quota_exceeded` and the like).
+   - **"The email never came":** check Resend's suppression list. An address that bounced
+     or marked an email as spam is suppressed and gets nothing until it's removed there.
+
    Another sender fits behind `sendEmail` in `src/email.ts`.
 8. Optional providers (each off until set):
    - **GitHub:** an OAuth app (Settings → Developer settings → OAuth Apps) with the
-     callback URL `https://api.raptr.dev/v1/auth/oauth/github/callback`. Put its client id
+     callback URL `https://cloud.raptr.dev/v1/auth/oauth/github/callback`. Put its client id
      in `GITHUB_CLIENT_ID` (a var in `wrangler.jsonc`, or a secret) and
      `wrangler secret put GITHUB_CLIENT_SECRET`.
    - **Google:** an OAuth client of type "Web application" (Google Cloud console → APIs &
      Services → Credentials; consent screen with the `openid`, `email` and `profile`
-     scopes) with the redirect URI `https://api.raptr.dev/v1/auth/oauth/google/callback`.
+     scopes) with the redirect URI `https://cloud.raptr.dev/v1/auth/oauth/google/callback`.
      `GOOGLE_CLIENT_ID`, and `wrangler secret put GOOGLE_CLIENT_SECRET`.
    - **Discord:** an application (Developer Portal → OAuth2) with the redirect
-     `https://api.raptr.dev/v1/auth/oauth/discord/callback`. `DISCORD_CLIENT_ID`, and
+     `https://cloud.raptr.dev/v1/auth/oauth/discord/callback`. `DISCORD_CLIENT_ID`, and
      `wrangler secret put DISCORD_CLIENT_SECRET`.
 
    Self-hosters use their own `CLOUD_URL` in those callback URLs. 2FA needs nothing more:
    authenticator secrets are sealed with a key derived from `LINK_SIGNING_KEY`.
 
 **Self-hosting:** the same steps on your own account and domains. Change `CLOUD_URL`,
-`APP_ORIGIN`, `RP_ID`, `EMAIL_FROM` and `database_id` in `wrangler.jsonc`, attach your
+`APP_ORIGIN`, `RP_ID`, `EMAIL_FROM`, `EMAIL_REPLY_TO` and `database_id` in `wrangler.jsonc`, attach your
 domains, then set the app's Cloud URL
 setting to yours. Build the web app for your Cloud (its CSP names the Cloud origin):
 `VITE_RAPTR_CLOUD_URL=https://cloud.example.com pnpm --filter @raptr/app build:web`, and

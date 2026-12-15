@@ -63,6 +63,8 @@ export function signInErrorText(code: string): string {
       return "That email is another Raptr Cloud account's.";
     case "email_not_configured":
       return "This Raptr Cloud can't send email yet. Its owner needs to set up a sender.";
+    case "email_unavailable":
+      return "We can't send email right now. Try again soon, or use another sign-in method.";
     case "rate_limited":
       return "Too many tries. Wait a little and try again.";
     case "not_enabled":
@@ -85,6 +87,7 @@ function failure(err: unknown): string {
       "email_unverified",
       "email_in_use",
       "email_not_configured",
+      "email_unavailable",
       "rate_limited",
       "not_enabled",
     ].includes(c.code)
@@ -183,6 +186,13 @@ function EmailLinkForm() {
         <p className="text-muted-foreground">
           We sent a link to {sent}. It works once, for 15 minutes. The first time, it makes your
           account.
+        </p>
+        <p className="text-muted-foreground">
+          Didn't get it? Check spam, wait a minute and try again, or contact{" "}
+          <a className="underline" href="mailto:support@raptr.dev">
+            support@raptr.dev
+          </a>
+          .
         </p>
         <Button variant="ghost" size="sm" className="self-start" onClick={() => setSent(null)}>
           Use another address

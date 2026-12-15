@@ -63,7 +63,7 @@ async function perms(user: User | { api: Api }, machine: Machine) {
   if (res.status !== 200) return { status: res.status, body: res.body };
   const v = await verifyLinkToken(res.body.token, {
     publicKey: await cloudKey(),
-    iss: "https://api.raptr.dev",
+    iss: "https://cloud.raptr.dev",
     aud: machine.id,
     now: nowSec(),
   });

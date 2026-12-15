@@ -355,7 +355,7 @@ function CloudUrl() {
               id="cloud-url"
               value={value}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="https://api.raptr.dev"
+              placeholder="https://cloud.raptr.dev"
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}

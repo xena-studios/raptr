@@ -3219,7 +3219,7 @@ export class FakeEngine implements Transport {
           "this machine is already linked to Raptr Cloud; unlink it first (raptr unlink)",
         );
       }
-      const cloud = cloud_url ?? "https://api.raptr.dev";
+      const cloud = cloud_url ?? "https://cloud.raptr.dev";
       this.link = {
         ...this.link,
         state: "pairing",

@@ -244,6 +244,14 @@ export async function sendSignInLink(email: string, name?: string): Promise<void
   });
 }
 
+/** What an emailed link is for, without using it (mail scanners open links, so only a
+ *  button press posts the token). */
+export async function emailLinkInfo(
+  token: string,
+): Promise<{ kind: "sign_in" | "email_change"; email: string }> {
+  return (await api()).request("POST", "/v1/auth/email/link", { token });
+}
+
 /** Opens an emailed sign-in link's token: signed in, or the second step's flow id. */
 export async function openSignInLink(token: string): Promise<{ mfa: string } | null> {
   const r = await (await api()).request<CloudSignInResult>("POST", "/v1/auth/email/verify", {

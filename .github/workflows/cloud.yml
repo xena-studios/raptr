@@ -5,7 +5,7 @@ name: Cloud deploy
 # The credentials live in the `production` environment (main only): the CLOUDFLARE_API_TOKEN
 # secret (the `gh-raptr-deploy` token) and the CLOUDFLARE_ACCOUNT_ID variable. Until both
 # exist the gate job says so and the deploy is skipped. Checks and tests run in web.yml.
-# Custom domains (api.raptr.dev, app.raptr.dev) are attached by hand in the dashboard: the
+# Custom domains (cloud.raptr.dev, app.raptr.dev) are attached by hand in the dashboard: the
 # token can't touch DNS.
 # Owner checklist: docs/link-protocol.md, "Deploying".
 on:

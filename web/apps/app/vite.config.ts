@@ -103,7 +103,7 @@ function webApp(cloudUrl: string): Plugin {
 
 export default defineConfig(({ mode }) => {
   const web = mode === "web";
-  const cloudUrl = process.env.VITE_RAPTR_CLOUD_URL || "https://api.raptr.dev";
+  const cloudUrl = process.env.VITE_RAPTR_CLOUD_URL || "https://cloud.raptr.dev";
   return {
     plugins: [
       react(),
