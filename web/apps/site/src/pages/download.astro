@@ -105,16 +105,15 @@ const notes: Record<OsId, string> = {
         <h2 id="server-title" class="text-2xl font-bold">On a server, with one line</h2>
         <p class="mt-3 text-[0.9375rem] text-text-muted">
           For a Linux box (or a Mac) without a screen: installs the <code class="font-mono text-text">raptr</code> command,
-          checks its SHA-256 against the release, and tells you how to start <code class="font-mono text-text">raptr serve</code>.
-          Add <code class="font-mono text-text">--service</code> to set up a systemd user service.
+          checks its SHA-256 against the release, and starts <code class="font-mono text-text">raptr serve</code> as a
+          service that comes back with the machine. Run it as the user who should own the servers, not root.
         </p>
         <p class="mt-3 text-sm">
           <a class="link" href="/install.sh">Read the script</a> · <a class="link" href="/docs/headless/">Running headless</a>
         </p>
       </div>
-      <div class="space-y-3">
+      <div>
         <CopyCommand command={INSTALL_COMMAND} />
-        <CopyCommand command={`${INSTALL_COMMAND} -s -- --service`} label="Copy the command with --service" />
       </div>
     </div>
   </section>

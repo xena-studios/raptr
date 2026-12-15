@@ -81,7 +81,7 @@ pub(crate) fn machines(paths: &Paths, args: &[String], json_out: bool) -> Result
             println!("Added {id}.");
             match added["status"].as_str() {
                 Some("not_installed") => println!(
-                    "Raptr isn't installed there yet: run this on it:\n  curl -fsSL https://raptr.dev/install.sh | sh -s -- --service"
+                    "Raptr isn't installed there yet: run this on it:\n  curl -fsSL https://raptr.dev/install.sh | sh"
                 ),
                 Some("not_running") => println!(
                     "Raptr is there but not running: start it with `raptr serve` there (or `systemctl --user start raptr`)."

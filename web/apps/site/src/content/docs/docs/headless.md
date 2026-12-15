@@ -13,18 +13,24 @@ curl -fsSL https://raptr.dev/install.sh | sh
 ```
 
 The script works out your OS and processor, downloads the `raptr` command from the latest
-release, checks its SHA-256 checksum against the release's checksums file, and installs
-it to `~/.local/bin` (or `/usr/local/bin` when run as root). It changes nothing else.
+release, checks its SHA-256 checksum against the release's checksums file, installs it to
+`~/.local/bin`, and starts `raptr serve` as a service that comes back with the machine:
+systemd on Linux, launchd on macOS (below). It changes nothing else.
+
+Run it as the user who should own your servers, not root. Logged in as root, it installs
+the command to `/usr/local/bin` and tells you how to finish as a normal user; on a machine
+without systemd it installs the command and you run `raptr serve` yourself.
 
 Options go after `sh -s --`:
 
 | Option | What it does |
 |---|---|
-| `--service` | Also run `raptr serve` as a service so it starts on its own: systemd on Linux, launchd on macOS (below) |
+| `--no-service` | Just install the command; run `raptr serve` yourself |
+| `--service` | Require the service: fail instead of skipping it |
 | `--dir <path>` | Install `raptr` into this folder instead |
 
 ```sh
-curl -fsSL https://raptr.dev/install.sh | sh -s -- --service
+curl -fsSL https://raptr.dev/install.sh | sh -s -- --no-service
 ```
 
 Prefer to read a script before running it? Download it first:
@@ -36,8 +42,9 @@ Prefer to read a script before running it? Download it first:
 raptr serve
 ```
 
-Leave it running (in `tmux`, `screen`, or as a service). In another terminal, on the same
-machine, use the usual [commands](/docs/cli/):
+The installer already does this as a service. If you used `--no-service`, leave it running
+in `tmux` or `screen`. In another terminal, on the same machine, use the usual
+[commands](/docs/cli/):
 
 ```sh
 raptr create smp --egg minecraft/paper --accept-eula
@@ -50,7 +57,7 @@ built-in Steam games don't.
 
 ## Keep it running with systemd
 
-`--service` writes a systemd **user** service, so Raptr runs as you (not root) and your
+The installer writes a systemd **user** service, so Raptr runs as you (not root) and your
 server files stay yours. To do it by hand, save this as
 `~/.config/systemd/user/raptr.service`:
 
@@ -76,13 +83,13 @@ loginctl enable-linger "$USER"     # keep it running after you log out
 journalctl --user -u raptr -f      # its log
 ```
 
-Without `enable-linger`, systemd stops user services when you log out. `--service`
+Without `enable-linger`, systemd stops user services when you log out. The installer
 tries to turn it on for you; if that needs an administrator, it prints the `sudo`
 command to run.
 
 ## Keep it running on a Mac (launchd)
 
-On macOS, `--service` writes a launchd agent,
+On macOS, the installer writes a launchd agent,
 `~/Library/LaunchAgents/dev.raptr.serve.plist`, and starts it (`launchctl bootstrap
 gui/$UID`). It starts again when you log in and if it stops unexpectedly; its log is
 `~/Library/Logs/raptr.log`.

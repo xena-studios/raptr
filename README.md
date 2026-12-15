@@ -50,7 +50,7 @@ On a Linux (or macOS) machine without a screen, install just the `raptr` command
 the engine headless:
 
 ```sh
-curl -fsSL https://raptr.dev/install.sh | sh    # add `-s -- --service` for a systemd user service
+curl -fsSL https://raptr.dev/install.sh | sh    # installs raptr and runs it as a service
 raptr serve
 ```
 
