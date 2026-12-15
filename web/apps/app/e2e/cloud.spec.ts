@@ -51,6 +51,13 @@ async function accessible(page: Page) {
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .exclude("[data-base-ui-focus-guard]")
     .analyze();
+  // What axe saw (colours and ratios), so a failure on CI says why.
+  if (results.violations.length)
+    console.log(
+      results.violations
+        .flatMap((v) => v.nodes.map((n) => `${v.id} ${n.target.join(" ")}: ${n.failureSummary}`))
+        .join("\n"),
+    );
   expect(
     results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
   ).toEqual([]);
