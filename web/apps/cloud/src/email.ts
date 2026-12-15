@@ -53,6 +53,8 @@ export async function sendEmail(env: Env, email: Email): Promise<void> {
         Authorization: `Bearer ${env.RESEND_API_KEY}`,
         "Content-Type": "application/json",
       },
+      // Only these fields: no tracking. (Open and click tracking are Resend domain settings
+      // and stay off: click tracking would rewrite the sign-in links.)
       body: JSON.stringify({ from: env.EMAIL_FROM, ...email }),
     });
     ok = res.ok;

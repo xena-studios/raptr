@@ -918,8 +918,10 @@ app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
 6. A budget: Workers, Durable Objects (billed per request and per connected machine; idle
    machines hibernate) and D1.
 7. **Email** (required: accounts are email-based): a [Resend](https://resend.com) account
-   with `raptr.dev` (or the domain you send from) verified, then
-   `wrangler secret put RESEND_API_KEY`; `EMAIL_FROM` (`Raptr <signin@raptr.dev>`) is in
+   with the sending subdomain `cloud.raptr.dev` verified (a subdomain, as Resend advises,
+   keeps the root domain's reputation apart) and **open and click tracking off** for it
+   (click tracking would rewrite the sign-in links), then
+   `wrangler secret put RESEND_API_KEY`; `EMAIL_FROM` (`Raptr Cloud <signin@cloud.raptr.dev>`) is in
    `wrangler.jsonc`. Without them, email sign-in answers `503 email_not_configured`.
    Another sender fits behind `sendEmail` in `src/email.ts`.
 8. Optional providers (each off until set):
