@@ -1,12 +1,13 @@
-// Settings → Raptr Cloud → Organisations (decision 0005): sharing machines with friends or
-// staff. Someone on their own sees one "Working with others?" line until they make an
-// organisation or invite someone. Then: each organisation's members and roles, invite
-// links, extra access (grants) per machine, server or group, service accounts with API
-// tokens for scripts and AI tools, and the audit log. What a role can't do isn't offered.
+// Settings → Teams (decision 0005): sharing machines with friends or staff, one page per
+// part. Overview (what teams are for, each organisation, making one), Members (with their
+// roles, changed in place), Invites (links, by email or copied), Roles and access (what
+// each role can do, and extra access per machine, server or group), API tokens (service
+// accounts for scripts and AI tools) and the Audit log. What a role can't do isn't offered.
 import {
   type CloudApiTokenCreated,
   type CloudAuditEntry,
   type CloudGrant,
+  type CloudInvite,
   type CloudMember,
   type CloudOrg,
   type CloudServiceAccount,
@@ -16,14 +17,27 @@ import {
   ROLE_PERMS,
 } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Copy, Download, KeyRound, Plus, Trash2, UserPlus, Users } from "lucide-react";
+import {
+  Copy,
+  Download,
+  KeyRound,
+  Mail,
+  MailCheck,
+  Plus,
+  Server,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+  Users,
+} from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
+import { Avatar } from "@/components/avatar";
 import { useConfirm } from "@/components/confirm";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { CheckRow, Field, Select } from "@/components/form";
 import { Section } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -34,15 +48,17 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { useCloudMachines } from "@/lib/cloud";
+import { useCloudMachines, useCloudMe } from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { copyText } from "@/lib/hooks";
 import { machineFor } from "@/lib/machine";
 import { queryClient } from "@/lib/queries";
 import { saveText } from "@/lib/save";
+import { openSettings } from "@/lib/settings-modal";
 import {
   auditFile,
+  chooseOrg,
   createApiToken,
   createInvite,
   createOrg,
@@ -51,20 +67,22 @@ import {
   deleteServiceAccount,
   PERM_LABEL,
   putGrants,
+  ROLE_FOR,
   ROLE_HELP,
   ROLE_LABEL,
+  ROLES,
   removeMember,
   renameOrg,
   revokeApiToken,
   revokeInvite,
+  roleName,
   runs,
   setRole,
   teamQ,
   transferMachine,
+  useCurrentOrg,
   usesTeams,
 } from "@/lib/teams";
-
-const ROLES: OrgRole[] = ["owner", "admin", "operator", "viewer", "guest"];
 
 function when(seconds: number | null): string {
   if (!seconds) return "never";
@@ -86,53 +104,129 @@ export function permsText(perms: readonly string[]): string {
   return perms.map((p) => PERM_LABEL[p] ?? p).join(", ");
 }
 
-// The section ---------------------------------------------------------------------------
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export function Organisations() {
+// The organisation the pages are about --------------------------------------------------
+
+/** The organisations, and the one the team pages show (with a picker when there are
+ *  several). `children` gets the chosen one. */
+function WithOrg({
+  children,
+  admin = false,
+}: {
+  children: (org: CloudOrg, orgs: CloudOrg[]) => ReactNode;
+  /** Only for owners and admins: others see why not. */
+  admin?: boolean;
+}) {
   const orgs = useQuery(teamQ.orgs(), queryClient);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [making, setMaking] = useState(false);
-  const [inviting, setInviting] = useState<CloudOrg | null>(null);
+  const org = useCurrentOrg(orgs.data);
   if (orgs.isPending) return <Loading />;
   if (orgs.isError) return <Failed error={orgs.error} retry={() => void orgs.refetch()} />;
-  const list = orgs.data;
-  const personal = list.find((o) => o.personal);
-  const dialogs = (
+  if (!org) return <NoTeamYet />;
+  return (
     <>
-      <NewOrgDialog
-        open={making}
-        onClose={() => setMaking(false)}
-        onMade={(o) => setChosen(o.id)}
-      />
-      {inviting && <InviteDialog org={inviting} onClose={() => setInviting(null)} />}
+      <OrgPicker orgs={orgs.data} current={org} />
+      {admin && !runs(org.role) ? (
+        <Empty icon={ShieldCheck} title="For owners and admins">
+          You're {ROLE_LABEL[org.role].toLowerCase()} in {org.name}. Its owners and admins manage
+          this.
+        </Empty>
+      ) : (
+        children(org, orgs.data)
+      )}
     </>
   );
-  if (!usesTeams(list))
-    return (
-      <details className="group rounded-lg border bg-card px-4 py-3">
-        <summary className="cursor-pointer text-sm font-medium select-none">
-          Working with others? Create an organisation or invite someone
-        </summary>
-        <div className="mt-3 flex flex-col gap-3">
-          <p className="text-sm text-muted-foreground">
-            Share your machines with friends or staff. Each person signs in with their own account
-            and gets a role: an operator can start, stop and fix servers; a viewer can only watch.
+}
+
+function orgLabel(o: CloudOrg): string {
+  return o.personal ? `${o.name} (personal)` : o.name;
+}
+
+export function OrgPicker({ orgs, current }: { orgs: CloudOrg[]; current: CloudOrg }) {
+  if (orgs.length < 2) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2">
+      <label htmlFor="team-org" className="text-sm text-muted-foreground">
+        Organisation
+      </label>
+      <Select
+        id="team-org"
+        value={current.id}
+        onChange={(e) => chooseOrg(e.target.value)}
+        className="w-auto min-w-40 flex-1 sm:max-w-72"
+      >
+        {orgs.map((o) => (
+          <option key={o.id} value={o.id}>
+            {orgLabel(o)}
+          </option>
+        ))}
+      </Select>
+      <span className="text-xs text-muted-foreground max-sm:w-full">
+        You're {roleName(current.role).toLowerCase()} here
+      </span>
+    </div>
+  );
+}
+
+// Overview --------------------------------------------------------------------------------
+
+/** What teams are for, before there's one: two ways to start. */
+function NoTeamYet() {
+  const orgs = useQuery(teamQ.orgs(), queryClient).data;
+  const personal = orgs?.find((o) => o.personal);
+  const [making, setMaking] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  return (
+    <div className="flex flex-col gap-5 rounded-xl border bg-card p-5 sm:p-6">
+      <div className="flex items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-wash text-brand">
+          <Users className="size-5" aria-hidden="true" />
+        </span>
+        <div className="flex flex-col gap-1">
+          <h2 className="font-medium text-balance">Run your servers with friends or staff</h2>
+          <p className="text-sm text-pretty text-muted-foreground">
+            Invite people to your machines. Everyone signs in with their own account, and their role
+            says what they can do. Take access away at any time.
           </p>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => setMaking(true)}>
-              <Users data-icon="inline-start" /> Create an organisation
-            </Button>
-            {personal && (
-              <Button size="sm" variant="outline" onClick={() => setInviting(personal)}>
-                <UserPlus data-icon="inline-start" /> Invite someone
-              </Button>
-            )}
-          </div>
         </div>
-        {dialogs}
-      </details>
-    );
-  const current = list.find((o) => o.id === chosen) ?? list.find((o) => !o.personal) ?? list[0];
+      </div>
+      <ul className="grid gap-2 text-sm sm:grid-cols-3">
+        {(["operator", "viewer", "guest"] as const).map((r) => (
+          <li key={r} className="rounded-lg bg-muted/60 px-3 py-2.5">
+            <p className="font-medium">{ROLE_FOR[r]}</p>
+            <p className="text-xs text-muted-foreground">
+              {roleName(r)}: {ROLE_HELP[r]}
+            </p>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        {personal && (
+          <Button onClick={() => setInviting(true)}>
+            <UserPlus data-icon="inline-start" /> Invite someone
+          </Button>
+        )}
+        <Button variant="outline" onClick={() => setMaking(true)}>
+          <Users data-icon="inline-start" /> Create an organisation
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        An organisation keeps a group's machines and people together, like "SMP staff" or your
+        network. Inviting someone to yours works too.
+      </p>
+      <NewOrgDialog open={making} onClose={() => setMaking(false)} />
+      {inviting && personal && <InviteDialog org={personal} onClose={() => setInviting(false)} />}
+    </div>
+  );
+}
+
+/** Settings → Teams → Overview. */
+export function TeamOverview() {
+  const orgs = useQuery(teamQ.orgs(), queryClient);
+  const [making, setMaking] = useState(false);
+  if (orgs.isPending) return <Loading />;
+  if (orgs.isError) return <Failed error={orgs.error} retry={() => void orgs.refetch()} />;
+  if (!usesTeams(orgs.data)) return <NoTeamYet />;
   return (
     <Section
       title="Organisations"
@@ -143,42 +237,107 @@ export function Organisations() {
         </Button>
       }
     >
-      {list.length > 1 && (
-        <div role="tablist" aria-label="Organisations" className="flex flex-wrap gap-1.5">
-          {list.map((o) => (
-            <button
-              key={o.id}
-              type="button"
-              role="tab"
-              aria-selected={o.id === current?.id}
-              onClick={() => setChosen(o.id)}
-              className={cn(
-                "rounded-full border px-3 py-1 text-sm transition-colors",
-                o.id === current?.id
-                  ? "border-brand bg-brand-wash text-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
-            >
-              {o.personal ? `${o.name} (personal)` : o.name}
-            </button>
-          ))}
-        </div>
-      )}
-      {current && <OrgPanel key={current.id} org={current} onInvite={() => setInviting(current)} />}
-      {dialogs}
+      <ul aria-label="Organisations" className="flex flex-col gap-3">
+        {orgs.data.map((o) => (
+          <OrgCard key={o.id} org={o} />
+        ))}
+      </ul>
+      <NewOrgDialog open={making} onClose={() => setMaking(false)} />
     </Section>
   );
 }
 
-function NewOrgDialog({
-  open,
-  onClose,
-  onMade,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onMade: (org: CloudOrg) => void;
-}) {
+function OrgCard({ org }: { org: CloudOrg }) {
+  const { confirm, prompt } = useConfirm();
+  const admin = runs(org.role);
+  const [inviting, setInviting] = useState(false);
+  const go = (section: string) => {
+    chooseOrg(org.id);
+    openSettings(section);
+  };
+  const rename = async () => {
+    const name = (
+      await prompt({
+        title: "Rename organisation",
+        label: "Name",
+        initial: org.name,
+        confirm: "Rename",
+        maxLength: 100,
+      })
+    )?.trim();
+    if (!name || name === org.name) return;
+    try {
+      await renameOrg(org.id, name);
+    } catch (e) {
+      toast.error("Couldn't rename it", message(e));
+    }
+  };
+  const remove = async () => {
+    const ok = await confirm({
+      title: `Delete ${org.name}?`,
+      description: "Everyone in it loses access. Move or unlink its machines first.",
+      confirm: "Delete",
+      destructive: true,
+      typeToConfirm: org.name,
+    });
+    if (!ok) return;
+    try {
+      await deleteOrg(org.id);
+      toast.success(`Deleted ${org.name}`);
+    } catch (e) {
+      toast.error("Couldn't delete it", message(e));
+    }
+  };
+  const stat = (n: number, label: string, section: string) => (
+    <button
+      type="button"
+      onClick={() => go(section)}
+      className="flex flex-col items-start rounded-md px-2 py-1 text-left transition-colors hover:bg-muted"
+    >
+      <span className="text-base font-semibold tabular-nums">{n}</span>
+      <span className="text-xs text-muted-foreground">{label}</span>
+    </button>
+  );
+  return (
+    <li aria-label={org.name} className="flex flex-col gap-3 rounded-lg border bg-card p-4">
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-2 font-medium">
+            <span className="truncate">{org.name}</span>
+            {org.personal && <Badge variant="secondary">Personal</Badge>}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            You're {ROLE_LABEL[org.role].toLowerCase()}
+          </p>
+        </div>
+        {admin && (
+          <Button size="sm" onClick={() => setInviting(true)}>
+            <UserPlus data-icon="inline-start" /> Invite
+          </Button>
+        )}
+        {admin && (
+          <Button size="sm" variant="outline" onClick={() => void rename()}>
+            Rename
+          </Button>
+        )}
+        {org.role === "owner" && !org.personal && (
+          <Button size="sm" variant="outline" onClick={() => void remove()}>
+            Delete
+          </Button>
+        )}
+      </div>
+      <div className="-mx-2 flex flex-wrap gap-1">
+        {stat(org.members, org.members === 1 ? "member" : "members", "members")}
+        {stat(org.machines, org.machines === 1 ? "machine" : "machines", "access")}
+        {admin &&
+          stat(org.invites, org.invites === 1 ? "invite waiting" : "invites waiting", "invites")}
+      </div>
+      {inviting && <InviteDialog org={org} onClose={() => setInviting(false)} />}
+    </li>
+  );
+}
+
+function NewOrgDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -190,7 +349,7 @@ function NewOrgDialog({
       const org = await createOrg(name.trim());
       toast.success(`Made ${org.name}`, "Invite people next.");
       setName("");
-      onMade(org);
+      chooseOrg(org.id);
       onClose();
     } catch (err) {
       setError(message(err));
@@ -233,134 +392,72 @@ function NewOrgDialog({
   );
 }
 
-// One organisation ------------------------------------------------------------------------
+// Members ----------------------------------------------------------------------------------
 
-type Tab = "members" | "invites" | "access" | "accounts" | "audit";
-
-function OrgPanel({ org, onInvite }: { org: CloudOrg; onInvite: () => void }) {
-  const { confirm, prompt } = useConfirm();
-  const admin = runs(org.role);
-  const [tab, setTab] = useState<Tab>("members");
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "members", label: "Members" },
-    ...(admin
-      ? ([
-          { id: "invites", label: "Invites" },
-          { id: "access", label: "Access" },
-          { id: "accounts", label: "Service accounts" },
-          { id: "audit", label: "Audit log" },
-        ] as const)
-      : []),
-  ];
-  const rename = async () => {
-    const name = (
-      await prompt({
-        title: "Rename organisation",
-        label: "Name",
-        initial: org.name,
-        confirm: "Rename",
-        maxLength: 100,
-      })
-    )?.trim();
-    if (!name || name === org.name) return;
-    try {
-      await renameOrg(org.id, name);
-    } catch (e) {
-      toast.error("Couldn't rename it", message(e));
-    }
-  };
-  const remove = async () => {
-    const ok = await confirm({
-      title: `Delete ${org.name}?`,
-      description: "Everyone in it loses access. Move or unlink its machines first.",
-      confirm: "Delete",
-      destructive: true,
-      typeToConfirm: org.name,
-    });
-    if (!ok) return;
-    try {
-      await deleteOrg(org.id);
-      toast.success(`Deleted ${org.name}`);
-    } catch (e) {
-      toast.error("Couldn't delete it", message(e));
-    }
-  };
+/** Settings → Teams → Members. */
+export function TeamMembers() {
+  const [inviting, setInviting] = useState<CloudOrg | null>(null);
   return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2 truncate font-medium">
-            {org.name}
-            {org.personal && <Badge variant="secondary">Personal</Badge>}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            You're {ROLE_LABEL[org.role].toLowerCase()} · {org.members}{" "}
-            {org.members === 1 ? "member" : "members"} · {org.machines}{" "}
-            {org.machines === 1 ? "machine" : "machines"}
-          </p>
-        </div>
-        {admin && (
-          <Button size="sm" onClick={onInvite}>
-            <UserPlus data-icon="inline-start" /> Invite
-          </Button>
-        )}
-        {admin && (
-          <Button size="sm" variant="outline" onClick={() => void rename()}>
-            Rename
-          </Button>
-        )}
-        {org.role === "owner" && !org.personal && (
-          <Button size="sm" variant="outline" onClick={() => void remove()}>
-            Delete
-          </Button>
-        )}
-      </div>
-      {tabs.length > 1 && (
-        <div
-          role="tablist"
-          aria-label={`${org.name}: parts`}
-          className="flex gap-1 rounded-lg bg-muted p-1"
-        >
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                "flex-1 rounded-md px-2 py-1.5 text-xs whitespace-nowrap transition-colors sm:text-sm",
-                tab === t.id
-                  ? "bg-background font-medium text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+    <WithOrg>
+      {(org) => (
+        <>
+          <Section
+            title="Members"
+            description={
+              runs(org.role)
+                ? "Change someone's role here; it applies within a few seconds."
+                : `Who's in ${org.name}.`
+            }
+            actions={
+              runs(org.role) && (
+                <Button size="sm" onClick={() => setInviting(org)}>
+                  <UserPlus data-icon="inline-start" /> Invite
+                </Button>
+              )
+            }
+          >
+            <MemberList org={org} />
+            <RoleGuide />
+          </Section>
+          {runs(org.role) && (
+            <Section title="Waiting to join" description="Invite links nobody has used yet.">
+              <InviteList org={org} onInvite={() => setInviting(org)} />
+            </Section>
+          )}
+          {inviting && <InviteDialog org={inviting} onClose={() => setInviting(null)} />}
+        </>
       )}
-      {tab === "members" && <Members org={org} />}
-      {tab === "invites" && admin && <Invites org={org} onInvite={onInvite} />}
-      {tab === "access" && admin && <Access org={org} />}
-      {tab === "accounts" && admin && <ServiceAccounts org={org} />}
-      {tab === "audit" && admin && <Audit org={org} />}
-    </div>
+    </WithOrg>
   );
 }
 
-// Members ----------------------------------------------------------------------------------
-
-function Members({ org }: { org: CloudOrg }) {
+function MemberList({ org }: { org: CloudOrg }) {
   const members = useQuery(teamQ.members(org.id), queryClient);
   if (members.isPending) return <Loading />;
   if (members.isError) return <Failed error={members.error} retry={() => void members.refetch()} />;
   return (
-    <ul aria-label="Members" className="flex flex-col divide-y rounded-lg border">
+    <ul aria-label="Members" className="flex flex-col divide-y rounded-lg border bg-card">
       {members.data.map((m) => (
         <MemberRow key={m.user_id} org={org} member={m} />
       ))}
     </ul>
+  );
+}
+
+/** What each role can do, folded away under the list. */
+function RoleGuide() {
+  return (
+    <details className="group rounded-lg border px-4 py-2.5 text-sm">
+      <summary className="cursor-pointer font-medium select-none">What each role can do</summary>
+      <dl className="mt-2 grid gap-x-4 gap-y-1.5 pb-1 sm:grid-cols-[8rem_1fr]">
+        {ROLES.map((r) => (
+          <div key={r} className="contents">
+            <dt className="font-medium">{roleName(r)}</dt>
+            <dd className="text-muted-foreground max-sm:mb-1.5">{ROLE_HELP[r]}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }
 
@@ -388,8 +485,9 @@ function MemberRow({ org, member: m }: { org: CloudOrg; member: CloudMember }) {
           }
         : {
             title: `Remove ${m.name}?`,
-            description: `${m.name} loses access to ${org.name}'s machines at once.`,
+            description: `${m.name} loses access to ${org.name}'s machines at once. You can invite them again later.`,
             confirm: "Remove",
+            destructive: true,
           },
     );
     if (!ok) return;
@@ -401,53 +499,79 @@ function MemberRow({ org, member: m }: { org: CloudOrg; member: CloudMember }) {
     }
   };
   return (
-    <li className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+      <Avatar id={m.user_id} name={m.name} url={m.avatar_url} />
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-2 truncate text-sm font-medium">
-          {m.name}
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <span className="truncate">{m.name}</span>
           {m.you && <Badge variant="secondary">You</Badge>}
         </p>
         <p className="truncate text-xs text-muted-foreground">
           {m.email ? `${m.email} · ` : ""}joined {when(m.created_at)}
         </p>
       </div>
-      {mayChange ? (
-        <Select
-          aria-label={`Role for ${m.name}`}
-          value={m.role}
-          onChange={(e) => void change(e.target.value as OrgRole)}
-          className="w-auto"
-        >
-          {roles.map((r) => (
-            <option key={r} value={r}>
-              {ROLE_LABEL[r]}
-            </option>
-          ))}
-        </Select>
-      ) : (
-        <span className="text-xs text-muted-foreground">{ROLE_LABEL[m.role]}</span>
-      )}
-      {(mayChange || (m.you && !org.personal)) && (
-        <Button
-          size="xs"
-          variant="outline"
-          aria-label={m.you ? `Leave ${org.name}` : `Remove ${m.name}`}
-          onClick={() => void remove()}
-        >
-          {m.you ? "Leave" : "Remove"}
-        </Button>
-      )}
+      <div className="flex items-center gap-2 max-sm:w-full max-sm:pl-12">
+        {mayChange ? (
+          <Select
+            aria-label={`Role for ${m.name}`}
+            value={m.role}
+            onChange={(e) => void change(e.target.value as OrgRole)}
+            className="h-7 w-auto text-xs max-sm:flex-1"
+          >
+            {roles.map((r) => (
+              <option key={r} value={r}>
+                {roleName(r)}
+              </option>
+            ))}
+          </Select>
+        ) : (
+          <span className="text-xs text-muted-foreground max-sm:flex-1">{ROLE_LABEL[m.role]}</span>
+        )}
+        {(mayChange || (m.you && !org.personal)) && (
+          <Button
+            size="xs"
+            variant="outline"
+            aria-label={m.you ? `Leave ${org.name}` : `Remove ${m.name}`}
+            onClick={() => void remove()}
+          >
+            {m.you ? "Leave" : "Remove"}
+          </Button>
+        )}
+      </div>
     </li>
   );
 }
 
 // Invites ----------------------------------------------------------------------------------
 
-function Invites({ org, onInvite }: { org: CloudOrg; onInvite: () => void }) {
+/** Settings → Teams → Invites. */
+export function TeamInvites() {
+  const [inviting, setInviting] = useState<CloudOrg | null>(null);
+  return (
+    <WithOrg admin>
+      {(org) => (
+        <Section
+          title="Invites"
+          description="Each link works once, for 7 days. Revoke one and it stops working at once."
+          actions={
+            <Button size="sm" onClick={() => setInviting(org)}>
+              <UserPlus data-icon="inline-start" /> Invite someone
+            </Button>
+          }
+        >
+          <InviteList org={org} onInvite={() => setInviting(org)} />
+          {inviting && <InviteDialog org={inviting} onClose={() => setInviting(null)} />}
+        </Section>
+      )}
+    </WithOrg>
+  );
+}
+
+function InviteList({ org, onInvite }: { org: CloudOrg; onInvite: () => void }) {
   const invites = useQuery(teamQ.invites(org.id), queryClient);
-  const revoke = async (id: string) => {
+  const revoke = async (i: CloudInvite) => {
     try {
-      await revokeInvite(org.id, id);
+      await revokeInvite(org.id, i.id);
       toast.success("Invite revoked", "Its link doesn't work any more.");
     } catch (e) {
       toast.error("Couldn't revoke it", message(e));
@@ -457,24 +581,38 @@ function Invites({ org, onInvite }: { org: CloudOrg; onInvite: () => void }) {
   if (invites.isError) return <Failed error={invites.error} retry={() => void invites.refetch()} />;
   if (!invites.data.length)
     return (
-      <Empty title="No invites waiting">
-        <Button size="sm" onClick={onInvite}>
-          <UserPlus data-icon="inline-start" /> Invite someone
-        </Button>
+      <Empty
+        icon={Mail}
+        title="No invites waiting"
+        action={
+          <Button size="sm" variant="outline" onClick={onInvite}>
+            <UserPlus data-icon="inline-start" /> Invite someone
+          </Button>
+        }
+      >
+        Make a link, then send it by email or in a chat. They sign in, or make an account, to join.
       </Empty>
     );
   return (
-    <ul aria-label="Invites" className="flex flex-col divide-y rounded-lg border">
+    <ul aria-label="Invites" className="flex flex-col divide-y rounded-lg border bg-card">
       {invites.data.map((i) => (
         <li key={i.id} className="flex items-center gap-3 px-3 py-2.5">
+          <Avatar
+            id={`invite:${i.id}`}
+            name={i.created_by_name ?? "?"}
+            url={i.created_by_avatar_url}
+            size="sm"
+          />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">{ROLE_LABEL[i.role]}</p>
             <p className="truncate text-xs text-muted-foreground">
-              By {i.created_by_name} · expires {when(i.expires_at)}
-              {i.grants.length ? ` · ${i.grants.length} extra access` : ""}
+              From {i.created_by_name ?? "someone who has left"} · expires {when(i.expires_at)}
+              {i.grants.length
+                ? ` · ${plural(i.grants.length, "extra access", "extra access")}`
+                : ""}
             </p>
           </div>
-          <Button size="xs" variant="outline" onClick={() => void revoke(i.id)}>
+          <Button size="xs" variant="outline" onClick={() => void revoke(i)}>
             Revoke
           </Button>
         </li>
@@ -483,15 +621,20 @@ function Invites({ org, onInvite }: { org: CloudOrg; onInvite: () => void }) {
   );
 }
 
-/** Making an invite link: a role, and optionally access to one server or group. */
+/** Making an invite link: a role (each explained), optionally one server's access, and
+ *  who it's for, to email it to them. */
 function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) {
+  const me = useCloudMe();
   const [role, setRoleChoice] = useState<OrgRole>("operator");
   const [extra, setExtra] = useState<Grant | null>(null);
+  const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [url, setUrl] = useState<string | null>(null);
+  const [emailed, setEmailed] = useState(false);
   const roles = org.role === "owner" && !org.personal ? ROLES : ROLES.filter((r) => r !== "owner");
   const machines = useOrgMachines(org.id);
+  const to = email.trim();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -501,7 +644,8 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
         extra?.machine && extra.permissions.length
           ? [{ machine_id: extra.machine, target: extra.target, permissions: extra.permissions }]
           : [];
-      const r = await createInvite(org.id, role, grants);
+      const r = await createInvite(org.id, role, grants, to || undefined);
+      setEmailed(Boolean(r.emailed));
       setUrl(r.url);
     } catch (err) {
       setError(message(err));
@@ -509,18 +653,25 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
       setBusy(false);
     }
   };
+  const mail = url
+    ? `mailto:${encodeURIComponent(email.trim())}?subject=${encodeURIComponent(
+        `Join ${org.name} on Raptr`,
+      )}&body=${encodeURIComponent(
+        `${me?.user.name ?? "I"} invited you to ${org.name} on Raptr, as ${ROLE_LABEL[role].toLowerCase()}.\n\nJoin with this link (it works once, for 7 days):\n${url}\n`,
+      )}`
+    : "";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Invite someone to {org.name}</DialogTitle>
           <DialogDescription>
-            Send them a link. It works once, for 7 days; they sign in, or make an account with their
+            They get a link that works once, for 7 days. They sign in, or make an account with their
             email.
           </DialogDescription>
         </DialogHeader>
         {url ? (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <Field label="Invite link" htmlFor="invite-url">
               <div className="flex gap-2">
                 <Input id="invite-url" readOnly value={url} className="font-mono text-xs" />
@@ -533,6 +684,29 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
                 </Button>
               </div>
             </Field>
+            {emailed ? (
+              <p
+                role="status"
+                className="flex items-center gap-2 rounded-md bg-ok-wash px-3 py-2 text-sm"
+              >
+                <MailCheck className="size-4 shrink-0 text-ok" aria-hidden="true" />
+                <span>
+                  Emailed to <span className="font-medium">{to}</span>. You can share the link too.
+                </span>
+              </p>
+            ) : (
+              <>
+                {to && (
+                  <p className="text-sm text-muted-foreground">
+                    Raptr Cloud couldn't email it, so send it yourself.
+                  </p>
+                )}
+                <a href={mail} className={cn(buttonVariants({ variant: "outline" }), "self-start")}>
+                  <Mail data-icon="inline-start" />
+                  {to ? `Email it to ${to}` : "Send it from your email"}
+                </a>
+              </>
+            )}
             <p className="text-xs text-muted-foreground">
               Anyone with the link can join as {ROLE_LABEL[role].toLowerCase()}, so send it only to
               them.
@@ -543,19 +717,34 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
           </div>
         ) : (
           <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
-            <Field label="Role" htmlFor="invite-role" help={ROLE_HELP[role]}>
-              <Select
-                id="invite-role"
-                value={role}
-                onChange={(e) => setRoleChoice(e.target.value as OrgRole)}
-              >
-                {roles.map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABEL[r]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1.5 text-sm font-medium">Role</legend>
+              {roles.map((r) => (
+                <label
+                  key={r}
+                  className={cn(
+                    "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 text-sm transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring",
+                    role === r ? "border-brand bg-brand-wash" : "hover:bg-muted",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="invite-role"
+                    value={r}
+                    checked={role === r}
+                    onChange={() => setRoleChoice(r)}
+                    className="mt-1 accent-[var(--raptr-accent)]"
+                  />
+                  <span className="min-w-0">
+                    <span className="block font-medium">
+                      {roleName(r)}{" "}
+                      <span className="font-normal text-muted-foreground">· {ROLE_FOR[r]}</span>
+                    </span>
+                    <span className="block text-xs text-muted-foreground">{ROLE_HELP[r]}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
             {machines.length > 0 &&
               (extra ? (
                 <GrantRow
@@ -574,21 +763,36 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
                       setExtra({
                         machine: machines[0]?.id ?? "",
                         target: "machine",
-                        permissions: ["status", "console.read"],
+                        permissions: [...LEVELS.watch],
                       })
                     }
                   >
-                    <Plus data-icon="inline-start" /> Extra access on a machine (optional)
+                    <Plus data-icon="inline-start" /> Extra access on one server (optional)
                   </Button>
                 </div>
               ))}
+            <Field
+              label="Their email (optional)"
+              htmlFor="invite-email"
+              help="Raptr Cloud emails them the link. Or leave it empty and share the link yourself."
+            >
+              <Input
+                id="invite-email"
+                type="email"
+                value={email}
+                maxLength={254}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="off"
+                placeholder="friend@example.com"
+              />
+            </Field>
             {error && <Alert>{error}</Alert>}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={onClose}>
                 Cancel
               </Button>
               <Button type="submit" disabled={busy}>
-                Create link
+                {busy ? "Making the link…" : to ? "Send invite" : "Create link"}
               </Button>
             </DialogFooter>
           </form>
@@ -598,12 +802,36 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
   );
 }
 
-// Grants -----------------------------------------------------------------------------------
+// Roles and access ------------------------------------------------------------------------
 
 interface Grant {
   machine: string;
   target: GrantTarget;
   permissions: string[];
+}
+
+/** Ready-made levels for a grant; anything else is "Custom". */
+const LEVELS = {
+  watch: ["status", "console.read"],
+  operate: [
+    "status",
+    "console.read",
+    "console.send",
+    "power",
+    "files.read",
+    "files.write",
+    "addons",
+    "backups",
+  ],
+} as const;
+type Level = keyof typeof LEVELS | "custom";
+
+function levelOf(perms: string[]): Level {
+  const same = (a: readonly string[]) =>
+    a.length === perms.length && a.every((p) => perms.includes(p));
+  if (same(LEVELS.watch)) return "watch";
+  if (same(LEVELS.operate)) return "operate";
+  return "custom";
 }
 
 function useOrgMachines(org: string) {
@@ -622,6 +850,7 @@ function useTargets(machine: string): { value: GrantTarget; label: string }[] {
   ];
 }
 
+/** One grant, as a sentence: on [machine] [server], they can [watch / operate / custom]. */
 function GrantRow({
   grant,
   machines,
@@ -634,21 +863,23 @@ function GrantRow({
   onRemove: () => void;
 }) {
   const targets = useTargets(grant.machine);
+  const [custom, setCustom] = useState(levelOf(grant.permissions) === "custom");
+  const level: Level = custom ? "custom" : levelOf(grant.permissions);
   const toggle = (p: string, on: boolean) =>
     onChange({
       ...grant,
       permissions: on ? [...grant.permissions, p] : grant.permissions.filter((x) => x !== p),
     });
   return (
-    <fieldset className="flex flex-col gap-3 rounded-lg border p-3">
+    <fieldset className="flex flex-col gap-3 rounded-lg border bg-card p-3">
       <legend className="sr-only">Access</legend>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {machines.length > 1 && (
           <Select
             aria-label="Machine"
             value={grant.machine}
             onChange={(e) => onChange({ ...grant, machine: e.target.value, target: "machine" })}
-            className="w-auto"
+            className="w-auto max-sm:flex-1"
           >
             {machines.map((m) => (
               <option key={m.id} value={m.id}>
@@ -672,9 +903,23 @@ function GrantRow({
             <option value={grant.target}>{grant.target}</option>
           )}
         </Select>
+        <Select
+          aria-label="Can"
+          value={level}
+          onChange={(e) => {
+            const v = e.target.value as Level;
+            setCustom(v === "custom");
+            if (v !== "custom") onChange({ ...grant, permissions: [...LEVELS[v]] });
+          }}
+          className="w-auto max-sm:flex-1"
+        >
+          <option value="watch">Can watch</option>
+          <option value="operate">Can operate</option>
+          <option value="custom">Custom…</option>
+        </Select>
         <Button
           type="button"
-          size="sm"
+          size="icon-sm"
           variant="ghost"
           onClick={onRemove}
           aria-label="Remove this access"
@@ -682,18 +927,58 @@ function GrantRow({
           <Trash2 />
         </Button>
       </div>
-      <div className="grid gap-x-4 gap-y-2 sm:grid-cols-3">
-        {FINE_PERMISSIONS.map((p) => (
-          <CheckRow
-            key={p}
-            checked={grant.permissions.includes(p)}
-            onChange={(on) => toggle(p, on)}
-          >
-            {PERM_LABEL[p]}
-          </CheckRow>
-        ))}
-      </div>
+      {level === "custom" ? (
+        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-3">
+          {FINE_PERMISSIONS.map((p) => (
+            <CheckRow
+              key={p}
+              checked={grant.permissions.includes(p)}
+              onChange={(on) => toggle(p, on)}
+            >
+              {PERM_LABEL[p]}
+            </CheckRow>
+          ))}
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">{permsText(grant.permissions)}</p>
+      )}
     </fieldset>
+  );
+}
+
+/** Settings → Teams → Roles and access. */
+export function TeamAccess() {
+  return (
+    <WithOrg>
+      {(org) => (
+        <>
+          <Section
+            title="Roles"
+            description="A role applies on every machine in the organisation. Give the smallest one that does the job."
+          >
+            <ul aria-label="Roles" className="flex flex-col divide-y rounded-lg border bg-card">
+              {ROLES.map((r) => (
+                <li
+                  key={r}
+                  className="flex flex-col gap-0.5 px-4 py-2.5 text-sm sm:flex-row sm:gap-4"
+                >
+                  <span className="w-28 shrink-0 font-medium">
+                    {roleName(r)}
+                    {r === org.role && (
+                      <Badge variant="secondary" className="ml-2">
+                        You
+                      </Badge>
+                    )}
+                  </span>
+                  <span className="text-muted-foreground">{ROLE_HELP[r]}</span>
+                </li>
+              ))}
+            </ul>
+          </Section>
+          {runs(org.role) && <Access org={org} />}
+        </>
+      )}
+    </WithOrg>
   );
 }
 
@@ -715,59 +1000,71 @@ function Access({ org }: { org: CloudOrg }) {
   const [machine, setMachine] = useState("");
   const who = subject || subjects[0]?.id || "";
   const where = machine || machines[0]?.id || "";
-  if (grants.isPending) return <Loading />;
-  if (grants.isError) return <Failed error={grants.error} retry={() => void grants.refetch()} />;
-  if (!machines.length)
-    return <Empty title="No machines here yet">Move a machine into {org.name} to share it.</Empty>;
-  if (!subjects.length)
-    return (
-      <Empty title="Nobody to give access to">
+  let body: ReactNode;
+  if (grants.isPending) body = <Loading />;
+  else if (grants.isError)
+    body = <Failed error={grants.error} retry={() => void grants.refetch()} />;
+  else if (!machines.length)
+    body = (
+      <Empty icon={Server} title="No machines here yet">
+        Move a machine into {org.name} from its menu in the sidebar ("Move to organisation…") to
+        share it.
+      </Empty>
+    );
+  else if (!subjects.length)
+    body = (
+      <Empty icon={Users} title="Nobody to give extra access to">
         Owners and admins can do everything already. Invite an operator, viewer or guest first.
       </Empty>
     );
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted-foreground">
-        On top of their role: for example, let a viewer start and stop one server, or give a guest
-        one group.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Select
-          aria-label="Who"
-          value={who}
-          onChange={(e) => setSubject(e.target.value)}
-          className="w-auto"
-        >
-          {subjects.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </Select>
-        <Select
-          aria-label="Machine"
-          value={where}
-          onChange={(e) => setMachine(e.target.value)}
-          className="w-auto"
-        >
-          {machines.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </Select>
+  else
+    body = (
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap gap-2">
+          <Select
+            aria-label="Who"
+            value={who}
+            onChange={(e) => setSubject(e.target.value)}
+            className="w-auto max-sm:flex-1"
+          >
+            {subjects.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="Machine"
+            value={where}
+            onChange={(e) => setMachine(e.target.value)}
+            className="w-auto max-sm:flex-1"
+          >
+            {machines.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+        {who && where && (
+          <GrantEditor
+            key={`${who}/${where}`}
+            org={org.id}
+            user={who}
+            machine={where}
+            initial={grants.data.filter((g) => g.user_id === who && g.machine_id === where)}
+            machineName={machines.find((m) => m.id === where)?.name ?? where}
+          />
+        )}
       </div>
-      {who && where && (
-        <GrantEditor
-          key={`${who}/${where}`}
-          org={org.id}
-          user={who}
-          machine={where}
-          initial={grants.data.filter((g) => g.user_id === who && g.machine_id === where)}
-          machineName={machines.find((m) => m.id === where)?.name ?? where}
-        />
-      )}
-    </div>
+    );
+  return (
+    <Section
+      title="Extra access"
+      description="On top of someone's role: let a viewer start and stop one server, or give a guest one group."
+    >
+      {body}
+    </Section>
   );
 }
 
@@ -828,10 +1125,7 @@ function GrantEditor({
           size="sm"
           variant="outline"
           onClick={() =>
-            setRows([
-              ...rows,
-              { machine, target: "machine", permissions: ["status", "console.read"] },
-            ])
+            setRows([...rows, { machine, target: "machine", permissions: [...LEVELS.watch] }])
           }
         >
           <Plus data-icon="inline-start" /> Add access
@@ -846,6 +1140,16 @@ function GrantEditor({
 
 // Service accounts and API tokens ----------------------------------------------------------
 
+/** Settings → Teams → API tokens. */
+export function TeamTokens() {
+  return <WithOrg admin>{(org) => <ServiceAccounts org={org} />}</WithOrg>;
+}
+
+/** Settings → Teams → Audit log. */
+export function TeamAudit() {
+  return <WithOrg admin>{(org) => <Audit org={org} />}</WithOrg>;
+}
+
 function ServiceAccounts({ org }: { org: CloudOrg }) {
   const accounts = useQuery(teamQ.accounts(org.id), queryClient);
   const [making, setMaking] = useState(false);
@@ -853,18 +1157,20 @@ function ServiceAccounts({ org }: { org: CloudOrg }) {
   if (accounts.isError)
     return <Failed error={accounts.error} retry={() => void accounts.refetch()} />;
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          For scripts, CI and AI tools (Claude Code, Codex, Gemini CLI and others): an account with
-          a role, and tokens it signs in with.
-        </p>
+    <Section
+      title="API tokens"
+      description="For scripts, CI and AI tools (Claude Code, Codex, Gemini CLI and others): a service account with a role, and the tokens it signs in with."
+      actions={
         <Button size="sm" variant="outline" onClick={() => setMaking(true)}>
           <Plus data-icon="inline-start" /> New service account
         </Button>
-      </div>
+      }
+    >
       {accounts.data.length === 0 ? (
-        <Empty icon={KeyRound} title="No service accounts" />
+        <Empty icon={KeyRound} title="No service accounts">
+          Make one for each script or tool, with the smallest role that does its job. Its tokens
+          stop working when you revoke them.
+        </Empty>
       ) : (
         <ul aria-label="Service accounts" className="flex flex-col gap-3">
           {accounts.data.map((a) => (
@@ -873,7 +1179,7 @@ function ServiceAccounts({ org }: { org: CloudOrg }) {
         </ul>
       )}
       <NewAccountDialog org={org} open={making} onClose={() => setMaking(false)} />
-    </div>
+    </Section>
   );
 }
 
@@ -999,7 +1305,7 @@ function AccountCard({ org, account: a }: { org: CloudOrg; account: CloudService
     }
   };
   return (
-    <li aria-label={a.name} className="flex flex-col gap-2 rounded-lg border p-3">
+    <li aria-label={a.name} className="flex flex-col gap-2 rounded-lg border bg-card p-3">
       <div className="flex flex-wrap items-center gap-2">
         <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
         <div className="min-w-0 flex-1">
@@ -1133,6 +1439,19 @@ const ACTION_TEXT: Record<string, string> = {
   member_left: "left",
   grants_changed: "changed someone's access",
   service_account_created: "made a service account",
+  profile_renamed: "changed their name",
+  avatar_changed: "changed their picture",
+  avatar_removed: "removed their picture",
+  account_deleted: "deleted their account",
+  email_changed: "changed their email",
+  identity_linked: "connected a sign-in account",
+  identity_unlinked: "disconnected a sign-in account",
+  passkey_added: "added a passkey",
+  passkey_removed: "removed a passkey",
+  totp_enabled: "turned on an authenticator app",
+  totp_disabled: "turned off the authenticator app",
+  recovery_codes_renewed: "made new recovery codes",
+  sign_out: "signed out",
   service_account_deleted: "deleted a service account",
   api_token_created: "made an API token",
   api_token_revoked: "revoked an API token",
@@ -1151,21 +1470,20 @@ function Audit({ org }: { org: CloudOrg }) {
     }
   };
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
-          Who did what in Raptr Cloud, kept 90 days. What happened on a machine is in each server's
-          Activity tab.
-        </p>
-        <div className="flex gap-2">
+    <Section
+      title="Audit log"
+      description="Who did what in Raptr Cloud, kept 90 days. What happened on a machine is in each server's Activity tab."
+      actions={
+        <>
           <Button size="sm" variant="outline" onClick={() => void download("json")}>
             <Download data-icon="inline-start" /> JSON
           </Button>
           <Button size="sm" variant="outline" onClick={() => void download("csv")}>
             <Download data-icon="inline-start" /> CSV
           </Button>
-        </div>
-      </div>
+        </>
+      }
+    >
       {audit.isPending ? (
         <Loading />
       ) : audit.isError ? (
@@ -1173,27 +1491,35 @@ function Audit({ org }: { org: CloudOrg }) {
       ) : audit.data.length === 0 ? (
         <Empty title="Nothing yet" />
       ) : (
-        <ul aria-label="Audit log" className="flex flex-col divide-y rounded-lg border">
+        <ul aria-label="Audit log" className="flex flex-col divide-y rounded-lg border bg-card">
           {audit.data.slice(0, 50).map((e) => (
             <AuditRow key={e.id} entry={e} />
           ))}
         </ul>
       )}
-    </div>
+    </Section>
   );
 }
 
 function AuditRow({ entry: e }: { entry: CloudAuditEntry }) {
   return (
-    <li className="flex flex-wrap items-baseline gap-x-2 px-3 py-2 text-sm">
-      <span className="font-medium">{e.user_name ?? "Someone"}</span>
-      <span>{ACTION_TEXT[e.action] ?? e.action.replaceAll("_", " ")}</span>
-      {e.detail && <span className="truncate text-muted-foreground">{e.detail}</span>}
-      <span className="ml-auto text-xs text-muted-foreground">
-        {new Date(e.at * 1000).toLocaleString()}
-        {e.device_name ? ` · ${e.device_name}` : ""}
-        {e.ip ? ` · ${e.ip}` : ""}
-      </span>
+    <li className="flex items-start gap-3 px-3 py-2.5 text-sm">
+      <Avatar
+        id={e.user_id ?? "someone"}
+        name={e.user_name ?? "?"}
+        url={e.user_avatar_url}
+        size="sm"
+      />
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+        <span className="font-medium">{e.user_name ?? "Someone"}</span>
+        <span>{ACTION_TEXT[e.action] ?? e.action.replaceAll("_", " ")}</span>
+        {e.detail && <span className="truncate text-muted-foreground">{e.detail}</span>}
+        <span className="w-full text-xs text-muted-foreground sm:ml-auto sm:w-auto">
+          {new Date(e.at * 1000).toLocaleString()}
+          {e.device_name ? ` · ${e.device_name}` : ""}
+          {e.ip ? ` · ${e.ip}` : ""}
+        </span>
+      </div>
     </li>
   );
 }

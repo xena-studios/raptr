@@ -1,4 +1,4 @@
-// The web app's own pages (app.raptr.dev): its home (the account's machines, or signing
+// The web app's own pages (cloud.raptr.dev): its home (the account's machines, or signing
 // in), the sign-in page (and where GitHub, Google, Discord and emailed links come back
 // to, with the second step when 2FA is on), `/pair?code=` (a machine's pairing code, from its QR or link),
 // `/device?code=` (approving a desktop app's sign-in) and `/invite/<token>` (joining
@@ -7,14 +7,18 @@
 import { isUsable, type OrgRole, toCloudError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { Cloud, Plus, Server, Users } from "lucide-react";
+import { Plus, Server } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Avatar } from "@/components/avatar";
 import { ClaimCodeForm, DeviceApproval, SignIn } from "@/components/cloud";
-import { Failed, Loading } from "@/components/empty";
+import { Empty, Failed, Loading } from "@/components/empty";
+import { Field } from "@/components/form";
+import { Logo } from "@/components/logo";
 import { connectionText, MachineDot, openAddMachine } from "@/components/machines";
 import { ScreenHeader } from "@/components/page";
 import { SecondStepForm, signInErrorText } from "@/components/sign-in-methods";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { usePerm } from "@/lib/caller";
 import {
@@ -49,6 +53,59 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** The sign-in screens' frame: Raptr's mark and a heading over one card, centred, with the
+ *  small print under it. */
+function AuthCard({
+  title,
+  lead,
+  children,
+}: {
+  title: string;
+  lead?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="flex min-h-full flex-col items-center justify-center px-4 py-10 sm:py-16">
+        <div className="flex w-full max-w-sm flex-col gap-6">
+          <div className="flex flex-col items-center gap-3 text-center">
+            <Logo className="size-10 text-brand" />
+            <h1 className="text-xl font-semibold tracking-tight text-balance">{title}</h1>
+            {lead && <p className="text-sm text-pretty text-muted-foreground">{lead}</p>}
+          </div>
+          <div className="flex flex-col gap-4 rounded-xl border bg-card p-5 shadow-sm sm:p-6">
+            {children}
+          </div>
+          <p className="text-center text-xs text-pretty text-muted-foreground">
+            By continuing, you agree to Raptr Cloud's{" "}
+            <a
+              href="https://raptr.dev/terms/"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              Terms
+            </a>{" "}
+            and{" "}
+            <a
+              href="https://raptr.dev/privacy/"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              Privacy Policy
+            </a>
+            .
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const SIGN_IN_LEAD =
+  "Your servers from any browser or your phone, end-to-end encrypted. New here? Signing in makes your account.";
+
 /** Cloud couldn't be asked who's signed in: say so, with a retry. */
 function Unreachable() {
   const me = useQuery(cloudQ.me(), queryClient);
@@ -65,7 +122,7 @@ function SignedIn({ why, children }: { why: string; children: ReactNode }) {
     return (
       <>
         <p className="text-sm text-muted-foreground">{why}</p>
-        <SignIn />
+        <SignIn framed />
       </>
     );
   return children;
@@ -90,36 +147,36 @@ export function SignInPage() {
     const label = PROVIDER_LABEL[search.linked as keyof typeof PROVIDER_LABEL];
     if (search.linked) toast.success(`Connected ${label ?? search.linked}`);
     else toast.error("Couldn't connect it", signInErrorText(search.error ?? ""));
-    void navigate({ to: "/", search: { settings: "cloud" }, replace: true });
+    void navigate({ to: "/", search: { settings: "security" }, replace: true });
   }, [fromSettings, search.linked, search.error, navigate]);
   if (search.mfa && !me)
     return (
-      <Page title="One more step">
-        <p className="text-sm text-muted-foreground">
-          Your account has two-factor authentication on. Finish signing in with your passkey or a
-          code.
-        </p>
+      <AuthCard
+        title="One more step"
+        lead="Your account has two-factor authentication on. Finish signing in with your passkey or a code."
+      >
         <SecondStepForm
           flowId={search.mfa}
           onDone={() => void navigate({ to: "/", replace: true })}
         />
-      </Page>
+      </AuthCard>
     );
-  if (search.done || fromSettings) return <Loading />;
+  if (search.done || fromSettings)
+    return (
+      <div className="grid h-full place-items-center">
+        <Loading label="Signing you in" />
+      </div>
+    );
   if (me) return <Navigate to="/" replace />;
   return (
-    <Page title="Sign in to Raptr Cloud">
-      <p className="text-sm text-muted-foreground">
-        Your servers, from any browser or your phone. Machines connect out to Raptr Cloud, and
-        everything between you and them is end-to-end encrypted.
-      </p>
+    <AuthCard title="Sign in to Raptr Cloud" lead={SIGN_IN_LEAD}>
       {search.error && (
         <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
           {signInErrorText(search.error)}
         </p>
       )}
       <SignIn />
-    </Page>
+    </AuthCard>
   );
 }
 
@@ -130,6 +187,7 @@ export function SignInPage() {
 export function EmailLinkPage() {
   const [link] = useState(heldEmailLink);
   const navigate = useNavigate();
+  const [name, setName] = useState("");
   const [state, setState] = useState<"ready" | "working" | "confirmed" | "failed">("ready");
   const [error, setError] = useState("");
   const token = link?.token;
@@ -152,7 +210,7 @@ export function EmailLinkPage() {
   const signIn = () => {
     if (!token) return;
     setState("working");
-    openSignInLink(token).then(
+    openSignInLink(token, name.trim() || undefined).then(
       (r) =>
         navigate(
           r ? { to: "/signin", search: { mfa: r.mfa }, replace: true } : { to: "/", replace: true },
@@ -167,35 +225,37 @@ export function EmailLinkPage() {
   };
   if (!link)
     return (
-      <Page title="Email link">
-        <p role="alert" className="rounded-lg border bg-card p-4 text-sm">
-          This link is incomplete or was opened already. Open it again from the email, or ask for a
-          new one.
+      <AuthCard title="This link doesn't work">
+        <p role="alert" className="text-sm text-pretty">
+          It's incomplete or was opened already. Open it again from the email, or ask for a new one.
         </p>
-      </Page>
+        <Link to="/signin" className={cn(buttonVariants({ size: "lg" }), "w-full")}>
+          Back to sign in
+        </Link>
+      </AuthCard>
     );
   const title = link.kind === "token" ? "Sign in to Raptr Cloud" : "Confirm your new email";
   if (state === "failed" || info.isError)
     return (
-      <Page title={title}>
+      <AuthCard title={title}>
         <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
           {error || message(info.error)}
         </p>
-        <Link to="/signin" className={cn(buttonVariants({ size: "sm" }), "self-start")}>
+        <Link to="/signin" className={cn(buttonVariants({ size: "lg" }), "w-full")}>
           Back to sign in
         </Link>
-      </Page>
+      </AuthCard>
     );
   if (!info.data)
     return (
-      <Page title={title}>
+      <AuthCard title={title}>
         <Loading />
-      </Page>
+      </AuthCard>
     );
   const email = info.data.email;
   if (link.kind === "confirm")
     return (
-      <Page title={title}>
+      <AuthCard title={title}>
         {state === "confirmed" ? (
           <div role="status" className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
             <p className="font-medium">Your email is confirmed.</p>
@@ -217,17 +277,51 @@ export function EmailLinkPage() {
             </Button>
           </SignedIn>
         )}
-      </Page>
+      </AuthCard>
     );
+  const fresh = Boolean(info.data.new_account);
   return (
-    <Page title={title}>
-      <p className="text-sm">
-        Sign in as <span className="font-medium">{email}</span>?
-      </p>
-      <Button className="self-start" disabled={state === "working"} onClick={signIn}>
-        {state === "working" ? "Signing in…" : `Sign in as ${email}`}
+    <AuthCard
+      title={fresh ? "Make your Raptr Cloud account" : title}
+      lead={
+        fresh ? (
+          <>
+            For <span className="font-medium text-foreground">{email}</span>.
+          </>
+        ) : undefined
+      }
+    >
+      {fresh ? (
+        <Field
+          label="What should people call you?"
+          htmlFor="signup-name"
+          help="Shown to people you share machines with. You can change it later."
+        >
+          <Input
+            id="signup-name"
+            value={name}
+            maxLength={60}
+            autoComplete="name"
+            placeholder={info.data.name ?? email.split("@")[0]}
+            onChange={(e) => setName(e.target.value)}
+            className="h-10"
+          />
+        </Field>
+      ) : (
+        <p className="text-sm">
+          Sign in as <span className="font-medium">{email}</span>?
+        </p>
+      )}
+      <Button size="lg" className="w-full" disabled={state === "working"} onClick={signIn}>
+        {state === "working"
+          ? fresh
+            ? "Making your account…"
+            : "Signing in…"
+          : fresh
+            ? "Make my account"
+            : `Sign in as ${email}`}
       </Button>
-    </Page>
+    </AuthCard>
   );
 }
 
@@ -291,8 +385,8 @@ export function InvitePage() {
   };
   if (done)
     return (
-      <Page title={`Join ${done.name}`}>
-        <div role="status" className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
+      <AuthCard title={`Join ${done.name}`}>
+        <div role="status" className="flex flex-col gap-1 text-sm">
           <p className="font-medium">
             {done.already ? `You're already in ${done.name}.` : `You're in ${done.name}.`}
           </p>
@@ -301,44 +395,47 @@ export function InvitePage() {
               ? "Nothing changed. Its machines are with yours."
               : `As ${ROLE_LABEL[done.role].toLowerCase()}. Its machines are with yours now.`}
           </p>
-          <Link to="/" className={cn(buttonVariants({ size: "sm" }), "self-start")}>
-            Go to your machines
-          </Link>
         </div>
-      </Page>
+        <Link to="/" className={cn(buttonVariants({ size: "lg" }), "w-full")}>
+          Go to your machines
+        </Link>
+      </AuthCard>
     );
   if (preview.isPending)
     return (
-      <Page title="Join an organisation">
+      <AuthCard title="Join an organisation">
         <Loading />
-      </Page>
+      </AuthCard>
     );
   if (preview.isError) {
     const c = toCloudError(preview.error);
     return (
-      <Page title="Join an organisation">
+      <AuthCard title="Join an organisation">
         {c.code === "invalid_invite" || c.status === 404 ? (
-          <p role="alert" className="rounded-lg border bg-card p-4 text-sm">
+          <p role="alert" className="text-sm text-pretty">
             {BAD_INVITE}
           </p>
         ) : (
           <Failed error={preview.error} retry={() => void preview.refetch()} />
         )}
-      </Page>
+      </AuthCard>
     );
   }
   const { org, role, inviter } = preview.data;
   return (
-    <Page title={`Join ${org.name}`}>
-      <div className="flex flex-col gap-2 rounded-lg border bg-card p-4">
-        <Users className="size-5 text-brand" aria-hidden="true" />
-        <p className="font-medium">
-          {inviter.name} invited you to {org.name}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          As {ROLE_LABEL[role].toLowerCase()}: {ROLE_HELP[role]}
-        </p>
+    <AuthCard title={`Join ${org.name}`}>
+      <div className="flex items-start gap-3">
+        <Avatar id={`inviter:${org.id}`} name={inviter.name} url={inviter.avatar_url} />
+        <div className="min-w-0">
+          <p className="font-medium text-pretty">
+            {inviter.name} invited you to {org.name}
+          </p>
+          <p className="text-sm text-pretty text-muted-foreground">
+            As {ROLE_LABEL[role].toLowerCase()}: {ROLE_HELP[role]}
+          </p>
+        </div>
       </div>
+      <div className="h-px bg-border" />
       {me === undefined ? (
         <Loading />
       ) : me === null ? (
@@ -355,13 +452,16 @@ export function InvitePage() {
               {error}
             </p>
           )}
-          <p className="text-sm text-muted-foreground">Signed in as {me.user.name}.</p>
-          <Button className="self-start" onClick={() => void join()} disabled={busy}>
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Avatar id={me.user.id} name={me.user.name} url={me.user.avatar_url} size="xs" />
+            Signed in as {me.user.name}.
+          </div>
+          <Button size="lg" className="w-full" onClick={() => void join()} disabled={busy}>
             {busy ? "Joining…" : `Join ${org.name}`}
           </Button>
         </>
       )}
-    </Page>
+    </AuthCard>
   );
 }
 
@@ -384,17 +484,9 @@ export function WebHome() {
     );
   if (me === null)
     return (
-      <Page title="Raptr">
-        <div className="flex flex-col gap-2 rounded-lg border bg-card p-4">
-          <Cloud className="size-5 text-brand" aria-hidden="true" />
-          <p className="font-medium">Your servers, wherever you are</p>
-          <p className="text-sm text-muted-foreground">
-            Sign in to Raptr Cloud to reach the machines you've linked: start and stop servers,
-            watch their consoles, edit files and more.
-          </p>
-        </div>
+      <AuthCard title="Sign in to Raptr Cloud" lead={SIGN_IN_LEAD}>
         <SignIn />
-      </Page>
+      </AuthCard>
     );
   return (
     <div className="flex h-full flex-col">
@@ -411,11 +503,18 @@ export function WebHome() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 pt-6 pb-12 sm:px-6">
           {list.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-              No machines yet. On a computer running Raptr, use "Link this computer" in its Settings
-              → Raptr Cloud, or run <code>raptr link</code> on a server, then add it here with the
-              code it shows.
-            </div>
+            <Empty
+              icon={Server}
+              title="No machines yet"
+              action={
+                <Button onClick={() => openAddMachine("code")}>
+                  <Plus data-icon="inline-start" /> Add a machine
+                </Button>
+              }
+            >
+              On a computer running Raptr, use "Link this computer" in Settings → Machines, or run{" "}
+              <code>raptr link</code> on a server. Then add it here with the code it shows.
+            </Empty>
           ) : (
             <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {list.map((m) => (

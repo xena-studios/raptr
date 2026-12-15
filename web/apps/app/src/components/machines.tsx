@@ -315,7 +315,8 @@ function MachineContextMenu({ id, children }: { id: string; children: ReactNode 
         forgetMachine(id);
         await queryClient.invalidateQueries({ queryKey: ["machines"] });
       }
-      if (location.hash.startsWith(`#/m/${id}/`)) void navigate({ to: "/" });
+      const { router } = await import("@/router");
+      if (router.state.location.pathname.startsWith(`/m/${id}/`)) void navigate({ to: "/" });
     } catch (e) {
       toast.error("Couldn't remove it", message(e));
     }

@@ -1,8 +1,10 @@
-// The app's screens. Hash history: the desktop app loads index.html from disk, and the
-// tray opens a server by setting `#/servers/<id>`. The web app's links from outside
-// (`/pair?code=`, `/device?code=`, `/invite/<token>`) are moved into the hash at startup
+// The app's screens. The web app (cloud.raptr.dev) has real addresses (`/servers/x`,
+// `/signin`, `/invite/<token>`), served by the host's single-page fallback. The desktop app
+// keeps hash history: it loads index.html from disk, and the tray opens a server by
+// setting `#/servers/<id>`; links from outside are moved into its hash at startup
 // (main.tsx).
 import {
+  createBrowserHistory,
   createHashHistory,
   createRootRoute,
   createRoute,
@@ -290,7 +292,7 @@ const tree = root.addChildren([
 
 export const router = createRouter({
   routeTree: tree,
-  history: createHashHistory(),
+  history: webBuild ? createBrowserHistory() : createHashHistory(),
   defaultPreload: "intent",
   // A screen that breaks shows its error in place; the sidebar and header stay usable.
   defaultErrorComponent: Crashed,

@@ -1,6 +1,7 @@
 // The sidebar: a title strip (the window buttons, Raptr, back and forward), a search and
 // New server, the servers in sections (ungrouped, then each group; right-click or "…"
-// for what you can do), and at the bottom Settings and Raptr's update. It can be dragged
+// for what you can do), and at the bottom Settings, Databases and the docs side by side,
+// and Raptr's update. It can be dragged
 // wider or narrower by its edge, and folded away (⌘B).
 
 import { isCloudMachine, isUsable } from "@raptr/protocol";
@@ -9,6 +10,7 @@ import { useRouter } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   ChevronDown,
   Database,
   Play,
@@ -144,7 +146,6 @@ export function Sidebar({ drawer = false }: { drawer?: boolean }) {
         )}
       </div>
 
-      {!webBuild && <DatabasesLink />}
       <Footer />
       {!drawer && <Rail />}
     </nav>
@@ -507,62 +508,79 @@ function Status({ server: s }: { server: ServerSummary }) {
   }
 }
 
-/** Databases, under the servers, with each host's state. */
-function DatabasesLink() {
+const FOOT_BUTTON =
+  "flex h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-[0.7rem] leading-none text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+/** Databases, with a dot for its hosts (the one that needs a look, else the first). */
+function DatabasesButton() {
   const hosts = useQuery(q.dbHosts()).data ?? [];
+  const shown = hosts.find((h) => h.state !== "running" && h.state !== "stopped") ?? hosts[0];
+  const states = hosts.map((h) => `${h.name}: ${hostStateLabel[h.state]}`).join(", ");
   return (
-    <div className="border-t border-sidebar-border px-2 pt-2">
+    <Tip side="top" label={hosts.length ? `Databases · ${states}` : "Databases"}>
       <Link
         to="/databases"
-        className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground/90 transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-        activeProps={{ className: "bg-sidebar-row-active! text-sidebar-foreground" }}
+        className={FOOT_BUTTON}
+        activeProps={{ className: "bg-sidebar-row-active! text-sidebar-foreground!" }}
       >
-        <Database className="size-4 shrink-0 text-sidebar-muted" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate">Databases</span>
-        {hosts.length > 0 && (
-          <span
-            className="flex items-center gap-1"
-            title={hosts.map((h) => `${h.name}: ${hostStateLabel[h.state]}`).join("\n")}
-          >
-            {hosts.slice(0, 5).map((h) => (
-              <HostDot key={h.id} state={h.state} />
-            ))}
-            <span className="sr-only">
-              {hosts.map((h) => `${h.name}: ${hostStateLabel[h.state]}`).join(", ")}
-            </span>
-          </span>
-        )}
+        <span className="relative">
+          <Database className="size-4" aria-hidden="true" />
+          {shown && (
+            <HostDot
+              state={shown.state}
+              className="absolute -top-0.5 -right-1 size-1.5 ring-2 ring-sidebar"
+            />
+          )}
+        </span>
+        <span className="max-w-full truncate">Databases</span>
+        {hosts.length > 0 && <span className="sr-only">{states}</span>}
       </Link>
-    </div>
+    </Tip>
   );
 }
 
+/** The bottom row: Settings, Databases and the docs side by side, and Raptr's update. */
 function Footer() {
   const settingsOpen = useSettingsOpen();
   return (
-    <div className="flex flex-col gap-2 px-2 pt-1 pb-2">
+    <div className="flex flex-col gap-2 border-t border-sidebar-border px-2 pt-2 pb-2">
       {inDesktop && usingFake && (
         <p className="rounded-md border border-dashed border-warn/50 px-2.5 py-1.5 text-xs text-sidebar-muted">
           <span className="font-medium text-sidebar-foreground">Test servers.</span> Made up,
           nothing runs. Develop → Use Real Servers.
         </p>
       )}
+      <FlavorPill />
       <div className="flex items-center gap-1">
-        <Tip label={`Settings (${modKey},)`} side="top">
-          <button
-            type="button"
-            aria-label="Settings"
-            aria-pressed={settingsOpen}
-            onClick={() => openSettings()}
-            className={cn(
-              "grid size-8 place-items-center rounded-lg text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-              settingsOpen && "bg-sidebar-row-active text-sidebar-foreground",
-            )}
-          >
-            <Settings className="size-4" />
-          </button>
-        </Tip>
-        <FlavorPill />
+        <div className={cn("grid min-w-0 flex-1 gap-1", webBuild ? "grid-cols-2" : "grid-cols-3")}>
+          <Tip label={`Settings (${modKey},)`} side="top">
+            <button
+              type="button"
+              aria-label="Settings"
+              aria-pressed={settingsOpen}
+              onClick={() => openSettings()}
+              className={cn(
+                FOOT_BUTTON,
+                settingsOpen && "bg-sidebar-row-active text-sidebar-foreground",
+              )}
+            >
+              <Settings className="size-4" aria-hidden="true" />
+              <span className="max-w-full truncate">Settings</span>
+            </button>
+          </Tip>
+          {!webBuild && <DatabasesButton />}
+          <Tip label="Docs at raptr.dev (opens your browser)" side="top">
+            <a
+              href="https://raptr.dev/docs/"
+              target="_blank"
+              rel="noreferrer"
+              className={FOOT_BUTTON}
+            >
+              <BookOpen className="size-4" aria-hidden="true" />
+              <span className="max-w-full truncate">Docs</span>
+            </a>
+          </Tip>
+        </div>
         <UpdateControl />
       </div>
     </div>
@@ -666,7 +684,7 @@ async function toggleGroup(
   }
 }
 
-/** Development and beta builds say so, beside Settings. */
+/** Development and beta builds say so, over the bottom row. */
 function FlavorPill() {
   const version = useQuery(q.hello()).data?.version;
   const flavor = import.meta.env.DEV ? "Dev" : version?.includes("-") ? "Beta" : null;
@@ -676,7 +694,7 @@ function FlavorPill() {
       side="top"
       label={`${flavor === "Dev" ? "Development" : "Beta"} build: the Develop menu has the Web Inspector`}
     >
-      <span className="rounded-md border border-brand/40 bg-brand-wash px-1.5 py-0.5 font-mono text-[0.65rem] font-semibold tracking-[0.16em] text-brand uppercase">
+      <span className="self-start rounded-md border border-brand/40 bg-brand-wash px-1.5 py-0.5 font-mono text-[0.7rem] font-semibold tracking-[0.16em] text-brand uppercase">
         {flavor}
       </span>
     </Tip>

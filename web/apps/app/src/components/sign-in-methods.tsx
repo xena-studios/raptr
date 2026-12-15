@@ -1,14 +1,15 @@
 // Signing in to an email-based Raptr Cloud account, and keeping it safe: the web sign-in
 // card (an emailed link first, then GitHub, Google and Discord as this Cloud offers them,
 // then a passkey), the second step (a passkey, an authenticator code or a recovery code),
-// and Settings → Raptr Cloud's email, connected providers and security (passkeys, the
-// authenticator app, recovery codes).
+// and Settings → Sign-in & security: the email, connected providers and two-factor
+// authentication (passkeys, the authenticator app, recovery codes).
 import type { CloudMe, CloudProvider, CloudSecondStep } from "@raptr/protocol";
 import { toCloudError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Copy, Download, KeyRound, Link2, Mail, ShieldCheck } from "lucide-react";
+import { Copy, Download, KeyRound, Loader2, Mail, MailCheck, ShieldCheck } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { encode } from "uqr";
+import { ProviderIcon } from "@/components/brand-icons";
 import { Loading } from "@/components/empty";
 import { Field } from "@/components/form";
 import { Section } from "@/components/page";
@@ -78,7 +79,7 @@ const wrongCodeText =
   "That code isn't right, or it was used already. Check your authenticator app (and its clock) and try again.";
 
 /** An API error in words, for these screens. */
-function failure(err: unknown): string {
+export function failure(err: unknown): string {
   const c = toCloudError(err);
   if (c.code === "wrong_code") return wrongCodeText;
   if (c.code === "webauthn_failed") return "That passkey didn't check out. Try again.";
@@ -145,26 +146,44 @@ export function WebSignIn({ className }: { className?: string }) {
   // Whole, or not yet: buttons moving under a pointer is how a click lands on the wrong one.
   if (q.isPending) return <Loading />;
   return (
-    <div className={cn("flex flex-col gap-4 rounded-lg border bg-card p-4", className)}>
-      <EmailLinkForm />
+    <div className={cn("flex flex-col gap-4", className)}>
+      {(!methods || methods.email) && <EmailLinkForm />}
       <ErrorLine text={error} />
-      <div className="flex flex-col gap-2 border-t pt-4">
+      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <span className="h-px flex-1 bg-border" />
+        or
+        <span className="h-px flex-1 bg-border" />
+      </div>
+      <div className="flex flex-col gap-2">
         {providers.map((p) => (
           <Button
             key={p}
+            size="lg"
             variant="outline"
+            className="w-full"
             disabled={busy !== null}
             onClick={() => void run(p, () => startOAuth(p, "login"))}
           >
-            {busy === p ? "Opening…" : `Continue with ${PROVIDER_LABEL[p]}`}
+            {busy === p ? (
+              <Loader2 className="animate-spin" aria-hidden="true" />
+            ) : (
+              <ProviderIcon provider={p} />
+            )}
+            Continue with {PROVIDER_LABEL[p]}
           </Button>
         ))}
         <Button
+          size="lg"
           variant="outline"
+          className="w-full"
           disabled={busy !== null}
           onClick={() => void run("passkey", signIn)}
         >
-          <KeyRound data-icon="inline-start" />
+          {busy === "passkey" ? (
+            <Loader2 className="animate-spin" aria-hidden="true" />
+          ) : (
+            <KeyRound aria-hidden="true" />
+          )}
           {busy === "passkey" ? "Waiting for your passkey…" : "Sign in with a passkey"}
         </Button>
       </div>
@@ -174,27 +193,28 @@ export function WebSignIn({ className }: { className?: string }) {
 
 function EmailLinkForm() {
   const [email, setEmail] = useState("");
-  const [name, setName] = useState("");
-  const [naming, setNaming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState("");
   if (sent)
     return (
-      <div role="status" className="flex flex-col gap-1 rounded-md bg-muted px-3 py-2 text-sm">
+      <div role="status" className="flex flex-col items-center gap-2 py-2 text-center text-sm">
+        <span className="grid size-10 place-items-center rounded-full bg-brand-wash text-brand">
+          <MailCheck className="size-5" aria-hidden="true" />
+        </span>
         <p className="font-medium">Check your email</p>
-        <p className="text-muted-foreground">
-          We sent a link to {sent}. It works once, for 15 minutes. The first time, it makes your
-          account.
+        <p className="text-pretty text-muted-foreground">
+          We sent a link to <span className="font-medium text-foreground">{sent}</span>. It works
+          once, for 15 minutes. The first time, it makes your account.
         </p>
-        <p className="text-muted-foreground">
+        <p className="text-xs text-pretty text-muted-foreground">
           Didn't get it? Check spam, wait a minute and try again, or contact{" "}
-          <a className="underline" href="mailto:support@raptr.dev">
+          <a className="underline underline-offset-2" href="mailto:support@raptr.dev">
             support@raptr.dev
           </a>
           .
         </p>
-        <Button variant="ghost" size="sm" className="self-start" onClick={() => setSent(null)}>
+        <Button variant="ghost" size="sm" onClick={() => setSent(null)}>
           Use another address
         </Button>
       </div>
@@ -204,7 +224,7 @@ function EmailLinkForm() {
     setBusy(true);
     setError("");
     try {
-      await sendSignInLink(email.trim(), name.trim() || undefined);
+      await sendSignInLink(email.trim());
       setSent(email.trim());
     } catch (err) {
       setError(failure(err));
@@ -217,7 +237,7 @@ function EmailLinkForm() {
       <Field
         label="Email"
         htmlFor="signin-email"
-        help="We email you a link to sign in. No password. New here? The link makes your account."
+        help="We email you a link to sign in. No password needed."
       >
         <Input
           id="signin-email"
@@ -227,31 +247,18 @@ function EmailLinkForm() {
           onChange={(e) => setEmail(e.target.value)}
           autoComplete="email"
           placeholder="you@example.com"
+          className="h-10"
         />
       </Field>
-      {naming && (
-        <Field label="Your name (optional)" htmlFor="signin-name">
-          <Input
-            id="signin-name"
-            value={name}
-            maxLength={100}
-            onChange={(e) => setName(e.target.value)}
-            autoComplete="name"
-          />
-        </Field>
-      )}
       <ErrorLine text={error} />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" disabled={busy || !looksLikeEmail(email)}>
-          <Mail data-icon="inline-start" />
-          {busy ? "Sending…" : "Continue with email"}
-        </Button>
-        {!naming && (
-          <Button type="button" variant="ghost" onClick={() => setNaming(true)}>
-            New here? Add your name
-          </Button>
+      <Button type="submit" size="lg" className="w-full" disabled={busy || !looksLikeEmail(email)}>
+        {busy ? (
+          <Loader2 className="animate-spin" aria-hidden="true" />
+        ) : (
+          <Mail aria-hidden="true" />
         )}
-      </div>
+        {busy ? "Sending…" : "Continue with email"}
+      </Button>
     </form>
   );
 }
@@ -385,7 +392,7 @@ export function SecondStepForm({ flowId, onDone }: { flowId: string; onDone: () 
 
 /** A fresh check before a sensitive change: the account's passkey, or a code from its
  *  authenticator app or a recovery code. */
-function ConfirmItsYou({
+export function ConfirmItsYou({
   me,
   action,
   busy,
@@ -456,7 +463,7 @@ function ConfirmItsYou({
   );
 }
 
-// Settings → Raptr Cloud: the account's email ------------------------------------------------
+// Settings → Sign-in & security: the account's email ------------------------------------------
 
 /** Changing the account's email: a link to the new address, which changes it once opened
  *  (and tells the old one). With 2FA on, a fresh check first. */
@@ -543,7 +550,7 @@ export function ChangeEmail({ me }: { me: CloudMe }) {
   );
 }
 
-// Settings → Raptr Cloud: sign-in (connected providers) --------------------------------------
+// Settings → Sign-in & security: connected providers ------------------------------------------
 
 function when(seconds: number | null): string {
   if (!seconds) return "never";
@@ -612,7 +619,7 @@ export function SignInProviders({ me }: { me: CloudMe }) {
   };
   return (
     <Section
-      title="Sign-in"
+      title="Connected accounts"
       description="Sign in with these too. Your email always works; with two-factor authentication on, each asks for it as well."
     >
       {pending && (
@@ -636,7 +643,7 @@ export function SignInProviders({ me }: { me: CloudMe }) {
           const linked = me.identities.find((i) => i.provider === p);
           return (
             <li key={p} className="flex items-center gap-3 px-4 py-3">
-              <Link2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <ProviderIcon provider={p} />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{PROVIDER_LABEL[p]}</p>
                 <p className="truncate text-xs text-muted-foreground">
@@ -677,7 +684,7 @@ export function SignInProviders({ me }: { me: CloudMe }) {
   );
 }
 
-// Settings → Raptr Cloud: security -----------------------------------------------------------
+// Settings → Sign-in & security: passkeys, the authenticator app, recovery codes --------------
 
 /** A QR code as SVG squares, dark on light whatever the theme (scanners want contrast). */
 function QrCode({ text, label }: { text: string; label: string }) {
@@ -987,11 +994,11 @@ export function Security({ me }: { me: CloudMe }) {
     );
   return (
     <Section
-      title="Security"
+      title="Two-factor authentication"
       description={
         me.two_factor
-          ? "Two-factor authentication is on: signing in with an email link, GitHub, Google or Discord finishes with your passkey or authenticator app. A passkey also signs in on its own."
-          : "Add a passkey or an authenticator app to turn on two-factor authentication: signing in with an email link, GitHub, Google or Discord then finishes with one of them."
+          ? "On. Signing in with an email link, GitHub, Google or Discord finishes with your passkey or authenticator app. A passkey also signs in on its own."
+          : "Off. Add a passkey or an authenticator app to turn it on: signing in with an email link, GitHub, Google or Discord then finishes with one of them."
       }
     >
       {body}

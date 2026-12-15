@@ -1350,6 +1350,19 @@ for (const scheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(url);
       await page.waitForLoadState("networkidle");
+      // The theme is applied (lib/theme.ts sets <html data-theme>) and painted: axe must
+      // never measure the page before its colours are the scheme's.
+      await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
+      await page.waitForFunction((dark) => {
+        // Through a canvas, so any colour syntax (oklch too) comes back as sRGB bytes.
+        const ctx = document.createElement("canvas").getContext("2d");
+        if (!ctx) return true;
+        ctx.fillStyle = getComputedStyle(document.body).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r = 0, g = 0, b = 0] = ctx.getImageData(0, 0, 1, 1).data;
+        const light = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5;
+        return dark ? !light : light;
+      }, scheme === "dark");
       // Let fonts, the theme and transitions settle before measuring contrast.
       await page.waitForTimeout(1200);
       // With a modal open (the settings popup), the page behind it is inert: check the

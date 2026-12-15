@@ -1,4 +1,4 @@
-// Which app this is: the desktop app (Tauri), the web app for app.raptr.dev (a build made
+// Which app this is: the desktop app (Tauri), the web app for cloud.raptr.dev (a build made
 // with `pnpm --filter @raptr/app build:web`: no engine of its own, only machines through
 // Raptr Cloud), or a plain browser in dev mode, against made-up servers.
 

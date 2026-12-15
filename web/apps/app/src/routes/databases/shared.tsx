@@ -335,7 +335,7 @@ export function HostNotice({ host, linkToHost = false }: { host: DbHost; linkToH
 export function CopyFact({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <dt className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <dt className="font-mono text-[0.7rem] tracking-[0.18em] text-muted-foreground uppercase">
         {label}
       </dt>
       <dd className="mt-0.5 flex min-w-0 items-center gap-1">
@@ -416,7 +416,7 @@ export function Password({ db }: { db: Database }) {
   });
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <span className="font-mono text-[0.7rem] tracking-[0.18em] text-muted-foreground uppercase">
         Password
       </span>
       {shown ? (

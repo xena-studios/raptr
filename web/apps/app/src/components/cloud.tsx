@@ -2,21 +2,16 @@
 // or a passkey on the web; the system browser from the desktop app), the account (its
 // email), its connected providers and security (sign-in-methods.tsx), its devices, the Cloud URL for self-hosters,
 // which way to reach a machine that has both, adding a machine by its pairing code, and
-// approving a desktop's sign-in. Settings → Raptr Cloud puts them together; the web app's
+// approving a desktop's sign-in. Settings puts them on its Account and Machines pages; the web app's
 // /pair and /device pages use the code forms on their own.
-import {
-  type CloudDevice,
-  type CloudMe,
-  looksLikeCode,
-  normalizeCode,
-  toCloudError,
-} from "@raptr/protocol";
+import { type CloudDevice, looksLikeCode, normalizeCode, toCloudError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Cloud, Laptop, LogOut, Monitor, Smartphone } from "lucide-react";
+import { ExternalLink, Laptop, Loader2, Monitor, Smartphone } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field } from "@/components/form";
+import { Logo } from "@/components/logo";
 import { Section } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,18 +28,14 @@ import {
   type PendingSignIn,
   revokeDevice,
   setCloudUrl,
-  signOut,
   startDesktopSignIn,
   useCloudMe,
 } from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { queryClient } from "@/lib/queries";
-import { webBuild } from "@/lib/raptr";
 import { type Prefer, setPrefer, usePrefer } from "@/lib/twins";
-import { LinkThisComputer } from "./link-computer";
-import { Organisations } from "./orgs";
-import { ChangeEmail, Security, SignInProviders, WebSignIn } from "./sign-in-methods";
+import { WebSignIn } from "./sign-in-methods";
 
 /** How this app signs in: passkeys in a browser, the system browser from the desktop. */
 function useBackendKind() {
@@ -61,84 +52,16 @@ function useBackendKind() {
   ).data;
 }
 
-// Settings → Raptr Cloud ---------------------------------------------------------------------
-
-export function CloudSettings() {
-  const me = useQuery(cloudQ.me(), queryClient);
-  return (
-    <>
-      <Section
-        title={me.data ? "Account" : "Raptr Cloud"}
-        description="Reach your machines from anywhere: in a browser at app.raptr.dev or on your phone, with no ports to open. It's optional; Raptr works fully without it."
-      >
-        {me.isPending ? (
-          <Loading />
-        ) : me.isError ? (
-          <Failed error={me.error} retry={() => void me.refetch()} />
-        ) : me.data ? (
-          <Account me={me.data} />
-        ) : (
-          <SignIn />
-        )}
-      </Section>
-      {me.data && <SignInProviders me={me.data} />}
-      {me.data && <Security me={me.data} />}
-      {me.data && <Organisations />}
-      {me.data && !webBuild && <LinkThisComputer />}
-      {me.data && <Devices />}
-      {me.data && !webBuild && <PreferSetting />}
-      <CloudUrl />
-    </>
-  );
-}
-
-/** The account: who's signed in, by their email (which is the account), and signing out. */
-function Account({ me }: { me: CloudMe }) {
-  const { confirm } = useConfirm();
-  const [busy, setBusy] = useState(false);
-  const out = async () => {
-    const ok = await confirm({
-      title: "Sign out of Raptr Cloud?",
-      description:
-        "Machines you reach through Raptr Cloud disappear from here until you sign in again. They keep running, and nothing on them changes.",
-      confirm: "Sign out",
-    });
-    if (!ok) return;
-    setBusy(true);
-    try {
-      await signOut();
-    } catch (e) {
-      toast.error("Couldn't sign out", message(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
-      <div className="flex items-center gap-3">
-        <div className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-wash text-brand">
-          <Cloud className="size-4" aria-hidden="true" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">Signed in as {me.user.name}</p>
-          <p className="truncate text-xs text-muted-foreground">{me.user.email}</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void out()} disabled={busy}>
-          <LogOut data-icon="inline-start" /> Sign out
-        </Button>
-      </div>
-      <ChangeEmail me={me} />
-    </div>
-  );
-}
-
 /** Signing in: an email link, a provider or a passkey in a browser; on the desktop, a code
  *  approved in the browser. */
-export function SignIn({ className }: { className?: string }) {
+export function SignIn({ className, framed = false }: { className?: string; framed?: boolean }) {
   const backend = useBackendKind();
   if (!backend) return <Loading />;
-  return backend.kind === "desktop" ? (
-    <DesktopSignInCard className={className} />
+  if (backend.kind === "desktop") return <DesktopSignInCard className={className} />;
+  return framed ? (
+    <div className={cn("w-full max-w-md rounded-xl border bg-card p-5 sm:p-6", className)}>
+      <WebSignIn />
+    </div>
   ) : (
     <WebSignIn className={className} />
   );
@@ -163,21 +86,34 @@ function DesktopSignInCard({ className }: { className?: string }) {
       setBusy(false);
     }
   };
-  if (code)
-    return (
-      <div className={cn("flex flex-col gap-3 rounded-lg border bg-card p-4", className)}>
-        <p className="text-sm">
-          Your browser opened Raptr Cloud. Check that it shows this code, then approve:
-        </p>
-        <p className="font-mono text-2xl font-semibold tracking-[0.2em] selectable">
-          <span className="sr-only">Sign-in code: </span>
-          {code.user_code}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          Didn't open? Go to{" "}
-          <span className="font-mono selectable">{code.verification_uri_complete}</span>
-        </p>
-        <div>
+  return (
+    <div
+      className={cn(
+        "flex w-full max-w-md flex-col items-center gap-4 rounded-xl border bg-card px-5 py-6 text-center",
+        className,
+      )}
+    >
+      <Logo className="size-9 text-brand" />
+      {code ? (
+        <>
+          <div className="flex flex-col gap-1" role="status">
+            <p className="font-medium">Check the code in your browser</p>
+            <p className="text-sm text-pretty text-muted-foreground">
+              Your browser opened Raptr Cloud. Approve there if it shows this code:
+            </p>
+          </div>
+          <p className="rounded-lg bg-muted px-4 py-2 font-mono text-2xl font-semibold tracking-[0.2em] selectable">
+            <span className="sr-only">Sign-in code: </span>
+            {code.user_code}
+          </p>
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> Waiting for you to
+            approve…
+          </p>
+          <p className="text-xs text-pretty text-muted-foreground">
+            Didn't open? Go to{" "}
+            <span className="font-mono break-all selectable">{code.verification_uri_complete}</span>
+          </p>
           <Button
             variant="outline"
             size="sm"
@@ -188,27 +124,29 @@ function DesktopSignInCard({ className }: { className?: string }) {
           >
             Cancel
           </Button>
-        </div>
-      </div>
-    );
-  return (
-    <div className={cn("flex flex-col gap-3 rounded-lg border bg-card p-4", className)}>
-      <p className="text-sm text-muted-foreground">
-        Sign in in your browser, the way you usually do. This computer stays signed in until you
-        sign out or remove it from your devices.
-      </p>
-      <div>
-        <Button onClick={() => void start()} disabled={busy}>
-          {busy ? "Opening your browser…" : "Sign in with your browser"}
-        </Button>
-      </div>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-col gap-1">
+            <p className="font-medium">Sign in to Raptr Cloud</p>
+            <p className="max-w-sm text-sm text-pretty text-muted-foreground">
+              Sign in in your browser, with email, GitHub, Google, Discord or a passkey. New here?
+              It makes your account. This computer stays signed in until you sign out.
+            </p>
+          </div>
+          <Button onClick={() => void start()} disabled={busy}>
+            <ExternalLink data-icon="inline-start" />
+            {busy ? "Opening your browser…" : "Sign in with your browser"}
+          </Button>
+        </>
+      )}
     </div>
   );
 }
 
 // Devices ------------------------------------------------------------------------------------
 
-function Devices() {
+export function Devices() {
   const devices = useQuery(cloudQ.devices(), queryClient);
   return (
     <Section
@@ -287,7 +225,7 @@ function DeviceRow({ device: d }: { device: CloudDevice }) {
 
 // Which way, for a machine reachable both ways ------------------------------------------------
 
-function PreferSetting() {
+export function PreferSetting() {
   const prefer = usePrefer();
   const choices: { id: Prefer; label: string; hint: string }[] = [
     { id: "ssh", label: "SSH", hint: "Direct, no relay. The usual choice." },
@@ -321,7 +259,7 @@ function PreferSetting() {
 
 // The Cloud URL (self-hosting) ---------------------------------------------------------------
 
-function CloudUrl() {
+export function CloudUrl() {
   const backend = useBackendKind();
   const url = useQuery(cloudQ.url(), queryClient).data ?? "";
   const [draft, setDraft] = useState<string | null>(null);

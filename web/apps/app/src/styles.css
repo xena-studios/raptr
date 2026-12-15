@@ -285,3 +285,18 @@
   cursor: pointer;
   font-weight: 500;
 }
+
+/* Initials for someone with no picture: a soft tint of their own hue (components/avatar.tsx),
+   with text dark or light enough to read on it in either theme. */
+.avatar-initials {
+  background: hsl(var(--avatar-hue) 58% 86%);
+  color: hsl(var(--avatar-hue) 60% 22%);
+}
+[data-theme="dark"] .avatar-initials {
+  background: hsl(var(--avatar-hue) 28% 26%);
+  color: hsl(var(--avatar-hue) 70% 88%);
+}
+.avatar {
+  outline: 1px solid color-mix(in oklab, var(--raptr-text) 10%, transparent);
+  outline-offset: -1px;
+}

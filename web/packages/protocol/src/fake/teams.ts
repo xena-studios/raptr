@@ -14,6 +14,7 @@ import {
   type CloudServiceAccount,
 } from "../cloud";
 import { fromB64url } from "../link/b64";
+import { nameProblem } from "../names";
 import { FINE_PERMISSIONS } from "../perms";
 import { type CloudInviteGrant, type GrantTarget, type OrgRole, ROLE_PERMS } from "../teams";
 
@@ -54,11 +55,26 @@ interface Account extends CloudServiceAccount {
   org: string;
 }
 
-const PEOPLE: Record<string, { name: string; email: string | null }> = {
-  usr_fakeada: { name: "Ada", email: null },
-  usr_fakebea: { name: "Bea", email: "bea@example.com" },
-  usr_fakecal: { name: "Cal", email: null },
-};
+/** A made-up picture: a plain SVG as a data: URL (the real Cloud serves stored bytes). */
+export function fakePicture(colour: string, letter: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${colour}"/><circle cx="32" cy="26" r="12" fill="#fff" fill-opacity=".85"/><path d="M12 60c2-12 10-18 20-18s18 6 20 18z" fill="#fff" fill-opacity=".85"/><title>${letter}</title></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+/** Who's who: Ada (the one signed in) changes her name and picture in Settings. */
+export interface FakePerson {
+  name: string;
+  email: string | null;
+  avatar_url: string | null;
+}
+
+function people(): Record<string, FakePerson> {
+  return {
+    usr_fakeada: { name: "Ada", email: null, avatar_url: null },
+    usr_fakebea: { name: "Bea", email: "bea@example.com", avatar_url: fakePicture("#2f7a6b", "B") },
+    usr_fakecal: { name: "Cal", email: null, avatar_url: null },
+  };
+}
 
 const fine = new Set<string>(FINE_PERMISSIONS);
 
@@ -71,6 +87,8 @@ export interface TeamMachines {
 }
 
 export class FakeTeams {
+  /** Everyone's name and picture, by user id. */
+  readonly people: Record<string, FakePerson> = people();
   private orgs: Org[];
   private members: Member[];
   private invites: Invite[];
@@ -172,6 +190,18 @@ export class FakeTeams {
     return { perms: { machine: [...machine], servers, groups, protected: false }, role };
   }
 
+  /** An organisation Ada alone owns while others are in it (deleting her account would
+   *  strand them), by name; or null. */
+  soleOwnerOf(): string | null {
+    for (const o of this.orgs) {
+      if (o.personal) continue;
+      const here = this.members.filter((x) => x.org === o.id);
+      const owners = here.filter((x) => x.role === "owner");
+      if (here.length > 1 && owners.length === 1 && owners[0]?.user === ME) return o.name;
+    }
+    return null;
+  }
+
   personalOrg(): Org {
     return this.orgs.find((o) => o.personal) as Org;
   }
@@ -186,7 +216,8 @@ export class FakeTeams {
       at: now(),
       action,
       user_id: user,
-      user_name: PEOPLE[user]?.name ?? null,
+      user_name: this.people[user]?.name ?? null,
+      user_avatar_url: this.people[user]?.avatar_url ?? null,
       device_id: "dev_fakethisbrowser",
       device_name: "This browser",
       machine_id: e.machine ?? null,
@@ -216,7 +247,10 @@ export class FakeTeams {
       return {
         org: { id: inv.org, name: this.org(inv.org).name },
         role: inv.role,
-        inviter: { name: inv.created_by_name },
+        inviter: {
+          name: inv.created_by_name,
+          avatar_url: this.people[inv.by]?.avatar_url ?? null,
+        },
         expires_at: inv.expires_at,
       };
     }
@@ -375,7 +409,11 @@ export class FakeTeams {
       if (verb === "GET")
         return this.invites
           .filter((x) => x.org === org.id && !x.used && x.expires_at > now())
-          .map(({ org: _o, token: _t, used: _u, by: _b, ...rest }) => rest);
+          .map(({ org: _o, token: _t, used: _u, by, ...rest }) => ({
+            ...rest,
+            created_by_name: this.people[by]?.name ?? rest.created_by_name,
+            created_by_avatar_url: this.people[by]?.avatar_url ?? null,
+          }));
       if (verb === "POST") {
         const role = roleOf(body.role);
         if (role === "owner" && mine !== "owner")
@@ -389,17 +427,25 @@ export class FakeTeams {
           by: ME,
           role,
           grants: grantsOf(body.grants),
-          created_by_name: PEOPLE[ME]?.name ?? "Ada",
+          created_by_name: this.people[ME]?.name ?? "Ada",
           created_at: now(),
           expires_at: now() + 7 * 86_400,
         };
         this.invites.push(inv);
         this.log("invite_created", { target: inv.id, detail: role });
+        // With `email`, Cloud emails the link too (the fake pretends it went).
+        let emailed = false;
+        if (body.email !== undefined && body.email !== null && body.email !== "") {
+          if (!/^\S+@\S+\.\S+$/.test(String(body.email)))
+            throw new CloudError(400, "bad_request", "That doesn't look like an email address.");
+          emailed = true;
+        }
         return {
           id: inv.id,
-          url: `https://app.raptr.dev/invite/${token}`,
+          url: `https://cloud.raptr.dev/invite/${token}`,
           token,
           expires_at: inv.expires_at,
+          emailed,
         };
       }
       if (verb === "DELETE" && sub) {
@@ -451,7 +497,7 @@ export class FakeTeams {
           org: org.id,
           name: text(body.name, 100),
           role,
-          created_by_name: PEOPLE[ME]?.name ?? null,
+          created_by_name: this.people[ME]?.name ?? null,
           created_at: now(),
           tokens: [],
         };
@@ -499,8 +545,9 @@ export class FakeTeams {
       .filter((x) => x.org === org)
       .map((x) => ({
         user_id: x.user,
-        name: PEOPLE[x.user]?.name ?? x.user,
-        email: emails ? (PEOPLE[x.user]?.email ?? null) : null,
+        name: this.people[x.user]?.name ?? x.user,
+        email: emails ? (this.people[x.user]?.email ?? null) : null,
+        avatar_url: this.people[x.user]?.avatar_url ?? null,
         role: x.role,
         created_at: x.created_at,
         you: x.user === ME,
@@ -568,9 +615,9 @@ function isP256Point(v: unknown): boolean {
 }
 
 function text(v: unknown, max: number): string {
-  const s = String(v ?? "").trim();
-  if (!s || s.length > max) throw new CloudError(400, "bad_request", "A name is needed.");
-  return s;
+  const problem = nameProblem(String(v ?? ""), "A name", max);
+  if (problem) throw new CloudError(400, "bad_request", problem);
+  return String(v).normalize("NFC").trim();
 }
 
 function roleOf(v: unknown): OrgRole {

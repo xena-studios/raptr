@@ -20,10 +20,11 @@ import {
   usePhone,
   useSidebarOpen,
 } from "@/lib/chrome";
+import { useCloudMe } from "@/lib/cloud";
 import { message } from "@/lib/errors";
 import { onServerDeleted } from "@/lib/live";
 import { q, queryClient } from "@/lib/queries";
-import { inDesktop, raptr } from "@/lib/raptr";
+import { inDesktop, raptr, webBuild } from "@/lib/raptr";
 import { sidebarOrder } from "@/lib/servers";
 import { openSettings } from "@/lib/settings-modal";
 import { type ThemeChoice, type ThemeStyle, useTheme } from "@/lib/theme";
@@ -42,7 +43,10 @@ export function AppShell() {
 
   const phone = usePhone();
   const drawer = useDrawerOpen();
-  const docked = useSidebarOpen() && !phone;
+  // The web app signed out (or still asking) is only its sign-in screens: no sidebar.
+  const me = useCloudMe();
+  const bare = webBuild && !me;
+  const docked = useSidebarOpen() && !phone && !bare;
   const open = docked;
   const left = useControlsLeft();
   // Going somewhere closes the phone's drawer.
@@ -55,7 +59,7 @@ export function AppShell() {
   return (
     <div className="relative flex h-full">
       {docked && <Sidebar />}
-      {phone && drawer && (
+      {phone && drawer && !bare && (
         <>
           <div
             aria-hidden="true"
@@ -72,7 +76,9 @@ export function AppShell() {
         // page's top left: title rows make room with --titlebar-inset, so nothing moves
         // down (the .title-row utility).
         style={
-          { "--titlebar-inset": open ? "0px" : `${titleContentLeft(left)}px` } as CSSProperties
+          {
+            "--titlebar-inset": open || bare ? "0px" : `${titleContentLeft(left)}px`,
+          } as CSSProperties
         }
         className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
       >
@@ -81,7 +87,7 @@ export function AppShell() {
           <Outlet />
         </div>
       </main>
-      <SidebarToggle />
+      {!bare && <SidebarToggle />}
       <SettingsModal />
       <MachineDialogs />
     </div>

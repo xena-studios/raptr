@@ -22,7 +22,16 @@ async function openSettings(page: Page, section: string) {
   await page
     .getByRole("dialog", { name: "Settings" })
     .getByRole("navigation", { name: "Settings" })
-    .getByRole("button", { name: section })
+    .getByRole("button", { name: section, exact: true })
+    .click();
+}
+
+/** Moves to another section while Settings is open. */
+async function openSection(page: Page, section: string) {
+  await page
+    .getByRole("dialog", { name: "Settings" })
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("button", { name: section, exact: true })
     .click();
 }
 
@@ -67,6 +76,7 @@ test("sign in, and a Cloud machine's servers come through end to end", async ({ 
   await page.goto("/#/?settings=cloud");
   await signIn(page);
   // Devices, with this one marked.
+  await openSection(page, "Devices");
   const devices = page.getByRole("list", { name: "Devices" });
   await expect(devices.getByText("Ada's iPhone")).toBeVisible();
   await expect(devices.getByText("This device")).toBeVisible();
@@ -96,6 +106,7 @@ test("revoke another device, then sign out", async ({ page }) => {
   await page.goto("/#/?settings=cloud");
   await signIn(page);
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await openSection(page, "Devices");
   await settings.getByRole("button", { name: "Remove Ada's iPhone" }).click();
   await page
     .getByRole("dialog", { name: "Remove Ada's iPhone?" })
@@ -104,6 +115,7 @@ test("revoke another device, then sign out", async ({ page }) => {
   await expect(
     settings.getByRole("list", { name: "Devices" }).getByText("Ada's iPhone"),
   ).toHaveCount(0);
+  await openSection(page, "Profile");
   await settings.getByRole("button", { name: "Sign out" }).first().click();
   await page
     .getByRole("dialog", { name: "Sign out of Raptr Cloud?" })
@@ -144,7 +156,7 @@ test("add a machine with a code from Raptr Cloud", async ({ page }) => {
 test("link this computer in one click", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/?cloud#/");
-  await openSettings(page, "Raptr Cloud");
+  await openSettings(page, "Machines");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByText("Not linked.")).toBeVisible();
   await settings.getByRole("button", { name: "Link this computer" }).click();
@@ -157,7 +169,7 @@ test("link this computer in one click", async ({ page }) => {
   await expect(nav.getByRole("region", { name: "friends-box" })).toBeVisible();
   await expect(nav.getByRole("region", { name: "studio" })).toHaveCount(0);
   // Unlink.
-  await openSettings(page, "Raptr Cloud");
+  await openSettings(page, "Machines");
   await settings.getByRole("button", { name: "Unlink" }).click();
   await page
     .getByRole("dialog", { name: "Unlink this computer?" })
@@ -175,7 +187,7 @@ test("someone else's claim on this computer's code asks first", async ({ page })
     const cloud = (globalThis as { __raptrCloud?: { claimAs: unknown } }).__raptrCloud;
     if (cloud) cloud.claimAs = { id: "usr_eve", name: "Eve", email: "eve@example.com" };
   });
-  await openSettings(page, "Raptr Cloud");
+  await openSettings(page, "Machines");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Link this computer" }).click();
   await expect(
@@ -207,7 +219,8 @@ test.describe("the web app", () => {
   test("/pair?code= adds the machine after signing in", async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto("/pair?web&code=WXYZ-2345");
-    await expect(page).toHaveURL(/#\/pair\?/);
+    // A real path in the web app: no `#/`.
+    await expect(page).toHaveURL(/\/pair\?web&code=WXYZ-2345$/);
     await page.getByRole("button", { name: "Sign in with a passkey" }).click();
     await expect(page.getByLabel("Code")).toHaveValue("WXYZ-2345");
     await page.getByRole("button", { name: "Add machine" }).click();
@@ -314,7 +327,7 @@ test.describe("email-based accounts", () => {
   test("Settings: account, connecting GitHub, and security", async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto("/?cloud#/");
-    await openSettings(page, "Raptr Cloud");
+    await openSettings(page, "Sign-in & security");
     const settings = page.getByRole("dialog", { name: "Settings" });
     await expect(settings.getByText("ada@example.com")).toBeVisible();
     await settings
@@ -366,6 +379,131 @@ test.describe("email-based accounts", () => {
   });
 });
 
+test.describe("the profile and the account", () => {
+  // A 2×1 PNG: decoded, cropped and made 256×256 WebP (or JPEG) in the page before upload.
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwHwQZQAwAXbAI+K0bHXgAAAAASUVORK5CYII=",
+    "base64",
+  );
+
+  test("a display name, an uploaded picture, a provider's picture, initials", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/?cloud#/");
+    await openSettings(page, "Profile");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    // No picture yet: initials.
+    await expect(settings.getByText("Signed in as Ada")).toBeVisible();
+    await expect(settings.locator(".avatar-initials").first()).toHaveText("A");
+    await accessible(page);
+    // The name: empty isn't one; a new one saves.
+    const name = settings.getByLabel("Display name");
+    await name.fill("  ");
+    await expect(settings.getByText("Your name can't be empty.")).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await name.fill("Ada Lovelace");
+    await settings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(settings.getByText("Signed in as Ada Lovelace")).toBeVisible();
+    await expect(settings.locator(".avatar-initials").first()).toHaveText("AL");
+    // A picture from this device.
+    const chooser = page.waitForEvent("filechooser");
+    await settings.getByRole("button", { name: "Upload a picture" }).click();
+    await (await chooser).setFiles({ name: "me.png", mimeType: "image/png", buffer: PNG });
+    await expect(page.getByText("Picture changed")).toBeVisible();
+    await expect(settings.locator(".avatar img").first()).toHaveAttribute(
+      "src",
+      /^data:image\/(webp|jpeg);base64,/,
+    );
+    await settings.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(settings.locator(".avatar-initials").first()).toHaveText("AL");
+    // Connect GitHub (with the passkey check), then use its picture.
+    await openSection(page, "Sign-in & security");
+    await settings.getByRole("button", { name: "Connect GitHub" }).click();
+    await settings.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(page.getByText("Connected GitHub")).toBeVisible();
+    await openSection(page, "Profile");
+    await settings.getByRole("button", { name: "Use my GitHub picture" }).click();
+    await expect(page.getByText("Using your GitHub picture")).toBeVisible();
+    await expect(settings.locator(".avatar img").first()).toHaveAttribute(
+      "src",
+      /^data:image\/svg\+xml/,
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test("deleting the account takes its email typed, and a second factor", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/?cloud#/");
+    await openSettings(page, "Profile");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Delete account…" }).click();
+    const ask = page.getByRole("dialog", { name: "Delete your Raptr Cloud account?" });
+    const go = ask.getByRole("button", { name: "Delete account" });
+    await expect(go).toBeDisabled();
+    await ask.getByLabel("Type ada@example.com to confirm").fill("ada@example.com");
+    await accessible(page);
+    await go.click();
+    // 2FA is on: a fresh check first.
+    await expect(ask.getByText("Confirm it's you to delete your account.")).toBeVisible();
+    await ask.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(page.getByText("Your account is deleted")).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("the only owner of a team is told to hand it over first", async ({ page }) => {
+    await page.goto("/?cloud#/");
+    await page.waitForFunction(() => "__raptrCloud" in globalThis);
+    await page.evaluate(() => {
+      const cloud = (globalThis as { __raptrCloud?: { actAs: (r: string) => void } }).__raptrCloud;
+      cloud?.actAs("owner");
+    });
+    await page.evaluate(async () => {
+      const c = (
+        globalThis as { __raptrCloud?: { request: (...a: unknown[]) => Promise<unknown> } }
+      ).__raptrCloud;
+      // Bea leaves her organisation's ownership to Ada.
+      await c?.request("PATCH", "/v1/orgs/org_fakebea/members/usr_fakebea", { role: "admin" });
+    });
+    await openSettings(page, "Profile");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Delete account…" }).click();
+    const ask = page.getByRole("dialog", { name: "Delete your Raptr Cloud account?" });
+    await ask.getByLabel("Type ada@example.com to confirm").fill("ada@example.com");
+    await ask.getByRole("button", { name: "Delete account" }).click();
+    await ask.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(ask.getByRole("alert")).toContainText("only owner of Bea's SMP");
+    await ask.getByRole("button", { name: "Go to Teams" }).click();
+    await expect(settings.getByRole("heading", { name: "Organisations" })).toBeVisible();
+  });
+
+  test("a new account's email link asks for a name", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/signin/email?web#token=fake-email-new");
+    const main = page.getByRole("main");
+    await expect(
+      main.getByRole("heading", { name: "Make your Raptr Cloud account" }),
+    ).toBeVisible();
+    await expect(main.getByText("new@example.com")).toBeVisible();
+    await accessible(page);
+    await main.getByLabel("What should people call you?").fill("Nova");
+    await main.getByRole("button", { name: "Make my account" }).click();
+    await expect(main.getByRole("heading", { name: "Machines", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Settings" }).getByText("Signed in as Nova"),
+    ).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("settings open at a section by address, in the web app too", async ({ page }) => {
+    await page.goto("/?web&settings=appearance");
+    await expect(
+      page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: /Daylight/ }),
+    ).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("");
+  });
+});
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -401,12 +539,15 @@ test.describe("on a phone", () => {
       .click();
     await expect(page.getByText("server.properties").first()).toBeVisible();
     await fits(page);
-    // Settings, at phone width.
+    // Settings, at phone width: its sections are a picker at the top.
     await page.getByRole("button", { name: "Show the sidebar" }).click();
-    await openSettings(page, "Raptr Cloud");
-    await expect(
-      page.getByRole("dialog", { name: "Settings" }).getByText("Signed in as Ada"),
-    ).toBeVisible();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByLabel("Settings section").selectOption({ label: "Profile" });
+    await expect(settings.getByText("Signed in as Ada")).toBeVisible();
+    await fits(page);
+    await settings.getByLabel("Settings section").selectOption({ label: "Teams" });
+    await expect(settings.getByText("Run your servers with friends or staff")).toBeVisible();
     await fits(page);
     expect(errors).toEqual([]);
   });

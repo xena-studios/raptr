@@ -1,4 +1,4 @@
-// The web app (app.raptr.dev) has no engine of its own: every server is on a machine
+// The web app (cloud.raptr.dev) has no engine of its own: every server is on a machine
 // reached through Raptr Cloud. The screens still ask "this computer" for a few app-level
 // things (the look, the text size, the machines list), so this small stand-in answers
 // those from the browser's storage and has no servers. Anything else says it needs the

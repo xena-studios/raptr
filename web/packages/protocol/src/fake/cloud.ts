@@ -19,12 +19,13 @@ import { type Event, LOCAL_ONLY, type MethodName } from "../gen/protocol";
 import { b64url, fromB64url, fromUtf8, utf8 } from "../link/b64";
 import { type E2EChannel, engineAccept } from "../link/e2e";
 import { importSeed, publicKeyOf } from "../link/ed25519";
+import { nameProblem } from "../names";
 import { type Caller, readPerms } from "../perms";
 import type { OrgRole } from "../teams";
 import type { Unsubscribe } from "../transport";
 import type { CloudSessionSource, WebSocketLike } from "../websocket";
 import { FakeEngine } from "./index";
-import { FakeTeams } from "./teams";
+import { FakeTeams, fakePicture } from "./teams";
 
 export { FAKE_TEAM } from "./teams";
 
@@ -40,6 +41,8 @@ export const FAKE_CLOUD_CODES = {
    *  2FA on, which then asks for the second step. */
   emailLink: "fake-email-link",
   emailLinkTwoStep: "fake-email-2fa",
+  /** A link for an address with no account yet: the confirm step asks for a name. */
+  emailLinkNew: "fake-email-new",
   /** An email change's link (`/signin/email#confirm=…`). */
   emailConfirm: "fake-email-confirm",
   /** The second step's flow (`/signin?mfa=…`). */
@@ -78,6 +81,13 @@ interface Machine {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+/** What GitHub, Google and Discord would say a picture is (never loaded: Cloud copies). */
+const PROVIDER_PICTURE: Record<CloudProvider, string> = {
+  github: "https://avatars.githubusercontent.com/u/1?v=4",
+  google: "https://lh3.googleusercontent.com/a/fake",
+  discord: "https://cdn.discordapp.com/avatars/1/fake.png",
+};
+
 function seedOf(n: number): Uint8Array<ArrayBuffer> {
   return Uint8Array.from({ length: 32 }, (_, i) => (i * 7 + n) & 0xff);
 }
@@ -107,6 +117,8 @@ export class FakeCloud implements CloudApi {
   /** The account's ways in, and its 2FA. */
   private account = {
     email: "ada@example.com",
+    /** Bumped whenever the picture changes (the real Cloud's `?v=<hash>`). */
+    avatarVersion: 0,
     pendingEmail: null as string | null,
     identities: [] as CloudIdentity[],
     passkeys: [
@@ -304,6 +316,40 @@ export class FakeCloud implements CloudApi {
     return (await this.route(method, path, body as Record<string, unknown>)) as T;
   }
 
+  /** `PUT /v1/me/avatar`: the picture's bytes, as the real Cloud takes them. */
+  async upload<T>(method: HttpMethod, path: string, body: Blob, contentType: string): Promise<T> {
+    await this.ready;
+    await new Promise((r) => setTimeout(r, 60 * this.speed));
+    if (`${method} ${path}` !== "PUT /v1/me/avatar")
+      throw new CloudError(404, "not_found", `No such endpoint: ${method} ${path}`);
+    this.signedInOnly();
+    if (!["image/webp", "image/png", "image/jpeg"].includes(contentType))
+      throw new CloudError(
+        415,
+        "unsupported_media_type",
+        "Send the picture as image/webp, image/png or image/jpeg.",
+      );
+    if (body.size === 0) throw new CloudError(400, "bad_image", "That picture is empty.");
+    if (body.size > 200 * 1024)
+      throw new CloudError(413, "payload_too_large", "That picture is too big (200 KB at most).");
+    const bytes = new Uint8Array(await body.arrayBuffer());
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return this.setPicture(`data:${contentType};base64,${btoa(bin)}`) as T;
+  }
+
+  /** Ada's picture changes (null: none). */
+  private setPicture(url: string | null): { avatar_url: string | null } {
+    this.account.avatarVersion++;
+    const me = this.teams.people.usr_fakeada;
+    if (me) me.avatar_url = url;
+    return { avatar_url: url };
+  }
+
+  private me() {
+    return this.teams.people.usr_fakeada ?? { name: "Ada", email: null, avatar_url: null };
+  }
+
   private signedInOnly(): void {
     if (!this.signedIn) throw new CloudError(401, "unauthorized", "Sign in to Raptr Cloud first.");
   }
@@ -341,7 +387,9 @@ export class FakeCloud implements CloudApi {
         if (token === FAKE_CLOUD_CODES.emailConfirm)
           return { kind: "email_change", email: this.account.pendingEmail ?? "ada@new.example" };
         if (token === FAKE_CLOUD_CODES.emailLink || token === FAKE_CLOUD_CODES.emailLinkTwoStep)
-          return { kind: "sign_in", email: "ada@example.com" };
+          return { kind: "sign_in", email: "ada@example.com", new_account: false, name: null };
+        if (token === FAKE_CLOUD_CODES.emailLinkNew)
+          return { kind: "sign_in", email: "new@example.com", new_account: true, name: "new" };
         throw new CloudError(
           400,
           "invalid_token",
@@ -351,6 +399,16 @@ export class FakeCloud implements CloudApi {
       case "POST /v1/auth/email/verify": {
         const token = String(body.token ?? "");
         if (token === FAKE_CLOUD_CODES.emailLinkTwoStep) return { mfa: FAKE_CLOUD_CODES.mfa };
+        if (token === FAKE_CLOUD_CODES.emailLinkNew) {
+          // A new account: named on the confirm step, or after the part before the @.
+          this.account.email = "new@example.com";
+          this.me().name =
+            String(body.name ?? "")
+              .trim()
+              .slice(0, 60) || "new";
+          this.signedIn = true;
+          return { user_id: "usr_fakeada", device_id: "dev_fakethisbrowser" };
+        }
         if (token !== FAKE_CLOUD_CODES.emailLink)
           throw new CloudError(
             400,
@@ -432,7 +490,13 @@ export class FakeCloud implements CloudApi {
         const personal = this.teams.personalOrg();
         const a = this.account;
         return {
-          user: { id: "usr_fakeada", name: "Ada", email: a.email, created_at: now() - 86_400 },
+          user: {
+            id: "usr_fakeada",
+            name: this.me().name,
+            email: a.email,
+            created_at: now() - 86_400,
+            avatar_url: this.me().avatar_url,
+          },
           org: { id: personal.id, name: personal.name, role: "owner" },
           device_id: "dev_fakethisbrowser",
           passkeys: a.passkeys,
@@ -441,6 +505,52 @@ export class FakeCloud implements CloudApi {
           two_factor: this.twoFactor(),
           recovery_codes_left: a.recoveryLeft,
         };
+      }
+      case "PATCH /v1/me": {
+        this.signedInOnly();
+        const problem = nameProblem(String(body.name ?? ""));
+        if (problem) throw new CloudError(400, "bad_request", problem);
+        const name = String(body.name).normalize("NFC").trim();
+        this.me().name = name;
+        this.teams.log("profile_renamed", { detail: name });
+        return { user: { id: "usr_fakeada", name, email: this.account.email } };
+      }
+      case "POST /v1/me/avatar/from-provider": {
+        this.signedInOnly();
+        const identity = this.account.identities.find((i) => i.provider === body.provider);
+        if (!identity?.avatar_url)
+          throw new CloudError(
+            404,
+            "no_avatar",
+            "That account has no picture. Upload one instead.",
+          );
+        const colour = { github: "#24292f", google: "#1a73e8", discord: "#5865f2" }[
+          identity.provider
+        ];
+        return this.setPicture(fakePicture(colour, identity.provider[0] ?? "?"));
+      }
+      case "DELETE /v1/me/avatar":
+        this.signedInOnly();
+        this.setPicture(null);
+        return { ok: true };
+      case "DELETE /v1/me": {
+        this.signedInOnly();
+        if (
+          String(body.email ?? "")
+            .trim()
+            .toLowerCase() !== this.account.email
+        )
+          throw new CloudError(400, "email_mismatch", "Type your account's email to confirm.");
+        this.proved(body);
+        const stuck = this.teams.soleOwnerOf();
+        if (stuck)
+          throw new CloudError(
+            409,
+            "sole_owner",
+            `You're the only owner of ${stuck}. Make someone else an owner, or delete it, first.`,
+          );
+        this.signedIn = false;
+        return { ok: true };
       }
       case "GET /v1/devices":
         this.signedInOnly();
@@ -488,8 +598,8 @@ export class FakeCloud implements CloudApi {
         return {
           device_code: "dc_fake",
           user_code: FAKE_CLOUD_CODES.device,
-          verification_uri: "https://app.raptr.dev/device",
-          verification_uri_complete: `https://app.raptr.dev/device?code=${FAKE_CLOUD_CODES.device}`,
+          verification_uri: "https://cloud.raptr.dev/device",
+          verification_uri_complete: `https://cloud.raptr.dev/device?code=${FAKE_CLOUD_CODES.device}`,
           expires_in: 600,
           interval: 5,
         };
@@ -505,13 +615,15 @@ export class FakeCloud implements CloudApi {
           this.account.identities.push({
             provider,
             email: null,
+            avatar_url: PROVIDER_PICTURE[provider],
             created_at: now(),
             last_used_at: null,
           });
-        return { url: `#/signin?linked=${provider}` };
+        // Where the real Cloud's callback sends the browser back to (a path in the app).
+        return { url: `/signin?linked=${provider}` };
       }
       this.signedIn = true;
-      return { url: "#/signin?done=1" };
+      return { url: "/signin?done=1" };
     }
     const unlink = /^DELETE \/v1\/auth\/identities\/([^/]+)$/.exec(route);
     if (unlink) {

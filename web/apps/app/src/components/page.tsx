@@ -98,7 +98,7 @@ export function Section({
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <dt className="font-mono text-[0.7rem] tracking-[0.18em] text-muted-foreground uppercase">
         {label}
       </dt>
       <dd className="mt-1 truncate text-sm selectable">{children}</dd>

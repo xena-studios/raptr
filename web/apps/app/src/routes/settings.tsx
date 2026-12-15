@@ -1,95 +1,199 @@
-// App settings: how Raptr starts and behaves, the look, containers, the tools it opens,
-// AI tools, alerts, checks, and about.
+// Settings, in groups with a page each (`?settings=<id>`): the app (how Raptr starts and
+// behaves, the look, alerts, backups, machines), your tools (editors, AI tools,
+// containers), the Raptr Cloud account (profile, sign-in and security, devices), teams
+// (overview, members, invites, roles and access, API tokens, the audit log), and help.
 import type { AiToolsListResult, SettingsSetParams } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import {
   Archive,
   Bell,
+  Bot,
   Box,
   Check,
+  CircleUser,
   Cloud,
   CloudCog,
+  Contact,
   Copy,
   HardDrive,
   Info,
+  KeyRound,
   Lock,
+  Mail,
   Monitor,
+  MonitorSmartphone,
   Palette,
+  ScrollText,
   Search,
   Server,
+  ShieldCheck,
   Sparkles,
   Stethoscope,
+  Users,
   Wrench,
   X,
 } from "lucide-react";
 import { type ComponentType, useRef, useState } from "react";
+import {
+  CloudSignedOut,
+  DevicesSettings,
+  ProfileSettings,
+  SecuritySettings,
+} from "@/components/account";
 import { useInstallUpdate } from "@/components/app-update";
-import { CloudSettings } from "@/components/cloud";
+import { CloudUrl, PreferSetting } from "@/components/cloud";
 import { useConfirm } from "@/components/confirm";
 import { type Destination, DestinationDialog } from "@/components/destination-dialog";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field, Rows, Select, SwitchRow } from "@/components/form";
+import { LinkThisComputer } from "@/components/link-computer";
 import { Logo } from "@/components/logo";
 import { MachinesSettings } from "@/components/machines";
+import {
+  TeamAccess,
+  TeamAudit,
+  TeamInvites,
+  TeamMembers,
+  TeamOverview,
+  TeamTokens,
+} from "@/components/orgs";
 import { Section } from "@/components/page";
 import { Tip } from "@/components/tip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
+import { cloudQ, useCloudMe } from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { copyText } from "@/lib/hooks";
 import { q, queryClient } from "@/lib/queries";
 import { inDesktop, raptr, webBuild } from "@/lib/raptr";
 import { openSettings } from "@/lib/settings-modal";
+import { runs, teamQ, useCurrentOrg, usesTeams } from "@/lib/teams";
 import { applyTheme, type ThemeChoice, type ThemeStyle } from "@/lib/theme";
 import { appUpdateQuery } from "@/lib/updates";
 import { useAction } from "@/lib/use-action";
 
 type AppSettings = Record<string, unknown>;
 
-const SECTIONS: {
+interface SectionInfo {
   id: string;
   label: string;
   icon: ComponentType<{ className?: string }>;
-  group: string | null;
-}[] = [
-  { id: "general", label: "General", icon: Monitor, group: null },
-  { id: "appearance", label: "Appearance", icon: Palette, group: null },
-  { id: "alerts", label: "Alerts", icon: Bell, group: null },
-  { id: "backups", label: "Backups", icon: Archive, group: null },
-  { id: "machines", label: "Machines", icon: Server, group: null },
-  { id: "cloud", label: "Raptr Cloud", icon: CloudCog, group: null },
+  group: string;
+  /** Other words it's found by in the search. */
+  also?: string;
+}
+
+const APP: SectionInfo[] = [
+  { id: "general", label: "General", icon: Monitor, group: "App", also: "updates startup" },
+  { id: "appearance", label: "Appearance", icon: Palette, group: "App", also: "theme text size" },
+  { id: "alerts", label: "Alerts", icon: Bell, group: "App", also: "notifications" },
+  { id: "backups", label: "Backups", icon: Archive, group: "App", also: "destinations" },
+  {
+    id: "machines",
+    label: "Machines",
+    icon: Server,
+    group: "App",
+    also: "ssh link this computer cloud",
+  },
   { id: "tools", label: "Editors & terminals", icon: Wrench, group: "Your tools" },
-  { id: "ai", label: "AI tools", icon: Sparkles, group: "Your tools" },
-  { id: "containers", label: "Containers", icon: Box, group: "Your tools" },
+  { id: "ai", label: "AI tools", icon: Sparkles, group: "Your tools", also: "mcp" },
+  { id: "containers", label: "Containers", icon: Box, group: "Your tools", also: "docker" },
+];
+const SIGNED_OUT: SectionInfo[] = [
+  { id: "cloud", label: "Raptr Cloud", icon: CloudCog, group: "Account", also: "sign in" },
+];
+const ACCOUNT: SectionInfo[] = [
+  { id: "profile", label: "Profile", icon: CircleUser, group: "Account", also: "name picture" },
+  {
+    id: "security",
+    label: "Sign-in & security",
+    icon: ShieldCheck,
+    group: "Account",
+    also: "email passkey github google discord two-factor 2fa recovery",
+  },
+  { id: "devices", label: "Devices", icon: MonitorSmartphone, group: "Account" },
+];
+const TEAM_ALL: (SectionInfo & { admin?: boolean })[] = [
+  { id: "team", label: "Overview", icon: Users, group: "Teams", also: "organisation" },
+  { id: "members", label: "Members", icon: Contact, group: "Teams", also: "people roles" },
+  { id: "invites", label: "Invites", icon: Mail, group: "Teams", admin: true },
+  { id: "access", label: "Roles & access", icon: KeyRound, group: "Teams", also: "grants" },
+  {
+    id: "tokens",
+    label: "API tokens",
+    icon: Bot,
+    group: "Teams",
+    admin: true,
+    also: "service accounts",
+  },
+  { id: "audit", label: "Audit log", icon: ScrollText, group: "Teams", admin: true },
+];
+const HELP: SectionInfo[] = [
   { id: "checks", label: "Checks", icon: Stethoscope, group: "Help" },
   { id: "about", label: "About", icon: Info, group: "Help" },
 ];
+const ACCOUNT_IDS = new Set(["cloud", ...ACCOUNT.map((x) => x.id), ...TEAM_ALL.map((x) => x.id)]);
+
+/** The sections there are right now: the account's once signed in, and the team pages
+ *  once there's a team (the ones for owners and admins only to them). The web app has no
+ *  engine of its own: only its look, the account and teams. */
+function useSections(): { list: SectionInfo[]; known: boolean } {
+  const me = useQuery(cloudQ.me(), queryClient);
+  const orgs = useQuery({ ...teamQ.orgs(), enabled: Boolean(me.data) }, queryClient).data;
+  const org = useCurrentOrg(orgs);
+  const team = !me.data
+    ? []
+    : !usesTeams(orgs)
+      ? [{ ...(TEAM_ALL[0] as SectionInfo), label: "Teams" }]
+      : TEAM_ALL.filter((x) => !x.admin || runs(org?.role));
+  const app = webBuild ? APP.filter((x) => x.id === "appearance") : APP;
+  return {
+    list: [...app, ...(me.data ? ACCOUNT : SIGNED_OUT), ...team, ...(webBuild ? [] : HELP)],
+    known: !me.isPending,
+  };
+}
 
 /** The settings popup's insides (components/settings-modal.tsx draws the frame): the
- *  sections on the left, the chosen one on the right. */
-/** The web app has no engine of its own: only its account and its look. */
-const WEB_SECTIONS = new Set(["cloud", "appearance"]);
-
+ *  sections on the left (a picker at the top on a phone), the chosen one on the right. */
 export function SettingsPanel({ section, onClose }: { section: string; onClose: () => void }) {
   const settings = useQuery(q.settings());
   const [find, setFind] = useState("");
-  const sections = webBuild ? SECTIONS.filter((s) => WEB_SECTIONS.has(s.id)) : SECTIONS;
+  const { list: sections, known } = useSections();
+  const signedIn = !sections.some((x) => x.id === "cloud");
+  // Old and signed-out addresses land on what's there: `cloud` is the profile once signed
+  // in, and the account's pages are signing in while signed out.
+  const wanted =
+    section === "cloud" && signedIn
+      ? "profile"
+      : !signedIn && ACCOUNT_IDS.has(section)
+        ? "cloud"
+        : section;
   const current =
-    sections.find((s) => s.id === section) ??
-    (webBuild ? sections.find((s) => s.id === "cloud") : sections[0]);
+    sections.find((s) => s.id === wanted) ??
+    (!known && ACCOUNT_IDS.has(wanted)
+      ? undefined
+      : webBuild
+        ? sections.find((s) => ACCOUNT_IDS.has(s.id))
+        : sections[0]);
   const needle = find.trim().toLowerCase();
-  const shown = sections.filter((s) => !needle || s.label.toLowerCase().includes(needle));
+  const shown = sections.filter(
+    (s) =>
+      !needle ||
+      s.label.toLowerCase().includes(needle) ||
+      s.group.toLowerCase().includes(needle) ||
+      Boolean(s.also?.includes(needle)),
+  );
   const groups = [...new Set(shown.map((s) => s.group))];
   return (
     <div className="flex h-full min-h-0">
       <nav
         aria-label="Settings"
-        className="flex w-56 shrink-0 flex-col gap-4 border-r border-sidebar-border bg-sidebar p-2 pt-3 text-sidebar-foreground max-md:w-14"
+        className="flex w-56 shrink-0 flex-col gap-3 overflow-y-auto border-r border-sidebar-border bg-sidebar p-2 pt-3 text-sidebar-foreground max-md:hidden"
       >
-        <label className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-muted focus-within:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-ring/60 focus-within:ring-inset hover:bg-sidebar-row-hover max-md:hidden">
+        <label className="flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm text-sidebar-muted focus-within:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-ring/60 focus-within:ring-inset hover:bg-sidebar-row-hover">
           <Search className="size-4 shrink-0" />
           <input
             value={find}
@@ -100,10 +204,10 @@ export function SettingsPanel({ section, onClose }: { section: string; onClose: 
           />
         </label>
         {groups.map((g) => (
-          <div key={g ?? "main"} className="flex flex-col gap-px">
-            {g && (
-              <p className="px-2 pb-1 text-xs font-medium text-sidebar-muted max-md:hidden">{g}</p>
-            )}
+          <div key={g} className="flex flex-col gap-px">
+            <p aria-hidden="true" className="px-2.5 pb-1 text-xs font-medium text-sidebar-muted">
+              {g}
+            </p>
             {shown
               .filter((s) => s.group === g)
               .map((s) => (
@@ -112,15 +216,14 @@ export function SettingsPanel({ section, onClose }: { section: string; onClose: 
                   type="button"
                   onClick={() => openSettings(s.id)}
                   aria-current={s.id === current?.id ? "page" : undefined}
-                  title={s.label}
                   className={cn(
-                    "flex h-8 items-center gap-2 rounded-lg px-2.5 text-left text-sm text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                    "flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                     s.id === current?.id &&
                       "bg-sidebar-row-active font-medium text-sidebar-foreground",
                   )}
                 >
                   <s.icon className="size-4 shrink-0" />
-                  <span className="truncate max-md:hidden">{s.label}</span>
+                  <span className="truncate">{s.label}</span>
                 </button>
               ))}
           </div>
@@ -130,12 +233,32 @@ export function SettingsPanel({ section, onClose }: { section: string; onClose: 
         )}
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
-          <h1 className="min-w-0 flex-1 truncate text-sm">
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2 max-md:ps-3">
+          <h1 className="min-w-0 flex-1 truncate text-sm max-md:sr-only">
             <span className="text-muted-foreground">Settings</span>
             <span className="px-1.5 text-muted-foreground/60">/</span>
             <span className="font-medium">{current?.label}</span>
           </h1>
+          <div className="min-w-0 flex-1 md:hidden">
+            <Select
+              aria-label="Settings section"
+              value={current?.id ?? ""}
+              onChange={(e) => openSettings(e.target.value)}
+              className="h-8 w-full max-w-72 font-medium"
+            >
+              {[...new Set(sections.map((s) => s.group))].map((g) => (
+                <optgroup key={g} label={g}>
+                  {sections
+                    .filter((s) => s.group === g)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </Select>
+          </div>
           <Tip label="Close (Esc)">
             <Button variant="ghost" size="icon-sm" aria-label="Close settings" onClick={onClose}>
               <X />
@@ -143,14 +266,16 @@ export function SettingsPanel({ section, onClose }: { section: string; onClose: 
           </Tip>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-3xl flex-col gap-8 px-6 pt-6 pb-12">
+          <div className="mx-auto flex max-w-3xl flex-col gap-8 px-6 pt-6 pb-12 max-md:px-4">
             {settings.isPending && <Loading />}
             {settings.isError && (
               <Failed error={settings.error} retry={() => void settings.refetch()} />
             )}
-            {settings.data && (
+            {settings.data && !current && <Loading />}
+            {settings.data && current && (
               <Body
-                section={current?.id ?? "general"}
+                key={current.id}
+                section={current.id}
                 s={settings.data.settings}
                 dataDir={settings.data.data_dir}
               />
@@ -185,9 +310,27 @@ function Body({ section, s, dataDir }: { section: string; s: AppSettings; dataDi
     case "backups":
       return <Backups />;
     case "machines":
-      return <MachinesSettings />;
+      return <MachinesPage />;
     case "cloud":
-      return <CloudSettings />;
+      return <CloudSignedOut />;
+    case "profile":
+      return <ProfileSettings />;
+    case "security":
+      return <SecuritySettings />;
+    case "devices":
+      return <DevicesSettings />;
+    case "team":
+      return <TeamOverview />;
+    case "members":
+      return <TeamMembers />;
+    case "invites":
+      return <TeamInvites />;
+    case "access":
+      return <TeamAccess />;
+    case "tokens":
+      return <TeamTokens />;
+    case "audit":
+      return <TeamAudit />;
     case "checks":
       return <Checks />;
     case "about":
@@ -195,6 +338,19 @@ function Body({ section, s, dataDir }: { section: string; s: AppSettings; dataDi
     default:
       return <General s={s} />;
   }
+}
+
+/** Machines: other machines over SSH, and (signed in to Raptr Cloud) linking this one. */
+function MachinesPage() {
+  const me = useCloudMe();
+  return (
+    <>
+      <MachinesSettings />
+      {me && <LinkThisComputer />}
+      {me && <PreferSetting />}
+      <CloudUrl />
+    </>
+  );
 }
 
 function General({ s }: { s: AppSettings }) {
@@ -871,7 +1027,7 @@ function Checks() {
           <li key={c.title} className="flex gap-3 px-4 py-3">
             <span
               className={cn(
-                "w-10 shrink-0 font-mono text-[0.65rem] tracking-wider uppercase",
+                "w-10 shrink-0 font-mono text-[0.7rem] tracking-wider uppercase",
                 tone[c.status],
               )}
             >

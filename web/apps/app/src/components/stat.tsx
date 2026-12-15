@@ -18,7 +18,7 @@ export function Stat({
 }) {
   return (
     <div className="relative overflow-hidden rounded-lg border bg-card px-4 py-3" title={hint}>
-      <p className="flex items-center gap-1.5 font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <p className="flex items-center gap-1.5 font-mono text-[0.7rem] tracking-[0.18em] text-muted-foreground uppercase">
         <Icon className="size-3" aria-hidden="true" /> {label}
       </p>
       <p className="mt-1 text-lg font-semibold tabular-nums">{value}</p>
