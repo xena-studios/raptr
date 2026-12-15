@@ -25,7 +25,7 @@ app. See [0006 Naming](decisions/0006-naming.md).
 
 | `crates/raptr-relay` | `raptr-relay` | The game relay for `name.raptr.games` addresses (release 3; a placeholder today). Separate from Raptr Cloud by design ([0002](decisions/0002-link-and-tunnel.md)). |
 
-Raptr Cloud (`api.raptr.dev`) is a Cloudflare Worker in `web/apps/cloud`: passkey accounts,
+Raptr Cloud (`cloud.raptr.dev`) is a Cloudflare Worker in `web/apps/cloud`: passkey accounts,
 pairing, and a per-machine Durable Object relaying end-to-end encrypted sessions between
 clients and engines. Its wire contract is [the Link protocol](link-protocol.md).
 The UI is the React app in `web/apps/app`; it reaches the engine only through
@@ -128,7 +128,7 @@ from the desktop app and from the web app.
 - **The web app** (`pnpm --filter @raptr/app build:web`, into `dist-web/`): no engine of
   its own (`lib/web-local.ts` answers the few app-level calls from the browser's storage),
   only Cloud machines; a strict CSP whose `connect-src` is the Cloud origin
-  (`VITE_RAPTR_CLOUD_URL`, default `https://api.raptr.dev`), as a `<meta>` and in
+  (`VITE_RAPTR_CLOUD_URL`, default `https://cloud.raptr.dev`), as a `<meta>` and in
   `_headers`; the `/signin`, `/pair?code=` and `/device?code=` pages; and a PWA manifest,
   icons and a service worker (`src/sw.js`) that caches the shell only. Phones get the
   sidebar as a drawer. `?web` shows it in dev mode against the made-up Cloud

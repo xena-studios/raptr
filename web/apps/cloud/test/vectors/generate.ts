@@ -54,7 +54,7 @@ function rawPoint(k: { x: string; y: string }): string {
 
 const MACHINE_ID = "mch_vectorsvectorsvectors";
 const SESSION = "c2Vzc2lvbi12ZWN0b3JzMQ";
-const CLOUD_URL = "https://api.raptr.dev";
+const CLOUD_URL = "https://cloud.raptr.dev";
 const IAT = 1_797_120_000;
 
 /** A P-256 JWK's x and y, from its d (WebCrypto derives them on import of a PKCS#8). */

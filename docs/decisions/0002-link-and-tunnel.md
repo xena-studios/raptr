@@ -21,7 +21,7 @@ the app with two features: Remote access and Share online. Shared Rust code live
 | Runs on | Workers + one Durable Object per machine (WebSocket hibernation) | Rust relays (tokio + quinn) on DDoS-protected VPSes |
 | Scales with | connections | bandwidth |
 | Main risk | unauthorised access | DDoS |
-| Domain | e.g. `api.raptr.dev` | e.g. `raptr.games` |
+| Domain | e.g. `cloud.raptr.dev` | e.g. `raptr.games` |
 
 The engine opens two outbound connections: a WebSocket to Link, and QUIC to the nearest
 relay only while something is shared. A DDoS on a game relay can never take down control.

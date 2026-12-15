@@ -6,7 +6,7 @@ import { ConfirmProvider } from "@/components/confirm";
 import { ToastProvider } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { trackHistory } from "@/lib/chrome";
-import { watchDesktopCloud } from "@/lib/cloud";
+import { holdEmailLink, watchDesktopCloud } from "@/lib/cloud";
 import { report } from "@/lib/errors";
 import { startLive } from "@/lib/live";
 import { queryClient } from "@/lib/queries";
@@ -17,7 +17,14 @@ import "./styles.css";
 
 // The web app's links from outside (`app.raptr.dev/pair?code=…`, `/device?code=…`,
 // `/signin`, `/invite/<token>`) go into the hash, where the router reads its address.
-if (
+// An emailed link (`/signin/email#token=…` or `#confirm=…`) carries its token in the
+// fragment: it's kept in memory and taken out of the address and the history.
+const emailed = /^#(token|confirm)=([A-Za-z0-9_-]{1,100})$/.exec(location.hash);
+if (/^\/signin\/email\/?$/.test(location.pathname)) {
+  if (emailed)
+    holdEmailLink({ kind: emailed[1] as "token" | "confirm", token: emailed[2] as string });
+  history.replaceState(null, "", `/#/signin/email${location.search}`);
+} else if (
   !location.hash &&
   /^\/(pair|device|signin|invite\/[A-Za-z0-9_-]+)\/?$/.test(location.pathname)
 ) {

@@ -6,3 +6,17 @@ LINK_SIGNING_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
 CLOUD_URL="http://localhost:8787"
 APP_ORIGIN="http://localhost:5173"
 RP_ID="localhost"
+# Accounts are email-based. Locally (a localhost CLOUD_URL) sign-in emails are written to
+# the wrangler log instead of sent; set EMAIL_DEV_LOG="1" to log them even with Resend set.
+# Optional providers (each is off until set). OAuth callbacks here are
+# http://localhost:8787/v1/auth/oauth/<github|google|discord>/callback.
+# GITHUB_CLIENT_ID=""
+# GITHUB_CLIENT_SECRET=""
+# GOOGLE_CLIENT_ID=""
+# GOOGLE_CLIENT_SECRET=""
+# DISCORD_CLIENT_ID=""
+# DISCORD_CLIENT_SECRET=""
+# Sending email for real, through Resend.
+# RESEND_API_KEY=""
+# EMAIL_FROM="Raptr <notifications@example.com>"
+# EMAIL_REPLY_TO="support@example.com"

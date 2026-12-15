@@ -49,7 +49,7 @@ eggs into **recipes**, an internal word. In the app, people see "server", "game"
 |---|---|
 | `raptr.dev` | The Astro site; paths for public content: `/download`, `/install.sh`, `/docs`, `/blog`, `/status`, `/pricing` |
 | `app.raptr.dev` | The signed-in web app (passkey RP ID); its own origin so site scripts never share it |
-| `api.raptr.dev` | Raptr Cloud API (app, CLI, engine, AI tools); never cached |
+| `cloud.raptr.dev` | Raptr Cloud API (app, CLI, engine, AI tools); never cached |
 | `raptr.games` | Player addresses (`coolserver.raptr.games`, SRV records for Minecraft) and public status pages; no sign-in or cookies |
 | `hello@` / `support@raptr.dev` | Email via Cloudflare Email Routing |
 

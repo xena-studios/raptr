@@ -4,7 +4,7 @@
 // browser (fetch with the session cookie), the desktop (Rust, with the device token) and
 // the fake Cloud all look the same to the screens.
 
-export const DEFAULT_CLOUD_URL = "https://api.raptr.dev";
+export const DEFAULT_CLOUD_URL = "https://cloud.raptr.dev";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -101,10 +101,51 @@ export function wsUrl(baseUrl: string, path: string): string {
 // The shapes the app reads ---------------------------------------------------------------
 
 export interface CloudMe {
-  user: { id: string; name: string; email: string | null; created_at: number };
+  /** An account is its email: always there, always verified. */
+  user: { id: string; name: string; email: string; created_at: number };
   org: { id: string; name: string; role: string };
   device_id: string;
+  /** Passkeys sign in on their own, and are a second factor for the other ways in. */
   passkeys: { id: string; name: string; created_at: number; last_used_at: number | null }[];
+  /** Accounts at GitHub, Google or Discord that sign in to this one. */
+  identities: CloudIdentity[];
+  /** Whether the authenticator app is set up. */
+  totp: boolean;
+  /** 2FA is on: a passkey or the authenticator app. Email-link and provider sign-ins then
+   *  finish with one of them (or a recovery code). */
+  two_factor: boolean;
+  recovery_codes_left: number;
+}
+
+export type CloudProvider = "github" | "google" | "discord";
+
+export interface CloudIdentity {
+  provider: CloudProvider;
+  /** The provider's verified email, if it gave one. */
+  email: string | null;
+  created_at: number;
+  last_used_at: number | null;
+}
+
+/** `GET /v1/auth/methods`: the ways in this Cloud offers. */
+export interface CloudSignInMethods {
+  passkey: boolean;
+  github: boolean;
+  google: boolean;
+  discord: boolean;
+  email: boolean;
+}
+
+/** A sign-in that went through: or, with 2FA on, the second step's flow id. */
+export type CloudSignInResult = { user_id: string; device_id: string } | { mfa: string };
+
+/** `POST /v1/auth/mfa/options`: what the second step can take for this account, and the
+ *  WebAuthn options when it has a passkey. */
+export interface CloudSecondStep {
+  passkey: boolean;
+  totp: boolean;
+  recovery: boolean;
+  options: unknown | null;
 }
 
 export interface CloudDevice {

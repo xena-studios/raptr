@@ -26,7 +26,7 @@ Raptr Cloud is optional: the app and the engine work fully without it.
 - **Codes** people type (pairing and desktop sign-in) are 8 characters from
   `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O, 1/I/L), shown as `ABCD-EFGH`. Input is
   case-insensitive, and spaces and dashes are ignored.
-- The Cloud base URL defaults to `https://api.raptr.dev`; the app has a setting for it, and
+- The Cloud base URL defaults to `https://cloud.raptr.dev`; the app has a setting for it, and
   self-hosters run their own. Below, paths are relative to it.
 
 ## Keys and identities
@@ -41,7 +41,9 @@ Public keys on the wire: Ed25519 as the raw 32 bytes; P-256 as the 65-byte uncom
 SEC1 point (`0x04 || x || y`). Key ids (`kid`) are RFC 7638 JWK thumbprints (SHA-256,
 base64url).
 
-An account is a user with one or more passkeys and a **personal org** (role `owner`).
+An account is a user with an **email** (required, verified, one account per address) and a
+**personal org** (role `owner`). Passkeys and an authenticator app are optional second
+factors.
 Machines belong to orgs (`org_id`). A personal user never needs more; to work with others
 they invite people into their personal org, or create more orgs ([Teams](#teams)).
 
@@ -74,6 +76,9 @@ All under `/v1`. Rules for every endpoint:
 |---|---|---|
 | 400 | `bad_request` | A field is missing, the wrong type or too long |
 | 400 | `webauthn_failed` | The passkey response didn't verify, or the ceremony expired (5 min) or was already used |
+| 400 | `invalid_token` | An emailed link that is wrong, expired (15 min), already used, or (`email/confirm`) for another account |
+| 400 | `wrong_code` | An authenticator or recovery code that isn't right, or was used already |
+| 400 | `mfa_expired` | A second-step flow that expired (5 min), was used, or had 5 wrong tries |
 | 400 | `authorization_pending` | Polling: nobody has approved yet (RFC 8628) |
 | 400 | `slow_down` | Polling faster than `interval`; wait longer between polls (RFC 8628) |
 | 400 | `expired_token` | Polling: the code expired, was already used, or never existed (RFC 8628) |
@@ -81,12 +86,17 @@ All under `/v1`. Rules for every endpoint:
 | 401 | `unauthorized` | Not signed in, revoked, or a bad or used ticket |
 | 401 | `bad_signature` | An engine signature didn't verify, or its `ts` is more than 5 minutes off |
 | 403 | `csrf` | `X-Raptr: 1` missing |
+| 403 | `second_factor_required` | A change that needs a fresh check (a passkey, an authenticator code or a recovery code) sent without one |
 | 403 | `forbidden` | Signed in, but not allowed (another device's key, a role that can't do it, an API token outside its endpoints, a token that would grant nothing, a cookie from a foreign Origin on the WebSocket) |
 | 404 | `not_found` | No such endpoint, or nothing the caller can see by that id (another org's machine, an org you're not in) |
 | 404 | `invalid_code` | A pairing or sign-in code that is wrong, expired or already used |
 | 404 | `invalid_invite` | An invite that is wrong, used, revoked or expired |
+| 404 | `not_enabled` | A provider this Cloud isn't set up for (no client id and secret) |
 | 409 | `conflict` | That passkey is already registered |
-| 409 | `last_passkey` | You can't remove your only passkey |
+| 409 | `email_in_use` | `email/confirm`: that address is another account's |
+| 409 | `totp_enabled` | Setting up the authenticator app while it's on |
+| 409 | `totp_unreadable` | The authenticator's sealed secret can't be opened (the signing key changed): use a passkey or recovery code, then set it up again |
+| 409 | `two_factor_off` | New recovery codes for an account without a second factor |
 | 409 | `last_owner` | The change would leave the org without an owner |
 | 409 | `already_member` | Accepting an invite to an org you're already in |
 | 409 | `org_not_empty` | Deleting an org that still has machines |
@@ -95,6 +105,8 @@ All under `/v1`. Rules for every endpoint:
 | 426 | `upgrade_required` | A WebSocket endpoint called without `Upgrade: websocket` |
 | 429 | `rate_limited` | Too many tries; see `Retry-After` (seconds) |
 | 500 | `internal` | Our fault |
+| 503 | `email_not_configured` | Email sign-in on a Cloud with no sender (`RESEND_API_KEY`, `EMAIL_FROM`) |
+| 503 | `email_unavailable` | The sender can't send right now (Resend's quota or rate limit, or any other failure); the app suggests trying again soon or another sign-in method |
 
 ### Rate limits
 
@@ -103,7 +115,10 @@ and for signed-in calls per account too:
 
 | Bucket | Endpoints | Limit |
 |---|---|---|
-| auth | `auth/register/*`, `auth/login/*` | 30 per 10 min per address |
+| auth | `auth/login/*`, `auth/oauth/*`, `auth/email/verify`, `auth/mfa/*` | 30 per 10 min per address |
+| email-start | `auth/email/start` (per address); `auth/email/change` (per account) | 10 per hour |
+| email-target | `auth/email/start`, `auth/email/change` | 5 per hour per email address (counted by its hash), wherever asked from |
+| mfa-user | `auth/mfa/verify`, `auth/totp/enable`, and every fresh check (`code` or `passkey` in a body) | 10 per 10 min per account |
 | pair-start | `pair/start` | 10 per hour per address |
 | pair-claim | `pair/claim` (every attempt, right or wrong) | 10 per 10 min per address |
 | pair-claim-user | `pair/claim` | 20 per 10 min per account |
@@ -114,34 +129,174 @@ and for signed-in calls per account too:
 | device-approve-user | `device/lookup`, `device/approve` | 20 per 10 min per account |
 | device-token | `device/token` | 600 per 10 min per address (plus `slow_down`) |
 
-### Accounts and passkeys
+### Accounts and sign-in
 
-Passkey ceremonies take two calls. The first returns `{ flow_id, options }`, where
-`options` is the WebAuthn JSON for `@simplewebauthn/browser`'s `startRegistration` /
-`startAuthentication` (or `navigator.credentials` with the JSON helpers). The second sends
-back `flow_id` and the browser's `response` JSON. A `flow_id` is single use and lasts
-5 minutes. The relying party id is `RP_ID` (`raptr.dev`); the allowed origins are
-`APP_ORIGIN`. Passkeys are discoverable (resident) credentials; attestation is `none`;
-user verification is required (`userVerification: "required"`, and the response must
-carry the UV flag), so a passkey alone without a fingerprint, face or PIN doesn't sign in.
+**An account is its email.** Every account has exactly one email, verified, unique and
+stored lowercased. Accounts are made by an emailed link, or by GitHub, Google or Discord
+when the provider gives a verified email; a passkey can't make an account. **Two-factor
+authentication** is on when the account has a passkey or an authenticator app (TOTP):
+every email-link or provider sign-in then finishes with one of them, or a recovery code.
+A passkey also signs in on its own (no email, no second step: with user verification it's
+two factors already).
+
+Email is how Cloud works, so it needs a sender (Resend, [Deploying](#deploying)). In
+tests and local development (`EMAIL_DEV_LOG=1`, or a loopback `CLOUD_URL` without a
+sender) emails are written to the log as `[raptr email] {"to","subject","text","type"}`
+instead. In production without a sender, email sign-in answers
+`503 email_not_configured`. GitHub, Google and Discord are each on only when set up.
 
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
-| `POST /auth/register/options` | – | `{ name, email? }` | `{ flow_id, options }` |
-| `POST /auth/register/verify` | – | `{ flow_id, response, passkey_name?, device?: { name?, public_key? } }` | `{ user: { id, name, email }, org: { id, name }, device_id }` and the cookie |
-| `POST /auth/login/options` | – | `{}` | `{ flow_id, options }` |
-| `POST /auth/login/verify` | – | `{ flow_id, response, device_id?, device?: { name?, public_key? } }` | `{ user_id, device_id }` and the cookie |
+| `GET /auth/methods` | – | | `{ passkey: true, github, google, discord, email }` (booleans) |
+| `GET /me` | yes | | `{ user: { id, name, email, created_at }, org: { id, name, role }, device_id, passkeys: [{ id, name, created_at, last_used_at }], identities: [{ provider, email, created_at, last_used_at }], totp, two_factor, recovery_codes_left }` |
 | `POST /auth/logout` | yes | `{}` | `{ ok: true }`; ends the session **and revokes the calling device** |
-| `GET /me` | yes | | `{ user: { id, name, email, created_at }, org: { id, name, role }, device_id, passkeys: [{ id, name, created_at, last_used_at }] }` |
-| `POST /auth/passkeys/options` | yes | `{}` | `{ flow_id, options }` (existing passkeys excluded) |
-| `POST /auth/passkeys` | yes | `{ flow_id, response, name? }` | `{ id, name }` |
-| `DELETE /auth/passkeys/:id` | yes | | `{ ok: true }`, or `409 last_passkey` |
 
-Every browser sign-in is a **device** (kind `web`). Sign-up and sign-in create one, with
-the browser's E2E key if `device.public_key` is given. A browser that kept its `device_id`
-from an earlier sign-in sends it to `login/verify` and keeps that device (and its key), as
-long as it belongs to the same user and isn't revoked. Email is optional and not verified
-in 0.1.
+Every browser sign-in, whatever the method, is a **device** (kind `web`), made with the
+browser's E2E key if `device.public_key` is given. A browser that kept its `device_id`
+from an earlier sign-in sends it (top level, next to `device`) and keeps that device (and
+its key), as long as it belongs to the same user and isn't revoked. Sign-ins are audited
+as `signed_up` / `signed_in` with the method (`email`, `github`, `google`, `discord`,
+`passkey`) as the detail.
+
+**Email links.** Links carry their token in the fragment, so it stays out of logs and
+Referer headers: `<origin>/signin/email#token=…` to sign in, `#confirm=…` to confirm a new
+address. Tokens are 32 random bytes; Cloud keeps their SHA-256 for 15 minutes, single use.
+**Opening a link never uses it:** mail security scanners open links, and some run scripts.
+The page asks `link` what the token is for and shows "Sign in as <email>" (or the new
+address to confirm) with a button; only the button posts the token to `verify` or `confirm`.
+
+Emails are transactional: plain text and HTML (what it is, the link, when it expires, and
+"if you didn't ask for this, ignore it"), from `EMAIL_FROM` with replies to
+`EMAIL_REPLY_TO`, no unsubscribe link and no tracking. Each carries a Resend tag `type`
+(`sign_in`, `email_change`, `email_changed_notice`, `security_notice`) and an
+`Idempotency-Key` made from a hash of its challenge (a security notice: of a fresh id), so
+a retried request can't send the same email twice. Resend gets `to` as a one-address
+array. A
+Resend failure (a 429 for `daily_quota_exceeded`, `monthly_quota_exceeded` or the rate
+limit, or anything else) answers `503 email_unavailable` and is logged with Resend's
+error name and the email's type, never the address; `start` still answers the same
+whether or not an account has that email.
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `POST /auth/email/start` | – | `{ email, name?, origin?, device_id?, device? }` | `{ ok: true }` always, whether or not an account has that email |
+| `POST /auth/email/link` | – | `{ token }` | `{ kind: "sign_in" \| "email_change", email }` without using the token; `400 invalid_token` |
+| `POST /auth/email/verify` | – | `{ token, device_id?, device? }` | `{ user_id, device_id }` and the cookie, or `{ mfa }`; `400 invalid_token` |
+| `POST /auth/email/change` | yes | `{ email, origin?, code? \| passkey? }` | `{ ok: true }`; emails a confirm link to the new address. With 2FA on, a fresh check first |
+| `POST /auth/email/confirm` | yes, the same user | `{ token }` | `{ email }`: the email changes now, and the old address is told; `400 invalid_token`, `409 email_in_use` |
+
+An email is a plain ASCII `local@domain` (no display names like `"x" <a@b.c>`, quotes,
+`<>`, commas, spaces, control or non-ASCII characters; at most 64 characters before the
+`@` and 254 in all), lowercased only after that check; anything else is
+`400 bad_request`. The per-address limit counts `a+tag@x.y` as `a@x.y`; the email goes
+to the address as given. `verify` takes its own `device` fields (or a plain
+"Web browser" with no key), never those sent with `start`.
+
+`verify` signs in to the account with that email, or makes one (named `name`, or the part
+before `@`). If an account took the address between `start` and `verify`, it signs in to
+that one. `origin` is where links and redirects go back to: one of `APP_ORIGIN`, default
+the first.
+
+**GitHub, Google and Discord** (OAuth 2.0 authorization code with PKCE S256). The
+redirect URI is `${CLOUD_URL}/v1/auth/oauth/<provider>/callback`; scopes are GitHub
+`read:user user:email`, Google `openid email profile`, Discord `identify email`.
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `POST /auth/oauth/:provider/start` | – (`link`: yes) | `{ intent: "login" \| "link", origin?, device_id?, device?: { name?, public_key? }, code? \| passkey? }` | `{ url }`, and the `__Host-raptr_oauth` cookie; the app goes to `url`. `link` with 2FA on: a fresh check first |
+| `GET /auth/oauth/:provider/callback` | – | `?code&state` (from the provider) | `302` to `<origin>/signin?…` (below) |
+| `DELETE /auth/identities/:provider` | yes | `{ code? \| passkey? }` | `{ ok: true }` or `404 not_found` (the email is always a way in, so any can go); with 2FA on, a fresh check first |
+
+- `start` saves the state (hashed) in `challenges` for 10 minutes with the provider, the
+  PKCE verifier, the intent, the signed-in user (`link`), the device fields, the `origin`
+  and the hash of a random **binding nonce**, which goes in the cookie
+  `__Host-raptr_oauth` (HttpOnly, Secure, SameSite=Lax, Path=/, 10 minutes).
+- The callback takes the state once and needs it unexpired, for the same provider, and
+  the cookie's nonce to match, so a sign-in someone else started can't finish in your
+  browser (login CSRF). It clears the cookie, trades the code (with the verifier) and
+  reads the profile server-side: GitHub `/user` and `/user/emails` (subject: the numeric
+  `id`, never the login; email: the primary verified one), Google's `userinfo` (`sub`;
+  email only if `email_verified`), Discord `/users/@me` (`id`; email only if `verified`).
+- A known identity signs in to its user. An unknown one needs a **verified email** from
+  the provider (else `email_unverified`): if an account has that email, it signs in to
+  it, and the identity is connected only once the sign-in is complete (after the second
+  step, if 2FA is on; `already_linked` up front if that account has another at the
+  provider);
+  otherwise a new account is made with that email (named from the profile, up to 100
+  characters). `link` (from Settings) connects the identity to the signed-in user, with
+  any email or none (`identity_in_use` if it's someone else's, `already_linked` if they
+  have another at that provider). Each identity keeps its provider's email for display.
+- Outcomes, as `302` to the app's `/signin`: `?done=1` (signed in: device and cookie
+  set), `?mfa=<flow_id>` (the second step), `?linked=<provider>` (`link`), or
+  `?error=<code>`: `expired` (no such state, used, over 10 minutes, or a sign-up race),
+  `wrong_browser` (another provider's state, or the cookie missing or different),
+  `cancelled` (the provider sent `error=`), `provider_failed` (the exchange or profile
+  failed), `email_unverified`, `identity_in_use`, `already_linked`, `rate_limited`. The
+  provider's own text never reaches the app.
+
+**Passkeys** (WebAuthn). Ceremonies take two calls: the first returns
+`{ flow_id, options }` (WebAuthn JSON for `@simplewebauthn/browser`), the second sends
+back `flow_id` and the browser's `response`. A `flow_id` is single use and lasts
+5 minutes. The relying party id is `RP_ID` (`raptr.dev`); the allowed origins are
+`APP_ORIGIN`. Passkeys are discoverable; attestation is `none`; user verification is
+required (and the response must carry the UV flag).
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `POST /auth/login/options` | – | `{}` | `{ flow_id, options }` |
+| `POST /auth/login/verify` | – | `{ flow_id, response, device_id?, device? }` | `{ user_id, device_id }` and the cookie |
+| `POST /auth/passkeys/options` | yes | `{ code? \| passkey? }` | `{ flow_id, options }` (existing passkeys excluded); with 2FA on, a fresh check first |
+| `POST /auth/passkeys` | yes | `{ flow_id, response, name? }` | `{ id, name, recovery_codes }` (`recovery_codes` only with the first second factor, else null) |
+| `DELETE /auth/passkeys/:id` | yes | `{ code? \| passkey? }` (a fresh check) | `{ ok: true, two_factor }`. Deleted only while another factor stays; otherwise it's the last, 2FA goes off and the recovery codes with it, so removals racing each other can't skip that |
+| `POST /auth/reauth/options` | yes | `{}` | `{ flow_id, options }`: an assertion over the account's own passkeys, for a fresh check |
+
+**Authenticator app** (TOTP, RFC 6238: HMAC-SHA-1, 6 digits, 30 s, one step either side
+accepted, a step at or before the last one accepted refused). The secret (20 random
+bytes, base32 for the app) is stored AES-GCM sealed under a key derived by HKDF-SHA-256
+from the 32-byte seed of `LINK_SIGNING_KEY` (whether it's written as PEM or JWK; info
+`raptr totp v1`, the user id as associated data), so a copy
+of D1 alone doesn't give it away; changing `LINK_SIGNING_KEY` voids every saved secret
+(the app has to be set up again: `409 totp_unreadable` until then).
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `POST /auth/totp/setup` | yes | `{ code? \| passkey? }` (with 2FA on, a fresh check) | `{ secret, uri }` (`otpauth://totp/Raptr:<email>?secret=…&issuer=Raptr`); pending until enabled; `409 totp_enabled` |
+| `POST /auth/totp/enable` | yes | `{ code }` | `{ recovery_codes }` (only with the first second factor, else null) |
+| `DELETE /auth/totp` | yes | `{ code? \| passkey? }` (a fresh check) | `{ ok: true, two_factor }` |
+
+**Recovery codes** are ten `xxxx-xxxx-xxxx` codes, each used once, stored as
+HMAC-SHA-256 under a key derived by HKDF-SHA-256 from the signing key's seed (info
+`raptr recovery v1`) over the user id and the code: the same code hashes differently per
+account, and a copy of D1 alone can't be checked against guesses.
+They're made, and shown once, when the first second factor is added; they go when the
+last one does (which turns 2FA off).
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `POST /auth/recovery-codes` | yes | `{ code? \| passkey? }` (a fresh check) | `{ recovery_codes }`; the old ones stop working; `409 two_factor_off` |
+
+**A fresh check** is `code` (an authenticator or recovery code) or
+`passkey: { flow_id, response }` (an assertion over `auth/reauth/options`) in the body,
+with a factor the account already has. With 2FA on, every change to the ways in takes
+one: adding or removing a passkey, setting up or turning off the authenticator, new
+recovery codes, connecting or disconnecting a provider, and changing the email. So a
+stolen session can't swap in its own factors. (A setup left pending from before 2FA was on
+is dropped when a passkey is added.) Without one: `403 second_factor_required`.
+
+**Security notices.** Every added, removed or changed passkey, authenticator, set of
+recovery codes or connected provider is emailed to the account (Resend tag
+`type=security_notice`), best effort: the change stands either way.
+
+**The second step** of an email-link or provider sign-in:
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `POST /auth/mfa/options` | – | `{ flow_id }` | `{ passkey, totp, recovery, options }`: what the account has, and WebAuthn options over its passkeys (or null) |
+| `POST /auth/mfa/verify` | – | `{ flow_id, code? \| response?, device_id?, device? }` | `{ user_id, device_id }` and the cookie; `400 wrong_code`, `400 webauthn_failed`, `400 mfa_expired` |
+
+A second-step flow lasts 5 minutes and allows 5 wrong tries (the fifth ends it), on top of
+the per-account `mfa-user` limit. A desktop's sign-in (below) is approved from a browser
+that's signed in already, so it has no second step of its own.
 
 ### Desktop sign-in (device authorization, RFC 8628)
 
@@ -329,7 +484,7 @@ accepting it also checks that whoever made it is still in the org as an owner (a
 invite) or an admin (any but an owner invite), else `404 invalid_invite`. Someone already
 in the org gets `409 already_member` and the
 invite stays usable. Grants on machines that left the org since are skipped. The app's
-`/invite/<token>` page shows the preview, then signs in or up with a passkey and accepts.
+`/invite/<token>` page shows the preview, then signs in or up (by email) and accepts.
 
 ### Grants
 
@@ -761,6 +916,12 @@ Where the plan left room, these are the choices, kept simple and standard:
   small. One SQL migration file per change in `web/apps/cloud/migrations/`.
 - **Rate limits** are fixed-window counters in D1, per IP; an hourly cron drops expired
   codes, challenges, sessions, invites and old windows, and audit rows past 90 days.
+- **Accounts are email-based:** an emailed link makes and signs in to an account (Resend's
+  HTTP API behind one `sendEmail`; logged instead of sent in tests and local
+  development). GitHub, Google and Discord are optional (OAuth with PKCE and a `__Host-`
+  binding cookie against login CSRF) and need a verified email, which joins them to the
+  account with that address. Passkeys and an authenticator app (TOTP written with
+  WebCrypto, no new dependency) are second factors; a passkey also signs in on its own.
 - **Teams:** a fifth role, `guest`, names "only what grants give". Cloud puts group grants
   in the token unevaluated, so it needs no copy of the engine's groups. Permission changes
   close the affected sessions through the relay instead of waiting for tokens to expire.
@@ -770,36 +931,75 @@ Where the plan left room, these are the choices, kept simple and standard:
 
 ## Deploying
 
-Nothing is deployed until the owner does this. The Worker serves `api.raptr.dev`; the web
+Nothing is deployed until the owner does this. The Worker serves `cloud.raptr.dev`; the web
 app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
 
 **Owner checklist**
 
 1. A Cloudflare account with the `raptr.dev` zone on it.
 2. A D1 database: `pnpm --filter @raptr/cloud exec wrangler d1 create raptr-cloud`; put the
-   printed `database_id` in `web/apps/cloud/wrangler.jsonc` (the deploy refuses the
-   placeholder) and commit it.
+   printed `database_id` in `web/apps/cloud/wrangler.jsonc` and commit it (raptr.dev's is
+   there; the deploy refuses the all-zero placeholder). The deploy applies the migrations.
 3. The signing key, made once and **backed up somewhere safe** (every linked machine pins
    it; losing or changing it means re-linking every machine):
    `pnpm --filter @raptr/cloud keygen | pnpm --filter @raptr/cloud exec wrangler secret put LINK_SIGNING_KEY`.
-4. Routes: `api.raptr.dev` is the Worker's custom domain (`routes` in `wrangler.jsonc`,
-   created on first deploy); `app.raptr.dev` is the custom domain of the web app's
-   static-assets Worker `raptr-app` (`web/apps/app/wrangler.jsonc`, deployed from
-   `dist-web/` by the same workflow), attached by hand after its first deploy.
-5. GitHub secrets for `.github/workflows/cloud.yml`: `CLOUDFLARE_API_TOKEN` (a token with
-   Workers Scripts, Workers Routes, D1 and Durable Objects edit rights on the account and
-   zone) and `CLOUDFLARE_ACCOUNT_ID`. With both set, every push to `main` that touches
-   `web/apps/cloud` checks, tests, applies D1 migrations and deploys; "Run workflow" does
-   it by hand.
+4. Domains, attached by hand in the dashboard after the first deploy (never in
+   `wrangler.jsonc`: the deploy token has no DNS rights): `cloud.raptr.dev` on the Worker
+   `raptr-cloud`, and `app.raptr.dev` on the web app's static-assets Worker `raptr-app`
+   (`web/apps/app/wrangler.jsonc`, deployed from `dist-web/` by the same workflow).
+5. The GitHub environment `production` (deployments from `main` only) for
+   `.github/workflows/cloud.yml`: the secret `CLOUDFLARE_API_TOKEN`, the Cloudflare token
+   `gh-raptr-deploy` (account: Workers Scripts Write, Account Settings Read, D1 Write;
+   zone `raptr.dev`: Zone Read, Workers Routes Write), and the variable
+   `CLOUDFLARE_ACCOUNT_ID`. With both set, every push to `main` that touches
+   `web/apps/cloud`, `web/apps/app` or `web/packages` checks, tests, applies the D1
+   migrations and deploys both Workers; "Run workflow" does it by hand.
 6. A budget: Workers, Durable Objects (billed per request and per connected machine; idle
    machines hibernate) and D1.
+7. **Email** (required: accounts are email-based), through [Resend](https://resend.com):
+   - **Domain:** `cloud.raptr.dev`, verified at Resend: its DKIM and SPF records, with the
+     return path `send.cloud` (a subdomain, as Resend advises, keeps the root domain's
+     reputation apart). **Open and click tracking are off** for it (click tracking would
+     rewrite the sign-in links).
+   - **DMARC** is inherited from `raptr.dev` (`p=reject`, strict alignment), which the
+     DKIM signature and the return path on `cloud.raptr.dev` both pass.
+   - **The key:** `worker-raptr-cloud-email`, sending access only and to this domain only,
+     goes in with `wrangler secret put RESEND_API_KEY`. Until it's set the Worker runs as
+     usual and email sign-in answers `503 email_not_configured`.
+   - **Sender and replies:** `EMAIL_FROM` (`Raptr Cloud <notifications@cloud.raptr.dev>`)
+     and `EMAIL_REPLY_TO` (`support@raptr.dev`, a monitored Workspace group: Resend counts
+     no-reply addresses against trust and deliverability) are vars in `wrangler.jsonc`.
+   - **Limits:** Resend's free plan sends 100 emails a day and 3,000 a month. Past them,
+     Resend answers 429 and Cloud `503 email_unavailable` (logged as
+     `resend: 429 daily_quota_exceeded` and the like).
+   - **"The email never came":** check Resend's suppression list. An address that bounced
+     or marked an email as spam is suppressed and gets nothing until it's removed there.
+
+   Another sender fits behind `sendEmail` in `src/email.ts`.
+8. Optional providers (each off until set):
+   - **GitHub:** an OAuth app (Settings → Developer settings → OAuth Apps) with the
+     callback URL `https://cloud.raptr.dev/v1/auth/oauth/github/callback`. Put its client id
+     in `GITHUB_CLIENT_ID` (a var in `wrangler.jsonc`, or a secret) and
+     `wrangler secret put GITHUB_CLIENT_SECRET`.
+   - **Google:** an OAuth client of type "Web application" (Google Cloud console → APIs &
+     Services → Credentials; consent screen with the `openid`, `email` and `profile`
+     scopes) with the redirect URI `https://cloud.raptr.dev/v1/auth/oauth/google/callback`.
+     `GOOGLE_CLIENT_ID`, and `wrangler secret put GOOGLE_CLIENT_SECRET`.
+   - **Discord:** an application (Developer Portal → OAuth2) with the redirect
+     `https://cloud.raptr.dev/v1/auth/oauth/discord/callback`. `DISCORD_CLIENT_ID`, and
+     `wrangler secret put DISCORD_CLIENT_SECRET`.
+
+   Self-hosters use their own `CLOUD_URL` in those callback URLs. 2FA needs nothing more:
+   authenticator secrets are sealed with a key derived from `LINK_SIGNING_KEY`.
 
 **Self-hosting:** the same steps on your own account and domains. Change `CLOUD_URL`,
-`APP_ORIGIN`, `RP_ID` and `routes` in `wrangler.jsonc`, then set the app's Cloud URL
+`APP_ORIGIN`, `RP_ID`, `EMAIL_FROM`, `EMAIL_REPLY_TO` and `database_id` in `wrangler.jsonc`, attach your
+domains, then set the app's Cloud URL
 setting to yours. Build the web app for your Cloud (its CSP names the Cloud origin):
 `VITE_RAPTR_CLOUD_URL=https://cloud.example.com pnpm --filter @raptr/app build:web`, and
 change the name in `web/apps/app/wrangler.jsonc`. Raptr Cloud is AGPL-3.0.
 
 **Locally:** copy `web/apps/cloud/.dev.vars.example` to `.dev.vars`, fill in a key, and run
 `pnpm cloud` (wrangler dev on `http://localhost:8787`, with a local D1:
-`pnpm --filter @raptr/cloud exec wrangler d1 migrations apply DB --local` first).
+`pnpm --filter @raptr/cloud exec wrangler d1 migrations apply DB --local` first). Sign-in
+emails appear in its log (`[raptr email]`) rather than being sent.

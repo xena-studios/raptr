@@ -57,9 +57,9 @@ describe("pairing", () => {
       machine_id: claim.body.id,
       org_id: claim.body.org_id,
       cloud_public_key: vectors.tokens.cloud_key.public,
-      cloud_url: "https://api.raptr.dev",
+      cloud_url: "https://cloud.raptr.dev",
       // Who claimed it, for the machine's owner to confirm.
-      account: { id: expect.any(String), name: "Ada", email: null },
+      account: { id: ada.userId, name: "Ada", email: ada.email },
     });
     // The code is spent.
     expect((await ada.api.post("/v1/pair/claim", { code: res.body.code })).body.error).toBe(
@@ -226,7 +226,7 @@ describe("machines", () => {
     expect(res.body.expires_in).toBe(600);
     const v = await verifyLinkToken(res.body.token, {
       publicKey: await cloudKey(),
-      iss: "https://api.raptr.dev",
+      iss: "https://cloud.raptr.dev",
       aud: m.id,
       now: nowSec(),
     });
@@ -271,7 +271,7 @@ describe("machines", () => {
     expect(res.body.expires_in).toBe(60);
     const v = await verifyTicket(res.body.ticket, {
       publicKey: await cloudKey(),
-      iss: "https://api.raptr.dev",
+      iss: "https://cloud.raptr.dev",
       aud: m.id,
       now: nowSec(),
     });
@@ -279,7 +279,7 @@ describe("machines", () => {
     // A ticket is never a link token.
     const asToken = await verifyLinkToken(res.body.ticket, {
       publicKey: await cloudKey(),
-      iss: "https://api.raptr.dev",
+      iss: "https://cloud.raptr.dev",
       aud: m.id,
       now: nowSec(),
     });

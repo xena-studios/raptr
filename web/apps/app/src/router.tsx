@@ -12,7 +12,14 @@ import {
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/app-shell";
 import { webBuild } from "@/lib/raptr";
-import { DevicePage, InvitePage, PairPage, SignInPage, WebHome } from "@/routes/cloud-pages";
+import {
+  DevicePage,
+  EmailLinkPage,
+  InvitePage,
+  PairPage,
+  SignInPage,
+  WebHome,
+} from "@/routes/cloud-pages";
 import { Home } from "@/routes/home";
 import { MachineLayout } from "@/routes/machine";
 import { Crashed, NotFound } from "@/routes/not-found";
@@ -38,7 +45,37 @@ const home = createRoute({
 // Raptr Cloud's pages: signing in, a machine's pairing code, a desktop's sign-in code.
 const codeSearch = (search: Record<string, unknown>): { code?: string } =>
   typeof search.code === "string" && search.code ? { code: search.code.slice(0, 16) } : {};
-const signIn = createRoute({ getParentRoute: () => root, path: "/signin", component: SignInPage });
+// Back from GitHub, Google or Discord (`?done=1`, `?mfa=`, `?linked=`, `?error=`), and
+// an emailed link (`/signin/email`; main.tsx takes its token out of the address).
+export interface SignInSearch {
+  done?: boolean;
+  mfa?: string;
+  linked?: string;
+  error?: string;
+}
+const short = (v: unknown) =>
+  (typeof v === "string" || typeof v === "number") && String(v)
+    ? String(v).slice(0, 64)
+    : undefined;
+const signIn = createRoute({
+  getParentRoute: () => root,
+  path: "/signin",
+  component: SignInPage,
+  validateSearch: (search: Record<string, unknown>): SignInSearch => {
+    const out: SignInSearch = {};
+    if (search.done !== undefined) out.done = true;
+    for (const k of ["mfa", "linked", "error"] as const) {
+      const v = short(search[k]);
+      if (v) out[k] = v;
+    }
+    return out;
+  },
+});
+const emailLink = createRoute({
+  getParentRoute: () => root,
+  path: "/signin/email",
+  component: EmailLinkPage,
+});
 const pair = createRoute({
   getParentRoute: () => root,
   path: "/pair",
@@ -231,6 +268,7 @@ const settingsSection = createRoute({
 const tree = root.addChildren([
   home,
   signIn,
+  emailLink,
   pair,
   device,
   invite,

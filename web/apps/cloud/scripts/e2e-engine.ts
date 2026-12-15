@@ -1,5 +1,5 @@
 // End to end with nothing faked: the real Worker under `wrangler dev` (local D1), a real
-// `raptr serve` linked to it with `raptr link` (and `raptr link confirm`), and a client that signs up with a passkey,
+// `raptr serve` linked to it with `raptr link` (and `raptr link confirm`), and a client that signs up with an email link,
 // claims the code, opens a session through the relay, runs the E2E handshake and calls
 // list_servers. Then teams: a second person invited as a viewer is refused power actions by
 // the engine and loses her live session the moment she's removed, and `raptr mcp --cloud`
@@ -18,7 +18,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clientFinish, generateP256, newApiTokenKey, rawPublic } from "@raptr/protocol/link";
-import { Passkey } from "../test/helpers/passkey.ts";
 import vectors from "../test/vectors/e2e.json" with { type: "json" };
 
 if (process.env.RAPTR_CLOUD_TESTS !== "1") {
@@ -79,6 +78,8 @@ writeFileSync(
     `CLOUD_URL=${base}`,
     `APP_ORIGIN=${appOrigin}`,
     "RP_ID=localhost",
+    // Emails (the sign-up link) go to the log, read below.
+    "EMAIL_DEV_LOG=1",
     "",
   ].join("\n"),
 );
@@ -106,8 +107,27 @@ const worker = spawn(
     "--log-level",
     "warn",
   ],
-  { cwd: cloudDir, detached: true, stdio: "inherit", env: { ...process.env, CI: "1" } },
+  {
+    cwd: cloudDir,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, CI: "1" },
+  },
 );
+/** Emails the Worker logged (EMAIL_DEV_LOG): their text, newest last. */
+const mail: string[] = [];
+for (const [from, to] of [
+  [worker.stdout, process.stdout],
+  [worker.stderr, process.stderr],
+] as const) {
+  from?.on("data", (chunk: Buffer) => {
+    to.write(chunk);
+    for (const line of chunk.toString().split("\n")) {
+      const at = line.indexOf("[raptr email] ");
+      if (at >= 0) mail.push(line.slice(at + 14));
+    }
+  });
+}
 children.push(worker);
 await until("the Worker", 60_000, async () => {
   const res = await fetch(`${base}/health`);
@@ -117,7 +137,7 @@ console.log(`Worker up on ${base}`);
 
 // --- Clients with their own cookie jars -------------------------------------------------------
 
-/** One signed-in person: their cookie, passkey and P-256 device key. */
+/** One signed-in person: their cookie and P-256 device key. */
 class Person {
   cookie = "";
   deviceKey!: CryptoKeyPair;
@@ -142,21 +162,26 @@ class Person {
 
   static async signUp(name: string): Promise<Person> {
     const person = new Person();
-    const passkey = await Passkey.create(appOrigin);
     person.deviceKey = await generateP256();
-    const options = await person.api("POST", "/v1/auth/register/options", { name });
-    await person.api("POST", "/v1/auth/register/verify", {
-      flow_id: options.flow_id,
-      response: await passkey.register(options.options),
+    const email = `${name.toLowerCase()}@example.com`;
+    await person.api("POST", "/v1/auth/email/start", {
+      email,
+      name,
       device: { name: `${name}'s test`, public_key: await rawPublic(person.deviceKey.publicKey) },
     });
+    const token = await until("the sign-in email", 10_000, async () => {
+      const sent = mail.map((m) => JSON.parse(m) as { to: string; text: string });
+      const text = sent.reverse().find((m) => m.to === email)?.text;
+      return text ? /#token=([A-Za-z0-9_-]+)/.exec(text)?.[1] : undefined;
+    });
+    await person.api("POST", "/v1/auth/email/verify", { token });
     return person;
   }
 }
 
 const ada = await Person.signUp("Ada");
 const api = ada.api.bind(ada);
-console.log("Signed up with a passkey");
+console.log("Signed up with an email link");
 
 // --- The engine ------------------------------------------------------------------------------
 

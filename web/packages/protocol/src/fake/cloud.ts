@@ -1,10 +1,19 @@
-// A made-up Raptr Cloud for dev mode and e2e: an account (signed in with a pretend
-// passkey), its devices, and one machine, "friends-box", with a FakeEngine of its own.
+// A made-up Raptr Cloud for dev mode and e2e: an account (ada@example.com, signed in with
+// an email link, a pretend GitHub, Google or Discord, or a pretend passkey, and a pretend
+// second step), its providers, passkeys and authenticator app, its devices, and one machine, "friends-box", with a FakeEngine of its own.
 // Sessions to it go through a fake relay socket that runs the real end-to-end handshake
 // and sealing (the engine side of @raptr/protocol/link), so the app's `websocket`
 // transport is exercised as it is against the real Cloud. Pairing codes and desktop
 // sign-in codes that work are in FAKE_CLOUD_CODES.
-import type { CloudApi, CloudDevice, CloudMachine, HttpMethod } from "../cloud";
+import type {
+  CloudApi,
+  CloudDevice,
+  CloudIdentity,
+  CloudMachine,
+  CloudMe,
+  CloudProvider,
+  HttpMethod,
+} from "../cloud";
 import { CloudError, normalizeCode } from "../cloud";
 import { type Event, LOCAL_ONLY, type MethodName } from "../gen/protocol";
 import { b64url, fromB64url, fromUtf8, utf8 } from "../link/b64";
@@ -27,7 +36,31 @@ export const FAKE_CLOUD_CODES = {
   device: "QRST-UVWX",
   /** This computer's own code, from "Link this computer" (link_start). */
   link: "MNPQ-RS67",
+  /** An email sign-in link's token (`/signin/email#token=…`), and one for an account with
+   *  2FA on, which then asks for the second step. */
+  emailLink: "fake-email-link",
+  emailLinkTwoStep: "fake-email-2fa",
+  /** An email change's link (`/signin/email#confirm=…`). */
+  emailConfirm: "fake-email-confirm",
+  /** The second step's flow (`/signin?mfa=…`). */
+  mfa: "mfa_fakeflow",
+  /** The authenticator code the fake takes, and a recovery code. */
+  totp: "123456",
+  recovery: "abcd-efgh-jkmn",
 } as const;
+
+const FAKE_RECOVERY = [
+  FAKE_CLOUD_CODES.recovery,
+  "bcde-fghj-kmnp",
+  "cdef-ghjk-mnpq",
+  "defg-hjkm-npqr",
+  "efgh-jkmn-pqrs",
+  "fghj-kmnp-qrst",
+  "ghjk-mnpq-rstu",
+  "hjkm-npqr-stuv",
+  "jkmn-pqrs-tuvw",
+  "kmnp-qrst-uvwx",
+];
 
 export interface FakeCloudOptions {
   /** Start signed in. */
@@ -71,6 +104,40 @@ export class FakeCloud implements CloudApi {
   private ready: Promise<void>;
   /** Organisations, members, invites, grants, service accounts and the audit log. */
   readonly teams: FakeTeams;
+  /** The account's ways in, and its 2FA. */
+  private account = {
+    email: "ada@example.com",
+    pendingEmail: null as string | null,
+    identities: [] as CloudIdentity[],
+    passkeys: [
+      { id: "pk1", name: "iCloud Keychain", created_at: now(), last_used_at: now() },
+    ] as CloudMe["passkeys"],
+    totp: false,
+    recoveryLeft: 10,
+  };
+
+  private twoFactor(): boolean {
+    return this.account.passkeys.length > 0 || this.account.totp;
+  }
+
+  /** The authenticator code the fake takes (or, `recovery`, a recovery code). */
+  private checkCode(input: unknown, recovery: boolean): void {
+    const code = String(input ?? "")
+      .toLowerCase()
+      .replace(/[\s-]/g, "");
+    if (code === FAKE_CLOUD_CODES.totp) return;
+    if (recovery && code === FAKE_CLOUD_CODES.recovery.replace(/-/g, "")) return;
+    throw new CloudError(400, "wrong_code", "That code isn't right.");
+  }
+
+  /** A fresh check, when 2FA is on (or `always`): a code, or a passkey. */
+  private proved(body: Record<string, unknown>, always = false): void {
+    if (!always && !this.twoFactor()) return;
+    if (body.passkey) return;
+    if (body.code === undefined)
+      throw new CloudError(403, "second_factor_required", "Confirm it's you first.");
+    this.checkCode(body.code, true);
+  }
 
   constructor(options: FakeCloudOptions = {}) {
     this.signedIn = options.signedIn ?? false;
@@ -250,16 +317,111 @@ export class FakeCloud implements CloudApi {
     if (team !== undefined) return team;
     const route = `${method} ${path.split("?")[0]}`;
     switch (route) {
-      case "POST /v1/auth/register/options":
-      case "POST /v1/auth/login/options":
       case "POST /v1/auth/passkeys/options":
+        // Adding a factor with 2FA on takes a fresh check with one the account has.
+        this.signedInOnly();
+        this.proved(body);
         return { flow_id: "flow_fake", options: { challenge: "fake", fake: true } };
-      case "POST /v1/auth/register/verify":
+      case "POST /v1/auth/login/options":
+      case "POST /v1/auth/reauth/options":
+        return { flow_id: "flow_fake", options: { challenge: "fake", fake: true } };
       case "POST /v1/auth/login/verify": {
         const device = body.device as { public_key?: string } | undefined;
         if (device?.public_key) this.deviceKey = device.public_key;
         this.signedIn = true;
         return { user_id: "usr_fakeada", device_id: "dev_fakethisbrowser" };
+      }
+      case "GET /v1/auth/methods":
+        return { passkey: true, github: true, google: true, discord: true, email: true };
+      case "POST /v1/auth/email/start":
+        return { ok: true };
+      case "POST /v1/auth/email/link": {
+        // What a link is for, without using it.
+        const token = String(body.token ?? "");
+        if (token === FAKE_CLOUD_CODES.emailConfirm)
+          return { kind: "email_change", email: this.account.pendingEmail ?? "ada@new.example" };
+        if (token === FAKE_CLOUD_CODES.emailLink || token === FAKE_CLOUD_CODES.emailLinkTwoStep)
+          return { kind: "sign_in", email: "ada@example.com" };
+        throw new CloudError(
+          400,
+          "invalid_token",
+          "That link has expired or was already used. Ask for a new one.",
+        );
+      }
+      case "POST /v1/auth/email/verify": {
+        const token = String(body.token ?? "");
+        if (token === FAKE_CLOUD_CODES.emailLinkTwoStep) return { mfa: FAKE_CLOUD_CODES.mfa };
+        if (token !== FAKE_CLOUD_CODES.emailLink)
+          throw new CloudError(
+            400,
+            "invalid_token",
+            "That link has expired or was already used. Ask for a new one.",
+          );
+        this.signedIn = true;
+        return { user_id: "usr_fakeada", device_id: "dev_fakethisbrowser" };
+      }
+      case "POST /v1/auth/mfa/options":
+        if (body.flow_id !== FAKE_CLOUD_CODES.mfa)
+          throw new CloudError(400, "mfa_expired", "That sign-in expired. Start again.");
+        // The two-step account has a passkey, the authenticator app and recovery codes.
+        return { passkey: true, totp: true, recovery: true, options: { challenge: "fake" } };
+      case "POST /v1/auth/mfa/verify": {
+        if (body.flow_id !== FAKE_CLOUD_CODES.mfa)
+          throw new CloudError(400, "mfa_expired", "That sign-in expired. Start again.");
+        if (body.response === undefined) this.checkCode(body.code, true);
+        this.signedIn = true;
+        return { user_id: "usr_fakeada", device_id: "dev_fakethisbrowser" };
+      }
+      case "POST /v1/auth/email/change":
+        this.signedInOnly();
+        this.proved(body);
+        this.account.pendingEmail = String(body.email ?? "").toLowerCase();
+        return { ok: true };
+      case "POST /v1/auth/email/confirm": {
+        this.signedInOnly();
+        if (body.token !== FAKE_CLOUD_CODES.emailConfirm)
+          throw new CloudError(400, "invalid_token", "That link has expired or was already used.");
+        this.account.email = this.account.pendingEmail ?? "ada@example.com";
+        return { email: this.account.email };
+      }
+      case "POST /v1/auth/totp/setup":
+        this.signedInOnly();
+        this.proved(body);
+        return {
+          secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+          uri: "otpauth://totp/Raptr:ada%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Raptr",
+        };
+      case "POST /v1/auth/totp/enable": {
+        this.signedInOnly();
+        this.checkCode(body.code, false);
+        const first = !this.twoFactor();
+        this.account.totp = true;
+        if (first) this.account.recoveryLeft = 10;
+        return { recovery_codes: first ? FAKE_RECOVERY : null };
+      }
+      case "POST /v1/auth/recovery-codes":
+        this.signedInOnly();
+        this.proved(body);
+        this.account.recoveryLeft = 10;
+        return { recovery_codes: FAKE_RECOVERY };
+      case "DELETE /v1/auth/totp":
+        this.signedInOnly();
+        this.proved(body, true);
+        this.account.totp = false;
+        if (!this.twoFactor()) this.account.recoveryLeft = 0;
+        return { ok: true, two_factor: this.twoFactor() };
+      case "POST /v1/auth/passkeys": {
+        this.signedInOnly();
+        const first = !this.twoFactor();
+        const added = {
+          id: `pk${this.account.passkeys.length + 1}`,
+          name: String(body.name ?? "Passkey"),
+          created_at: now(),
+          last_used_at: null,
+        };
+        this.account.passkeys.push(added);
+        if (first) this.account.recoveryLeft = 10;
+        return { id: added.id, name: added.name, recovery_codes: first ? FAKE_RECOVERY : null };
       }
       case "POST /v1/auth/logout":
         this.signedInOnly();
@@ -268,13 +430,16 @@ export class FakeCloud implements CloudApi {
       case "GET /v1/me": {
         this.signedInOnly();
         const personal = this.teams.personalOrg();
+        const a = this.account;
         return {
-          user: { id: "usr_fakeada", name: "Ada", email: null, created_at: now() - 86_400 },
+          user: { id: "usr_fakeada", name: "Ada", email: a.email, created_at: now() - 86_400 },
           org: { id: personal.id, name: personal.name, role: "owner" },
           device_id: "dev_fakethisbrowser",
-          passkeys: [
-            { id: "pk1", name: "iCloud Keychain", created_at: now(), last_used_at: now() },
-          ],
+          passkeys: a.passkeys,
+          identities: a.identities,
+          totp: a.totp,
+          two_factor: this.twoFactor(),
+          recovery_codes_left: a.recoveryLeft,
         };
       }
       case "GET /v1/devices":
@@ -328,6 +493,43 @@ export class FakeCloud implements CloudApi {
           expires_in: 600,
           interval: 5,
         };
+    }
+    const start = /^POST \/v1\/auth\/oauth\/(github|google|discord)\/start$/.exec(route);
+    if (start) {
+      const provider = start[1] as CloudProvider;
+      // No provider to visit: straight back to the app, as the callback would send you.
+      if (body.intent === "link") {
+        this.signedInOnly();
+        this.proved(body);
+        if (!this.account.identities.some((i) => i.provider === provider))
+          this.account.identities.push({
+            provider,
+            email: null,
+            created_at: now(),
+            last_used_at: null,
+          });
+        return { url: `#/signin?linked=${provider}` };
+      }
+      this.signedIn = true;
+      return { url: "#/signin?done=1" };
+    }
+    const unlink = /^DELETE \/v1\/auth\/identities\/([^/]+)$/.exec(route);
+    if (unlink) {
+      this.signedInOnly();
+      this.proved(body);
+      this.account.identities = this.account.identities.filter((i) => i.provider !== unlink[1]);
+      return { ok: true };
+    }
+    const unpasskey = /^DELETE \/v1\/auth\/passkeys\/([^/]+)$/.exec(route);
+    if (unpasskey) {
+      this.signedInOnly();
+      const a = this.account;
+      const last = a.passkeys.length === 1 && !a.totp;
+      // Any passkey: a passkey means 2FA is on.
+      this.proved(body, true);
+      a.passkeys = a.passkeys.filter((p) => p.id !== unpasskey[1]);
+      if (last) a.recoveryLeft = 0;
+      return { ok: true, two_factor: !last };
     }
     const dev = /^DELETE \/v1\/devices\/([^/]+)$/.exec(route);
     if (dev) {

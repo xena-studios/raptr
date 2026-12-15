@@ -1,5 +1,6 @@
 // The web app's own pages (app.raptr.dev): its home (the account's machines, or signing
-// in), the sign-in page, `/pair?code=` (a machine's pairing code, from its QR or link),
+// in), the sign-in page (and where GitHub, Google, Discord and emailed links come back
+// to, with the second step when 2FA is on), `/pair?code=` (a machine's pairing code, from its QR or link),
 // `/device?code=` (approving a desktop app's sign-in) and `/invite/<token>` (joining
 // someone's organisation). They work in the desktop app too, where /pair and /device are
 // reached from Settings instead.
@@ -7,14 +8,26 @@ import { isUsable, type OrgRole, toCloudError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Cloud, Plus, Server, Users } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ClaimCodeForm, DeviceApproval, SignIn } from "@/components/cloud";
 import { Failed, Loading } from "@/components/empty";
 import { connectionText, MachineDot, openAddMachine } from "@/components/machines";
 import { ScreenHeader } from "@/components/page";
+import { SecondStepForm, signInErrorText } from "@/components/sign-in-methods";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { usePerm } from "@/lib/caller";
-import { cloudQ, useCloudMachines, useCloudMe } from "@/lib/cloud";
+import {
+  cloudQ,
+  confirmEmail,
+  emailLinkInfo,
+  finishRedirectSignIn,
+  heldEmailLink,
+  openSignInLink,
+  PROVIDER_LABEL,
+  useCloudMachines,
+  useCloudMe,
+} from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { isUp } from "@/lib/format";
@@ -58,8 +71,41 @@ function SignedIn({ why, children }: { why: string; children: ReactNode }) {
   return children;
 }
 
+/** `/signin`: the sign-in screen, and where a provider sends the browser back: `?done=1`
+ *  (signed in), `?mfa=<flow>` (the second step), `?linked=<provider>` (connected, from
+ *  Settings) or `?error=<code>`. */
 export function SignInPage() {
+  const search = useSearch({ from: "/signin" });
+  const navigate = useNavigate();
   const me = useCloudMe();
+  const said = useRef(false);
+  useEffect(() => {
+    if (search.done) void finishRedirectSignIn().then(() => navigate({ to: "/", replace: true }));
+  }, [search.done, navigate]);
+  // Connecting a provider (or failing to) started in Settings: say so, and go back there.
+  const fromSettings = Boolean(me && (search.linked || search.error));
+  useEffect(() => {
+    if (!fromSettings || said.current) return;
+    said.current = true;
+    const label = PROVIDER_LABEL[search.linked as keyof typeof PROVIDER_LABEL];
+    if (search.linked) toast.success(`Connected ${label ?? search.linked}`);
+    else toast.error("Couldn't connect it", signInErrorText(search.error ?? ""));
+    void navigate({ to: "/", search: { settings: "cloud" }, replace: true });
+  }, [fromSettings, search.linked, search.error, navigate]);
+  if (search.mfa && !me)
+    return (
+      <Page title="One more step">
+        <p className="text-sm text-muted-foreground">
+          Your account has two-factor authentication on. Finish signing in with your passkey or a
+          code.
+        </p>
+        <SecondStepForm
+          flowId={search.mfa}
+          onDone={() => void navigate({ to: "/", replace: true })}
+        />
+      </Page>
+    );
+  if (search.done || fromSettings) return <Loading />;
   if (me) return <Navigate to="/" replace />;
   return (
     <Page title="Sign in to Raptr Cloud">
@@ -67,7 +113,120 @@ export function SignInPage() {
         Your servers, from any browser or your phone. Machines connect out to Raptr Cloud, and
         everything between you and them is end-to-end encrypted.
       </p>
+      {search.error && (
+        <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
+          {signInErrorText(search.error)}
+        </p>
+      )}
       <SignIn />
+    </Page>
+  );
+}
+
+/** `/signin/email`: an emailed link, to sign in or to confirm a new email address (its
+ *  token was taken out of the address at startup). Opening it never uses it: mail
+ *  scanners open links, and some run scripts. The page says what the link is for, and only
+ *  the button posts the token. */
+export function EmailLinkPage() {
+  const [link] = useState(heldEmailLink);
+  const navigate = useNavigate();
+  const [state, setState] = useState<"ready" | "working" | "confirmed" | "failed">("ready");
+  const [error, setError] = useState("");
+  const token = link?.token;
+  // Asked once, and kept out of ["cloud"]: signing in refreshes those, and the link is used
+  // up by then.
+  const info = useQuery(
+    {
+      queryKey: ["email-link", token],
+      queryFn: () => emailLinkInfo(token as string),
+      enabled: Boolean(token),
+      retry: false,
+      staleTime: Number.POSITIVE_INFINITY,
+    },
+    queryClient,
+  );
+  const fail = (e: unknown) => {
+    setState("failed");
+    setError(message(e));
+  };
+  const signIn = () => {
+    if (!token) return;
+    setState("working");
+    openSignInLink(token).then(
+      (r) =>
+        navigate(
+          r ? { to: "/signin", search: { mfa: r.mfa }, replace: true } : { to: "/", replace: true },
+        ),
+      fail,
+    );
+  };
+  const confirm = () => {
+    if (!token) return;
+    setState("working");
+    confirmEmail(token).then(() => setState("confirmed"), fail);
+  };
+  if (!link)
+    return (
+      <Page title="Email link">
+        <p role="alert" className="rounded-lg border bg-card p-4 text-sm">
+          This link is incomplete or was opened already. Open it again from the email, or ask for a
+          new one.
+        </p>
+      </Page>
+    );
+  const title = link.kind === "token" ? "Sign in to Raptr Cloud" : "Confirm your new email";
+  if (state === "failed" || info.isError)
+    return (
+      <Page title={title}>
+        <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
+          {error || message(info.error)}
+        </p>
+        <Link to="/signin" className={cn(buttonVariants({ size: "sm" }), "self-start")}>
+          Back to sign in
+        </Link>
+      </Page>
+    );
+  if (!info.data)
+    return (
+      <Page title={title}>
+        <Loading />
+      </Page>
+    );
+  const email = info.data.email;
+  if (link.kind === "confirm")
+    return (
+      <Page title={title}>
+        {state === "confirmed" ? (
+          <div role="status" className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
+            <p className="font-medium">Your email is confirmed.</p>
+            <p className="text-muted-foreground">
+              Sign-in links go to {email} now, and it gets you back in if you lose your passkeys.
+            </p>
+            <Link to="/" className={cn(buttonVariants({ size: "sm" }), "self-start")}>
+              Go to your machines
+            </Link>
+          </div>
+        ) : (
+          <SignedIn why="Sign in to the account this email is for, then confirm it.">
+            <p className="text-sm">
+              Make <span className="font-medium">{email}</span> the email for your Raptr Cloud
+              account?
+            </p>
+            <Button className="self-start" disabled={state === "working"} onClick={confirm}>
+              {state === "working" ? "Confirming…" : "Confirm new email"}
+            </Button>
+          </SignedIn>
+        )}
+      </Page>
+    );
+  return (
+    <Page title={title}>
+      <p className="text-sm">
+        Sign in as <span className="font-medium">{email}</span>?
+      </p>
+      <Button className="self-start" disabled={state === "working"} onClick={signIn}>
+        {state === "working" ? "Signing in…" : `Sign in as ${email}`}
+      </Button>
     </Page>
   );
 }
@@ -185,7 +344,7 @@ export function InvitePage() {
       ) : me === null ? (
         <>
           <p className="text-sm text-muted-foreground">
-            Sign in to Raptr Cloud, or make an account with a passkey, to join.
+            Sign in to Raptr Cloud, or make an account with your email, to join.
           </p>
           <SignIn />
         </>

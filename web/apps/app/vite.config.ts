@@ -16,7 +16,7 @@ const version: string = JSON.parse(
  * The web app for app.raptr.dev (`build:web`, `--mode web`): its strict CSP (scripts from
  * itself only; connections to the Raptr Cloud origin only), the PWA's manifest and
  * shell-only service worker, `_headers` for the static host, and copies of index.html at
- * /pair, /device and /signin so links from outside load on any static host, and as
+ * /pair, /device, /signin and /signin/email so links from outside load on any static host, and as
  * 404.html for /invite/<token> (hosts that serve it for unknown paths; Cloudflare's
  * single-page fallback serves index.html anyway).
  */
@@ -94,7 +94,7 @@ function webApp(cloudUrl: string): Plugin {
       );
       const index = bundle["index.html"];
       if (index && index.type === "asset")
-        for (const page of ["pair", "device", "signin"])
+        for (const page of ["pair", "device", "signin", "signin/email"])
           emit(`${page}/index.html`, String(index.source));
       if (index && index.type === "asset") emit("404.html", String(index.source));
     },
@@ -103,7 +103,7 @@ function webApp(cloudUrl: string): Plugin {
 
 export default defineConfig(({ mode }) => {
   const web = mode === "web";
-  const cloudUrl = process.env.VITE_RAPTR_CLOUD_URL || "https://api.raptr.dev";
+  const cloudUrl = process.env.VITE_RAPTR_CLOUD_URL || "https://cloud.raptr.dev";
   return {
     plugins: [
       react(),

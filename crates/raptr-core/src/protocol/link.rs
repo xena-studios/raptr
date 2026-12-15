@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinkStart {
-    /// The Cloud to link to; default https://api.raptr.dev (or RAPTR_CLOUD_URL).
+    /// The Cloud to link to; default https://cloud.raptr.dev (or RAPTR_CLOUD_URL).
     #[serde(default)]
     pub cloud_url: Option<String>,
     /// The machine's name in Raptr Cloud; default its host name.

@@ -29,7 +29,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use crate::engine::RpcFailure;
 use crate::remote::{Backoff, ConnState, Remote, Remotes};
 
-pub const DEFAULT_URL: &str = "https://api.raptr.dev";
+pub const DEFAULT_URL: &str = "https://cloud.raptr.dev";
 const FILE: &str = "cloud.toml";
 /// A WebSocket message, at most (the relay's limit).
 const MAX_FRAME: usize = 1024 * 1024;
@@ -1052,8 +1052,8 @@ mod tests {
     #[test]
     fn session_urls() {
         assert_eq!(
-            session_url("https://api.raptr.dev", "mch_abc").unwrap(),
-            "wss://api.raptr.dev/v1/machines/mch_abc/session"
+            session_url("https://cloud.raptr.dev", "mch_abc").unwrap(),
+            "wss://cloud.raptr.dev/v1/machines/mch_abc/session"
         );
         assert_eq!(
             session_url("http://localhost:8787", "mch_x/../y").unwrap(),

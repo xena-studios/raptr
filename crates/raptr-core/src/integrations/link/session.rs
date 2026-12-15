@@ -637,8 +637,8 @@ mod tests {
     #[test]
     fn session_urls_and_endings_read_well() {
         assert_eq!(
-            session_url("https://api.raptr.dev", "mch_1").unwrap(),
-            "wss://api.raptr.dev/v1/machines/mch_1/session"
+            session_url("https://cloud.raptr.dev", "mch_1").unwrap(),
+            "wss://cloud.raptr.dev/v1/machines/mch_1/session"
         );
         assert_eq!(
             session_url("http://127.0.0.1:8787", "mch/../x").unwrap(),

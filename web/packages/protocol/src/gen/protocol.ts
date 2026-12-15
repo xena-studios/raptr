@@ -9454,7 +9454,7 @@ export interface LinkStatusResult {
  */
 export interface LinkStartParams {
   /**
-   * The Cloud to link to; default https://api.raptr.dev (or RAPTR_CLOUD_URL).
+   * The Cloud to link to; default https://cloud.raptr.dev (or RAPTR_CLOUD_URL).
    */
   cloud_url?: string | null;
   /**

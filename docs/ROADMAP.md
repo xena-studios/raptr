@@ -50,7 +50,7 @@ crates/
 web/                 pnpm workspace
   apps/app/          the React app (desktop now; web and phone in release 2)
   apps/site/         raptr.dev (Astro + Starlight)
-  apps/cloud/        Raptr Cloud, api.raptr.dev (release 2; a placeholder for now)
+  apps/cloud/        Raptr Cloud, cloud.raptr.dev (release 2; a placeholder for now)
   packages/protocol/ generated types, the typed client, transports (tauri, fake)
   packages/tokens/   design tokens → CSS variables and the Tailwind theme
 eggs/               every kind of server: <category>/<name>/{egg.yaml, install.sh, icon.png}

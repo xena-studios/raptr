@@ -20655,7 +20655,7 @@
         "additionalProperties": false,
         "properties": {
           "cloud_url": {
-            "description": "The Cloud to link to; default https://api.raptr.dev (or RAPTR_CLOUD_URL).",
+            "description": "The Cloud to link to; default https://cloud.raptr.dev (or RAPTR_CLOUD_URL).",
             "type": [
               "string",
               "null"

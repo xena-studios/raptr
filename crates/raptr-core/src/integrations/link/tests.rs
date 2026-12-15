@@ -334,16 +334,16 @@ fn base64url_is_strict() {
 #[test]
 fn cloud_urls() {
     assert_eq!(
-        cloud_url(" https://api.raptr.dev/ ").unwrap(),
-        "https://api.raptr.dev"
+        cloud_url(" https://cloud.raptr.dev/ ").unwrap(),
+        "https://cloud.raptr.dev"
     );
     assert_eq!(
         cloud_url("http://127.0.0.1:8787").unwrap(),
         "http://127.0.0.1:8787"
     );
     assert_eq!(cloud_url("http://[::1]:8787").unwrap(), "http://[::1]:8787");
-    assert!(cloud_url("http://api.raptr.dev").is_err(), "plain http");
-    assert!(cloud_url("api.raptr.dev").is_err());
+    assert!(cloud_url("http://cloud.raptr.dev").is_err(), "plain http");
+    assert!(cloud_url("cloud.raptr.dev").is_err());
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn only_a_cloud_on_this_computer_is_loopback() {
     assert!(is_loopback("http://127.0.0.1:8787"));
     assert!(is_loopback("http://localhost:8787"));
     assert!(is_loopback("http://[::1]:8787"));
-    assert!(!is_loopback("https://api.raptr.dev"));
+    assert!(!is_loopback("https://cloud.raptr.dev"));
     assert!(!is_loopback("https://localhost.example.com"));
     assert!(!is_loopback("https://127.0.0.1.nip.io"));
 }
@@ -363,8 +363,8 @@ fn link_toml_is_private_and_round_trips() {
     assert!(file::load(&paths).unwrap().is_none());
     let key = file::new_machine_key();
     let link = file::LinkFile {
-        cloud_url: "https://api.raptr.dev".into(),
-        issuer: "https://api.raptr.dev".into(),
+        cloud_url: "https://cloud.raptr.dev".into(),
+        issuer: "https://cloud.raptr.dev".into(),
         machine_id: "mch_1".into(),
         org_id: "org_1".into(),
         cloud_public_key: b64e(file::new_machine_key().verifying_key().as_bytes()),

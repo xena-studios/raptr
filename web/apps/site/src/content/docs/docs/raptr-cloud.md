@@ -1,6 +1,6 @@
 ---
 title: Raptr Cloud
-description: Reach your machines from any browser or your phone, with no ports to open. Sign in with a passkey, link a machine with a code, and everything between you and it is end-to-end encrypted.
+description: Reach your machines from any browser or your phone, with no ports to open. Sign in with your email, link a machine with a code, and everything between you and it is end-to-end encrypted.
 ---
 
 Raptr Cloud lets you manage your servers from anywhere: the web app at
@@ -13,12 +13,18 @@ without an account at all (see [Your servers on another machine](/docs/other-mac
 
 ## Signing in
 
-Raptr Cloud has no passwords. You sign in with a **passkey**: your fingerprint, face or
-device PIN, kept by your browser or password manager.
+Raptr Cloud has no passwords. Your account is your **email**.
 
-- **In a browser or on your phone:** open [app.raptr.dev](https://app.raptr.dev) and choose
-  **Make an account** (the first time) or **Sign in with a passkey**. Raptr asks your
-  device to check it's you (fingerprint, face or PIN) every time.
+- **In a browser or on your phone:** open [app.raptr.dev](https://app.raptr.dev), type your
+  email and choose **Continue with email**. We email you a link; open it and you're in.
+  The first time, the link makes your account. Where a Raptr Cloud offers them, you can
+  also **Continue with GitHub**, **Google** or **Discord** (with a verified email there:
+  it signs in to the account with that address, or makes one).
+- **Two-factor authentication:** in **Settings → Raptr Cloud → Security**, add a
+  **passkey** (your fingerprint, face or device PIN) or an **authenticator app**, and save
+  the recovery codes shown once. Signing in with an email link, GitHub, Google or Discord
+  then finishes with your passkey, a code from the app, or a recovery code. A passkey
+  also signs you in on its own: **Sign in with a passkey**.
 - **In the Raptr app:** open **Settings → Raptr Cloud** and click **Sign in with your
   browser**. Your browser opens and shows a code; check it matches the one in the app, and
   approve: type the code your app shows (Raptr never fills it in from a link), check the
@@ -84,8 +90,10 @@ forwards sealed messages.
   on a machine. It can't pretend to be a machine you've connected to before either: your
   device remembers each machine's key and refuses a different one.
 - **It can see** who connects to which machine and when, how much is sent, and your
-  account: your name, email if you gave one, your devices' names, and your passkeys'
-  public keys (never anything that would let it sign in as you).
+  account: your name, email if you gave one, your devices' names, your passkeys' public
+  keys, which GitHub, Google or Discord accounts you connected, and your authenticator
+  secret, sealed (never your passwords anywhere, or anything that would let it sign in as
+  you on its own).
 - **What you trust it with:** Raptr Cloud signs the short-lived passes (10 minutes) that
   machines accept. A Raptr Cloud that turned hostile could sign a pass for a device of its
   own, and your machine would accept it. Encryption protects you from a relay that's

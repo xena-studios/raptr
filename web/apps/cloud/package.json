@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Raptr Cloud (api.raptr.dev): accounts, pairing and the remote-access relay.",
+  "description": "Raptr Cloud (cloud.raptr.dev): accounts, pairing and the remote-access relay.",
   "scripts": {
     "dev": "wrangler dev",
     "build": "wrangler deploy --dry-run --outdir dist",

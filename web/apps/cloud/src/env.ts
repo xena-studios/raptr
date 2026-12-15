@@ -5,13 +5,36 @@ export interface Env {
   MACHINE: DurableObjectNamespace<MachineRelay>;
   /** The Ed25519 signing key: a private JWK or PKCS#8 (a Worker secret). */
   LINK_SIGNING_KEY: string;
-  /** This service's public URL, the `iss` of every token (https://api.raptr.dev). */
+  /** This service's public URL, the `iss` of every token (https://cloud.raptr.dev). */
   CLOUD_URL: string;
   /** The web app's origin(s), comma-separated (https://app.raptr.dev): CORS and passkeys. */
   APP_ORIGIN: string;
   /** The passkey relying party id (raptr.dev). */
   RP_ID: string;
   RP_NAME: string;
+  // Optional sign-in providers: each is off until its settings are there
+  // (docs/link-protocol.md, "Deploying"). OAuth callbacks are
+  // `${CLOUD_URL}/v1/auth/oauth/<provider>/callback`.
+  /** A GitHub OAuth app's client id (a var) and secret (a secret). */
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
+  /** A Google OAuth client (web application) id and secret. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  /** A Discord application's OAuth2 client id and secret. */
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  /** Resend's API key (a secret). Accounts are email-based: without a sender, email
+   *  sign-in answers 503 `email_not_configured`. */
+  RESEND_API_KEY?: string;
+  /** Who emails come from, like `Raptr Cloud <notifications@cloud.raptr.dev>` (a subdomain
+   *  verified at Resend, with open and click tracking off). */
+  EMAIL_FROM?: string;
+  /** Where replies go: a monitored address (support@raptr.dev), never a no-reply one. */
+  EMAIL_REPLY_TO?: string;
+  /** "1": write emails to the log instead of sending them (tests, local development; a
+   *  loopback CLOUD_URL without a sender does the same). */
+  EMAIL_DEV_LOG?: string;
 }
 
 export interface Principal {

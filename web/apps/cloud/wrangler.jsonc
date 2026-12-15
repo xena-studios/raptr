@@ -1,4 +1,4 @@
-// Raptr Cloud's Worker. Self-hosting: change the vars and routes to your own domains, create
+// Raptr Cloud's Worker. Self-hosting: change the vars to your own domains, create
 // your own D1 database and put its id below, and set the LINK_SIGNING_KEY secret
 // (docs/link-protocol.md, "Deploying").
 {
@@ -9,20 +9,30 @@
   "workers_dev": false,
   "preview_urls": false,
   "send_metrics": false,
-  "routes": [{ "pattern": "api.raptr.dev", "custom_domain": true }],
+  // cloud.raptr.dev is attached to this Worker by hand (Workers → raptr-cloud → Domains), not
+  // here: the deploy token has no DNS rights.
   "vars": {
-    "CLOUD_URL": "https://api.raptr.dev",
+    "CLOUD_URL": "https://cloud.raptr.dev",
     "APP_ORIGIN": "https://app.raptr.dev",
     "RP_ID": "raptr.dev",
-    "RP_NAME": "Raptr"
+    "RP_NAME": "Raptr",
+    // Accounts are email-based: sign-in links are sent from here through Resend, with
+    // RESEND_API_KEY as a secret (without it, email sign-in answers 503). Replies go to
+    // EMAIL_REPLY_TO, a monitored address.
+    "EMAIL_FROM": "Raptr Cloud <notifications@cloud.raptr.dev>",
+    "EMAIL_REPLY_TO": "support@raptr.dev"
+    // Optional providers, each off until set (docs/link-protocol.md, "Deploying"):
+    // "GITHUB_CLIENT_ID", "GOOGLE_CLIENT_ID", "DISCORD_CLIENT_ID" here or as secrets, with
+    // GITHUB_CLIENT_SECRET, GOOGLE_CLIENT_SECRET and DISCORD_CLIENT_SECRET as secrets
+    // (callback: https://cloud.raptr.dev/v1/auth/oauth/<github|google|discord>/callback).
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "raptr-cloud",
-      // Replace with the id `wrangler d1 create raptr-cloud` prints. The deploy workflow
-      // refuses to run while this is still the placeholder.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // Raptr Cloud's production database. Self-hosters put the id `wrangler d1 create
+      // raptr-cloud` prints for their own here.
+      "database_id": "13668b19-be9d-4ba8-84f2-3fe7cabc3d78",
       "migrations_dir": "migrations"
     }
   ],
