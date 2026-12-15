@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { idempotencyKey, sendEmail, shortEmail } from "../src/email.ts";
 import type { Env } from "../src/env.ts";
 import { fromBase32, hotp, stepAt } from "../src/totp.ts";
-import { Api, signUp, type User } from "./helpers/api.ts";
+import { Api, proof, signUp, type User } from "./helpers/api.ts";
 import { lastEmail, lastLink, sent } from "./helpers/mailbox.ts";
 import { Passkey } from "./helpers/passkey.ts";
 import { exchanges, installProviders, oauth, setExchangeFailing } from "./helpers/providers.ts";
@@ -62,8 +62,8 @@ const codeAt = async (secret: string, offset: number) =>
 
 /** Sets up the authenticator app on a signed-in account; its secret, and the recovery codes
  *  if it was the first second factor (else null). */
-async function enableTotp(api: Api) {
-  const setup = await api.post("/v1/auth/totp/setup");
+async function enableTotp(api: Api, check: object = {}) {
+  const setup = await api.post("/v1/auth/totp/setup", check);
   expect(setup.status).toBe(200);
   const secret = setup.body.secret as string;
   const enabled = await api.post("/v1/auth/totp/enable", { code: await codeAt(secret, 0) });
@@ -134,7 +134,7 @@ describe("sign-in methods and the sender", () => {
       expect(calls[0]?.headers.get("authorization")).toBe("Bearer re_k");
       expect(calls[0]?.body).toEqual({
         from: "Raptr <notifications@raptr.dev>",
-        to: "a@example.com",
+        to: ["a@example.com"],
         subject: "Hi",
         text: "t",
         html: "<p>t</p>",
@@ -540,7 +540,12 @@ describe("OAuth", () => {
     expect((await later.get("/v1/me")).body.user.id).toBe(ada.userId);
     // Bob can't take it.
     const bob = await signUp("Bob");
-    const taken = await oauth(bob.api, "discord", { subject: sub }, { intent: "link" });
+    const taken = await oauth(
+      bob.api,
+      "discord",
+      { subject: sub },
+      { intent: "link", check: await proof(bob) },
+    );
     expect(Object.fromEntries(taken.query)).toEqual({ error: "identity_in_use" });
     // A second Discord account on Ada's: disconnect the first one first.
     const second = await oauth(ada.api, "discord", { subject: subject() }, { intent: "link" });
@@ -548,7 +553,7 @@ describe("OAuth", () => {
     // Connecting needs a person signed in.
     const anon = await new Api().post("/v1/auth/oauth/discord/start", { intent: "link" });
     expect(anon.status).toBe(401);
-    // Disconnecting is always fine: the email is a way in.
+    // Disconnecting is fine (the email is a way in); without 2FA, no check.
     expect((await ada.api.del("/v1/auth/identities/discord")).status).toBe(200);
     expect((await ada.api.del("/v1/auth/identities/discord")).status).toBe(404);
     expect((await ada.api.get("/v1/me")).body.identities).toEqual([]);
@@ -608,7 +613,7 @@ describe("two-factor authentication", () => {
     expect(spent.body.error).toBe("mfa_expired");
 
     const sub = subject();
-    await oauth(api, "github", { subject: sub }, { intent: "link" });
+    await oauth(api, "github", { subject: sub }, { intent: "link", check: { code: codes?.[0] } });
     const viaGithub = await oauth(new Api(), "github", { subject: sub, email });
     expect(viaGithub.query.get("mfa")).toMatch(/^mfa_/);
   });
@@ -640,7 +645,7 @@ describe("two-factor authentication", () => {
   it("makes recovery codes only with the first factor, and takes each once", async () => {
     const ada = await signUp("Ada");
     expect(ada.recoveryCodes).toHaveLength(10);
-    const { codes } = await enableTotp(ada.api);
+    const { codes } = await enableTotp(ada.api, await proof(ada));
     expect(codes).toBeNull();
     const first = await secondStep(ada.email);
     const code = (ada.recoveryCodes[3] as string).toUpperCase().replace(/-/g, " ");
@@ -669,7 +674,7 @@ describe("two-factor authentication", () => {
 
   it("isn't asked of a passkey sign-in", async () => {
     const ada = await signUp("Ada");
-    await enableTotp(ada.api);
+    await enableTotp(ada.api, await proof(ada));
     const api = new Api();
     const opts = await api.post("/v1/auth/login/options");
     const res = await api.post("/v1/auth/login/verify", {
@@ -712,7 +717,7 @@ describe("two-factor authentication", () => {
 
   it("keeps 2FA on while a passkey stays", async () => {
     const ada = await signUp("Ada");
-    const { secret } = await enableTotp(ada.api);
+    const { secret } = await enableTotp(ada.api, await proof(ada));
     tick(30);
     const off = await ada.api.del("/v1/auth/totp", { code: await codeAt(secret, 0) });
     expect(off.body).toEqual({ ok: true, two_factor: true });

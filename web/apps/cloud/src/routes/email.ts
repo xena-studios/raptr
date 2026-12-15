@@ -27,6 +27,7 @@ import {
   hashSecret,
   ipBucket,
   LIMITS,
+  mailboxKey,
   newId,
   newSecret,
   now,
@@ -35,7 +36,6 @@ import {
   reqStr,
   str,
 } from "../util.ts";
-import { checkDeviceKey } from "./devices.ts";
 
 const LINK_TTL = 900;
 const EXPIRES = "This link works once and expires in 15 minutes.";
@@ -44,7 +44,6 @@ interface EmailFlow {
   email: string;
   name: string | null;
   origin: string;
-  device: ReturnType<typeof deviceFields>;
 }
 
 function needEmail(env: Env): void {
@@ -69,9 +68,10 @@ const badLink = () =>
     "That link has expired or was already used. Ask for a new one.",
   );
 
-/** Counts one email to `email`, wherever it's asked from (a hash: no address in the table). */
+/** Counts one email to `email`'s mailbox (`a+tag@x.y` counts as `a@x.y`), wherever it's
+ *  asked from (a hash: no address in the table). */
 async function limitTarget(env: Env, email: string): Promise<void> {
-  await rateLimit(env, LIMITS.emailTarget, await hashSecret(`email:${email}`));
+  await rateLimit(env, LIMITS.emailTarget, await hashSecret(`email:${mailboxKey(email)}`));
 }
 
 export const emailRoutes = new Hono<AppEnv>();
@@ -83,16 +83,14 @@ emailRoutes.post("/email/start", async (c) => {
   const body = await readBody(c);
   const email = emailOf(body);
   await limitTarget(c.env, email);
-  const device = deviceFields(body);
-  if (device.publicKey) await checkDeviceKey(device.publicKey);
   const origin = appOrigin(c, body);
   const token = newSecret();
   const id = await hashSecret(token);
+  // No device here: the browser that opens the link says what it is, in `verify`.
   const data: EmailFlow = {
     email,
     name: str(body, "name", { max: 100, optional: true })?.trim() || null,
     origin,
-    device,
   };
   await saveFlow(c, { id, purpose: "email", data, ttl: LINK_TTL });
   await sendEmail(
@@ -134,9 +132,9 @@ emailRoutes.post("/email/verify", async (c) => {
   const flow = await takeFlow(c, await hashSecret(reqStr(body, "token", 100)), "email");
   if (!flow) throw badLink();
   const f = JSON.parse(flow.data ?? "{}") as EmailFlow;
-  // The browser that opened the link is the one signing in.
-  const sent = deviceFields(body);
-  const device = body.device === undefined ? { ...f.device, id: sent.id } : sent;
+  // The browser that opened the link is the one signing in: its own device fields, or a
+  // plain "Web browser" with no key, never what was sent with `start`.
+  const device = deviceFields(body);
   const existing = await userByEmail(c, f.email);
   if (existing) return c.json(await finishSignIn(c, { userId: existing, method: "email", device }));
   const userId = newId("usr");

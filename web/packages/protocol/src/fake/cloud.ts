@@ -317,8 +317,12 @@ export class FakeCloud implements CloudApi {
     if (team !== undefined) return team;
     const route = `${method} ${path.split("?")[0]}`;
     switch (route) {
-      case "POST /v1/auth/login/options":
       case "POST /v1/auth/passkeys/options":
+        // Adding a factor with 2FA on takes a fresh check with one the account has.
+        this.signedInOnly();
+        this.proved(body);
+        return { flow_id: "flow_fake", options: { challenge: "fake", fake: true } };
+      case "POST /v1/auth/login/options":
       case "POST /v1/auth/reauth/options":
         return { flow_id: "flow_fake", options: { challenge: "fake", fake: true } };
       case "POST /v1/auth/login/verify": {
@@ -382,6 +386,7 @@ export class FakeCloud implements CloudApi {
       }
       case "POST /v1/auth/totp/setup":
         this.signedInOnly();
+        this.proved(body);
         return {
           secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
           uri: "otpauth://totp/Raptr:ada%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Raptr",
@@ -495,6 +500,7 @@ export class FakeCloud implements CloudApi {
       // No provider to visit: straight back to the app, as the callback would send you.
       if (body.intent === "link") {
         this.signedInOnly();
+        this.proved(body);
         if (!this.account.identities.some((i) => i.provider === provider))
           this.account.identities.push({
             provider,
@@ -510,6 +516,7 @@ export class FakeCloud implements CloudApi {
     const unlink = /^DELETE \/v1\/auth\/identities\/([^/]+)$/.exec(route);
     if (unlink) {
       this.signedInOnly();
+      this.proved(body);
       this.account.identities = this.account.identities.filter((i) => i.provider !== unlink[1]);
       return { ok: true };
     }
@@ -518,7 +525,8 @@ export class FakeCloud implements CloudApi {
       this.signedInOnly();
       const a = this.account;
       const last = a.passkeys.length === 1 && !a.totp;
-      if (last) this.proved(body, true);
+      // Any passkey: a passkey means 2FA is on.
+      this.proved(body, true);
       a.passkeys = a.passkeys.filter((p) => p.id !== unpasskey[1]);
       if (last) a.recoveryLeft = 0;
       return { ok: true, two_factor: !last };

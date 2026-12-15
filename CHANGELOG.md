@@ -32,6 +32,8 @@ notes](docs/releases/v0.1.0.md).
 - **Raptr Cloud accounts:** email-based (sign in with an emailed link, or GitHub, Google
   or Discord where a Cloud sets them up), with optional two-factor authentication by
   passkey or authenticator app and recovery codes; a passkey also signs in on its own.
+  With 2FA on, every change to the ways in takes a fresh check with a factor you already
+  have, and each change is emailed to you.
   Raptr Cloud lives at cloud.raptr.dev. Its emails come from
   notifications@cloud.raptr.dev with replies to support@raptr.dev, in plain text and HTML,
   and opening a link only asks: a button signs in or confirms, so mail scanners can't use

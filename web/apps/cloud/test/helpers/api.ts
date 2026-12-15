@@ -104,9 +104,10 @@ export async function signUp(name = "Ada", opts: { passkey?: boolean } = {}): Pr
   const deviceKey = await generateP256();
   const email = `${name.toLowerCase().replace(/\W/g, "")}${++people}@example.com`;
   const device = { name: `${name}'s browser`, public_key: await rawPublic(deviceKey.publicKey) };
-  const start = await api.post("/v1/auth/email/start", { email, name, device });
+  const start = await api.post("/v1/auth/email/start", { email, name });
   if (start.status !== 200) throw new Error(`email/start: ${JSON.stringify(start.body)}`);
-  const verify = await api.post("/v1/auth/email/verify", { token: lastLink(email).token });
+  // The browser opening the link says what it is (and its key).
+  const verify = await api.post("/v1/auth/email/verify", { token: lastLink(email).token, device });
   if (verify.status !== 200) throw new Error(`email/verify: ${JSON.stringify(verify.body)}`);
   const passkey = await Passkey.create();
   let recoveryCodes: string[] = [];
@@ -122,9 +123,30 @@ export async function signUp(name = "Ada", opts: { passkey?: boolean } = {}): Pr
   };
 }
 
-/** Adds `passkey` to the signed-in account; the recovery codes if it was the first factor. */
-export async function addPasskey(api: Api, passkey: Passkey, name = "Passkey"): Promise<string[]> {
-  const opts = await api.post("/v1/auth/passkeys/options");
+/** A fresh check with `passkey` (`user`'s): the body part a sensitive change takes. */
+export async function withPasskey(api: Api, passkey: Passkey, userId: string) {
+  const re = await api.post("/v1/auth/reauth/options");
+  if (re.status !== 200) throw new Error(`reauth/options: ${JSON.stringify(re.body)}`);
+  return {
+    passkey: {
+      flow_id: re.body.flow_id,
+      response: await passkey.authenticate(re.body.options, userId),
+    },
+  };
+}
+
+/** A fresh check with `user`'s own passkey. */
+export const proof = (user: User) => withPasskey(user.api, user.passkey, user.userId);
+
+/** Adds `passkey` to the signed-in account; the recovery codes if it was the first factor.
+ *  With 2FA on, `check` is the fresh check (`proof(user)`, or `{ code }`). */
+export async function addPasskey(
+  api: Api,
+  passkey: Passkey,
+  name = "Passkey",
+  check: object = {},
+): Promise<string[]> {
+  const opts = await api.post("/v1/auth/passkeys/options", check);
   if (opts.status !== 200) throw new Error(`passkeys/options: ${JSON.stringify(opts.body)}`);
   const added = await api.post("/v1/auth/passkeys", {
     flow_id: opts.body.flow_id,

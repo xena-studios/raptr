@@ -5,7 +5,10 @@
 //
 // A provider sign-in needs a verified email from the provider (else `error=email_unverified`):
 // an account with that email gets the identity connected and signs in; otherwise it's a
-// new account with that email. Connecting from Settings (`link`) works for any email.
+// new account with that email. Joining an account by email waits for the sign-in to
+// finish (its second step, with 2FA on) before the identity is connected. Connecting from
+// Settings (`link`) works for any email; with 2FA on it, and disconnecting, need a fresh
+// check first.
 //
 // Login CSRF: `start` sets a random nonce in a short-lived `__Host-` cookie and keeps only
 // its hash with the state, and the callback needs both. So a link someone else started
@@ -16,19 +19,23 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import {
   appOrigin,
+  connectIdentity,
   deviceFields,
   finishSignIn,
   newAccount,
+  type PendingIdentity,
   saveFlow,
   takeFlow,
   userByEmail,
 } from "../accounts.ts";
 import { requireAuth, resolvePrincipal } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
+import { proveIfTwoFactor, securityNotice } from "../factors.ts";
 import {
   authorizeUrl,
   fetchProfile,
   isProvider,
+  PROVIDER_INFO,
   type Profile,
   type Provider,
   providerEnabled,
@@ -83,6 +90,7 @@ oauthRoutes.post("/oauth/:provider/start", async (c) => {
     const p = await resolvePrincipal(c);
     if (!p) throw new ApiError(401, "unauthorized", "Sign in to Raptr Cloud first.");
     if (p.service) throw new ApiError(403, "forbidden", "An API token can't do that.");
+    await proveIfTwoFactor(c, p.userId, body);
     userId = p.userId;
   }
   const device = deviceFields(body);
@@ -148,30 +156,32 @@ oauthRoutes.get("/oauth/:provider/callback", async (c) => {
     .prepare("SELECT user_id FROM identities WHERE provider = ? AND subject = ?")
     .bind(s.provider, profile.subject)
     .first<{ user_id: string }>();
-  const connect = (userId: string, used: boolean) =>
-    db
-      .prepare(
-        "INSERT INTO identities (provider, subject, user_id, email, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .bind(s.provider, profile.subject, userId, profile.email, now(), used ? now() : null);
+  const identity: PendingIdentity = {
+    provider: s.provider,
+    subject: profile.subject,
+    email: profile.email,
+  };
+  /** Whether the account has a (different) account at this provider connected already. */
+  const hasOne = async (userId: string) =>
+    Boolean(
+      await db
+        .prepare("SELECT 1 FROM identities WHERE user_id = ? AND provider = ?")
+        .bind(userId, s.provider)
+        .first(),
+    );
 
   if (s.intent === "link") {
     const userId = flow.user_id as string;
     if (known && known.user_id !== userId) return back(s.origin, { error: "identity_in_use" });
-    if (!known) {
-      try {
-        await connect(userId, false).run();
-      } catch {
-        // Another account at the same provider is connected already.
-        return back(s.origin, { error: "already_linked" });
-      }
-      await audit(c, { action: "identity_linked", userId, target: s.provider });
-    }
+    // Another account at the same provider is connected already.
+    if (!known && !(await connectIdentity(c, userId, identity, false)))
+      return back(s.origin, { error: "already_linked" });
     return back(s.origin, { linked: s.provider });
   }
 
   let userId: string;
   let orgId: string | undefined;
+  let pending: PendingIdentity | undefined;
   if (known) {
     userId = known.user_id;
     await db
@@ -186,14 +196,10 @@ oauthRoutes.get("/oauth/:provider/callback", async (c) => {
     if (!profile.email) return back(s.origin, { error: "email_unverified" });
     const owner = await userByEmail(c, profile.email);
     if (owner) {
-      // The provider vouches for the address, so the identity joins that account. With 2FA
-      // on, it still finishes with a second factor below.
-      try {
-        await connect(owner, true).run();
-      } catch {
-        return back(s.origin, { error: "already_linked" });
-      }
-      await audit(c, { action: "identity_linked", userId: owner, target: s.provider });
+      // The provider vouches for the address, so the identity joins that account, once the
+      // sign-in finishes: with 2FA on, after the second step.
+      if (await hasOne(owner)) return back(s.origin, { error: "already_linked" });
+      pending = identity;
       userId = owner;
     } else {
       userId = newId("usr");
@@ -202,7 +208,11 @@ oauthRoutes.get("/oauth/:provider/callback", async (c) => {
       try {
         await db.batch([
           ...newAccount(c, { userId, orgId, name, email: profile.email }),
-          connect(userId, true),
+          db
+            .prepare(
+              "INSERT INTO identities (provider, subject, user_id, email, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(s.provider, profile.subject, userId, profile.email, now(), now()),
         ]);
       } catch {
         // The same email or identity signed up a moment ago: try again.
@@ -210,20 +220,29 @@ oauthRoutes.get("/oauth/:provider/callback", async (c) => {
       }
     }
   }
-  const done = await finishSignIn(c, { userId, method: s.provider, device: s.device, orgId });
+  const done = await finishSignIn(c, {
+    userId,
+    method: s.provider,
+    device: s.device,
+    orgId,
+    identity: pending,
+  });
   return back(s.origin, "mfa" in done ? { mfa: done.mfa } : { done: "1" });
 });
 
-/** Disconnects a provider. The account's email is always a way in, so any can go. */
+/** Disconnects a provider. The account's email is always a way in, so any can go; with 2FA
+ *  on, after a fresh check (`code`, or `passkey: { flow_id, response }`). */
 oauthRoutes.delete("/identities/:provider", requireAuth, async (c) => {
   const p = c.get("principal");
   const provider = c.req.param("provider");
+  const body = await readBody(c);
   const row = await c.env.DB.prepare(
     "SELECT subject FROM identities WHERE user_id = ? AND provider = ?",
   )
     .bind(p.userId, provider)
     .first();
   if (!row) throw new ApiError(404, "not_found", "That account isn't connected.");
+  await proveIfTwoFactor(c, p.userId, body);
   await c.env.DB.prepare("DELETE FROM identities WHERE user_id = ? AND provider = ?")
     .bind(p.userId, provider)
     .run();
@@ -233,5 +252,7 @@ oauthRoutes.delete("/identities/:provider", requireAuth, async (c) => {
     deviceId: p.deviceId,
     target: provider,
   });
+  const label = isProvider(provider) ? PROVIDER_INFO[provider].label : provider;
+  await securityNotice(c, p.userId, `A ${label} account was disconnected`);
   return c.json({ ok: true });
 });

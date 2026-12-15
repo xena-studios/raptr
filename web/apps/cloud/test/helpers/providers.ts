@@ -111,11 +111,14 @@ export async function oauth(
     device?: unknown;
     tamper?: (q: URLSearchParams) => void;
     callbackProvider?: string;
+    /** A fresh check for `link` with 2FA on (`proof(user)`, or `{ code }`). */
+    check?: object;
   } = {},
 ): Promise<{ start: Res; redirect: URL; query: URLSearchParams; state: string }> {
   const start = await api.post(`/v1/auth/oauth/${provider}/start`, {
     intent: opts.intent ?? "login",
     ...(opts.device ? { device: opts.device } : {}),
+    ...opts.check,
   });
   if (start.status !== 200) throw new Error(`oauth start: ${JSON.stringify(start.body)}`);
   const authorize = new URL(start.body.url);

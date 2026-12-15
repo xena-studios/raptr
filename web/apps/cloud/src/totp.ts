@@ -2,14 +2,14 @@
 // recovery codes, and sealing the secrets at rest. All WebCrypto.
 //
 // Secrets are AES-GCM sealed under a key derived (HKDF-SHA-256, info "raptr totp v1") from
-// LINK_SIGNING_KEY, with the user id as associated data: a copy of the database alone gives
+// LINK_SIGNING_KEY's seed, with the user id as associated data: a copy of the database alone gives
 // no secrets, and a row can't be moved to another account. Changing LINK_SIGNING_KEY makes
 // every saved secret unreadable, so 2FA would have to be set up again (re-linking every
 // machine is the bigger cost of that change anyway).
 
 import { b64url, concat, fromB64url, randomBytes, utf8 } from "@raptr/protocol/link";
 import type { Env } from "./env.ts";
-import { ApiError, CODE_ALPHABET, hashSecret } from "./util.ts";
+import { ApiError, CODE_ALPHABET, signingKey } from "./util.ts";
 
 export const TOTP_STEP = 30;
 export const TOTP_DIGITS = 6;
@@ -140,52 +140,95 @@ export function normalizeRecoveryCode(input: string): string | null {
   return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
 }
 
-export const hashRecoveryCode = (code: string) => hashSecret(`recovery:${code}`);
+// Keys derived from the signing key ------------------------------------------------------
 
-// Sealing secrets ---------------------------------------------------------------------------
+interface Derived {
+  /** AES-GCM, sealing authenticator secrets ("raptr totp v1"). */
+  seal: CryptoKey;
+  /** HMAC-SHA-256, hashing recovery codes ("raptr recovery v1"). */
+  recovery: CryptoKey;
+}
 
-let cachedKey: { from: string; key: Promise<CryptoKey> } | undefined;
+let cachedKeys: { from: string; keys: Promise<Derived> } | undefined;
 
-function sealKey(env: Env): Promise<CryptoKey> {
-  if (!env.LINK_SIGNING_KEY) throw new ApiError(500, "internal", "LINK_SIGNING_KEY isn't set.");
-  if (cachedKey?.from !== env.LINK_SIGNING_KEY) {
-    const from = env.LINK_SIGNING_KEY;
-    const key = crypto.subtle
-      .importKey("raw", utf8(from), "HKDF", false, ["deriveKey"])
-      .then((base) =>
+/** HKDF-SHA-256 over the signing key's 32-byte seed, so a PEM and a JWK of the same key
+ *  derive the same keys. */
+function derivedKeys(env: Env): Promise<Derived> {
+  if (cachedKeys?.from !== env.LINK_SIGNING_KEY) {
+    const keys = signingKey(env).then(async ({ seed }) => {
+      const base = await crypto.subtle.importKey("raw", seed, "HKDF", false, ["deriveKey"]);
+      const hkdf = (info: string) => ({
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: new Uint8Array(0),
+        info: utf8(info),
+      });
+      const [seal, recovery] = await Promise.all([
         crypto.subtle.deriveKey(
-          { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: utf8("raptr totp v1") },
+          hkdf("raptr totp v1"),
           base,
           { name: "AES-GCM", length: 256 },
           false,
           ["encrypt", "decrypt"],
         ),
-      );
-    cachedKey = { from, key };
+        crypto.subtle.deriveKey(
+          hkdf("raptr recovery v1"),
+          base,
+          { name: "HMAC", hash: "SHA-256", length: 256 },
+          false,
+          ["sign"],
+        ),
+      ]);
+      return { seal, recovery };
+    });
+    cachedKeys = { from: env.LINK_SIGNING_KEY, keys };
   }
-  return cachedKey.key;
+  return cachedKeys.keys;
 }
+
+/** A recovery code's stored hash: HMAC-SHA-256 under a key derived from the signing key,
+ *  over the user id and the code. The same code hashes differently for each account, and
+ *  a copy of the database alone can't be checked against guesses. */
+export async function hashRecoveryCode(env: Env, userId: string, code: string): Promise<string> {
+  const { recovery } = await derivedKeys(env);
+  return b64url(
+    new Uint8Array(await crypto.subtle.sign("HMAC", recovery, utf8(`${userId}\n${code}`))),
+  );
+}
+
+// Sealing secrets ---------------------------------------------------------------------------
 
 export async function sealSecret(env: Env, userId: string, secret: Uint8Array): Promise<string> {
   const iv = randomBytes(12);
   const ct = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: utf8(userId) },
-    await sealKey(env),
+    (await derivedKeys(env)).seal,
     new Uint8Array(secret),
   );
   return b64url(concat(iv, new Uint8Array(ct)));
 }
 
+/** Opens a sealed secret; 409 `totp_unreadable` if it can't be (another account's row, or
+ *  the signing key changed), never a 500. */
 export async function openSecret(
   env: Env,
   userId: string,
   sealed: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const bytes = fromB64url(sealed);
-  const pt = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: utf8(userId) },
-    await sealKey(env),
-    bytes.subarray(12),
-  );
-  return new Uint8Array(pt);
+  const { seal } = await derivedKeys(env);
+  try {
+    const bytes = fromB64url(sealed);
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: utf8(userId) },
+      seal,
+      bytes.subarray(12),
+    );
+    return new Uint8Array(pt);
+  } catch {
+    throw new ApiError(
+      409,
+      "totp_unreadable",
+      "Your authenticator app's setup can't be read any more. Use your passkey or a recovery code, then set the app up again.",
+    );
+  }
 }

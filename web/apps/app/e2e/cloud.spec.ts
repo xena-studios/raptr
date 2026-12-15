@@ -321,6 +321,10 @@ test.describe("email-based accounts", () => {
       .getByRole("list", { name: "Connected accounts" })
       .getByRole("button", { name: "Connect GitHub" })
       .click();
+    // 2FA is on: connecting takes a fresh check with the passkey the account has.
+    await expect(settings.getByText("Confirm it's you to connect GitHub.")).toBeVisible();
+    await accessible(page);
+    await settings.getByRole("button", { name: "Use your passkey" }).click();
     await expect(page.getByText("Connected GitHub")).toBeVisible();
     await expect(
       page.getByRole("dialog", { name: "Settings" }).getByRole("button", {

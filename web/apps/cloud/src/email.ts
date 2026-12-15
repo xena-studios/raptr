@@ -10,7 +10,7 @@
 import type { Env } from "./env.ts";
 import { ApiError, hashSecret } from "./util.ts";
 
-export type EmailType = "sign_in" | "email_change" | "email_changed_notice";
+export type EmailType = "sign_in" | "email_change" | "email_changed_notice" | "security_notice";
 
 export interface Email {
   to: string;
@@ -79,7 +79,7 @@ export async function sendEmail(env: Env, email: Email): Promise<void> {
       // and stay off: click tracking would rewrite the sign-in links.)
       body: JSON.stringify({
         from: env.EMAIL_FROM,
-        to,
+        to: [to],
         subject,
         text,
         html,

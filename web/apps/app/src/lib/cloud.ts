@@ -217,11 +217,16 @@ async function signedIn(r: CloudSignInResult): Promise<{ mfa: string } | null> {
 
 /** Goes to GitHub, Google or Discord to sign in (`login`) or to connect it (`link`). It
  *  comes back to /signin with `?done=1`, `?mfa=`, `?linked=` or `?error=`. */
-export async function startOAuth(provider: CloudProvider, intent: "login" | "link") {
+export async function startOAuth(provider: CloudProvider, intent: "login" | "link", proof?: Proof) {
   const { url } = await (await api()).request<{ url: string }>(
     "POST",
     `/v1/auth/oauth/${provider}/start`,
-    { intent, ...(await returnOrigin()), ...(await signingIn()) },
+    {
+      intent,
+      ...(await returnOrigin()),
+      ...(await signingIn()),
+      ...(await proofBody(proof)),
+    },
   );
   location.assign(url);
 }
@@ -322,14 +327,14 @@ const me = async <T>(work: Promise<T>): Promise<T> => {
   return r;
 };
 
-/** Adds a passkey made on this device; the recovery codes if it's the first second
- *  factor (else null). */
-export async function addPasskey(): Promise<string[] | null> {
+/** Adds a passkey made on this device (with 2FA on, `proof` first); the recovery codes if
+ *  it's the first second factor (else null). */
+export async function addPasskey(proof?: Proof): Promise<string[] | null> {
   const cloud = await api();
   const { flow_id, options } = await cloud.request<{ flow_id: string; options: unknown }>(
     "POST",
     "/v1/auth/passkeys/options",
-    {},
+    await proofBody(proof),
   );
   const response = await passkey("register", options);
   const r = await me(
@@ -342,14 +347,16 @@ export async function addPasskey(): Promise<string[] | null> {
   return r.recovery_codes;
 }
 
-/** Removes a passkey (the last second factor needs `proof`). */
+/** Removes a passkey, after `proof` (a passkey means 2FA is on). */
 export async function removePasskey(id: string, proof?: Proof): Promise<void> {
   const body = await proofBody(proof);
   await me((await api()).request("DELETE", `/v1/auth/passkeys/${encodeURIComponent(id)}`, body));
 }
 
-export async function disconnectProvider(provider: CloudProvider): Promise<void> {
-  await me((await api()).request("DELETE", `/v1/auth/identities/${provider}`));
+/** Disconnects a provider (with 2FA on, `proof` first). */
+export async function disconnectProvider(provider: CloudProvider, proof?: Proof): Promise<void> {
+  const body = await proofBody(proof);
+  await me((await api()).request("DELETE", `/v1/auth/identities/${provider}`, body));
 }
 
 /** Sends a link to `email`; opening it (signed in) makes it the account's email. With 2FA
@@ -369,9 +376,10 @@ export async function confirmEmail(token: string): Promise<string> {
   return r.email;
 }
 
-/** A new authenticator secret, pending until `enableTotp` sees a code from it. */
-export async function setUpTotp(): Promise<{ secret: string; uri: string }> {
-  return (await api()).request("POST", "/v1/auth/totp/setup", {});
+/** A new authenticator secret, pending until `enableTotp` sees a code from it (with 2FA
+ *  on, `proof` first). */
+export async function setUpTotp(proof?: Proof): Promise<{ secret: string; uri: string }> {
+  return (await api()).request("POST", "/v1/auth/totp/setup", await proofBody(proof));
 }
 
 /** Turns the authenticator on; the recovery codes if it's the first second factor. */

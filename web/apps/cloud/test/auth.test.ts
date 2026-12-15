@@ -2,7 +2,7 @@
 import { env, exports } from "cloudflare:workers";
 import { generateP256, rawPublic } from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
-import { Api, signUp } from "./helpers/api.ts";
+import { Api, proof, signUp, withPasskey } from "./helpers/api.ts";
 import { lastLink } from "./helpers/mailbox.ts";
 import { ORIGIN, Passkey } from "./helpers/passkey.ts";
 import vectors from "./vectors/e2e.json";
@@ -78,7 +78,7 @@ describe("sign-up and sign-in", () => {
     expect(again.body.error).toBe("webauthn_failed");
 
     const evil = await Passkey.create("https://evil.example");
-    const opts2 = await ada.api.post("/v1/auth/passkeys/options");
+    const opts2 = await ada.api.post("/v1/auth/passkeys/options", await proof(ada));
     const r2 = await ada.api.post("/v1/auth/passkeys", {
       flow_id: opts2.body.flow_id,
       response: await evil.register(opts2.body.options),
@@ -109,7 +109,7 @@ describe("sign-up and sign-in", () => {
     const lazy = await Passkey.create();
     lazy.verified = false;
     const ada = await signUp();
-    const opts = await ada.api.post("/v1/auth/passkeys/options");
+    const opts = await ada.api.post("/v1/auth/passkeys/options", await proof(ada));
     expect(opts.body.options.authenticatorSelection.userVerification).toBe("required");
     const r = await ada.api.post("/v1/auth/passkeys", {
       flow_id: opts.body.flow_id,
@@ -152,7 +152,7 @@ describe("passkeys", () => {
   it("adds another passkey, signs in with it, and asks before removing the last one", async () => {
     const ada = await signUp();
     const second = await Passkey.create();
-    const opts = await ada.api.post("/v1/auth/passkeys/options");
+    const opts = await ada.api.post("/v1/auth/passkeys/options", await proof(ada));
     expect(opts.body.options.excludeCredentials).toEqual([
       expect.objectContaining({ id: ada.passkey.id }),
     ]);
@@ -173,18 +173,17 @@ describe("passkeys", () => {
     });
     expect(res.status).toBe(200);
 
-    expect((await ada.api.del(`/v1/auth/passkeys/${ada.passkey.id}`)).status).toBe(200);
-    // The last one turns 2FA off: a fresh check first.
-    const last = await ada.api.del(`/v1/auth/passkeys/${second.id}`);
-    expect(last.status).toBe(403);
-    expect(last.body.error).toBe("second_factor_required");
-    const re = await ada.api.post("/v1/auth/reauth/options");
-    const off = await ada.api.del(`/v1/auth/passkeys/${second.id}`, {
-      passkey: {
-        flow_id: re.body.flow_id,
-        response: await second.authenticate(re.body.options, ada.userId),
-      },
-    });
+    // Removing any passkey takes a fresh check.
+    const bare = await ada.api.del(`/v1/auth/passkeys/${ada.passkey.id}`);
+    expect(bare.status).toBe(403);
+    expect(bare.body.error).toBe("second_factor_required");
+    const first = await ada.api.del(`/v1/auth/passkeys/${ada.passkey.id}`, await proof(ada));
+    expect(first.body).toEqual({ ok: true, two_factor: true });
+    // The last one turns 2FA off.
+    const off = await ada.api.del(
+      `/v1/auth/passkeys/${second.id}`,
+      await withPasskey(ada.api, second, ada.userId),
+    );
     expect(off.body).toEqual({ ok: true, two_factor: false });
     const me = await ada.api.get("/v1/me");
     expect(me.body).toMatchObject({ passkeys: [], two_factor: false, recovery_codes_left: 0 });
@@ -194,7 +193,7 @@ describe("passkeys", () => {
   it("can't finish someone else's add-passkey ceremony", async () => {
     const ada = await signUp();
     const bob = await signUp("Bob");
-    const opts = await ada.api.post("/v1/auth/passkeys/options");
+    const opts = await ada.api.post("/v1/auth/passkeys/options", await proof(ada));
     const res = await bob.api.post("/v1/auth/passkeys", {
       flow_id: opts.body.flow_id,
       response: await (await Passkey.create()).register(opts.body.options),

@@ -1,9 +1,15 @@
 // Second factors: passkeys and an authenticator app (TOTP), with recovery codes for when
 // both are out of reach. An account with either has 2FA on: every email-link or provider
 // sign-in finishes with one. Recovery codes are made with the first factor and go with
-// the last; turning 2FA off (removing the last factor) needs a fresh check.
+// the last.
+//
+// With 2FA on, every change to the ways in (adding or removing a passkey, setting up or
+// turning off the authenticator, new recovery codes, connecting or disconnecting a
+// provider, changing the email) needs a fresh check with a factor the account already has,
+// so a stolen session can't swap in its own. Each change is emailed to the account.
 
 import type { Context } from "hono";
+import { sendEmail, shortEmail } from "./email.ts";
 import type { AppEnv } from "./env.ts";
 import { verifyAssertion } from "./passkeys.ts";
 import {
@@ -13,7 +19,7 @@ import {
   normalizeRecoveryCode,
   openSecret,
 } from "./totp.ts";
-import { ApiError, LIMITS, now, rateLimit } from "./util.ts";
+import { ApiError, LIMITS, newId, now, rateLimit } from "./util.ts";
 
 export interface Factors {
   passkey: boolean;
@@ -76,7 +82,7 @@ export async function checkCode(
     .prepare(
       "UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL",
     )
-    .bind(now(), userId, await hashRecoveryCode(code))
+    .bind(now(), userId, await hashRecoveryCode(c.env, userId, code))
     .run();
   return r.meta.changes === 1 ? "recovery" : null;
 }
@@ -91,7 +97,7 @@ export async function recoveryStatements(c: Context<AppEnv>, userId: string) {
       codes.map(async (code) =>
         db
           .prepare("INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)")
-          .bind(userId, await hashRecoveryCode(code)),
+          .bind(userId, await hashRecoveryCode(c.env, userId, code)),
       ),
     )),
   ];
@@ -130,4 +136,53 @@ export async function proveItsYou(
     "second_factor_required",
     "Confirm it's you first: your passkey, a code from your authenticator app, or a recovery code.",
   );
+}
+
+/** With 2FA on, `proveItsYou` first; nothing to check without it. */
+export async function proveIfTwoFactor(
+  c: Context<AppEnv>,
+  userId: string,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const f = await secondFactors(c, userId);
+  if (f.passkey || f.totp) await proveItsYou(c, userId, body);
+}
+
+/** Drops the recovery codes once no second factor is left (2FA off). Conditional, so it
+ *  is right however removals race. */
+export function dropRecoveryIfNoFactors(c: Context<AppEnv>, userId: string): D1PreparedStatement {
+  return c.env.DB.prepare(
+    `DELETE FROM recovery_codes WHERE user_id = ?1
+       AND NOT EXISTS (SELECT 1 FROM passkeys WHERE user_id = ?1)
+       AND NOT EXISTS (SELECT 1 FROM totp WHERE user_id = ?1 AND enabled_at IS NOT NULL)`,
+  ).bind(userId);
+}
+
+/** Tells the account's email about a change to its ways in (best effort: the change is done
+ *  either way, and the address never reaches the log). */
+export async function securityNotice(
+  c: Context<AppEnv>,
+  userId: string,
+  what: string,
+): Promise<void> {
+  const user = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ email: string }>();
+  if (!user) return;
+  try {
+    await sendEmail(
+      c.env,
+      shortEmail({
+        to: user.email,
+        subject: "Security change on your Raptr Cloud account",
+        type: "security_notice",
+        key: newId("ntc"),
+        intro: `${what} on your Raptr Cloud account.`,
+        outro:
+          "If this was you, there's nothing to do. If it wasn't, sign in, check Settings → Raptr Cloud → Security and your devices, or reply to this email.",
+      }),
+    );
+  } catch (e) {
+    console.error(`security notice: ${e instanceof ApiError ? e.code : "failed"}`);
+  }
 }

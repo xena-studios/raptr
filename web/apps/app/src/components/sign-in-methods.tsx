@@ -556,6 +556,12 @@ export function SignInProviders({ me }: { me: CloudMe }) {
   const methods = useMethods();
   const kind = useBackendKind();
   const [busy, setBusy] = useState(false);
+  // With 2FA on, connecting and disconnecting take a fresh check first.
+  const [pending, setPending] = useState<{
+    provider: CloudProvider;
+    connect: boolean;
+  } | null>(null);
+  const [error, setError] = useState("");
   const providers = PROVIDERS.filter(
     (p) => methods?.[p] || me.identities.some((i) => i.provider === p),
   );
@@ -571,11 +577,57 @@ export function SignInProviders({ me }: { me: CloudMe }) {
       setBusy(false);
     }
   };
+  const connect = (p: CloudProvider, proof?: Proof) =>
+    run(() => startOAuth(p, "link", proof), "", "Couldn't start connecting");
+  const disconnect = (p: CloudProvider, proof?: Proof) =>
+    run(
+      () => disconnectProvider(p, proof),
+      `Disconnected ${PROVIDER_LABEL[p]}`,
+      "Couldn't disconnect it",
+    );
+  const ask = (provider: CloudProvider, isConnect: boolean) => {
+    if (!me.two_factor) void (isConnect ? connect(provider) : disconnect(provider));
+    else {
+      setError("");
+      setPending({ provider, connect: isConnect });
+    }
+  };
+  const proved = async (proof: Proof) => {
+    const p = pending;
+    if (!p) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (p.connect) await startOAuth(p.provider, "link", proof);
+      else {
+        await disconnectProvider(p.provider, proof);
+        toast.success(`Disconnected ${PROVIDER_LABEL[p.provider]}`);
+      }
+      setPending(null);
+    } catch (e) {
+      if (toCloudError(e).code !== "cancelled") setError(failure(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Section
       title="Sign-in"
       description="Sign in with these too. Your email always works; with two-factor authentication on, each asks for it as well."
     >
+      {pending && (
+        <ConfirmItsYou
+          me={me}
+          action={`${pending.connect ? "connect" : "disconnect"} ${PROVIDER_LABEL[pending.provider]}`}
+          busy={busy}
+          error={error}
+          onProof={(proof) => void proved(proof)}
+          onCancel={() => {
+            setPending(null);
+            setError("");
+          }}
+        />
+      )}
       <ul
         aria-label="Connected accounts"
         className="flex flex-col divide-y rounded-lg border bg-card"
@@ -599,13 +651,7 @@ export function SignInProviders({ me }: { me: CloudMe }) {
                   variant="outline"
                   aria-label={`Disconnect ${PROVIDER_LABEL[p]}`}
                   disabled={busy}
-                  onClick={() =>
-                    void run(
-                      () => disconnectProvider(p),
-                      `Disconnected ${PROVIDER_LABEL[p]}`,
-                      "Couldn't disconnect it",
-                    )
-                  }
+                  onClick={() => ask(p, false)}
                 >
                   Disconnect
                 </Button>
@@ -617,9 +663,7 @@ export function SignInProviders({ me }: { me: CloudMe }) {
                     variant="outline"
                     aria-label={`Connect ${PROVIDER_LABEL[p]}`}
                     disabled={busy}
-                    onClick={() =>
-                      void run(() => startOAuth(p, "link"), "", "Couldn't start connecting")
-                    }
+                    onClick={() => ask(p, true)}
                   >
                     Connect
                   </Button>
@@ -702,17 +746,29 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
   );
 }
 
-/** Something asking for a fresh check before it happens. */
+/** Something asking for a fresh check before it happens: with 2FA on, every change to the
+ *  ways in takes one, with a factor the account already has. */
 type Pending =
-  | { kind: "passkey"; id: string; name: string }
+  | { kind: "passkey"; id: string; name: string; last: boolean }
+  | { kind: "add" }
+  | { kind: "totp-setup" }
   | { kind: "totp-off" }
   | { kind: "renew" };
 
-const PENDING_ACTION: Record<Pending["kind"], string> = {
-  passkey: "turn off two-factor authentication",
-  "totp-off": "turn off the authenticator app",
-  renew: "make new recovery codes",
-};
+function pendingAction(p: Pending): string {
+  switch (p.kind) {
+    case "passkey":
+      return p.last ? "turn off two-factor authentication" : `remove ${p.name}`;
+    case "add":
+      return "add a passkey";
+    case "totp-setup":
+      return "set up an authenticator app";
+    case "totp-off":
+      return "turn off the authenticator app";
+    case "renew":
+      return "make new recovery codes";
+  }
+}
 
 /** Passkeys, the authenticator app and recovery codes. Either factor turns 2FA on: email
  *  and provider sign-ins then finish with one. */
@@ -738,38 +794,35 @@ export function Security({ me }: { me: CloudMe }) {
       setBusy(false);
     }
   };
-  const add = () =>
-    attempt(async () => {
-      const first = await addPasskey();
-      toast.success("Passkey added");
-      if (first) setCodes(first);
-    });
-  const remove = (id: string, name: string) => {
-    // The last second factor: turning 2FA off needs a fresh check.
-    if (me.passkeys.length === 1 && !me.totp) setPending({ kind: "passkey", id, name });
-    else
-      void attempt(async () => {
-        await removePasskey(id);
-        toast.success(`Removed ${name}`);
-      });
+  const add = async (proof?: Proof) => {
+    const first = await addPasskey(proof);
+    toast.success("Passkey added");
+    if (first) setCodes(first);
   };
+  const startTotp = async (proof?: Proof) => {
+    setSetup(await setUpTotp(proof));
+    setCode("");
+  };
+  // A passkey means 2FA is on, so removing any takes a fresh check.
+  const remove = (id: string, name: string) =>
+    setPending({ kind: "passkey", id, name, last: me.passkeys.length === 1 && !me.totp });
   const proved = (proof: Proof) =>
     void attempt(async () => {
       const p = pending;
       if (!p) return;
       if (p.kind === "passkey") {
         await removePasskey(p.id, proof);
-        toast.success(`Removed ${p.name}`, "Two-factor authentication is off.");
-      } else if (p.kind === "totp-off") {
+        toast.success(
+          `Removed ${p.name}`,
+          p.last ? "Two-factor authentication is off." : undefined,
+        );
+      } else if (p.kind === "add") await add(proof);
+      else if (p.kind === "totp-setup") await startTotp(proof);
+      else if (p.kind === "totp-off") {
         await disableTotp(proof);
         toast.success("The authenticator app is off");
       } else setCodes(await renewRecoveryCodes(proof));
       setPending(null);
-    });
-  const startTotp = () =>
-    attempt(async () => {
-      setSetup(await setUpTotp());
-      setCode("");
     });
   const turnOn = (e: FormEvent) => {
     e.preventDefault();
@@ -787,7 +840,7 @@ export function Security({ me }: { me: CloudMe }) {
     body = (
       <ConfirmItsYou
         me={me}
-        action={PENDING_ACTION[pending.kind]}
+        action={pendingAction(pending)}
         busy={busy}
         error={error}
         onProof={proved}
@@ -885,7 +938,14 @@ export function Security({ me }: { me: CloudMe }) {
                 Turn off
               </Button>
             ) : (
-              <Button size="xs" variant="outline" disabled={busy} onClick={() => void startTotp()}>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  me.two_factor ? setPending({ kind: "totp-setup" }) : void attempt(startTotp)
+                }
+              >
                 Set up
               </Button>
             )}
@@ -913,7 +973,12 @@ export function Security({ me }: { me: CloudMe }) {
         <ErrorLine text={error} />
         {inBrowser && (
           <div>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void add()}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => (me.two_factor ? setPending({ kind: "add" }) : void attempt(add))}
+            >
               <KeyRound data-icon="inline-start" /> Add a passkey
             </Button>
           </div>

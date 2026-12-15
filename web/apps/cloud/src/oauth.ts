@@ -3,6 +3,7 @@
 // trade the code, and how to read who they are from its profile API.
 
 import type { Env } from "./env.ts";
+import { normalizeEmail } from "./util.ts";
 
 export const PROVIDERS = ["github", "google", "discord"] as const;
 export type Provider = (typeof PROVIDERS)[number];
@@ -34,8 +35,9 @@ async function getJson<T>(url: string, token: string, headers: Record<string, st
   return (await res.json()) as T;
 }
 
+/** A provider's email, if it's a plain address (as for email sign-in), else none. */
 const lower = (email: unknown): string | null =>
-  typeof email === "string" && email.includes("@") ? email.trim().toLowerCase() : null;
+  typeof email === "string" ? normalizeEmail(email) : null;
 
 export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
   github: {

@@ -95,6 +95,7 @@ All under `/v1`. Rules for every endpoint:
 | 409 | `conflict` | That passkey is already registered |
 | 409 | `email_in_use` | `email/confirm`: that address is another account's |
 | 409 | `totp_enabled` | Setting up the authenticator app while it's on |
+| 409 | `totp_unreadable` | The authenticator's sealed secret can't be opened (the signing key changed): use a passkey or recovery code, then set it up again |
 | 409 | `two_factor_off` | New recovery codes for an account without a second factor |
 | 409 | `last_owner` | The change would leave the org without an owner |
 | 409 | `already_member` | Accepting an invite to an org you're already in |
@@ -166,9 +167,11 @@ address to confirm) with a button; only the button posts the token to `verify` o
 
 Emails are transactional: plain text and HTML (what it is, the link, when it expires, and
 "if you didn't ask for this, ignore it"), from `EMAIL_FROM` with replies to
-`EMAIL_REPLY_TO`, no unsubscribe link and no tracking. Each carries a Resend tag
-`type` (`sign_in`, `email_change`, `email_changed_notice`) and an `Idempotency-Key` made
-from a hash of its challenge, so a retried request can't send the same email twice. A
+`EMAIL_REPLY_TO`, no unsubscribe link and no tracking. Each carries a Resend tag `type`
+(`sign_in`, `email_change`, `email_changed_notice`, `security_notice`) and an
+`Idempotency-Key` made from a hash of its challenge (a security notice: of a fresh id), so
+a retried request can't send the same email twice. Resend gets `to` as a one-address
+array. A
 Resend failure (a 429 for `daily_quota_exceeded`, `monthly_quota_exceeded` or the rate
 limit, or anything else) answers `503 email_unavailable` and is logged with Resend's
 error name and the email's type, never the address; `start` still answers the same
@@ -182,6 +185,13 @@ whether or not an account has that email.
 | `POST /auth/email/change` | yes | `{ email, origin?, code? \| passkey? }` | `{ ok: true }`; emails a confirm link to the new address. With 2FA on, a fresh check first |
 | `POST /auth/email/confirm` | yes, the same user | `{ token }` | `{ email }`: the email changes now, and the old address is told; `400 invalid_token`, `409 email_in_use` |
 
+An email is a plain ASCII `local@domain` (no display names like `"x" <a@b.c>`, quotes,
+`<>`, commas, spaces, control or non-ASCII characters; at most 64 characters before the
+`@` and 254 in all), lowercased only after that check; anything else is
+`400 bad_request`. The per-address limit counts `a+tag@x.y` as `a@x.y`; the email goes
+to the address as given. `verify` takes its own `device` fields (or a plain
+"Web browser" with no key), never those sent with `start`.
+
 `verify` signs in to the account with that email, or makes one (named `name`, or the part
 before `@`). If an account took the address between `start` and `verify`, it signs in to
 that one. `origin` is where links and redirects go back to: one of `APP_ORIGIN`, default
@@ -193,9 +203,9 @@ redirect URI is `${CLOUD_URL}/v1/auth/oauth/<provider>/callback`; scopes are Git
 
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
-| `POST /auth/oauth/:provider/start` | – (`link`: yes) | `{ intent: "login" \| "link", origin?, device_id?, device?: { name?, public_key? } }` | `{ url }`, and the `__Host-raptr_oauth` cookie; the app goes to `url` |
+| `POST /auth/oauth/:provider/start` | – (`link`: yes) | `{ intent: "login" \| "link", origin?, device_id?, device?: { name?, public_key? }, code? \| passkey? }` | `{ url }`, and the `__Host-raptr_oauth` cookie; the app goes to `url`. `link` with 2FA on: a fresh check first |
 | `GET /auth/oauth/:provider/callback` | – | `?code&state` (from the provider) | `302` to `<origin>/signin?…` (below) |
-| `DELETE /auth/identities/:provider` | yes | | `{ ok: true }` or `404 not_found` (the email is always a way in, so any can go) |
+| `DELETE /auth/identities/:provider` | yes | `{ code? \| passkey? }` | `{ ok: true }` or `404 not_found` (the email is always a way in, so any can go); with 2FA on, a fresh check first |
 
 - `start` saves the state (hashed) in `challenges` for 10 minutes with the provider, the
   PKCE verifier, the intent, the signed-in user (`link`), the device fields, the `origin`
@@ -208,8 +218,10 @@ redirect URI is `${CLOUD_URL}/v1/auth/oauth/<provider>/callback`; scopes are Git
   `id`, never the login; email: the primary verified one), Google's `userinfo` (`sub`;
   email only if `email_verified`), Discord `/users/@me` (`id`; email only if `verified`).
 - A known identity signs in to its user. An unknown one needs a **verified email** from
-  the provider (else `email_unverified`): if an account has that email, the identity is
-  connected to it and signs in to it (still with the second step if 2FA is on);
+  the provider (else `email_unverified`): if an account has that email, it signs in to
+  it, and the identity is connected only once the sign-in is complete (after the second
+  step, if 2FA is on; `already_linked` up front if that account has another at the
+  provider);
   otherwise a new account is made with that email (named from the profile, up to 100
   characters). `link` (from Settings) connects the identity to the signed-in user, with
   any email or none (`identity_in_use` if it's someone else's, `already_linked` if they
@@ -233,25 +245,29 @@ required (and the response must carry the UV flag).
 |---|---|---|---|
 | `POST /auth/login/options` | – | `{}` | `{ flow_id, options }` |
 | `POST /auth/login/verify` | – | `{ flow_id, response, device_id?, device? }` | `{ user_id, device_id }` and the cookie |
-| `POST /auth/passkeys/options` | yes | `{}` | `{ flow_id, options }` (existing passkeys excluded) |
+| `POST /auth/passkeys/options` | yes | `{ code? \| passkey? }` | `{ flow_id, options }` (existing passkeys excluded); with 2FA on, a fresh check first |
 | `POST /auth/passkeys` | yes | `{ flow_id, response, name? }` | `{ id, name, recovery_codes }` (`recovery_codes` only with the first second factor, else null) |
-| `DELETE /auth/passkeys/:id` | yes | `{ code? \| passkey? }` | `{ ok: true, two_factor }`; removing the last second factor needs a fresh check |
+| `DELETE /auth/passkeys/:id` | yes | `{ code? \| passkey? }` (a fresh check) | `{ ok: true, two_factor }`. Deleted only while another factor stays; otherwise it's the last, 2FA goes off and the recovery codes with it, so removals racing each other can't skip that |
 | `POST /auth/reauth/options` | yes | `{}` | `{ flow_id, options }`: an assertion over the account's own passkeys, for a fresh check |
 
 **Authenticator app** (TOTP, RFC 6238: HMAC-SHA-1, 6 digits, 30 s, one step either side
 accepted, a step at or before the last one accepted refused). The secret (20 random
 bytes, base32 for the app) is stored AES-GCM sealed under a key derived by HKDF-SHA-256
-from `LINK_SIGNING_KEY` (info `raptr totp v1`, the user id as associated data), so a copy
+from the 32-byte seed of `LINK_SIGNING_KEY` (whether it's written as PEM or JWK; info
+`raptr totp v1`, the user id as associated data), so a copy
 of D1 alone doesn't give it away; changing `LINK_SIGNING_KEY` voids every saved secret
-(the app has to be set up again).
+(the app has to be set up again: `409 totp_unreadable` until then).
 
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
-| `POST /auth/totp/setup` | yes | `{}` | `{ secret, uri }` (`otpauth://totp/Raptr:<email>?secret=…&issuer=Raptr`); pending until enabled; `409 totp_enabled` |
+| `POST /auth/totp/setup` | yes | `{ code? \| passkey? }` (with 2FA on, a fresh check) | `{ secret, uri }` (`otpauth://totp/Raptr:<email>?secret=…&issuer=Raptr`); pending until enabled; `409 totp_enabled` |
 | `POST /auth/totp/enable` | yes | `{ code }` | `{ recovery_codes }` (only with the first second factor, else null) |
 | `DELETE /auth/totp` | yes | `{ code? \| passkey? }` (a fresh check) | `{ ok: true, two_factor }` |
 
-**Recovery codes** are ten `xxxx-xxxx-xxxx` codes, stored as SHA-256, each used once.
+**Recovery codes** are ten `xxxx-xxxx-xxxx` codes, each used once, stored as
+HMAC-SHA-256 under a key derived by HKDF-SHA-256 from the signing key's seed (info
+`raptr recovery v1`) over the user id and the code: the same code hashes differently per
+account, and a copy of D1 alone can't be checked against guesses.
 They're made, and shown once, when the first second factor is added; they go when the
 last one does (which turns 2FA off).
 
@@ -260,9 +276,16 @@ last one does (which turns 2FA off).
 | `POST /auth/recovery-codes` | yes | `{ code? \| passkey? }` (a fresh check) | `{ recovery_codes }`; the old ones stop working; `409 two_factor_off` |
 
 **A fresh check** is `code` (an authenticator or recovery code) or
-`passkey: { flow_id, response }` (an assertion over `auth/reauth/options`) in the body:
-removing the last second factor, turning the authenticator off, new recovery codes, and
-changing the email with 2FA on. Without one: `403 second_factor_required`.
+`passkey: { flow_id, response }` (an assertion over `auth/reauth/options`) in the body,
+with a factor the account already has. With 2FA on, every change to the ways in takes
+one: adding or removing a passkey, setting up or turning off the authenticator, new
+recovery codes, connecting or disconnecting a provider, and changing the email. So a
+stolen session can't swap in its own factors. (A setup left pending from before 2FA was on
+is dropped when a passkey is added.) Without one: `403 second_factor_required`.
+
+**Security notices.** Every added, removed or changed passkey, authenticator, set of
+recovery codes or connected provider is emailed to the account (Resend tag
+`type=security_notice`), best effort: the change stands either way.
 
 **The second step** of an email-link or provider sign-in:
 

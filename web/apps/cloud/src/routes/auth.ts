@@ -11,7 +11,14 @@ import { type Context, Hono } from "hono";
 import { deviceFields, finishSignIn, signInMethods } from "../accounts.ts";
 import { clearSessionCookie, requireAuth } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
-import { proveItsYou, recoveryStatements, secondFactors } from "../factors.ts";
+import {
+  dropRecoveryIfNoFactors,
+  proveIfTwoFactor,
+  proveItsYou,
+  recoveryStatements,
+  secondFactors,
+  securityNotice,
+} from "../factors.ts";
 import { assertionOptions, passkeyFailed, verifyAssertion } from "../passkeys.ts";
 import {
   ApiError,
@@ -104,8 +111,11 @@ authRoutes.post("/logout", requireAuth, async (c) => {
   return c.json({ ok: true });
 });
 
+/** The options for adding a passkey. With 2FA on, a fresh check with a factor the account
+ *  has already (`code`, or `passkey: { flow_id, response }`). */
 authRoutes.post("/passkeys/options", requireAuth, async (c) => {
   const p = c.get("principal");
+  await proveIfTwoFactor(c, p.userId, await readBody(c));
   const user = await c.env.DB.prepare("SELECT name, email FROM users WHERE id = ?")
     .bind(p.userId)
     .first<{ name: string; email: string }>();
@@ -170,10 +180,20 @@ authRoutes.post("/passkeys", requireAuth, async (c) => {
           now(),
         ),
       ...(recovery?.statements ?? []),
+      // An authenticator set up but never turned on doesn't outlive a new factor: turning it
+      // on later must have been proven with one.
+      db.prepare("DELETE FROM totp WHERE user_id = ? AND enabled_at IS NULL").bind(p.userId),
     ]);
   } catch {
     throw new ApiError(409, "conflict", "That passkey is already on an account.");
   }
+  await securityNotice(
+    c,
+    p.userId,
+    recovery
+      ? `A passkey ("${name}") was added and two-factor authentication turned on`
+      : `A passkey ("${name}") was added`,
+  );
   await audit(c, {
     action: "passkey_added",
     userId: p.userId,
@@ -183,29 +203,48 @@ authRoutes.post("/passkeys", requireAuth, async (c) => {
   return c.json({ id: info.credential.id, name, recovery_codes: recovery?.codes ?? null });
 });
 
-/** Removes a passkey. The last second factor going turns 2FA off, which needs a fresh
- *  check (`code`, or `passkey: { flow_id, response }`), and drops the recovery codes. */
+/** Removes a passkey, after a fresh check (a passkey means 2FA is on): `code`, or
+ *  `passkey: { flow_id, response }`. The last second factor going turns 2FA off and drops
+ *  the recovery codes. */
 authRoutes.delete("/passkeys/:id", requireAuth, async (c) => {
   const p = c.get("principal");
   const id = c.req.param("id");
   const body = await readBody(c);
   const db = c.env.DB;
   const row = await db
-    .prepare("SELECT id FROM passkeys WHERE id = ? AND user_id = ?")
+    .prepare("SELECT name FROM passkeys WHERE id = ? AND user_id = ?")
     .bind(id, p.userId)
-    .first();
+    .first<{ name: string }>();
   if (!row) throw new ApiError(404, "not_found", "No such passkey.");
-  const f = await secondFactors(c, p.userId);
-  const count = await db
-    .prepare("SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?")
-    .bind(p.userId)
-    .first<{ n: number }>();
-  const last = !f.totp && (count?.n ?? 0) <= 1;
-  if (last) await proveItsYou(c, p.userId, body);
-  await db.batch([
-    db.prepare("DELETE FROM passkeys WHERE id = ?").bind(id),
-    ...(last ? [db.prepare("DELETE FROM recovery_codes WHERE user_id = ?").bind(p.userId)] : []),
-  ]);
+  await proveItsYou(c, p.userId, body);
+  // Deleted only while another factor stays, so removals racing each other can't both pass
+  // as "not the last" and leave 2FA off with its recovery codes.
+  const kept = await db
+    .prepare(
+      `DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2
+         AND ((SELECT COUNT(*) FROM passkeys WHERE user_id = ?2) > 1
+           OR EXISTS (SELECT 1 FROM totp WHERE user_id = ?2 AND enabled_at IS NOT NULL))`,
+    )
+    .bind(id, p.userId)
+    .run();
+  let last = false;
+  if (kept.meta.changes !== 1) {
+    // The last factor (proven above): 2FA goes off, and the recovery codes with it.
+    const [gone] = await db.batch([
+      db.prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ?").bind(id, p.userId),
+      dropRecoveryIfNoFactors(c, p.userId),
+    ]);
+    if (gone?.meta.changes !== 1) throw new ApiError(404, "not_found", "No such passkey.");
+    last = true;
+  }
   await audit(c, { action: "passkey_removed", userId: p.userId, deviceId: p.deviceId, target: id });
-  return c.json({ ok: true, two_factor: !last });
+  await securityNotice(
+    c,
+    p.userId,
+    last
+      ? `A passkey ("${row.name}") was removed and two-factor authentication turned off`
+      : `A passkey ("${row.name}") was removed`,
+  );
+  const f = await secondFactors(c, p.userId);
+  return c.json({ ok: true, two_factor: f.passkey || f.totp });
 });

@@ -13,6 +13,9 @@ export interface SigningKey {
   x: string;
   /** RFC 7638 JWK thumbprint of the public key, base64url. */
   kid: string;
+  /** The 32-byte private seed (`d`), whatever encoding the key came in: for deriving
+   *  other keys (HKDF), never sent anywhere. */
+  seed: Uint8Array<ArrayBuffer>;
 }
 
 /** RFC 7638 thumbprint of an Ed25519 public JWK. */
@@ -68,7 +71,13 @@ export async function loadSigningKey(secret: string): Promise<SigningKey> {
   if (!(await verify(publicKey, probe, await sign(privateKey, probe)))) {
     throw new Error("LINK_SIGNING_KEY: the public key doesn't match the private key");
   }
-  return { privateKey, publicKey, x, kid: await okpThumbprint(x) };
+  return {
+    privateKey,
+    publicKey,
+    x,
+    kid: await okpThumbprint(x),
+    seed: fromB64url(jwk.d as string),
+  };
 }
 
 /** Imports a raw 32-byte Ed25519 public key given in base64url. */

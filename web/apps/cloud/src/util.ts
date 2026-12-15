@@ -258,3 +258,37 @@ export function appOrigins(env: Env): string[] {
     .map((s) => s.trim())
     .filter(Boolean);
 }
+
+// --- Email addresses -------------------------------------------------------------------------
+
+/** A plain local part: atext characters in dot-separated runs (no quotes, `<>`, commas,
+ *  spaces, control or non-ASCII characters). */
+const LOCAL = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
+/** A DNS label: letters, digits and inner hyphens. */
+const LABEL = /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+
+/**
+ * An email address as stored (trimmed, then lowercased), or null unless it's a plain ASCII
+ * `local@domain`: no display names (`"x" <a@b.c>`), quoted local parts or comments. The
+ * check comes before lowercasing, so nothing (like the Kelvin sign) folds into ASCII.
+ */
+export function normalizeEmail(input: string): string | null {
+  const email = input.trim();
+  if (email.length > 254) return null;
+  const at = email.lastIndexOf("@");
+  if (at < 1 || email.indexOf("@") !== at) return null;
+  const local = email.slice(0, at);
+  const labels = email.slice(at + 1).split(".");
+  if (local.length > 64 || !LOCAL.test(local)) return null;
+  if (labels.length < 2 || !labels.every((l) => LABEL.test(l))) return null;
+  if (!/^[A-Za-z]{2,63}$/.test(labels[labels.length - 1] as string)) return null;
+  return email.toLowerCase();
+}
+
+/** The mailbox an address delivers to, for counting emails to it: `a+tag@x.y` is `a@x.y`,
+ *  so plus-addressing can't get around the per-address limit. */
+export function mailboxKey(email: string): string {
+  const at = email.lastIndexOf("@");
+  const local = email.slice(0, at).split("+")[0] || email.slice(0, at);
+  return `${local}@${email.slice(at + 1)}`;
+}

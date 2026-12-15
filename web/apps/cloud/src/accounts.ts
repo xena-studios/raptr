@@ -6,8 +6,8 @@ import type { Context } from "hono";
 import { createDevice, startSession } from "./auth.ts";
 import { emailConfigured } from "./email.ts";
 import type { AppEnv, Env } from "./env.ts";
-import { secondFactors } from "./factors.ts";
-import { providerEnabled } from "./oauth.ts";
+import { secondFactors, securityNotice } from "./factors.ts";
+import { PROVIDER_INFO, type Provider, providerEnabled } from "./oauth.ts";
 import { checkDeviceKey } from "./routes/devices.ts";
 import { ApiError, appOrigins, audit, newId, now, str } from "./util.ts";
 
@@ -84,12 +84,7 @@ export async function userByEmail(c: Context<AppEnv>, email: string): Promise<st
   return row?.id ?? null;
 }
 
-/** An email address as stored (trimmed, lowercase), or null if it doesn't look like one. */
-export function normalizeEmail(input: string): string | null {
-  const email = input.trim().toLowerCase();
-  if (email.length > 254 || !/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email)) return null;
-  return email;
-}
+export { normalizeEmail } from "./util.ts";
 
 /** The app origin a link or redirect goes back to: the one asked for if it's allowed, else
  *  the first. */
@@ -170,6 +165,39 @@ export const MFA_TRIES = 5;
 
 export type SignInResult = { mfa: string } | { user_id: string; device_id: string };
 
+/** A provider account that joins an existing account by its email: connected only once the
+ *  sign-in is complete (after the second step, with 2FA on). */
+export interface PendingIdentity {
+  provider: Provider;
+  subject: string;
+  email: string | null;
+}
+
+/** Connects a provider account and tells the account's email. False if it's taken now. */
+export async function connectIdentity(
+  c: Context<AppEnv>,
+  userId: string,
+  identity: PendingIdentity,
+  used: boolean,
+): Promise<boolean> {
+  try {
+    await c.env.DB.prepare(
+      "INSERT INTO identities (provider, subject, user_id, email, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+      .bind(identity.provider, identity.subject, userId, identity.email, now(), used ? now() : null)
+      .run();
+  } catch {
+    return false;
+  }
+  await audit(c, { action: "identity_linked", userId, target: identity.provider });
+  await securityNotice(
+    c,
+    userId,
+    `A ${PROVIDER_INFO[identity.provider].label} account${identity.email ? ` (${identity.email})` : ""} was connected`,
+  );
+  return true;
+}
+
 /**
  * Finishes a sign-in by `method`: when the account has a second factor (a passkey or an
  * authenticator app) and this isn't a new account or a passkey sign-in, saves a
@@ -185,6 +213,8 @@ export async function finishSignIn(
     orgId?: string;
     /** The second step is done (or not needed: passkeys). */
     skipMfa?: boolean;
+    /** A provider account to connect once the sign-in is complete. */
+    identity?: PendingIdentity;
   },
 ): Promise<SignInResult> {
   if (!s.orgId && !s.skipMfa) {
@@ -196,12 +226,14 @@ export async function finishSignIn(
         purpose: "mfa",
         challenge: "0",
         userId: s.userId,
-        data: { method: s.method, device: s.device },
+        data: { method: s.method, device: s.device, identity: s.identity },
         ttl: MFA_TTL,
       });
       return { mfa: id };
     }
   }
+  // Taken a moment ago (the callback checked): sign in anyway, without connecting it.
+  if (s.identity) await connectIdentity(c, s.userId, s.identity, true);
   const deviceId = await webDevice(c, s.userId, s.device);
   await startSession(c, s.userId, deviceId);
   await audit(c, {

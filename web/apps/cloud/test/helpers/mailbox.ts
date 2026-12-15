@@ -7,6 +7,7 @@ export interface SentEmail {
   to: string;
   subject: string;
   text: string;
+  type: string;
 }
 
 export const sent: SentEmail[] = [];

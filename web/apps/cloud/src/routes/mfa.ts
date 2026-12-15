@@ -4,14 +4,23 @@
 // sign-in is approved from a browser that's signed in already.
 
 import { Hono } from "hono";
-import { deviceFields, finishSignIn, MFA_TRIES, takeFlow } from "../accounts.ts";
+import {
+  deviceFields,
+  finishSignIn,
+  MFA_TRIES,
+  type PendingIdentity,
+  takeFlow,
+} from "../accounts.ts";
 import { requireAuth } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
 import {
   checkCode,
+  dropRecoveryIfNoFactors,
+  proveIfTwoFactor,
   proveItsYou,
   recoveryStatements,
   secondFactors,
+  securityNotice,
   wrongCode,
 } from "../factors.ts";
 import { assertionOptions, verifyAssertion } from "../passkeys.ts";
@@ -32,11 +41,13 @@ const totpOn = () => new ApiError(409, "totp_enabled", "The authenticator app is
 
 export const mfaRoutes = new Hono<AppEnv>();
 
-/** A new secret, pending until `enable` sees a code from it. */
+/** A new secret, pending until `enable` sees a code from it. With 2FA on (a passkey), a
+ *  fresh check first: `code` (a recovery code) or `passkey: { flow_id, response }`. */
 mfaRoutes.post("/totp/setup", requireAuth, async (c) => {
   const p = c.get("principal");
   const db = c.env.DB;
   if ((await secondFactors(c, p.userId)).totp) throw totpOn();
+  await proveIfTwoFactor(c, p.userId, await readBody(c));
   const user = await db
     .prepare("SELECT email FROM users WHERE id = ?")
     .bind(p.userId)
@@ -80,6 +91,13 @@ mfaRoutes.post("/totp/enable", requireAuth, async (c) => {
   ]);
   if (enabled?.meta.changes !== 1) throw totpOn();
   await audit(c, { action: "totp_enabled", userId: p.userId, deviceId: p.deviceId });
+  await securityNotice(
+    c,
+    p.userId,
+    recovery
+      ? "An authenticator app was set up and two-factor authentication turned on"
+      : "An authenticator app was set up",
+  );
   return c.json({ recovery_codes: recovery?.codes ?? null });
 });
 
@@ -94,12 +112,18 @@ mfaRoutes.delete("/totp", requireAuth, async (c) => {
   const db = c.env.DB;
   await db.batch([
     db.prepare("DELETE FROM totp WHERE user_id = ?").bind(p.userId),
-    ...(f.passkey
-      ? []
-      : [db.prepare("DELETE FROM recovery_codes WHERE user_id = ?").bind(p.userId)]),
+    dropRecoveryIfNoFactors(c, p.userId),
   ]);
   await audit(c, { action: "totp_disabled", userId: p.userId, deviceId: p.deviceId });
-  return c.json({ ok: true, two_factor: f.passkey });
+  const after = await secondFactors(c, p.userId);
+  await securityNotice(
+    c,
+    p.userId,
+    after.passkey
+      ? "The authenticator app was turned off"
+      : "The authenticator app was turned off, and two-factor authentication with it",
+  );
+  return c.json({ ok: true, two_factor: after.passkey });
 });
 
 /** New recovery codes (a fresh check first); the old ones stop working. */
@@ -117,6 +141,7 @@ mfaRoutes.post("/recovery-codes", requireAuth, async (c) => {
   const { codes, statements } = await recoveryStatements(c, p.userId);
   await c.env.DB.batch(statements);
   await audit(c, { action: "recovery_codes_renewed", userId: p.userId, deviceId: p.deviceId });
+  await securityNotice(c, p.userId, "New recovery codes were made (the old ones stopped working)");
   return c.json({ recovery_codes: codes });
 });
 
@@ -174,6 +199,7 @@ mfaRoutes.post("/mfa/verify", async (c) => {
     method: string;
     device: ReturnType<typeof deviceFields>;
     webauthn?: string;
+    identity?: PendingIdentity;
   };
   let ok = false;
   let failure = wrongCode();
@@ -204,6 +230,12 @@ mfaRoutes.post("/mfa/verify", async (c) => {
   const device =
     body.device === undefined ? { ...data.device, id: sent.id ?? data.device.id } : sent;
   return c.json(
-    await finishSignIn(c, { userId: flow.user_id, method: data.method, device, skipMfa: true }),
+    await finishSignIn(c, {
+      userId: flow.user_id,
+      method: data.method,
+      device,
+      skipMfa: true,
+      identity: data.identity,
+    }),
   );
 });

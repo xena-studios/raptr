@@ -27,7 +27,8 @@ CREATE TABLE totp (
   created_at INTEGER NOT NULL
 );
 
--- Recovery codes, made when the first second factor is added: SHA-256 hashes, each used
+-- Recovery codes, made when the first second factor is added: HMAC-SHA-256 under a key
+-- derived from LINK_SIGNING_KEY, over the user id and the code; each used
 -- once. They go when the last second factor does.
 CREATE TABLE recovery_codes (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
