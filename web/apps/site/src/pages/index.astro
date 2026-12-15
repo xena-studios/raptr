@@ -12,7 +12,7 @@ import TeamMock from "../components/TeamMock.astro";
 import serverDark from "../assets/screens/server-dark.png";
 import serverLight from "../assets/screens/server-light.png";
 import library from "../data/library.json";
-import { INSTALL_COMMAND, REPO_URL, latestRelease } from "../data/release";
+import { CLOUD_URL, INSTALL_COMMAND, REPO_URL, latestRelease } from "../data/release";
 import Base from "../layouts/Base.astro";
 
 const release = await latestRelease();
@@ -38,14 +38,14 @@ const steps: { title: string; text: string; href: string; link: string; cloud: b
   {
     title: "Anywhere",
     text: "Link a machine to Raptr Cloud and run it from a browser or your phone, with no ports to open.",
-    href: "/docs/raptr-cloud/",
+    href: "/cloud/",
     link: "Raptr Cloud",
     cloud: true,
   },
   {
     title: "Your team",
     text: "Invite friends or staff. Each gets a role, and only the servers you give them.",
-    href: "/docs/teams/",
+    href: "/cloud/#teams",
     link: "Teams",
     cloud: true,
   },
@@ -293,7 +293,8 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
       <div class="order-1 md:order-2">
         <h2 id="cloud-title" class="h-section">Your servers, from any browser or your phone.</h2>
         <p class="lede mt-5">
-          Link a machine to Raptr Cloud once, then open the web app at <span class="font-mono text-[0.9em] text-text">cloud.raptr.dev</span>{" "}
+          Link a machine to Raptr Cloud once, then open the web app at{" "}
+          <a href={CLOUD_URL} class="font-mono text-[0.9em] text-text underline decoration-rule underline-offset-4 hover:decoration-accent">cloud.raptr.dev</a>{" "}
           anywhere, or add it to your phone's home screen. Players still connect straight to your server.
         </p>
         <ul class="mt-7 space-y-3.5 text-[0.9375rem]">
@@ -308,9 +309,9 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
             ))
           }
         </ul>
-        <div class="mt-7 flex flex-wrap items-center gap-x-5 gap-y-2">
-          <a href="/docs/raptr-cloud/" class="link-quiet">How Raptr Cloud works <Arrow /></a>
-          {!release && <span class="chip text-[0.6875rem] text-warn">Coming in 0.1</span>}
+        <div class="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4">
+          <a href={CLOUD_URL} class="btn">Open Raptr Cloud</a>
+          <a href="/cloud/" class="link-quiet">How Raptr Cloud works <Arrow /></a>
         </div>
       </div>
     </div>

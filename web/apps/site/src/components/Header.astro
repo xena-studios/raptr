@@ -1,13 +1,15 @@
 ---
 import Logo from "./Logo.astro";
-import { REPO_URL } from "../data/release";
+import { CLOUD_URL, REPO_URL } from "../data/release";
 
 const path = Astro.url.pathname.replace(/\/$/, "") || "/";
+// Narrow screens keep only what matters most; the rest is in the footer.
 const links = [
-  { href: "/features/", label: "Features" },
-  { href: "/docs/", label: "Docs" },
-  { href: "/pricing/", label: "Pricing" },
-  { href: "/blog/", label: "Blog" },
+  { href: "/features/", label: "Features", show: "hidden sm:block" },
+  { href: "/cloud/", label: "Cloud", show: "hidden xs:block" },
+  { href: "/docs/", label: "Docs", show: "" },
+  { href: "/pricing/", label: "Pricing", show: "hidden md:block" },
+  { href: "/blog/", label: "Blog", show: "hidden md:block" },
 ];
 const current = (href: string) => {
   const h = href.replace(/\/$/, "");
@@ -23,8 +25,8 @@ const current = (href: string) => {
     <nav aria-label="Main" class="flex items-center gap-1 sm:gap-2">
       <ul class="flex items-center gap-0.5 sm:gap-1">
         {
-          links.map(({ href, label }) => (
-            <li class:list={[label === "Blog" || label === "Pricing" ? "hidden md:block" : label === "Features" ? "hidden sm:block" : ""]}>
+          links.map(({ href, label, show }) => (
+            <li class={show || undefined}>
               <a
                 href={href}
                 aria-current={current(href) ? "page" : undefined}
@@ -45,6 +47,11 @@ const current = (href: string) => {
           </a>
         </li>
       </ul>
+      <a
+        href={CLOUD_URL}
+        class="hidden rounded-sm px-2.5 py-2 text-[0.9375rem] whitespace-nowrap text-text-muted no-underline transition-colors hover:text-text sm:block"
+        >Sign in<span class="sr-only"> to Raptr Cloud</span></a
+      >
       <a href="/download/" class="btn btn-primary btn-sm ml-1">Download</a>
     </nav>
   </div>

@@ -1,0 +1,382 @@
+---
+import Arrow from "../components/Arrow.astro";
+import Check from "../components/Check.astro";
+import MachinesMock from "../components/MachinesMock.astro";
+import PhoneMock from "../components/PhoneMock.astro";
+import TeamMock from "../components/TeamMock.astro";
+import { CLOUD_URL, REPO_URL, latestRelease } from "../data/release";
+import Base from "../layouts/Base.astro";
+
+const release = await latestRelease();
+const cloudHost = new URL(CLOUD_URL).host;
+
+const steps: { title: string; text: string; detail: string }[] = [
+  {
+    title: "Sign in",
+    text: "Open Raptr Cloud and continue with your email, GitHub, Google or Discord. The first sign-in makes your account.",
+    detail: cloudHost,
+  },
+  {
+    title: "Link a machine",
+    text: "In the Raptr app, Settings → Raptr Cloud → Link this computer. On a server without a screen, run the command below and type the code it shows.",
+    detail: "raptr link",
+  },
+  {
+    title: "Open it anywhere",
+    text: "The machine shows up in your sidebar with all its servers. Start, stop, watch the console and manage files from wherever you are.",
+    detail: "Browser · Phone · App",
+  },
+];
+
+const security: [title: string, text: string][] = [
+  [
+    "End-to-end encrypted",
+    "Your device and the machine agree on a key Raptr Cloud never has. It forwards sealed messages, never your consoles, files or commands.",
+  ],
+  [
+    "No ports to open",
+    "Machines connect out to Raptr Cloud, so it works behind any router, CGNAT included. Nothing on your network changes.",
+  ],
+  [
+    "No passwords to leak",
+    "Sign in with an email link, GitHub, Google or Discord, then add a passkey or an authenticator app as a second step.",
+  ],
+  [
+    "A yes on the machine",
+    "Linking asks on the machine itself, so a code someone saw isn't enough to take it. Your device remembers each machine's key and refuses a different one.",
+  ],
+];
+
+const sees: { label: string; items: string[] }[] = [
+  { label: "Can't see", items: ["Consoles and commands", "Files and worlds", "Your server lists", "Anything you do on a machine"] },
+  { label: "Can see", items: ["Who connects to which machine, and when", "How much is sent", "Your account: name, email, devices"] },
+];
+
+const teamFacts: [title: string, text: string][] = [
+  ["Roles", "Owner, admin, operator, viewer or guest, checked by each machine itself."],
+  ["Per-server access", "Give someone one server, one group or a whole machine, with the permissions you pick."],
+  ["Protected servers", "Risky actions stay with owners and admins, and restarts through Raptr Cloud need a reason."],
+  ["API tokens and an audit log", "Scoped tokens for scripts, CI and AI tools, and a log of who did what, from which device."],
+];
+
+const faq: { q: string; a: string; href?: string; link?: string }[] = [
+  {
+    q: "Do I need Raptr Cloud?",
+    a: "No. Servers on your computer, and on machines you reach over SSH, need no account at all. Raptr Cloud is for using Raptr from a browser or your phone, machines you can't SSH to, and teams.",
+  },
+  {
+    q: "Do players connect through it?",
+    a: "No. Players still connect straight to your server, so it doesn't slow your games down. Raptr Cloud only carries what you do in the app.",
+  },
+  {
+    q: "What does it cost?",
+    a: "Nothing. Raptr Cloud is free in 0.1, with no paid plans and no billing. If paid plans come later, they'll be for hosted extras, and you can always run your own.",
+    href: "/pricing/",
+    link: "Pricing",
+  },
+  {
+    q: "What do I trust Raptr Cloud with?",
+    a: "It signs the short-lived passes machines accept. Encryption protects you from a relay that's logged or broken into, not from one turned against you. If that matters to you, run your own, or use SSH.",
+    href: "/docs/raptr-cloud/#what-raptr-cloud-can-and-cant-see",
+    link: "What it can and can't see",
+  },
+  {
+    q: "I lost my phone. Now what?",
+    a: "Open Your devices in Raptr Cloud's settings and remove it. It's signed out at once, and its connections to your machines close.",
+    href: "/docs/raptr-cloud/#your-devices",
+    link: "Your devices",
+  },
+  {
+    q: "Can I run my own?",
+    a: "Yes. Raptr Cloud is open source under the AGPL-3.0 and runs on Cloudflare (Workers, Durable Objects and D1). Deploy it to your own account and point the app at it; the web app comes with it.",
+    href: "/docs/raptr-cloud/#running-your-own",
+    link: "Running your own",
+  },
+];
+---
+
+<Base
+  title="Raptr Cloud"
+  description="Raptr Cloud puts your game servers in any browser and on your phone. Link a machine once: no ports to open, end-to-end encrypted, with teams, roles and an audit log. Optional, free in 0.1 and open source."
+>
+  <!-- Hero: what it is, one action, the phone -->
+  <section class="relative overflow-hidden" aria-labelledby="hero-title">
+    <div class="grid-field pointer-events-none absolute inset-x-0 top-0 h-[40rem]" aria-hidden="true"></div>
+    <div class="wrap relative grid gap-14 pt-14 pb-16 sm:pt-20 sm:pb-20 md:grid-cols-[1.35fr_1fr] md:items-center lg:gap-20">
+      <div>
+        <h1 id="hero-title" class="h-display max-w-2xl">
+          Raptr Cloud.<br /> <span class="text-accent">Your servers, anywhere.</span>
+        </h1>
+        <p class="lede mt-6">
+          Link a machine once, then open every server on it from anywhere: a browser, your phone's home screen, or the Raptr
+          app on another computer. There are no ports to open, and everything between you and your machine is end-to-end
+          encrypted.
+        </p>
+        <div class="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4">
+          <a href={CLOUD_URL} class="btn btn-primary btn-lg">Open Raptr Cloud</a>
+          <a href="#how" class="link-quiet">How it works <Arrow dir="down" /></a>
+        </div>
+        <p class="mt-6 font-mono text-xs tracking-wide text-text-muted uppercase">
+          <span class="text-text">Free in 0.1</span> · Optional · Open source
+        </p>
+      </div>
+      <PhoneMock />
+    </div>
+  </section>
+
+  <!-- How it works: a ruled strip of three steps -->
+  <section id="how" class="section scroll-mt-16" aria-labelledby="how-title">
+    <div class="wrap">
+      <h2 id="how-title" class="h-section max-w-3xl">Three steps, once.</h2>
+      <p class="lede mt-5">
+        After that, the machine is there whenever you sign in. Unlinking is one click in the sidebar, or{" "}
+        <code class="font-mono text-[0.9em] text-text">raptr unlink</code> on the machine.
+      </p>
+      <ol class="mt-12 grid overflow-hidden rounded-md border border-rule md:grid-cols-3">
+        {
+          steps.map((s, i) => (
+            <li class:list={["flex flex-col border-rule p-6 sm:p-7", i > 0 && "border-t md:border-t-0 md:border-l"]}>
+              <span class="font-mono text-[0.8125rem] text-accent" aria-hidden="true">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <h3 class="mt-3 text-lg font-bold">{s.title}</h3>
+              <p class="mt-2 flex-1 text-[0.9375rem] text-text-muted">{s.text}</p>
+              <p class="mt-5 font-mono text-[0.75rem] tracking-wide text-text-muted">
+                <span class="text-accent" aria-hidden="true">&gt; </span>
+                {s.detail}
+              </p>
+              {i === 1 && !release && <p class="chip mt-3 text-[0.6875rem] text-warn">Raptr 0.1 coming soon</p>}
+            </li>
+          ))
+        }
+      </ol>
+      <div class="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+        <a href={CLOUD_URL} class="btn">Open Raptr Cloud</a>
+        <a href="/docs/raptr-cloud/" class="link-quiet">The full guide <Arrow /></a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Security: split, facts beside what the relay can and can't see -->
+  <section id="security" class="section scroll-mt-16" aria-labelledby="security-title">
+    <div class="wrap grid gap-12 lg:grid-cols-[1.1fr_1fr] lg:items-center lg:gap-16">
+      <div>
+        <h2 id="security-title" class="h-section">The relay can't read what it carries.</h2>
+        <p class="lede mt-5">
+          Raptr Cloud passes messages between your devices and your machines. It doesn't run your servers and it can't look
+          inside them.
+        </p>
+        <ul class="mt-7 space-y-3.5 text-[0.9375rem]">
+          {
+            security.map(([title, text]) => (
+              <li class="flex gap-3">
+                <Check class="mt-1" />
+                <span>
+                  <strong class="font-semibold">{title}.</strong> <span class="text-text-muted">{text}</span>
+                </span>
+              </li>
+            ))
+          }
+        </ul>
+        <a href="/docs/raptr-cloud/#what-raptr-cloud-can-and-cant-see" class="link-quiet mt-7">How the encryption works <Arrow /></a>
+      </div>
+      <div class="card w-full max-w-xl overflow-hidden">
+        <div class="border-b border-rule px-5 py-4 sm:px-6">
+          <p class="kicker text-[0.6875rem]">Raptr Cloud · what it handles</p>
+          <p class="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[0.8125rem]">
+            <span>Your phone</span>
+            <Arrow class="text-text-muted" /><span class="sr-only">to</span>
+            <span>Raptr Cloud</span>
+            <Arrow class="text-text-muted" /><span class="sr-only">to</span>
+            <span>hetzner-1</span>
+          </p>
+          <p class="chip mt-2 block text-[0.6875rem] text-ok">Sealed end to end</p>
+        </div>
+        <div class="grid xs:grid-cols-2">
+          {
+            sees.map((g, i) => (
+              <div class:list={["px-5 py-5 sm:px-6", i > 0 && "border-t border-rule xs:border-t-0 xs:border-l"]}>
+                <h3 class:list={["chip text-[0.6875rem]", i === 0 ? "text-ok" : "text-text-muted"]}>{g.label}</h3>
+                <ul class="mt-3 space-y-2 text-[0.875rem] text-text-muted">
+                  {g.items.map((t) => (
+                    <li>{t}</li>
+                  ))}
+                </ul>
+              </div>
+            ))
+          }
+        </div>
+        <p class="border-t border-rule bg-sunken px-5 py-3.5 font-mono text-[0.6875rem] tracking-wide text-text-muted uppercase sm:px-6">
+          ECDH P-256 · AES-256-GCM · Machine keys pinned
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Every machine, one sidebar -->
+  <section id="machines" class="section scroll-mt-16" aria-labelledby="machines-title">
+    <div class="wrap grid gap-12 md:grid-cols-[1fr_1.1fr] md:items-center lg:gap-16">
+      <MachinesMock class="order-2 mx-auto w-full max-w-md md:order-1" />
+      <div class="order-1 md:order-2">
+        <h2 id="machines-title" class="h-section">Every machine, in one sidebar.</h2>
+        <p class="lede mt-5">
+          A linked machine sits next to this computer and the ones you reach over SSH, with the same pages for its servers.
+          Files upload and download through your browser.
+        </p>
+        <ul class="mt-7 space-y-3.5 text-[0.9375rem]">
+          <li class="flex gap-3">
+            <Check class="mt-1" /><span
+              ><strong class="font-semibold">Reach it both ways.</strong>{" "}
+              <span class="text-text-muted"
+                >A machine you added over SSH and linked shows once. Raptr uses SSH at home and Raptr Cloud when you're away.</span
+              ></span
+            >
+          </li>
+          <li class="flex gap-3">
+            <Check class="mt-1" /><span
+              ><strong class="font-semibold">Any machine you run.</strong>{" "}
+              <span class="text-text-muted">A spare PC, a home lab or a rented Linux box, even one you can't SSH to.</span></span
+            >
+          </li>
+          <li class="flex gap-3">
+            <Check class="mt-1" /><span
+              ><strong class="font-semibold">Your devices, listed.</strong>{" "}
+              <span class="text-text-muted">See every browser, phone and app signed in, and remove one to sign it out at once.</span></span
+            >
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Phone: centered heading over three cells -->
+  <section id="phone" class="section scroll-mt-16" aria-labelledby="phone-title">
+    <div class="wrap">
+      <div class="text-center">
+        <h2 id="phone-title" class="h-section mx-auto max-w-3xl">On your phone, like an app.</h2>
+        <p class="lede mx-auto mt-5">
+          Raptr Cloud's web app installs to your home screen, with no app store involved. Restart the lobby from the bus,
+          or check the console from bed.
+        </p>
+      </div>
+      <dl class="mt-12 grid overflow-hidden rounded-md border border-rule md:grid-cols-3">
+        <div class="p-6 sm:p-7">
+          <dt class="kicker text-[0.6875rem]">iPhone and iPad</dt>
+          <dd class="mt-3 text-[0.9375rem] text-text-muted">
+            Open <span class="font-mono text-[0.9em] text-text">{cloudHost}</span> in Safari, then Share → Add to Home Screen.
+          </dd>
+        </div>
+        <div class="border-t border-rule p-6 sm:p-7 md:border-t-0 md:border-l">
+          <dt class="kicker text-[0.6875rem]">Android</dt>
+          <dd class="mt-3 text-[0.9375rem] text-text-muted">
+            Open <span class="font-mono text-[0.9em] text-text">{cloudHost}</span> in Chrome, then choose Install from the menu.
+          </dd>
+        </div>
+        <div class="border-t border-rule p-6 sm:p-7 md:border-t-0 md:border-l">
+          <dt class="kicker text-[0.6875rem]">Any computer</dt>
+          <dd class="mt-3 text-[0.9375rem] text-text-muted">
+            Use it in the browser, or sign in from the Raptr app's Settings → Raptr Cloud.
+          </dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <!-- Teams -->
+  <section id="teams" class="section scroll-mt-16" aria-labelledby="teams-title">
+    <div class="wrap grid gap-12 lg:grid-cols-[1.1fr_1fr] lg:items-center lg:gap-16">
+      <div>
+        <h2 id="teams-title" class="h-section">Share the work, not your password.</h2>
+        <p class="lede mt-5">
+          Invite friends or staff with a link. Everyone signs in to their own account, and changes to who can do what apply at
+          once.
+        </p>
+        <ul class="mt-7 space-y-3.5 text-[0.9375rem]">
+          {
+            teamFacts.map(([title, text]) => (
+              <li class="flex gap-3">
+                <Check class="mt-1" />
+                <span>
+                  <strong class="font-semibold">{title}.</strong> <span class="text-text-muted">{text}</span>
+                </span>
+              </li>
+            ))
+          }
+        </ul>
+        <a href="/docs/teams/" class="link-quiet mt-7">Working with a team <Arrow /></a>
+      </div>
+      <TeamMock class="w-full max-w-xl" />
+    </div>
+  </section>
+
+  <!-- Free, optional, yours: one strip -->
+  <section id="yours" class="section scroll-mt-16" aria-labelledby="yours-title">
+    <div class="wrap">
+      <h2 id="yours-title" class="h-section max-w-3xl">Free, optional, and yours to run.</h2>
+      <div class="mt-12 grid overflow-hidden rounded-md border border-rule md:grid-cols-3">
+        <div class="p-6 sm:p-7">
+          <h3 class="text-lg font-bold">Free in 0.1.</h3>
+          <p class="mt-2 text-[0.9375rem] text-text-muted">No paid plans and no billing. Every feature on this page is included.</p>
+          <a href="/pricing/" class="link-quiet mt-4">Pricing <Arrow /></a>
+        </div>
+        <div class="border-t border-rule p-6 sm:p-7 md:border-t-0 md:border-l">
+          <h3 class="text-lg font-bold">Optional.</h3>
+          <p class="mt-2 text-[0.9375rem] text-text-muted">
+            Raptr works fully without it. Servers on your computer and machines you reach over SSH need no account.
+          </p>
+          <a href="/docs/other-machines/" class="link-quiet mt-4">Machines over SSH <Arrow /></a>
+        </div>
+        <div class="border-t border-rule p-6 sm:p-7 md:border-t-0 md:border-l">
+          <h3 class="text-lg font-bold">Self-hostable.</h3>
+          <p class="mt-2 text-[0.9375rem] text-text-muted">
+            Open source under the AGPL-3.0. Run your own on Cloudflare and point the app at it; the web app comes with it.
+          </p>
+          <a href="/docs/raptr-cloud/#running-your-own" class="link-quiet mt-4">Running your own <Arrow /></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq" class="section scroll-mt-16" aria-labelledby="faq-title">
+    <div class="wrap">
+      <h2 id="faq-title" class="h-section">Questions</h2>
+      <dl class="mt-10 grid gap-x-10 gap-y-8 md:grid-cols-2">
+        {
+          faq.map((f) => (
+            <div class="border-t border-rule pt-6">
+              <dt class="text-lg font-bold">{f.q}</dt>
+              <dd class="mt-2 text-[0.9375rem] text-text-muted">
+                {f.a}
+                {f.href && (
+                  <>
+                    {" "}
+                    <a class="link" href={f.href}>
+                      {f.link}
+                    </a>
+                  </>
+                )}
+              </dd>
+            </div>
+          ))
+        }
+      </dl>
+      <p class="mt-10 text-[0.9375rem] text-text-muted">
+        Something else? The <a class="link" href="/docs/raptr-cloud/">Raptr Cloud guide</a> covers the details, and the{" "}
+        <a class="link" href={REPO_URL}>source</a> is on GitHub.
+      </p>
+    </div>
+  </section>
+
+  <!-- Close -->
+  <section class="section text-center" aria-labelledby="cta-title">
+    <div class="wrap">
+      <h2 id="cta-title" class="h-display mx-auto max-w-3xl">Take your servers with you.</h2>
+      <p class="lede mx-auto mt-6">Sign in, link a machine, and it's on your phone.</p>
+      <div class="mt-9 flex flex-wrap justify-center gap-3">
+        <a href={CLOUD_URL} class="btn btn-primary btn-lg">Open Raptr Cloud</a>
+        <a href="/download/" class="btn btn-lg">Download Raptr</a>
+      </div>
+    </div>
+  </section>
+</Base>

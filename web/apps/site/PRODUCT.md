@@ -29,8 +29,8 @@ and phone app and teams. Simple path first, every tool there when needed.
 ## Capabilities and Constraints
 - 0.1.0 is the first release (a beta). Until a release exists the site shows "coming soon"
   (`latestRelease()` in src/data/release.ts).
-- In 0.1: the desktop app, `raptr serve`, machines over SSH, Raptr Cloud (web app at
-  app.raptr.dev, installable on phones; not deployed yet), teams (owner, admin, operator,
+- In 0.1: the desktop app, `raptr serve`, machines over SSH, Raptr Cloud (live: the web
+  app and its API at cloud.raptr.dev, installable on phones; the site's /cloud/ page), teams (owner, admin, operator,
   viewer, guest; grants; invites by link; protected servers; API tokens; audit log), AI
   tools through `raptr mcp`.
 - Cloud accounts: a verified email; sign in with an email link, GitHub, Google or Discord;

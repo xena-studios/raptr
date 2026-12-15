@@ -41,6 +41,9 @@ export const CHECKSUMS = "SHA256SUMS";
 
 export const OS_NAMES: Record<OsId, string> = { mac: "macOS", windows: "Windows", linux: "Linux" };
 
+/** Raptr Cloud: the web app and its API, on one origin. */
+export const CLOUD_URL = "https://cloud.raptr.dev";
+
 export const INSTALL_COMMAND = "curl -fsSL https://raptr.dev/install.sh | sh";
 
 export interface Release {

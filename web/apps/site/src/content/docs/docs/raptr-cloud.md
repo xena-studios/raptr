@@ -11,6 +11,9 @@ and everything between you and a machine is **end-to-end encrypted**.
 It's optional. Raptr works fully without it, and machines you can reach over SSH work
 without an account at all (see [Your servers on another machine](/docs/other-machines/)).
 
+To sign in, open **[cloud.raptr.dev](https://cloud.raptr.dev)**. For an overview, see
+[Raptr Cloud](/cloud/) on the website.
+
 ## Signing in
 
 Raptr Cloud has no passwords. Your account is your **email**.
