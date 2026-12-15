@@ -79,7 +79,7 @@ function AuthCard({
           <p className="text-center text-xs text-pretty text-muted-foreground">
             By continuing, you agree to Raptr Cloud's{" "}
             <a
-              href="https://raptr.dev/terms/"
+              href="https://raptr.dev/legal/terms/"
               target="_blank"
               rel="noreferrer"
               className="underline underline-offset-2 hover:text-foreground"
@@ -88,7 +88,7 @@ function AuthCard({
             </a>{" "}
             and{" "}
             <a
-              href="https://raptr.dev/privacy/"
+              href="https://raptr.dev/legal/privacy/"
               target="_blank"
               rel="noreferrer"
               className="underline underline-offset-2 hover:text-foreground"

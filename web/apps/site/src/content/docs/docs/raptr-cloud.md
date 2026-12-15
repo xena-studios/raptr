@@ -100,8 +100,8 @@ forwards sealed messages.
   logged or broken into, not from one that's turned against you. If that matters to you,
   run your own (below), or use SSH.
 
-What we keep, for how long, and your rights are in the [Privacy Policy](/privacy/); using
-Raptr Cloud is covered by the [Terms of Service](/terms/).
+What we keep, for how long, and your rights are in the [Privacy Policy](/legal/privacy/); using
+Raptr Cloud is covered by the [Terms of Service](/legal/terms/).
 
 ## Running your own
 
