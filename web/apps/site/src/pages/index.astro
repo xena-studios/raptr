@@ -373,6 +373,10 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
               ))
             }
           </div>
+          <div class="mt-auto flex items-center gap-2 border-t border-terminal-rule px-5 py-3 text-[0.8125rem]" aria-hidden="true">
+            <span class="text-[#f05653]">&gt;</span>
+            <span class="inline-block h-3.5 w-[0.45rem] bg-terminal-dim"></span>
+          </div>
         </div>
         <div class="card flex flex-col p-6 sm:p-7">
           <ul class="space-y-3.5 text-[0.9375rem]">
@@ -426,7 +430,7 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
     <div class="wrap">
       <h2 id="cta-title" class="h-display mx-auto max-w-3xl">Start your first server tonight.</h2>
       <p class="lede mx-auto mt-6">Free, open source, and a few minutes from download to your first “Done”.</p>
-      <div class="mt-9 flex flex-wrap justify-center gap-3">
+      <div class="mt-9 flex flex-col justify-center gap-3 xs:flex-row">
         <a href="/download/" class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
         <a href="/download/" class="btn btn-lg">Other platforms</a>
       </div>

@@ -1,8 +1,11 @@
 ---
 // The product picture on the home page: real screenshots of the app (src/assets/screens,
-// 2400 px wide, the app at 1200 × 760), the light one when the page is light. Without
-// them it shows AppMock (HTML/CSS).
-import { Picture } from "astro:assets";
+// 2400 px wide, the app at 1200 × 760), the light one when the system is light. One
+// <picture> picks the theme's file by media query, so a visitor downloads only the one
+// they see, and it loads with the page (it starts above the fold). The marketing pages
+// follow the system theme, so the media query is the whole rule. Without screenshots it
+// shows AppMock (HTML/CSS).
+import { getImage } from "astro:assets";
 import AppMock from "./AppMock.astro";
 
 interface Props {
@@ -13,39 +16,41 @@ interface Props {
 }
 const { label, dark, light, class: className } = Astro.props;
 const sizes = "(min-width: 74rem) 72rem, 100vw";
+const widths = [800, 1200, 2400];
+
+const variants = async (src: ImageMetadata) => {
+  const [avif, webp, fallback] = await Promise.all([
+    getImage({ src, format: "avif", widths }),
+    getImage({ src, format: "webp", widths }),
+    getImage({ src, format: "webp", width: 1200 }),
+  ]);
+  return { avif: avif.srcSet.attribute, webp: webp.srcSet.attribute, src: fallback.src };
+};
+const d = dark && (await variants(dark));
+const l = light && (await variants(light));
+const light_ = "(prefers-color-scheme: light)";
 ---
 
-<figure class:list={["shot relative", className]} role="img" aria-label={label}>
+<figure class:list={["relative", className]} role="img" aria-label={label}>
   {
-    dark ? (
-      <>
-        <Picture src={dark} alt="" formats={["avif", "webp"]} widths={[800, 1200, 2400]} sizes={sizes} class:list={["h-auto w-full rounded-lg border border-rule shadow-2xl", light && "shot-dark"]} />
-        {light && <Picture src={light} alt="" formats={["avif", "webp"]} widths={[800, 1200, 2400]} sizes={sizes} loading="lazy" class="shot-light h-auto w-full rounded-lg border border-rule shadow-2xl" />}
-      </>
+    d && dark ? (
+      <picture>
+        {l && <source media={light_} type="image/avif" srcset={l.avif} sizes={sizes} />}
+        {l && <source media={light_} type="image/webp" srcset={l.webp} sizes={sizes} />}
+        <source type="image/avif" srcset={d.avif} sizes={sizes} />
+        <source type="image/webp" srcset={d.webp} sizes={sizes} />
+        <img
+          src={d.src}
+          alt=""
+          width={dark.width}
+          height={dark.height}
+          decoding="async"
+          fetchpriority="high"
+          class="h-auto w-full rounded-lg border border-rule shadow-2xl"
+        />
+      </picture>
     ) : (
       <AppMock />
     )
   }
 </figure>
-
-<style>
-  /* The same rule as the tokens: light when the system is light (unless the page pins
-     dark), or when the page pins light. */
-  .shot :global(.shot-light) {
-    display: none;
-  }
-  @media (prefers-color-scheme: light) {
-    :global(:root:not([data-theme="dark"])) .shot :global(.shot-light) {
-      display: block;
-    }
-    :global(:root:not([data-theme="dark"])) .shot :global(.shot-dark) {
-      display: none;
-    }
-  }
-  :global(:root[data-theme="light"]) .shot :global(.shot-light) {
-    display: block;
-  }
-  :global(:root[data-theme="light"]) .shot :global(.shot-dark) {
-    display: none;
-  }
-</style>

@@ -10,22 +10,76 @@ interface Props {
 const { limit, class: className } = Astro.props;
 const icons = import.meta.glob<{ default: ImageMetadata }>("../assets/games/*.png", { eager: true });
 const byId = new Map(library.entries.map((e) => [e.id, e]));
+
+// The library's icons are the games' own art, some drawn for one background only:
+// a white logo vanishes on Daylight, a near-black one on the Console. Those sit on a
+// plate in the theme they'd vanish in. Wordmarks (wide, short) are shown wider so
+// they read at the same weight as square icons.
+const TONE: Record<string, "light" | "dark"> = {
+  "steam/palworld": "light",
+  "steam/unturned": "light",
+  "steam/dont-starve-together": "dark",
+  "steam/conan-exiles": "dark",
+};
+const WIDE = new Set([
+  "steam/valheim",
+  "steam/palworld",
+  "steam/satisfactory",
+  "steam/ark-survival-ascended",
+  "steam/core-keeper",
+  "steam/conan-exiles",
+  "steam/unturned",
+]);
+
 const games = library.featured.slice(0, limit).map((id) => {
   const entry = byId.get(id);
   const icon = icons[`../assets/games/${id.replace("/", "--")}.png`];
   if (!entry || !icon) throw new Error(`featured game ${id} is missing from library.json or assets/games`);
   // "Minecraft: Paper" reads as just "Minecraft" in a grid of games.
-  return { id, name: id === "minecraft/paper" ? "Minecraft" : entry.name, icon: icon.default };
+  return { id, name: id === "minecraft/paper" ? "Minecraft" : entry.name, icon: icon.default, tone: TONE[id], wide: WIDE.has(id) };
 });
+
+// Full rows only: at each width, leave out the icons that would start a row they can't fill
+// (3, 4, 6 and 8 to a row).
+const n = games.length;
+const cut = (perRow: number) => Math.floor(n / perRow) * perRow;
+const hide = (i: number) => [
+  i >= cut(3) && "max-xs:hidden",
+  i >= cut(4) && "xs:max-sm:hidden",
+  i >= cut(6) && "sm:max-lg:hidden",
+  i >= cut(8) && "lg:hidden",
+];
 ---
 
 <ul class:list={["grid grid-cols-3 gap-2 xs:grid-cols-4 sm:grid-cols-6 lg:grid-cols-8", className]}>
   {
-    games.map((g) => (
-      <li class="card flex flex-col items-center gap-2 px-2 py-3 text-center">
-        <Image src={g.icon} alt="" width={48} height={48} densities={[1, 2]} class="size-12 rounded-md" />
+    games.map((g, i) => (
+      <li class:list={["card flex flex-col items-center gap-2 px-2 py-3 text-center", hide(i)]}>
+        <span class="game-icon flex h-12 items-center justify-center rounded-md" data-tone={g.tone}>
+          <Image
+            src={g.icon}
+            alt=""
+            width={96}
+            height={96}
+            class:list={["rounded-md object-cover", g.wide ? "h-12 w-[4.5rem]" : "size-12", g.tone && "p-0.5"]}
+          />
+        </span>
         <span class="text-[0.8125rem] leading-tight font-medium">{g.name}</span>
       </li>
     ))
   }
 </ul>
+
+<style>
+  .game-icon[data-tone="dark"] {
+    background: var(--raptr-terminal-text);
+  }
+  @media (prefers-color-scheme: light) {
+    :global(:root:not([data-theme="dark"])) .game-icon[data-tone="dark"] {
+      background: none;
+    }
+    :global(:root:not([data-theme="dark"])) .game-icon[data-tone="light"] {
+      background: var(--raptr-terminal);
+    }
+  }
+</style>
