@@ -28,10 +28,10 @@ const notes: Record<OsId, string> = {
   description="Download Raptr for macOS (Apple Silicon and Intel), Windows and Linux (.deb and AppImage), or install the raptr command on a server with one line."
 >
   <section class="wrap pt-14 pb-6 sm:pt-20">
-    <h1 class="h-page">Get Raptr</h1>
+    <h1 class="h-page enter">Get Raptr</h1>
     {
       release ? (
-        <p class="lede mt-5">
+        <p class="lede enter mt-5" style="--d: 80ms">
           Version <span class="font-mono text-text">{release.version}</span>, released {release.date}. Free and open source.{" "}
           <a class="link" href={release.url}>
             Release notes

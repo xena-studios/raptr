@@ -120,6 +120,19 @@
     opacity: 0.55;
   }
 
+  /* The same grid, fading up from the bottom edge (the page's closing section). */
+  .grid-field-up {
+    background-position: center bottom;
+    mask-image: radial-gradient(ellipse 70% 70% at 50% 100%, #000 25%, transparent 75%);
+  }
+  /* The home hero shares its row with the three moves: a size that keeps the line
+     "Your own game server," whole in half the row. */
+  @media (min-width: 64rem) {
+    .hero-title {
+      font-size: clamp(2.75rem, 4.1vw, 3.375rem);
+    }
+  }
+
   /* `// LABEL`: the app's label style, mono, small, uppercase, after a red //.
      For labels in lists, mocks, metadata and the footer; never as an eyebrow over a heading. */
   .kicker {
@@ -338,17 +351,47 @@
     color: var(--raptr-text-muted);
   }
 
-  /* The one authored moment: the app rises into place under the hero, from a
-     visible start, once. Nothing moves with reduced motion. */
+  /* Motion, in three places only. 1: each page's hero arrives once on load (words fade
+     up 12px in reading order, staggered by --d). 2: one moment tied to the scroll inside
+     its own section (.scroll-in: the app settles into place as it enters). 3: hover and
+     press. Reduced motion: everything stands as written. */
   @media (prefers-reduced-motion: no-preference) {
-    .rise {
-      animation: rise 900ms var(--ease-out-quint) 150ms both;
+    .enter {
+      animation: enter 520ms var(--ease-out-quint) var(--d, 0ms) backwards;
+    }
+    @supports (animation-timeline: view()) {
+      .scroll-in {
+        animation: scroll-in linear both;
+        animation-timeline: view();
+        animation-range: entry 0% cover 35%;
+      }
     }
   }
-  @keyframes rise {
+  /* /cloud/'s moment: the sealed path from phone to machine draws with the scroll. */
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      .relay-line {
+        animation: relay-line linear both;
+        animation-timeline: view();
+        animation-range: entry 20% cover 45%;
+      }
+    }
+  }
+  @keyframes relay-line {
     from {
-      opacity: 0.35;
-      transform: translateY(1.5rem) scale(0.985);
+      transform: scaleX(0);
+    }
+  }
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateY(0.75rem);
+    }
+  }
+  @keyframes scroll-in {
+    from {
+      opacity: 0.4;
+      transform: translateY(2.5rem) scale(0.95);
     }
   }
 
