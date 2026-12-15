@@ -1365,9 +1365,11 @@ for (const scheme of ["dark", "light"] as const) {
         // A dialog's focus-trap sentinels (Base UI): invisible, and focus never rests there.
         .exclude("[data-base-ui-focus-guard]")
         .analyze();
+      // With what axe measured (colours, sizes), so a failure says why.
       expect(
         results.violations.map(
-          (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+          (v) =>
+            `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} (${n.failureSummary?.replace(/\s+/g, " ") ?? ""})`).join(", ")}`,
         ),
       ).toEqual([]);
     });
