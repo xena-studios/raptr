@@ -33,13 +33,13 @@ export function Dino({ className }: { className?: string }) {
 export function Wordmark({ size = "sm" }: { size?: "sm" | "lg" }) {
   const lg = size === "lg";
   return (
-    <span className={lg ? "inline-flex items-center gap-3.5" : "inline-flex items-center gap-2.5"}>
-      <Dino className={lg ? "h-11 w-auto shrink-0 text-brand" : "h-7 w-auto shrink-0 text-brand"} />
+    <span className={lg ? "inline-flex items-center gap-3" : "inline-flex items-center gap-2.5"}>
+      <Dino className={lg ? "h-9 w-auto shrink-0 text-brand" : "h-7 w-auto shrink-0 text-brand"} />
       <svg
         viewBox="80 -688 4310 688"
         role="img"
         aria-label="Raptr"
-        className={lg ? "h-5.5 w-auto text-foreground" : "h-3.5 w-auto text-foreground"}
+        className={lg ? "h-4.5 w-auto text-foreground" : "h-3.5 w-auto text-foreground"}
       >
         <path fill="currentColor" d={WORDMARK} />
       </svg>

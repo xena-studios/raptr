@@ -68,8 +68,10 @@ function AuthCard({
     <div className="h-full overflow-y-auto">
       <div className="flex min-h-full flex-col items-center justify-center px-4 py-10 sm:py-16">
         <div className="flex w-full max-w-sm flex-col gap-6">
-          <div className="flex flex-col items-center gap-3 text-center">
-            <Wordmark size="lg" />
+          <div className="flex flex-col items-center gap-2 text-center">
+            <div className="mb-3">
+              <Wordmark size="lg" />
+            </div>
             <h1 className="text-xl font-semibold tracking-tight text-balance">{title}</h1>
             {lead && <p className="text-sm text-pretty text-muted-foreground">{lead}</p>}
           </div>
