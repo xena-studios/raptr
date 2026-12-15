@@ -1,6 +1,7 @@
 ---
+import Arrow from "../components/Arrow.astro";
 import Check from "../components/Check.astro";
-import { latestRelease } from "../data/release";
+import { CLOUD_URL, latestRelease } from "../data/release";
 import Base from "../layouts/Base.astro";
 
 const release = await latestRelease();
@@ -23,13 +24,13 @@ const cloud = [
 
 <Base
   title="Pricing"
-  description="Raptr is free and open source. Raptr Cloud, for the web and phone app and teams, comes with Raptr 0.1, with no paid plans."
+  description="Raptr is free and open source. Raptr Cloud, for the web and phone app and teams, is optional and free in 0.1, with no paid plans."
 >
   <section class="wrap pt-14 pb-10 sm:pt-20">
     <h1 class="h-page max-w-3xl">Raptr is free and open source.</h1>
     <p class="lede mt-5">
-      Raptr Cloud, for reaching your machines from a browser or your phone and working as a team, comes with Raptr 0.1. It has
-      no paid plans.
+      <a class="link" href="/cloud/">Raptr Cloud</a>, for reaching your machines from a browser or your phone and working as a
+      team, is optional and free in 0.1. It has no paid plans.
     </p>
   </section>
 
@@ -56,7 +57,7 @@ const cloud = [
       <article class="card flex flex-col p-6 sm:p-8">
         <div class="flex items-baseline justify-between gap-3">
           <h2 class="text-2xl font-bold">Raptr Cloud</h2>
-          {release ? <span class="chip text-text-muted">Optional</span> : <span class="chip text-warn">Coming in 0.1</span>}
+          <span class="chip text-text-muted">Optional</span>
         </div>
         <p class="mt-4"><span class="text-5xl font-bold">Free</span> <span class="text-text-muted">in 0.1, no paid plans</span></p>
         <ul class="mt-6 flex-1 space-y-3 text-[0.9375rem]">
@@ -73,7 +74,10 @@ const cloud = [
           Planned for a later release: addresses of our own for sharing online, like{" "}
           <span class="font-mono text-text">yourserver.raptr.games</span>.
         </p>
-        <a href="/docs/raptr-cloud/" class="btn mt-6 self-start">How it works</a>
+        <div class="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <a href={CLOUD_URL} class="btn">Open Raptr Cloud</a>
+          <a href="/cloud/" class="link-quiet">About Raptr Cloud <Arrow /></a>
+        </div>
       </article>
     </div>
   </section>
@@ -99,7 +103,8 @@ const cloud = [
         <dt class="font-semibold">Do I need Raptr Cloud?</dt>
         <dd class="mt-2 text-[0.9375rem] text-text-muted">
           No. Servers on your computer and on machines you reach over SSH need no account at all. Raptr Cloud is for using
-          Raptr from a browser or phone, machines you can't SSH to, and teams.
+          Raptr from a browser or phone, machines you can't SSH to, and teams.{" "}
+          <a class="link" href="/cloud/">About Raptr Cloud</a>
         </dd>
       </div>
       <div>
