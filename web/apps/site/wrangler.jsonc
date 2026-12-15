@@ -2,9 +2,8 @@
 // only, no Worker code. Headers (the CSP among them) are in public/_headers;
 // unknown paths get dist/404.html with a 404 status.
 //
-// Deploying is the owner's call (not done by CI):
-//   pnpm --dir web build && pnpm --dir web/apps/site exec wrangler deploy
-// then attach the custom domain raptr.dev to the "raptr-site" Worker by hand.
+// Deployed by .github/workflows/site.yml on pushes to main; the custom domain raptr.dev
+// is attached to the "raptr-site" Worker in the dashboard.
 {
   "name": "raptr-site",
   "compatibility_date": "2026-12-01",
