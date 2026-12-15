@@ -47,16 +47,23 @@ window.addEventListener("unhandledrejection", (e) => report(e.reason));
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root");
 
-createRoot(root).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <ToastProvider>
-          <ConfirmProvider>
-            <RouterProvider router={router} />
-          </ConfirmProvider>
-        </ToastProvider>
-      </TooltipProvider>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+const draw = () =>
+  createRoot(root).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <ToastProvider>
+            <ConfirmProvider>
+              <RouterProvider router={router} />
+            </ConfirmProvider>
+          </ToastProvider>
+        </TooltipProvider>
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+// The dev server adds the stylesheet from script, just before this. WebKit resolves
+// colours given through var() wrongly (black, transparent) until it has drawn a frame with
+// it, and elements styled in that window keep their black text; so in dev mode the app
+// waits a frame. Built apps link the stylesheet in the page and draw at once.
+if (import.meta.env.DEV) requestAnimationFrame(() => requestAnimationFrame(draw));
+else draw();
