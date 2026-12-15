@@ -1,7 +1,7 @@
 // Machines reachable both ways: an SSH machine whose engine is linked to Raptr Cloud is
 // the same engine as one of the account's Cloud machines (its `hello` says which, in
 // `link_machine_id`). The sidebar shows it once, the preferred way (SSH unless set
-// otherwise in Settings → Raptr Cloud) while that works, else the other way.
+// otherwise in Settings → Machines) while that works, else the other way.
 import { useSyncExternalStore } from "react";
 
 /** SSH machine id → the Cloud machine id of the same engine. */

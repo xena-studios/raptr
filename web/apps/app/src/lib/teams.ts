@@ -17,6 +17,7 @@ import type {
 } from "@raptr/protocol";
 import { newApiTokenKey } from "@raptr/protocol/link";
 import { queryOptions } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import { cloudBackend } from "./cloud-api";
 import { queryClient } from "./queries";
 
@@ -66,6 +67,41 @@ export function usesTeams(orgs: CloudOrg[] | undefined): boolean {
   return Boolean(orgs?.some((o) => !o.personal || o.members > 1 || o.invites > 0));
 }
 
+// Which organisation the team pages show: remembered on this device, so each page (and a
+// link to one) opens on the same one.
+const ORG_KEY = "raptr.cloud.org";
+let chosenOrg: string | null = (() => {
+  try {
+    return localStorage.getItem(ORG_KEY);
+  } catch {
+    return null;
+  }
+})();
+const orgListeners = new Set<() => void>();
+
+export function chooseOrg(id: string): void {
+  chosenOrg = id;
+  try {
+    localStorage.setItem(ORG_KEY, id);
+  } catch {
+    // Not remembered.
+  }
+  for (const l of orgListeners) l();
+}
+
+/** The organisation the team pages are about: the one chosen, else the first shared one,
+ *  else your own. */
+export function useCurrentOrg(orgs: CloudOrg[] | undefined): CloudOrg | undefined {
+  const id = useSyncExternalStore(
+    (l) => {
+      orgListeners.add(l);
+      return () => orgListeners.delete(l);
+    },
+    () => chosenOrg,
+  );
+  return orgs?.find((o) => o.id === id) ?? orgs?.find((o) => !o.personal) ?? orgs?.[0];
+}
+
 /** Whether a role runs the org (members, invites, grants, tokens, audit). */
 export function runs(role: OrgRole | string | undefined): boolean {
   return role === "owner" || role === "admin";
@@ -83,8 +119,25 @@ export const ROLE_HELP: Record<OrgRole, string> = {
   owner: "Everything, including moving machines and deleting the organisation.",
   admin: "Everything on every machine, and the people. Not the organisation itself.",
   operator: "Start and stop, the console, files, add-ons and backups. No deleting, no people.",
-  viewer: "Watch: status and the console, players and logs.",
+  viewer: "Sees status, the console, players and logs. Changes nothing.",
   guest: "Nothing until you grant it, per machine, server or group.",
+};
+
+/** A role's name alone ("Guest", not "Guest (only what you grant)"). */
+export function roleName(role: OrgRole): string {
+  return ROLE_LABEL[role].replace(/ \(.*\)$/, "");
+}
+
+/** The roles in the order they're offered, most trusted first. */
+export const ROLES: OrgRole[] = ["owner", "admin", "operator", "viewer", "guest"];
+
+/** What a role is usually for, to help pick one. */
+export const ROLE_FOR: Record<OrgRole, string> = {
+  owner: "Co-owners",
+  admin: "Staff who run things",
+  operator: "Friends who help out",
+  viewer: "Anyone who just watches",
+  guest: "One server or group only",
 };
 
 /** What each fine permission means, in a few words. */

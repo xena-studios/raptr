@@ -1,10 +1,12 @@
-// Teams against the made-up Cloud: someone on their own sees no team screens until they
-// ask; an organisation with an invite link, a machine moved into it, and a service
+// Teams against the made-up Cloud: someone on their own sees one page that explains them
+// until they make an organisation; its pages (members with roles changed in place,
+// invites by link or email, roles and access, the audit log), a machine moved into it, and a service
 // account's API token (shown once, with the MCP command and what it may do); joining
 // Bea's organisation from her invite link; and friends-box as a viewer, an operator and
 // a protected server's owner (its sessions carry that role's permissions, enforced by
 // the fake engine as the real one does), and what a team member can't change on a server
 // that runs on the computer itself.
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
 function watchErrors(page: Page): string[] {
@@ -14,6 +16,19 @@ function watchErrors(page: Page): string[] {
     if (m.type() === "error") errors.push(m.text());
   });
   return errors;
+}
+
+/** No WCAG A/AA violations in the open dialog. */
+async function accessible(page: Page) {
+  await page.waitForTimeout(800);
+  const results = await new AxeBuilder({ page })
+    .include('[role="dialog"]')
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .exclude("[data-base-ui-focus-guard]")
+    .analyze();
+  expect(
+    results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
+  ).toEqual([]);
 }
 
 type FakeCloud = {
@@ -47,34 +62,66 @@ async function openFriends(page: Page) {
   return box;
 }
 
-test("on your own: no team screens until you make an organisation", async ({ page }) => {
-  const errors = watchErrors(page);
-  const settings = await openCloud(page);
-  await expect(settings.getByRole("heading", { name: "Organisations" })).toHaveCount(0);
-  await expect(settings.getByRole("list", { name: "Members" })).toHaveCount(0);
-  await settings.getByText("Working with others?").click();
+/** Goes to a settings page from the popup's own navigation. */
+async function section(page: Page, name: string) {
+  await page
+    .getByRole("dialog", { name: "Settings" })
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("button", { name, exact: true })
+    .click();
+}
+
+/** Makes an organisation from Settings → Teams. */
+async function makeOrg(page: Page, name: string) {
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await section(page, "Teams");
   await settings.getByRole("button", { name: "Create an organisation" }).click();
   const made = page.getByRole("dialog", { name: "New organisation" });
-  await made.getByLabel("Name").fill("SMP staff");
+  await made.getByLabel("Name").fill(name);
   await made.getByRole("button", { name: "Create" }).click();
   await expect(settings.getByRole("heading", { name: "Organisations" })).toBeVisible();
-  await expect(settings.getByRole("list", { name: "Members" }).getByText("You")).toBeVisible();
+}
 
-  // An invite link, copied, listed, then revoked.
+test("on your own: one Teams page that explains them, until you make an organisation", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  const settings = await openCloud(page);
+  const nav = settings.getByRole("navigation", { name: "Settings" });
+  // Only the Teams page, which says what they're for.
+  await expect(nav.getByRole("button", { name: "Members", exact: true })).toHaveCount(0);
+  await section(page, "Teams");
+  await expect(settings.getByText("Run your servers with friends or staff")).toBeVisible();
+  await accessible(page);
+  await makeOrg(page, "SMP staff");
+  // Now the team's own pages.
+  await section(page, "Members");
+  await expect(settings.getByRole("list", { name: "Members" }).getByText("You")).toBeVisible();
+  await accessible(page);
+
+  // An invite link, with its role chosen from what each can do, copied, listed, then revoked.
   await settings.getByRole("button", { name: "Invite", exact: true }).click();
   const invite = page.getByRole("dialog", { name: "Invite someone to SMP staff" });
-  await invite.getByLabel("Role").selectOption("viewer");
+  await expect(invite.getByText("Sees status, the console, players and logs.")).toBeVisible();
+  await invite.getByRole("radio", { name: /^Viewer/ }).check();
+  await invite.getByLabel("Their email (optional)").fill("cal@example.com");
   await invite.getByRole("button", { name: "Create link" }).click();
-  await expect(invite.getByLabel("Invite link")).toHaveValue(/\/invite\/inv-/);
+  await expect(invite.getByLabel("Invite link")).toHaveValue(
+    /^https:\/\/cloud\.raptr\.dev\/invite\/inv-/,
+  );
+  await expect(invite.getByRole("link", { name: "Email it to cal@example.com" })).toHaveAttribute(
+    "href",
+    /^mailto:cal%40example\.com\?subject=/,
+  );
   await invite.getByRole("button", { name: "Done" }).click();
-  await settings.getByRole("tab", { name: "Invites" }).click();
+  await section(page, "Invites");
   const invites = settings.getByRole("list", { name: "Invites" });
   await expect(invites.getByText("Viewer")).toBeVisible();
   await invites.getByRole("button", { name: "Revoke" }).click();
   await expect(settings.getByText("No invites waiting")).toBeVisible();
 
   // The audit log saw it all, and downloads as CSV.
-  await settings.getByRole("tab", { name: "Audit log" }).click();
+  await section(page, "Audit log");
   await expect(settings.getByRole("list", { name: "Audit log" })).toContainText("made an invite");
   const download = page.waitForEvent("download");
   await settings.getByRole("button", { name: "CSV" }).click();
@@ -82,15 +129,34 @@ test("on your own: no team screens until you make an organisation", async ({ pag
   expect(errors).toEqual([]);
 });
 
+test("members: a role changed in place, someone removed after asking", async ({ page }) => {
+  const errors = watchErrors(page);
+  const settings = await openCloud(page, (cloud) => cloud.actAs("admin"));
+  await section(page, "Members");
+  // Bea's organisation (the one shared with Ada): its people, with their pictures or initials.
+  await expect(settings.getByLabel("Organisation")).toHaveValue("org_fakebea");
+  const members = settings.getByRole("list", { name: "Members" });
+  await expect(members.getByText("bea@example.com")).toBeVisible();
+  await members.getByLabel("Role for Cal").selectOption("viewer");
+  await expect(page.getByText("Cal is now viewer")).toBeVisible();
+  await members.getByRole("button", { name: "Remove Cal" }).click();
+  const ask = page.getByRole("dialog", { name: "Remove Cal?" });
+  await expect(ask).toContainText("loses access");
+  await ask.getByRole("button", { name: "Remove" }).click();
+  await expect(members.getByText("Cal", { exact: true })).toHaveCount(0);
+  // Bea's invite waits under the list, with a way to revoke it.
+  await expect(settings.getByRole("list", { name: "Invites" }).getByText("From Bea")).toBeVisible();
+  await accessible(page);
+  // Extra access is a simple picker: who, which machine, which server, and how much.
+  await section(page, "Roles & access");
+  await expect(settings.getByRole("list", { name: "Roles" })).toContainText("Changes nothing");
+  expect(errors).toEqual([]);
+});
+
 test("a machine moved in, and an API token shown once with what it may do", async ({ page }) => {
   const errors = watchErrors(page);
-  const settings = await openCloud(page);
-  await settings.getByText("Working with others?").click();
-  await settings.getByRole("button", { name: "Create an organisation" }).click();
-  const made = page.getByRole("dialog", { name: "New organisation" });
-  await made.getByLabel("Name").fill("SMP staff");
-  await made.getByRole("button", { name: "Create" }).click();
-  await expect(settings.getByRole("heading", { name: "Organisations" })).toBeVisible();
+  await openCloud(page);
+  await makeOrg(page, "SMP staff");
   await page.keyboard.press("Escape");
 
   // Move friends-box in, from its menu.
@@ -106,12 +172,9 @@ test("a machine moved in, and an API token shown once with what it may do", asyn
   await expect(move).toBeHidden();
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await settings
-    .getByRole("navigation", { name: "Settings" })
-    .getByRole("button", { name: "Raptr Cloud" })
-    .click();
-  await settings.getByRole("tab", { name: "SMP staff" }).click();
-  await settings.getByRole("tab", { name: "Service accounts" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await section(page, "API tokens");
+  await settings.getByLabel("Organisation").selectOption({ label: "SMP staff" });
   await settings.getByRole("button", { name: "New service account" }).click();
   const account = page.getByRole("dialog", { name: "New service account" });
   await account.getByLabel("Name").fill("Status bot");
@@ -148,7 +211,8 @@ test.describe("an invite link", () => {
   test("shows who's inviting, then signs in and joins", async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto("/invite/inv-fake-beas-smp?web");
-    await expect(page).toHaveURL(/#\/invite\/inv-fake-beas-smp/);
+    // The web app's addresses are real paths: no `#/`.
+    await expect(page).toHaveURL(/\/invite\/inv-fake-beas-smp\?web$/);
     await expect(page.getByText("Bea invited you to Bea's SMP")).toBeVisible();
     await expect(page.getByText(/As operator/)).toBeVisible();
     await page.getByRole("button", { name: "Sign in with a passkey" }).click();

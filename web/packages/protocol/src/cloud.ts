@@ -11,6 +11,9 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 /** Something that answers Cloud API calls. `path` is under the Cloud URL, like `/v1/me`. */
 export interface CloudApi {
   request<T>(method: HttpMethod, path: string, body?: object): Promise<T>;
+  /** Sends raw bytes (`PUT /v1/me/avatar`). Missing where only JSON goes through (the
+   *  desktop app's Rust side, for now). */
+  upload?<T>(method: HttpMethod, path: string, body: Blob, contentType: string): Promise<T>;
 }
 
 /** A Cloud API call failed: `code` is the API's `error` (`unauthorized`, `invalid_code`, …),
@@ -55,41 +58,55 @@ export function toCloudError(error: unknown): CloudError {
  *  `X-Raptr: 1` header every mutating request needs. */
 export function httpCloud(baseUrl: string, fetchImpl: typeof fetch = fetch): CloudApi {
   const base = baseUrl.replace(/\/+$/, "");
+  const send = async <T>(
+    method: HttpMethod,
+    path: string,
+    body: BodyInit | undefined,
+    contentType: string | undefined,
+  ): Promise<T> => {
+    let res: Response;
+    try {
+      res = await fetchImpl(`${base}${path}`, {
+        method,
+        credentials: "include",
+        headers: {
+          ...(method === "GET" ? {} : { "X-Raptr": "1" }),
+          ...(contentType ? { "Content-Type": contentType } : {}),
+        },
+        body,
+      });
+    } catch {
+      throw new CloudError(0, "network", "Couldn't reach Raptr Cloud. Check your connection.");
+    }
+    const text = await res.text();
+    let json: unknown = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      // Not JSON: a proxy's error page, say.
+    }
+    if (!res.ok) {
+      const e = (json ?? {}) as { error?: string; message?: string };
+      const retry = Number(res.headers.get("Retry-After"));
+      throw new CloudError(
+        res.status,
+        e.error ?? "internal",
+        e.message ?? `Raptr Cloud answered ${res.status}.`,
+        Number.isFinite(retry) && retry > 0 ? retry : null,
+      );
+    }
+    return json as T;
+  };
   return {
-    async request<T>(method: HttpMethod, path: string, body?: object): Promise<T> {
-      let res: Response;
-      try {
-        res = await fetchImpl(`${base}${path}`, {
-          method,
-          credentials: "include",
-          headers: {
-            ...(method === "GET" ? {} : { "X-Raptr": "1" }),
-            ...(body ? { "Content-Type": "application/json" } : {}),
-          },
-          body: body ? JSON.stringify(body) : undefined,
-        });
-      } catch {
-        throw new CloudError(0, "network", "Couldn't reach Raptr Cloud. Check your connection.");
-      }
-      const text = await res.text();
-      let json: unknown = null;
-      try {
-        json = text ? JSON.parse(text) : null;
-      } catch {
-        // Not JSON: a proxy's error page, say.
-      }
-      if (!res.ok) {
-        const e = (json ?? {}) as { error?: string; message?: string };
-        const retry = Number(res.headers.get("Retry-After"));
-        throw new CloudError(
-          res.status,
-          e.error ?? "internal",
-          e.message ?? `Raptr Cloud answered ${res.status}.`,
-          Number.isFinite(retry) && retry > 0 ? retry : null,
-        );
-      }
-      return json as T;
-    },
+    request: <T>(method: HttpMethod, path: string, body?: object) =>
+      send<T>(
+        method,
+        path,
+        body ? JSON.stringify(body) : undefined,
+        body ? "application/json" : undefined,
+      ),
+    upload: <T>(method: HttpMethod, path: string, body: Blob, contentType: string) =>
+      send<T>(method, path, body, contentType),
   };
 }
 
@@ -102,7 +119,16 @@ export function wsUrl(baseUrl: string, path: string): string {
 
 export interface CloudMe {
   /** An account is its email: always there, always verified. */
-  user: { id: string; name: string; email: string; created_at: number };
+  user: {
+    id: string;
+    /** The display name (1–60 characters), shown to teammates. */
+    name: string;
+    email: string;
+    created_at: number;
+    /** The picture Raptr Cloud keeps (`/v1/avatars/<id>?v=<hash>`, or absolute), or null:
+     *  the app then shows initials. */
+    avatar_url: string | null;
+  };
   org: { id: string; name: string; role: string };
   device_id: string;
   /** Passkeys sign in on their own, and are a second factor for the other ways in. */
@@ -123,6 +149,9 @@ export interface CloudIdentity {
   provider: CloudProvider;
   /** The provider's verified email, if it gave one. */
   email: string | null;
+  /** The provider's picture as seen at sign-in, to offer "Use my GitHub picture" (Cloud
+   *  copies it; the app never shows this URL itself). */
+  avatar_url: string | null;
   created_at: number;
   last_used_at: number | null;
 }
@@ -197,6 +226,7 @@ export interface CloudMember {
   name: string;
   /** Only owners and admins see emails; `null` for everyone else. */
   email: string | null;
+  avatar_url: string | null;
   role: CloudRole;
   created_at: number;
   you: boolean;
@@ -216,6 +246,7 @@ export interface CloudInvite {
   role: CloudRole;
   grants: { machine_id: string; target: string; permissions: string[] }[];
   created_by_name: string | null;
+  created_by_avatar_url?: string | null;
   created_at: number;
   expires_at: number;
 }
@@ -232,7 +263,7 @@ export interface CloudInviteCreated {
 export interface CloudInvitePreview {
   org: { id: string; name: string };
   role: CloudRole;
-  inviter: { name: string };
+  inviter: { name: string; avatar_url?: string | null };
   expires_at: number;
 }
 
@@ -272,6 +303,7 @@ export interface CloudAuditEntry {
   action: string;
   user_id: string | null;
   user_name: string | null;
+  user_avatar_url?: string | null;
   device_id: string | null;
   device_name: string | null;
   machine_id: string | null;

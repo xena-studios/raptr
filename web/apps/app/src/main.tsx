@@ -15,16 +15,18 @@ import { applySavedTheme } from "@/lib/theme";
 import { router } from "@/router";
 import "./styles.css";
 
-// The web app's links from outside (`app.raptr.dev/pair?code=…`, `/device?code=…`,
-// `/signin`, `/invite/<token>`) go into the hash, where the router reads its address.
 // An emailed link (`/signin/email#token=…` or `#confirm=…`) carries its token in the
-// fragment: it's kept in memory and taken out of the address and the history.
+// fragment: it's kept in memory and taken out of the address and the history. The web
+// app has real addresses; elsewhere (hash history) links from outside (`/pair?code=…`,
+// `/device?code=…`, `/signin`, `/invite/<token>`) move into the hash, where the router
+// reads its address.
 const emailed = /^#(token|confirm)=([A-Za-z0-9_-]{1,100})$/.exec(location.hash);
 if (/^\/signin\/email\/?$/.test(location.pathname)) {
   if (emailed)
     holdEmailLink({ kind: emailed[1] as "token" | "confirm", token: emailed[2] as string });
-  history.replaceState(null, "", `/#/signin/email${location.search}`);
+  history.replaceState(null, "", `${webBuild ? "" : "/#"}/signin/email${location.search}`);
 } else if (
+  !webBuild &&
   !location.hash &&
   /^\/(pair|device|signin|invite\/[A-Za-z0-9_-]+)\/?$/.test(location.pathname)
 ) {

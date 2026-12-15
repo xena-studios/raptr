@@ -1,6 +1,6 @@
 // The app's clients, one per machine. Inside the desktop app they talk to the engines
 // through Tauri (this computer's in the same process, others over the app's SSH or Raptr
-// Cloud connections, both run in Rust). The web app (app.raptr.dev) has no engine of its
+// Cloud connections, both run in Rust). The web app (cloud.raptr.dev) has no engine of its
 // own: its machines are Raptr Cloud's, each a `websocket` session run in the page. In a
 // plain browser (`pnpm app`) they run against the fake engines and the fake Cloud, so
 // every screen can be built and tried without Rust. `?fake` forces the fake ones.

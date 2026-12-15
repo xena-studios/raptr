@@ -1,5 +1,5 @@
 // How the app reaches Raptr Cloud, decided once at startup:
-// - the web app (app.raptr.dev) calls the API with fetch and its session cookie, and runs
+// - the web app (cloud.raptr.dev) calls the API with fetch and its session cookie, and runs
 //   each machine's session itself (the `websocket` transport, end-to-end in WebCrypto);
 // - the desktop app asks Rust, which holds the device token and key in the data folder
 //   (0600) and runs the sessions there, so neither ever enters the web view;
@@ -60,7 +60,7 @@ function write(key: string, value: string | null): void {
   }
 }
 
-/** The web view's Cloud URL: the build's (app.raptr.dev, or a self-hoster's), or in dev a
+/** The web view's Cloud URL: the build's (cloud.raptr.dev, or a self-hoster's), or in dev a
  *  saved one (to try against `pnpm cloud`). */
 function webUrl(): string {
   const built = (import.meta.env.VITE_RAPTR_CLOUD_URL as string | undefined) || DEFAULT_CLOUD_URL;

@@ -190,7 +190,7 @@ export default function Console({
       )}
     >
       <div className="flex h-10 shrink-0 items-center gap-3 border-b border-terminal-rule pr-1.5 pl-3.5">
-        <span className="flex items-center gap-2 font-mono text-[0.65rem] tracking-[0.18em] uppercase">
+        <span className="flex items-center gap-2 font-mono text-[0.7rem] tracking-[0.18em] uppercase">
           <span
             aria-hidden="true"
             className={cn(
@@ -344,7 +344,7 @@ function CommandLine({
           className="h-full min-w-0 flex-1 bg-transparent font-mono text-[0.8rem] text-terminal-text outline-none placeholder:text-terminal-dim disabled:cursor-not-allowed"
         />
         {enabled ? (
-          <span className="hidden items-center gap-1.5 font-mono text-[0.65rem] text-terminal-dim sm:flex">
+          <span className="hidden items-center gap-1.5 font-mono text-[0.7rem] text-terminal-dim sm:flex">
             <kbd className="rounded border border-terminal-rule px-1">↑↓</kbd> history
             <kbd className="rounded border border-terminal-rule px-1">↵</kbd> send
           </span>

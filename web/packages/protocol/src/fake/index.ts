@@ -3224,7 +3224,7 @@ export class FakeEngine implements Transport {
         ...this.link,
         state: "pairing",
         code: "ABCD-EFGH",
-        url: "https://app.raptr.dev/pair?code=ABCD-EFGH",
+        url: "https://cloud.raptr.dev/pair?code=ABCD-EFGH",
         expires_at: Math.floor(Date.now() / 1000) + 600,
         cloud_url: cloud,
         error: null,

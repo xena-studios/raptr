@@ -20,6 +20,7 @@ import { useEffect } from "react";
 import { cloudBackend, setKnownMachines, unpin } from "./cloud-api";
 import { devicePublicKey, forgetDeviceKey } from "./device-key";
 import { forgetMachine } from "./machine";
+import { squarePicture } from "./picture";
 import { queryClient } from "./queries";
 
 export { cloudBackend };
@@ -228,7 +229,11 @@ export async function startOAuth(provider: CloudProvider, intent: "login" | "lin
       ...(await proofBody(proof)),
     },
   );
-  location.assign(url);
+  // The made-up Cloud sends the app straight back to its own /signin (no reload: it lives
+  // in this page).
+  if ((await cloudBackend).kind === "fake")
+    void import("@/router").then(({ router }) => router.history.push(url));
+  else location.assign(url);
 }
 
 /** Back from a provider, signed in: remember this browser's device. */
@@ -251,16 +256,24 @@ export async function sendSignInLink(email: string, name?: string): Promise<void
 
 /** What an emailed link is for, without using it (mail scanners open links, so only a
  *  button press posts the token). */
-export async function emailLinkInfo(
-  token: string,
-): Promise<{ kind: "sign_in" | "email_change"; email: string }> {
+export async function emailLinkInfo(token: string): Promise<{
+  kind: "sign_in" | "email_change";
+  email: string;
+  /** No account has this email yet: the link makes one (and the page asks for a name). */
+  new_account?: boolean;
+}> {
   return (await api()).request("POST", "/v1/auth/email/link", { token });
 }
 
-/** Opens an emailed sign-in link's token: signed in, or the second step's flow id. */
-export async function openSignInLink(token: string): Promise<{ mfa: string } | null> {
+/** Opens an emailed sign-in link's token: signed in, or the second step's flow id. A new
+ *  account is named `name` (else after the part of the email before the @). */
+export async function openSignInLink(
+  token: string,
+  name?: string,
+): Promise<{ mfa: string } | null> {
   const r = await (await api()).request<CloudSignInResult>("POST", "/v1/auth/email/verify", {
     token,
+    ...(name ? { name } : {}),
     ...(await signingIn()),
   });
   return signedIn(r);
@@ -403,6 +416,64 @@ export async function renewRecoveryCodes(proof: Proof): Promise<string[]> {
 export async function disableTotp(proof: Proof): Promise<void> {
   const body = await proofBody(proof);
   await me((await api()).request("DELETE", "/v1/auth/totp", body));
+}
+
+// The profile: a display name and a picture -------------------------------------------------
+
+/** Everything that shows a person: the account, and the team lists it's in. */
+async function profileChanged(): Promise<void> {
+  await queryClient.invalidateQueries({ queryKey: ["cloud", "me"] });
+  await queryClient.invalidateQueries({ queryKey: ["cloud", "orgs"] });
+}
+
+/** A display name: 1 to 60 characters, trimmed, no control characters. */
+export function nameProblem(name: string): string | null {
+  const n = name.trim();
+  if (!n) return "Your name can't be empty.";
+  if ([...n].length > 60) return "Keep it to 60 characters.";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what's refused
+  if (/[\u0000-\u001f\u007f]/.test(n)) return "Use letters, numbers and punctuation only.";
+  return null;
+}
+
+export async function setDisplayName(name: string): Promise<void> {
+  await (await api()).request("PATCH", "/v1/me", { name: name.trim() });
+  await profileChanged();
+}
+
+/** Whether pictures can be uploaded from here (the desktop app's Cloud calls carry JSON
+ *  only, for now). */
+export async function canUploadPicture(): Promise<boolean> {
+  return Boolean((await api()).upload);
+}
+
+/** Resizes a picture to 256×256 here, then uploads it. */
+export async function uploadPicture(file: Blob): Promise<void> {
+  const cloud = await api();
+  if (!cloud.upload)
+    throw new CloudError(0, "unsupported", "Upload a picture from Raptr Cloud in your browser.");
+  const { blob, type } = await squarePicture(file);
+  await cloud.upload("PUT", "/v1/me/avatar", blob, type);
+  await profileChanged();
+}
+
+/** Copies the picture of a connected GitHub, Google or Discord account. */
+export async function pictureFromProvider(provider: CloudProvider): Promise<void> {
+  await (await api()).request("POST", "/v1/me/avatar/from-provider", { provider });
+  await profileChanged();
+}
+
+export async function removePicture(): Promise<void> {
+  await (await api()).request("DELETE", "/v1/me/avatar");
+  await profileChanged();
+}
+
+/** Deletes the account for good (its email typed to confirm; with 2FA on, `proof` too),
+ *  then signs this app out. */
+export async function deleteAccount(email: string, proof?: Proof): Promise<void> {
+  const body = { email, ...(await proofBody(proof)) };
+  await (await api()).request("DELETE", "/v1/me", body);
+  await signOut();
 }
 
 /** Signs out: Cloud revokes this device, and its machines' connections go. */

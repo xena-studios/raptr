@@ -162,7 +162,7 @@ export class FakeMachines implements Machines {
     return {
       state: linked ? "linked" : claimed ? "confirm" : pending ? "pairing" : "not_linked",
       code: !claimed ? (pending?.code ?? null) : null,
-      url: pending && !claimed ? `https://app.raptr.dev/pair?code=${pending.code}` : null,
+      url: pending && !claimed ? `https://cloud.raptr.dev/pair?code=${pending.code}` : null,
       expires_at: pending?.expires_at ?? null,
       cloud_url: linked || pending ? "https://cloud.raptr.dev" : null,
       machine_id: this.link.machine_id,
