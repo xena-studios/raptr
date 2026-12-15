@@ -11,6 +11,7 @@ import {
   type CloudSecondStep,
   type CloudSignInMethods,
   type CloudSignInResult,
+  nameProblem as checkName,
   type DeviceCode,
   isCloudMachine,
   toCloudError,
@@ -261,6 +262,8 @@ export async function emailLinkInfo(token: string): Promise<{
   email: string;
   /** No account has this email yet: the link makes one (and the page asks for a name). */
   new_account?: boolean;
+  /** The name a new account would get if none is given. */
+  name?: string | null;
 }> {
   return (await api()).request("POST", "/v1/auth/email/link", { token });
 }
@@ -426,15 +429,8 @@ async function profileChanged(): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: ["cloud", "orgs"] });
 }
 
-/** A display name: 1 to 60 characters, trimmed, no control characters. */
-export function nameProblem(name: string): string | null {
-  const n = name.trim();
-  if (!n) return "Your name can't be empty.";
-  if ([...n].length > 60) return "Keep it to 60 characters.";
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what's refused
-  if (/[\u0000-\u001f\u007f]/.test(n)) return "Use letters, numbers and punctuation only.";
-  return null;
-}
+/** What's wrong with a display name, as Raptr Cloud would say it (it has the last word). */
+export const nameProblem = (name: string): string | null => checkName(name);
 
 export async function setDisplayName(name: string): Promise<void> {
   await (await api()).request("PATCH", "/v1/me", { name: name.trim() });

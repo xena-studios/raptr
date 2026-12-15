@@ -302,7 +302,7 @@ export function EmailLinkPage() {
             value={name}
             maxLength={60}
             autoComplete="name"
-            placeholder={email.split("@")[0]}
+            placeholder={info.data.name ?? email.split("@")[0]}
             onChange={(e) => setName(e.target.value)}
             className="h-10"
           />

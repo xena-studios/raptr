@@ -64,7 +64,9 @@ function write(key: string, value: string | null): void {
  *  saved one (to try against `pnpm cloud`). */
 function webUrl(): string {
   const built = (import.meta.env.VITE_RAPTR_CLOUD_URL as string | undefined) || DEFAULT_CLOUD_URL;
-  if (webBuild && import.meta.env.PROD) return built;
+  // The web app is served by Raptr Cloud itself: its API is this origin.
+  if (webBuild && import.meta.env.PROD)
+    return typeof location === "undefined" ? built : location.origin;
   return read(URL_KEY) || built;
 }
 

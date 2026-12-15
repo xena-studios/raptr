@@ -19,6 +19,7 @@ import { type Event, LOCAL_ONLY, type MethodName } from "../gen/protocol";
 import { b64url, fromB64url, fromUtf8, utf8 } from "../link/b64";
 import { type E2EChannel, engineAccept } from "../link/e2e";
 import { importSeed, publicKeyOf } from "../link/ed25519";
+import { nameProblem } from "../names";
 import { type Caller, readPerms } from "../perms";
 import type { OrgRole } from "../teams";
 import type { Unsubscribe } from "../transport";
@@ -323,9 +324,14 @@ export class FakeCloud implements CloudApi {
       throw new CloudError(404, "not_found", `No such endpoint: ${method} ${path}`);
     this.signedInOnly();
     if (!["image/webp", "image/png", "image/jpeg"].includes(contentType))
-      throw new CloudError(415, "unsupported_image", "Use a WebP, PNG or JPEG picture.");
-    if (body.size === 0 || body.size > 200 * 1024)
-      throw new CloudError(413, "image_too_large", "That picture is over 200 KB.");
+      throw new CloudError(
+        415,
+        "unsupported_media_type",
+        "Send the picture as image/webp, image/png or image/jpeg.",
+      );
+    if (body.size === 0) throw new CloudError(400, "bad_image", "That picture is empty.");
+    if (body.size > 200 * 1024)
+      throw new CloudError(413, "payload_too_large", "That picture is too big (200 KB at most).");
     const bytes = new Uint8Array(await body.arrayBuffer());
     let bin = "";
     for (const b of bytes) bin += String.fromCharCode(b);
@@ -381,9 +387,9 @@ export class FakeCloud implements CloudApi {
         if (token === FAKE_CLOUD_CODES.emailConfirm)
           return { kind: "email_change", email: this.account.pendingEmail ?? "ada@new.example" };
         if (token === FAKE_CLOUD_CODES.emailLink || token === FAKE_CLOUD_CODES.emailLinkTwoStep)
-          return { kind: "sign_in", email: "ada@example.com", new_account: false };
+          return { kind: "sign_in", email: "ada@example.com", new_account: false, name: null };
         if (token === FAKE_CLOUD_CODES.emailLinkNew)
-          return { kind: "sign_in", email: "new@example.com", new_account: true };
+          return { kind: "sign_in", email: "new@example.com", new_account: true, name: "new" };
         throw new CloudError(
           400,
           "invalid_token",
@@ -502,12 +508,11 @@ export class FakeCloud implements CloudApi {
       }
       case "PATCH /v1/me": {
         this.signedInOnly();
-        const name = String(body.name ?? "").trim();
-        // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what's refused
-        if (!name || name.length > 60 || /[\u0000-\u001f\u007f]/.test(name))
-          throw new CloudError(400, "bad_name", "A name is 1 to 60 characters.");
+        const problem = nameProblem(String(body.name ?? ""));
+        if (problem) throw new CloudError(400, "bad_request", problem);
+        const name = String(body.name).normalize("NFC").trim();
         this.me().name = name;
-        this.teams.log("profile_changed", { detail: name });
+        this.teams.log("profile_renamed", { detail: name });
         return { user: { id: "usr_fakeada", name, email: this.account.email } };
       }
       case "POST /v1/me/avatar/from-provider": {
@@ -515,9 +520,9 @@ export class FakeCloud implements CloudApi {
         const identity = this.account.identities.find((i) => i.provider === body.provider);
         if (!identity?.avatar_url)
           throw new CloudError(
-            400,
-            "no_provider_picture",
-            "That account has no picture Raptr Cloud can use.",
+            404,
+            "no_avatar",
+            "That account has no picture. Upload one instead.",
           );
         const colour = { github: "#24292f", google: "#1a73e8", discord: "#5865f2" }[
           identity.provider

@@ -257,6 +257,8 @@ export interface CloudInviteCreated {
   url: string;
   token: string;
   expires_at: number;
+  /** Sent with `email`: whether Raptr Cloud emailed the link (false: share it by hand). */
+  emailed?: boolean;
 }
 
 /** `GET /invites/:token`, before signing in. */

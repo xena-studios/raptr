@@ -52,6 +52,7 @@ export {
   MachineStates,
   type Machines,
 } from "./machines";
+export * from "./names";
 export {
   ALL_PERMISSIONS,
   allowed,

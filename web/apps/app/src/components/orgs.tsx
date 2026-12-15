@@ -22,6 +22,7 @@ import {
   Download,
   KeyRound,
   Mail,
+  MailCheck,
   Plus,
   Server,
   ShieldCheck,
@@ -630,8 +631,10 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [url, setUrl] = useState<string | null>(null);
+  const [emailed, setEmailed] = useState(false);
   const roles = org.role === "owner" && !org.personal ? ROLES : ROLES.filter((r) => r !== "owner");
   const machines = useOrgMachines(org.id);
+  const to = email.trim();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -641,7 +644,8 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
         extra?.machine && extra.permissions.length
           ? [{ machine_id: extra.machine, target: extra.target, permissions: extra.permissions }]
           : [];
-      const r = await createInvite(org.id, role, grants);
+      const r = await createInvite(org.id, role, grants, to || undefined);
+      setEmailed(Boolean(r.emailed));
       setUrl(r.url);
     } catch (err) {
       setError(message(err));
@@ -680,10 +684,29 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
                 </Button>
               </div>
             </Field>
-            <a href={mail} className={cn(buttonVariants({ variant: "outline" }), "self-start")}>
-              <Mail data-icon="inline-start" />
-              {email.trim() ? `Email it to ${email.trim()}` : "Send it by email"}
-            </a>
+            {emailed ? (
+              <p
+                role="status"
+                className="flex items-center gap-2 rounded-md bg-ok-wash px-3 py-2 text-sm"
+              >
+                <MailCheck className="size-4 shrink-0 text-ok" aria-hidden="true" />
+                <span>
+                  Emailed to <span className="font-medium">{to}</span>. You can share the link too.
+                </span>
+              </p>
+            ) : (
+              <>
+                {to && (
+                  <p className="text-sm text-muted-foreground">
+                    Raptr Cloud couldn't email it, so send it yourself.
+                  </p>
+                )}
+                <a href={mail} className={cn(buttonVariants({ variant: "outline" }), "self-start")}>
+                  <Mail data-icon="inline-start" />
+                  {to ? `Email it to ${to}` : "Send it from your email"}
+                </a>
+              </>
+            )}
             <p className="text-xs text-muted-foreground">
               Anyone with the link can join as {ROLE_LABEL[role].toLowerCase()}, so send it only to
               them.
@@ -751,7 +774,7 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
             <Field
               label="Their email (optional)"
               htmlFor="invite-email"
-              help="To send the link from your email app. Raptr Cloud doesn't keep it."
+              help="Raptr Cloud emails them the link. Or leave it empty and share the link yourself."
             >
               <Input
                 id="invite-email"
@@ -769,7 +792,7 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
                 Cancel
               </Button>
               <Button type="submit" disabled={busy}>
-                {busy ? "Making the link…" : "Create link"}
+                {busy ? "Making the link…" : to ? "Send invite" : "Create link"}
               </Button>
             </DialogFooter>
           </form>
@@ -1416,7 +1439,19 @@ const ACTION_TEXT: Record<string, string> = {
   member_left: "left",
   grants_changed: "changed someone's access",
   service_account_created: "made a service account",
-  profile_changed: "changed their profile",
+  profile_renamed: "changed their name",
+  avatar_changed: "changed their picture",
+  avatar_removed: "removed their picture",
+  account_deleted: "deleted their account",
+  email_changed: "changed their email",
+  identity_linked: "connected a sign-in account",
+  identity_unlinked: "disconnected a sign-in account",
+  passkey_added: "added a passkey",
+  passkey_removed: "removed a passkey",
+  totp_enabled: "turned on an authenticator app",
+  totp_disabled: "turned off the authenticator app",
+  recovery_codes_renewed: "made new recovery codes",
+  sign_out: "signed out",
   service_account_deleted: "deleted a service account",
   api_token_created: "made an API token",
   api_token_revoked: "revoked an API token",

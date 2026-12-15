@@ -193,14 +193,17 @@ export async function removeMember(org: string, user: string): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: ["cloud", "machines"] });
 }
 
+/** Makes an invite link; with `email`, Raptr Cloud emails it there too (`emailed`). */
 export async function createInvite(
   org: string,
   role: OrgRole,
   grants: CloudInviteGrant[] = [],
+  email?: string,
 ): Promise<CloudInviteCreated> {
   const r = await (await api()).request<CloudInviteCreated>("POST", `/v1/orgs/${at(org)}/invites`, {
     role,
     ...(grants.length ? { grants } : {}),
+    ...(email ? { email } : {}),
   });
   await refresh(org);
   return r;

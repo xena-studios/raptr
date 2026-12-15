@@ -105,14 +105,12 @@ test("on your own: one Teams page that explains them, until you make an organisa
   await expect(invite.getByText("Sees status, the console, players and logs.")).toBeVisible();
   await invite.getByRole("radio", { name: /^Viewer/ }).check();
   await invite.getByLabel("Their email (optional)").fill("cal@example.com");
-  await invite.getByRole("button", { name: "Create link" }).click();
+  await invite.getByRole("button", { name: "Send invite" }).click();
   await expect(invite.getByLabel("Invite link")).toHaveValue(
     /^https:\/\/cloud\.raptr\.dev\/invite\/inv-/,
   );
-  await expect(invite.getByRole("link", { name: "Email it to cal@example.com" })).toHaveAttribute(
-    "href",
-    /^mailto:cal%40example\.com\?subject=/,
-  );
+  // Raptr Cloud emailed it; the link is there to share too.
+  await expect(invite.getByRole("status")).toContainText("Emailed to cal@example.com");
   await invite.getByRole("button", { name: "Done" }).click();
   await section(page, "Invites");
   const invites = settings.getByRole("list", { name: "Invites" });

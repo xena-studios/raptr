@@ -14,6 +14,7 @@ import {
   type CloudServiceAccount,
 } from "../cloud";
 import { fromB64url } from "../link/b64";
+import { nameProblem } from "../names";
 import { FINE_PERMISSIONS } from "../perms";
 import { type CloudInviteGrant, type GrantTarget, type OrgRole, ROLE_PERMS } from "../teams";
 
@@ -432,11 +433,19 @@ export class FakeTeams {
         };
         this.invites.push(inv);
         this.log("invite_created", { target: inv.id, detail: role });
+        // With `email`, Cloud emails the link too (the fake pretends it went).
+        let emailed = false;
+        if (body.email !== undefined && body.email !== null && body.email !== "") {
+          if (!/^\S+@\S+\.\S+$/.test(String(body.email)))
+            throw new CloudError(400, "bad_request", "That doesn't look like an email address.");
+          emailed = true;
+        }
         return {
           id: inv.id,
           url: `https://cloud.raptr.dev/invite/${token}`,
           token,
           expires_at: inv.expires_at,
+          emailed,
         };
       }
       if (verb === "DELETE" && sub) {
@@ -606,9 +615,9 @@ function isP256Point(v: unknown): boolean {
 }
 
 function text(v: unknown, max: number): string {
-  const s = String(v ?? "").trim();
-  if (!s || s.length > max) throw new CloudError(400, "bad_request", "A name is needed.");
-  return s;
+  const problem = nameProblem(String(v ?? ""), "A name", max);
+  if (problem) throw new CloudError(400, "bad_request", problem);
+  return String(v).normalize("NFC").trim();
 }
 
 function roleOf(v: unknown): OrgRole {

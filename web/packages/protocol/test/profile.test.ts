@@ -11,14 +11,17 @@ describe("the fake Cloud's profile", () => {
   it("renames, refusing empty, long and control-character names", async () => {
     const cloud = new FakeCloud({ signedIn: true, speed: 0 });
     await expect(cloud.request("PATCH", "/v1/me", { name: "  " })).rejects.toMatchObject({
-      code: "bad_name",
+      code: "bad_request",
     });
     await expect(cloud.request("PATCH", "/v1/me", { name: "x".repeat(61) })).rejects.toMatchObject({
-      code: "bad_name",
+      code: "bad_request",
     });
     await expect(cloud.request("PATCH", "/v1/me", { name: "a\u0007b" })).rejects.toMatchObject({
-      code: "bad_name",
+      code: "bad_request",
     });
+    await expect(
+      cloud.request("PATCH", "/v1/me", { name: "raptr-support.com" }),
+    ).rejects.toMatchObject({ message: "Your name can't be a web address or a domain." });
     await cloud.request("PATCH", "/v1/me", { name: "  Ada Lovelace " });
     expect((await me(cloud)).user.name).toBe("Ada Lovelace");
   });
@@ -28,11 +31,11 @@ describe("the fake Cloud's profile", () => {
     expect((await me(cloud)).user.avatar_url).toBeNull();
     const bytes = new Blob([new Uint8Array([0x52, 0x49, 0x46, 0x46])], { type: "image/webp" });
     await expect(cloud.upload("PUT", "/v1/me/avatar", bytes, "image/gif")).rejects.toMatchObject({
-      code: "unsupported_image",
+      code: "unsupported_media_type",
     });
     await expect(
       cloud.upload("PUT", "/v1/me/avatar", new Blob([new Uint8Array(201 * 1024)]), "image/png"),
-    ).rejects.toMatchObject({ code: "image_too_large" });
+    ).rejects.toMatchObject({ code: "payload_too_large" });
     const r = await cloud.upload<{ avatar_url: string }>(
       "PUT",
       "/v1/me/avatar",
@@ -51,7 +54,7 @@ describe("the fake Cloud's profile", () => {
     const cloud = new FakeCloud({ signedIn: true, speed: 0 });
     await expect(
       cloud.request("POST", "/v1/me/avatar/from-provider", { provider: "github" }),
-    ).rejects.toMatchObject({ code: "no_provider_picture" });
+    ).rejects.toMatchObject({ code: "no_avatar" });
     await cloud.request("POST", "/v1/auth/oauth/github/start", { intent: "link", passkey: {} });
     const linked = (await me(cloud)).identities.find((i) => i.provider === "github");
     expect(linked?.avatar_url).toMatch(/^https:\/\/avatars\.githubusercontent\.com\//);
