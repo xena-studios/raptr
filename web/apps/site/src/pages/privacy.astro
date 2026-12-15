@@ -32,24 +32,6 @@ const no = (id: string) => {
 const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
 ---
 
-<!--
-  PLACEHOLDERS FOR LEGAL REVIEW (each is marked in the page as a dashed [box]):
-  1. [Legal entity name]: the legal entity behind "Xena Studios", the controller.
-  2. [Entity type and registration number]: company type, registry and number, if any.
-  3. [Registered address]: a postal address for the controller.
-  4. [EU representative]: GDPR Art. 27 representative, or confirm none is required.
-  5. [UK representative]: UK GDPR Art. 27 representative, or confirm none is required.
-  6. [Data protection officer]: name and contact, or confirm none is required.
-  7. [Transfer mechanism]: how transfers outside the EEA/UK are covered (SCCs, the EU-US
-     Data Privacy Framework and the UK extension, or both), per service provider.
-  8. [Cloudflare log retention]: how long Workers request logs are kept on our plan.
-  9. [Database backup window]: how long D1 point-in-time recovery (Time Travel) keeps
-     past states of the database on our plan.
- 10. [Resend log retention]: how long Resend keeps records of sent emails.
- 11. [Support email retention]: how long we keep support correspondence.
- 12. [Response time]: the time we commit to for answering rights requests.
- 13. Effective date: takes effect on publication; confirm the date in the page header.
--->
 
 <Legal
   title="Privacy Policy"
@@ -80,14 +62,12 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
 
   <h2 id="who-we-are">{n("who-we-are")}</h2>
   <p>
-    Raptr is made by Xena Studios (<span class="ph">[Legal entity name]</span>, <span class="ph">[Entity type and registration number]</span>,{" "}
-    <span class="ph">[Registered address]</span>), called “we” or “us” here. For Raptr Cloud and this website, we are the{" "}
+    Raptr is made by Xena Studios, a sole proprietorship based in Louisiana, United States, called “we” or “us” here. For Raptr Cloud and this website, we are the{" "}
     <strong>controller</strong> of your personal data: we decide why and how it's used.
   </p>
   <p>
-    Questions about privacy go to <a href="mailto:support@raptr.dev">support@raptr.dev</a>. Our representative in the European
-    Union is <span class="ph">[EU representative]</span>, and in the United Kingdom <span class="ph">[UK representative]</span>. Our data
-    protection officer is <span class="ph">[Data protection officer]</span>.
+    Questions about privacy go to <a href="mailto:support@raptr.dev">support@raptr.dev</a>. We have not appointed a representative
+    in the European Union or the United Kingdom, or a data protection officer, so that address handles anything they would.
   </p>
 
   <h2 id="what-this-covers">{n("what-this-covers")}</h2>
@@ -389,10 +369,10 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
             link is gone.
           </td>
         </tr>
-        <tr><td>Cloudflare request logs</td><td><span class="ph">[Cloudflare log retention]</span></td></tr>
-        <tr><td>Database backups (point-in-time recovery)</td><td><span class="ph">[Database backup window]</span></td></tr>
-        <tr><td>Records of sent emails, at Resend</td><td><span class="ph">[Resend log retention]</span></td></tr>
-        <tr><td>Support correspondence</td><td><span class="ph">[Support email retention]</span></td></tr>
+        <tr><td>Cloudflare request logs</td><td>Up to 7 days</td></tr>
+        <tr><td>Database backups (point-in-time recovery)</td><td>Up to 30 days</td></tr>
+        <tr><td>Records of sent emails, at Resend</td><td>30 days</td></tr>
+        <tr><td>Support correspondence</td><td>Up to 2 years after your last message, unless we need it longer to resolve a dispute or meet a legal duty</td></tr>
       </tbody>
     </table>
   </div>
@@ -413,7 +393,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   </ul>
   <p>
     Audit log entries about your actions in an organisation stay visible to its owners and admins until they're 90 days old. Data
-    in backups is overwritten within <span class="ph">[Database backup window]</span>. Deleting your account doesn't touch your
+    in backups is overwritten within 30 days. Deleting your account doesn't touch your
     machines themselves: your servers and files stay on them.
   </p>
   <p>
@@ -437,7 +417,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   </p>
   <p>
     Email <a href="mailto:support@raptr.dev">support@raptr.dev</a>, preferably from the address on your account, which is how we
-    check a request is yours. We answer within <span class="ph">[Response time]</span>, and in any case within the time the law
+    check a request is yours. We answer within 30 days, and in any case within the time the law
     allows (one month under the GDPR, which can be extended in some cases). It's free, unless a request is clearly unfounded or
     excessive.
   </p>
@@ -473,7 +453,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   <p>
     Cloudflare runs Raptr Cloud on servers around the world, and our providers are based in the United States. Your data may
     therefore be processed outside your country, including outside the EEA and the UK. Where it is, we rely on{" "}
-    <span class="ph">[Transfer mechanism]</span> to protect it. You can ask us for a copy of the relevant safeguards.
+    the Standard Contractual Clauses (with the UK Addendum) in our providers' data processing terms, and, where a provider is certified, the EU-US Data Privacy Framework and its UK Extension, to protect it. You can ask us for a copy of the relevant safeguards.
   </p>
 
   <h2 id="security">{n("security")}</h2>
@@ -514,7 +494,6 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   <ul>
     <li>Privacy questions and requests: <a href="mailto:support@raptr.dev">support@raptr.dev</a></li>
     <li>Security reports: <a href="mailto:security@raptr.dev">security@raptr.dev</a></li>
-    <li>By post: <span class="ph">[Legal entity name]</span>, <span class="ph">[Registered address]</span></li>
   </ul>
   <p>See also the <a href="/terms/">Terms of Service</a> and <a href="/legal/">Licence and marks</a>.</p>
 </Legal>
