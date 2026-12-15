@@ -18,7 +18,7 @@ const steps: { title: string; text: string; detail: string }[] = [
   },
   {
     title: "Link a machine",
-    text: "In the Raptr app, Settings → Raptr Cloud → Link this computer. On a server without a screen, run raptr link and type the code it shows.",
+    text: "In the Raptr app, Settings → Raptr Cloud → Link this computer. On a server without a screen, run the command below and type the code it shows.",
     detail: "raptr link",
   },
   {
@@ -102,10 +102,10 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
   <!-- Hero: what it is, one action, the phone -->
   <section class="relative overflow-hidden" aria-labelledby="hero-title">
     <div class="grid-field pointer-events-none absolute inset-x-0 top-0 h-[40rem]" aria-hidden="true"></div>
-    <div class="wrap relative grid gap-14 pt-14 pb-16 sm:pt-20 sm:pb-20 md:grid-cols-[1.25fr_1fr] md:items-center lg:gap-16">
+    <div class="wrap relative grid gap-14 pt-14 pb-16 sm:pt-20 sm:pb-20 md:grid-cols-[1.35fr_1fr] md:items-center lg:gap-20">
       <div>
-        <h1 id="hero-title" class="h-page max-w-2xl">
-          Raptr Cloud. <span class="text-accent">Your servers from any browser or your phone.</span>
+        <h1 id="hero-title" class="h-display max-w-2xl">
+          Raptr Cloud.<br /> <span class="text-accent">Your servers, anywhere.</span>
         </h1>
         <p class="lede mt-6">
           Link a machine once, then open every server on it from anywhere: a browser, your phone's home screen, or the Raptr
@@ -117,7 +117,7 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
           <a href="#how" class="link-quiet">How it works <Arrow dir="down" /></a>
         </div>
         <p class="mt-6 font-mono text-xs tracking-wide text-text-muted uppercase">
-          <span class="text-text">Free in 0.1</span> · Optional · Open source · {cloudHost}
+          <span class="text-text">Free in 0.1</span> · Optional · Open source
         </p>
       </div>
       <PhoneMock />
@@ -159,7 +159,7 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
 
   <!-- Security: split, facts beside what the relay can and can't see -->
   <section id="security" class="section scroll-mt-16" aria-labelledby="security-title">
-    <div class="wrap grid gap-12 md:grid-cols-[1.1fr_1fr] md:items-center lg:gap-16">
+    <div class="wrap grid gap-12 lg:grid-cols-[1.1fr_1fr] lg:items-center lg:gap-16">
       <div>
         <h2 id="security-title" class="h-section">The relay can't read what it carries.</h2>
         <p class="lede mt-5">
@@ -180,7 +180,7 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
         </ul>
         <a href="/docs/raptr-cloud/#what-raptr-cloud-can-and-cant-see" class="link-quiet mt-7">How the encryption works <Arrow /></a>
       </div>
-      <div class="card overflow-hidden">
+      <div class="card w-full max-w-xl overflow-hidden">
         <div class="border-b border-rule px-5 py-4 sm:px-6">
           <p class="kicker text-[0.6875rem]">Raptr Cloud · what it handles</p>
           <p class="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[0.8125rem]">
@@ -284,7 +284,7 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
 
   <!-- Teams -->
   <section id="teams" class="section scroll-mt-16" aria-labelledby="teams-title">
-    <div class="wrap grid gap-12 md:grid-cols-[1.1fr_1fr] md:items-center lg:gap-16">
+    <div class="wrap grid gap-12 lg:grid-cols-[1.1fr_1fr] lg:items-center lg:gap-16">
       <div>
         <h2 id="teams-title" class="h-section">Share the work, not your password.</h2>
         <p class="lede mt-5">
@@ -305,7 +305,7 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
         </ul>
         <a href="/docs/teams/" class="link-quiet mt-7">Working with a team <Arrow /></a>
       </div>
-      <TeamMock />
+      <TeamMock class="w-full max-w-xl" />
     </div>
   </section>
 
@@ -371,7 +371,7 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
   <!-- Close -->
   <section class="section text-center" aria-labelledby="cta-title">
     <div class="wrap">
-      <h2 id="cta-title" class="h-display mx-auto max-w-3xl">Your servers, wherever you are.</h2>
+      <h2 id="cta-title" class="h-display mx-auto max-w-3xl">Take your servers with you.</h2>
       <p class="lede mx-auto mt-6">Sign in, link a machine, and it's on your phone.</p>
       <div class="mt-9 flex flex-wrap justify-center gap-3">
         <a href={CLOUD_URL} class="btn btn-primary btn-lg">Open Raptr Cloud</a>
