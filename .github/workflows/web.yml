@@ -1,7 +1,7 @@
 name: Web
 
 # web/: Biome, design tokens, TypeScript, astro check, unit tests, the app's flows and
-# accessibility checks, the builds (app and site), and the install script. Deploying to Cloudflare is done by hand (web/README.md).
+# accessibility checks, the builds (app and site), and the install script. Deploys are in cloud.yml and site.yml (web/README.md).
 on:
   push:
     branches: [main]

@@ -52,17 +52,13 @@ workflow must attach exactly these names (also in `src/data/release.ts`):
 Until a published release has every desktop asset (or while the repo is private), the build
 shows a "coming soon" state. It checks GitHub once per build; `RAPTR_RELEASE=none` skips that.
 
-## Deploying (the owner's call)
+## Deploying
 The site is static files served by a Cloudflare Worker with static assets only
 (`apps/site/wrangler.jsonc`, Worker `raptr-site`, custom 404, headers from
-`public/_headers`). CI builds and checks it but never deploys. To deploy:
-
-```sh
-pnpm --dir web build
-pnpm --dir web/apps/site dlx wrangler@4 deploy   # after `wrangler login`
-```
-
-Then attach `raptr.dev` as the Worker's custom domain in the Cloudflare dashboard.
+`public/_headers`). `.github/workflows/site.yml` builds and deploys it on every push to
+`main` that touches the site, or by hand with "Run workflow", using the `production`
+environment's Cloudflare token. The `raptr.dev` custom domain is attached to the Worker in
+the dashboard.
 
 Raptr Cloud (`cloud.raptr.dev`: the web app and the API, one Worker) deploys from
 `.github/workflows/cloud.yml` with the `production` environment's credentials; its
