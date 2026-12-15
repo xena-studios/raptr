@@ -1,13 +1,13 @@
 ---
-// /legal/: the way in to the Privacy Policy and the Terms of Service (Raptr Cloud's
+// /legal/: the index of the legal pages, /legal/privacy/ and /legal/terms/ (Raptr Cloud's
 // sign-in screens and the OAuth consent screens link here), then the licence and marks.
-import Arrow from "../components/Arrow.astro";
-import { REPO_URL } from "../data/release";
-import Base from "../layouts/Base.astro";
+import Arrow from "../../components/Arrow.astro";
+import { REPO_URL } from "../../data/release";
+import Base from "../../layouts/Base.astro";
 
 const docs: [string, string, string][] = [
-  ["/privacy/", "Privacy Policy", "What the app, this website and Raptr Cloud collect, why, how long it's kept, and your rights."],
-  ["/terms/", "Terms of Service", "The terms for using Raptr Cloud and this website, alongside the software's AGPL-3.0 licence."],
+  ["/legal/privacy/", "Privacy Policy", "What the app, this website and Raptr Cloud collect, why, how long it's kept, and your rights."],
+  ["/legal/terms/", "Terms of Service", "The terms for using Raptr Cloud and this website, alongside the software's AGPL-3.0 licence."],
 ];
 ---
 

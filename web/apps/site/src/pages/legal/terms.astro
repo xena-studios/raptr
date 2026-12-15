@@ -1,6 +1,6 @@
 ---
-import { REPO_URL } from "../data/release";
-import Legal from "../layouts/Legal.astro";
+import { REPO_URL } from "../../data/release";
+import Legal from "../../layouts/Legal.astro";
 
 // Every h2 below, in order. `n(id)` is a heading's numbered title, `no(id)` its number.
 const toc: [string, string][] = [
@@ -75,7 +75,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   </ul>
   <p>
     By creating a Raptr Cloud account or using the service, you agree to these terms. If you use it for an organisation, you
-    agree on its behalf and confirm you're allowed to. Our <a href="/privacy/">Privacy Policy</a> explains how we handle personal
+    agree on its behalf and confirm you're allowed to. Our <a href="/legal/privacy/">Privacy Policy</a> explains how we handle personal
     data.
   </p>
 
@@ -152,7 +152,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   </ul>
   <p>
     Testing your own Raptr Cloud, or the source code, is welcome. To report a security problem in ours, see{" "}
-    <a href="/privacy/#security">our security contact</a> rather than testing against other people's accounts. To report abuse,
+    <a href="/legal/privacy/#security">our security contact</a> rather than testing against other people's accounts. To report abuse,
     email <a href="mailto:support@raptr.dev">support@raptr.dev</a>.
   </p>
 
@@ -202,7 +202,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   </ul>
   <p>
     We don't control those services and aren't responsible for them. Raptr isn't affiliated with or endorsed by the makers of the
-    games it can host (see <a href="/legal/">Licence and marks</a>).
+    games it can host (see <a href="/legal/#licence">Licence and marks</a>).
   </p>
 
   <h2 id="price">{n("price")}</h2>
@@ -219,14 +219,14 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
 
   <h2 id="privacy">{n("privacy")}</h2>
   <p>
-    Our <a href="/privacy/">Privacy Policy</a> explains what we collect, why, and your rights. It's part of these terms where they
+    Our <a href="/legal/privacy/">Privacy Policy</a> explains what we collect, why, and your rights. It's part of these terms where they
     refer to it.
   </p>
 
   <h2 id="marks">{n("marks")}</h2>
   <p>
     The AGPL-3.0 covers the code, not the brand. “Raptr”, the Raptr wordmark and the Raptr logo are marks of Xena Studios, and
-    these terms don't give you any right to use them, except as described in <a href="/legal/">Licence and marks</a>. The service
+    these terms don't give you any right to use them, except as described in <a href="/legal/#licence">Licence and marks</a>. The service
     and this website, apart from the open-source code and content you provide, belong to us.
   </p>
 
@@ -302,7 +302,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
     We may update these terms as Raptr Cloud changes, and we'll change the “Last updated” date above. If a change is material,
     we'll tell you by email or in the app at least 30 days before it takes effect. If you keep using
     the service after that, you accept the new terms; if you don't agree, you can delete your account. Past versions are in the{" "}
-    <a href={`${REPO_URL}/commits/main/web/apps/site/src/pages/terms.astro`}>history of this page</a>.
+    <a href={`${REPO_URL}/commits/main/web/apps/site/src/pages/legal/terms.astro`}>history of this page</a>.
   </p>
 
   <h2 id="general">{n("general")}</h2>

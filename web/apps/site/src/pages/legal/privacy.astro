@@ -1,5 +1,5 @@
 ---
-import Legal from "../layouts/Legal.astro";
+import Legal from "../../layouts/Legal.astro";
 
 // Every h2 below, in order. `n(id)` is a heading's numbered title, `no(id)` its number.
 const toc: [string, string][] = [
@@ -82,7 +82,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   </ul>
   <p>
     It doesn't cover game servers you run, or the people who play on them: you're responsible for those (see{" "}
-    <a href="#who-sees">section {no("who-sees")}</a> and our <a href="/terms/">Terms of Service</a>). It doesn't cover a Raptr Cloud that someone else
+    <a href="#who-sees">section {no("who-sees")}</a> and our <a href="/legal/terms/">Terms of Service</a>). It doesn't cover a Raptr Cloud that someone else
     runs either (see <a href="#self-hosted">section {no("self-hosted")}</a>), or other companies' services that you choose to use with Raptr.
   </p>
 
@@ -236,7 +236,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
         <tr>
           <td>Create your account, sign you in, connect you to your machines, run your teams</td>
           <td>Account, sign-in, device, machine and team data</td>
-          <td>Performing our contract with you (the <a href="/terms/">Terms</a>)</td>
+          <td>Performing our contract with you (the <a href="/legal/terms/">Terms</a>)</td>
         </tr>
         <tr>
           <td>Send sign-in links and emails about your account's security</td>
@@ -487,7 +487,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   <p>
     We'll update this policy when Raptr changes, and change the “Last updated” date above. If a change materially affects how we
     use your data, we'll tell you by email or in the app before it takes effect. Past versions are in the{" "}
-    <a href="https://github.com/xena-studios/raptr/commits/main/web/apps/site/src/pages/privacy.astro">history of this page</a>.
+    <a href="https://github.com/xena-studios/raptr/commits/main/web/apps/site/src/pages/legal/privacy.astro">history of this page</a>.
   </p>
 
   <h2 id="contact">{n("contact")}</h2>
@@ -495,5 +495,5 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
     <li>Privacy questions and requests: <a href="mailto:support@raptr.dev">support@raptr.dev</a></li>
     <li>Security reports: <a href="mailto:security@raptr.dev">security@raptr.dev</a></li>
   </ul>
-  <p>See also the <a href="/terms/">Terms of Service</a> and <a href="/legal/">Licence and marks</a>.</p>
+  <p>See also the <a href="/legal/terms/">Terms of Service</a> and <a href="/legal/#licence">Licence and marks</a>.</p>
 </Legal>
