@@ -11,9 +11,9 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 /** Something that answers Cloud API calls. `path` is under the Cloud URL, like `/v1/me`. */
 export interface CloudApi {
   request<T>(method: HttpMethod, path: string, body?: object): Promise<T>;
-  /** Sends raw bytes (`PUT /v1/me/avatar`). Missing where only JSON goes through (the
-   *  desktop app's Rust side, for now). */
-  upload?<T>(method: HttpMethod, path: string, body: Blob, contentType: string): Promise<T>;
+  /** Sends raw bytes (`PUT /v1/me/avatar`): the browser with fetch, the desktop through
+   *  Rust's `cloud_upload`. */
+  upload<T>(method: HttpMethod, path: string, body: Blob, contentType: string): Promise<T>;
 }
 
 /** A Cloud API call failed: `code` is the API's `error` (`unauthorized`, `invalid_code`, …),

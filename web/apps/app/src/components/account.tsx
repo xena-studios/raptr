@@ -32,7 +32,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import {
-  canUploadPicture,
   cloudQ,
   deleteAccount,
   nameProblem,
@@ -100,10 +99,6 @@ export function ProfileSettings() {
 function Picture({ me }: { me: CloudMe }) {
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const uploads = useQuery(
-    { queryKey: ["cloud", "can-upload"], queryFn: canUploadPicture, staleTime: Infinity },
-    queryClient,
-  ).data;
   const fromProviders = me.identities.filter((i) => i.avatar_url);
   const run = async (what: string, work: () => Promise<void>, done: string) => {
     setBusy(what);
@@ -125,32 +120,28 @@ function Picture({ me }: { me: CloudMe }) {
           <p className="truncate text-xs text-muted-foreground">{me.user.email}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {uploads && (
-            <>
-              <input
-                ref={file}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/heic,image/avif"
-                className="sr-only"
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (f) void run("upload", () => uploadPicture(f), "Picture changed");
-                }}
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy !== null}
-                onClick={() => file.current?.click()}
-              >
-                <ImageUp data-icon="inline-start" />
-                {busy === "upload" ? "Uploading…" : "Upload a picture"}
-              </Button>
-            </>
-          )}
+          <input
+            ref={file}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/heic,image/avif"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void run("upload", () => uploadPicture(f), "Picture changed");
+            }}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => file.current?.click()}
+          >
+            <ImageUp data-icon="inline-start" />
+            {busy === "upload" ? "Uploading…" : "Upload a picture"}
+          </Button>
           {fromProviders.map((i) => (
             <Button
               key={i.provider}
@@ -180,11 +171,6 @@ function Picture({ me }: { me: CloudMe }) {
             </Button>
           )}
         </div>
-        {uploads === false && (
-          <p className="text-xs text-muted-foreground">
-            To upload a picture, open Raptr Cloud in your browser at cloud.raptr.dev.
-          </p>
-        )}
       </div>
     </div>
   );

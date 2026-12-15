@@ -99,6 +99,15 @@ fn open_main(app: &AppHandle, command: Option<&str>) -> bool {
             }
             NewWindowResponse::Deny
         })
+        // A `mailto:` link (an invite to send, the support address) goes to the mail app;
+        // the web view can't open it itself.
+        .on_navigation(|url| {
+            if url.scheme() == "mailto" {
+                open_url(url.as_str());
+                return false;
+            }
+            true
+        })
         // A reload (or any new page) starts over with no listeners: end the old page's
         // event subscriptions, or the engine keeps feeding them.
         .on_page_load(|window, payload| {

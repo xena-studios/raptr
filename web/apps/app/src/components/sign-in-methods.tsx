@@ -6,7 +6,16 @@
 import type { CloudMe, CloudProvider, CloudSecondStep } from "@raptr/protocol";
 import { toCloudError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Copy, Download, KeyRound, Loader2, Mail, MailCheck, ShieldCheck } from "lucide-react";
+import {
+  Copy,
+  Download,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  Mail,
+  MailCheck,
+  ShieldCheck,
+} from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { encode } from "uqr";
 import { ProviderIcon } from "@/components/brand-icons";
@@ -24,6 +33,7 @@ import {
   disableTotp,
   disconnectProvider,
   enableTotp,
+  openCloudInBrowser,
   PROVIDER_LABEL,
   type Proof,
   removePasskey,
@@ -412,6 +422,8 @@ export function ConfirmItsYou({
   // The desktop app's window can't show a passkey prompt for Cloud: codes only there.
   const passkey = me.passkeys.length > 0 && kind !== "desktop";
   const codes = me.totp || me.recovery_codes_left > 0;
+  // A passkey alone, on the desktop: nothing here can confirm it, so the browser does it.
+  const browserOnly = !passkey && !codes && me.passkeys.length > 0;
   return (
     <div className="flex flex-col gap-3 rounded-md border p-3">
       <p className="text-sm">Confirm it's you to {action}.</p>
@@ -453,10 +465,23 @@ export function ConfirmItsYou({
           </div>
         </form>
       )}
+      {browserOnly && (
+        <p className="text-sm text-muted-foreground">
+          Your passkey works in your browser, not in this app. Do this from Raptr Cloud in your
+          browser, or set up an authenticator app there to confirm here next time.
+        </p>
+      )}
       {!codes && (
-        <Button size="sm" variant="ghost" className="self-start" onClick={onCancel}>
-          Cancel
-        </Button>
+        <div className="flex gap-2">
+          {browserOnly && (
+            <Button size="sm" variant="outline" onClick={() => void openCloudInBrowser()}>
+              <ExternalLink data-icon="inline-start" /> Open in your browser
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" className="self-start" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
       )}
       <ErrorLine text={error} />
     </div>
@@ -662,19 +687,26 @@ export function SignInProviders({ me }: { me: CloudMe }) {
                 >
                   Disconnect
                 </Button>
+              ) : kind === "desktop" ? (
+                // Connecting finishes in the browser that started it: the web app there.
+                <Button
+                  size="xs"
+                  variant="outline"
+                  aria-label={`Connect ${PROVIDER_LABEL[p]} in your browser`}
+                  onClick={() => void openCloudInBrowser()}
+                >
+                  <ExternalLink data-icon="inline-start" /> Connect in browser
+                </Button>
               ) : (
-                // Connecting goes through this browser (the desktop app uses the web app).
-                kind !== "desktop" && (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    aria-label={`Connect ${PROVIDER_LABEL[p]}`}
-                    disabled={busy}
-                    onClick={() => ask(p, true)}
-                  >
-                    Connect
-                  </Button>
-                )
+                <Button
+                  size="xs"
+                  variant="outline"
+                  aria-label={`Connect ${PROVIDER_LABEL[p]}`}
+                  disabled={busy}
+                  onClick={() => ask(p, true)}
+                >
+                  Connect
+                </Button>
               )}
             </li>
           );
@@ -978,7 +1010,7 @@ export function Security({ me }: { me: CloudMe }) {
           )}
         </ul>
         <ErrorLine text={error} />
-        {inBrowser && (
+        {inBrowser ? (
           <div>
             <Button
               size="sm"
@@ -987,6 +1019,17 @@ export function Security({ me }: { me: CloudMe }) {
               onClick={() => (me.two_factor ? setPending({ kind: "add" }) : void attempt(add))}
             >
               <KeyRound data-icon="inline-start" /> Add a passkey
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-xs text-muted-foreground">
+              A passkey lives in your browser or password manager, so you add it from Raptr Cloud in
+              your browser. This app confirms changes with your authenticator app or a recovery
+              code.
+            </p>
+            <Button size="sm" variant="outline" onClick={() => void openCloudInBrowser()}>
+              <ExternalLink data-icon="inline-start" /> Add a passkey in your browser
             </Button>
           </div>
         )}

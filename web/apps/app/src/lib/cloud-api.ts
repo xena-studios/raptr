@@ -171,6 +171,21 @@ async function desktopBackend(): Promise<CloudBackend> {
         throw toCloudError(e);
       }
     },
+    // Raw bytes (a picture): Rust adds the token and sends them as they are.
+    async upload<T>(method: HttpMethod, path: string, body: Blob, contentType: string): Promise<T> {
+      const bytes = new Uint8Array(await body.arrayBuffer());
+      try {
+        return await invoke<T>("cloud_upload", bytes, {
+          headers: {
+            "Raptr-Method": method,
+            "Raptr-Path": path,
+            "Raptr-Content-Type": contentType,
+          },
+        });
+      } catch (e) {
+        throw toCloudError(e);
+      }
+    },
   };
   return {
     kind: "desktop",

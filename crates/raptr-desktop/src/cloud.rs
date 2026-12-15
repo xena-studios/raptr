@@ -42,6 +42,24 @@ const PING_EVERY: Duration = Duration::from_secs(30);
 const SILENCE: Duration = Duration::from_secs(75);
 /// The JSON-RPC id of the `hello` each session sends first (the window's start at 1).
 const HELLO_ID: u64 = 0;
+/// An upload (a profile picture), at most: Cloud's own limit.
+const MAX_UPLOAD: usize = 200 * 1024;
+/// What may be uploaded: the picture types Cloud takes.
+const UPLOAD_TYPES: [&str; 3] = ["image/webp", "image/png", "image/jpeg"];
+
+/// What a call to the HTTP API carries.
+enum Body {
+    None,
+    Json(Value),
+    /// Raw bytes with their content type (an upload).
+    Raw(Vec<u8>, &'static str),
+}
+
+impl From<Option<Value>> for Body {
+    fn from(body: Option<Value>) -> Self {
+        body.map_or(Body::None, Body::Json)
+    }
+}
 
 /// What's kept in `<data>/cloud.toml`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -176,7 +194,34 @@ impl Cloud {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, CloudFailure> {
-        self.request_to(None, method, path, body).await
+        self.request_to(None, method, path, body.into()).await
+    }
+
+    /// Uploads raw bytes (a picture: WebP, PNG or JPEG, at most 200 KB) with the device
+    /// token, as the web app's `fetch` would.
+    pub async fn upload(
+        &self,
+        method: &str,
+        path: &str,
+        content_type: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Value, CloudFailure> {
+        let Some(&content_type) = UPLOAD_TYPES.iter().find(|t| **t == content_type) else {
+            return Err(CloudFailure::new(
+                415,
+                "unsupported_media_type",
+                "A picture must be a WebP, PNG or JPEG image.",
+            ));
+        };
+        if bytes.len() > MAX_UPLOAD {
+            return Err(CloudFailure::new(
+                413,
+                "payload_too_large",
+                "That picture is too big (200 KB at most).",
+            ));
+        }
+        self.request_to(None, method, path, Body::Raw(bytes, content_type))
+            .await
     }
 
     /// One call to the HTTP API at `base` (a sign-in in progress keeps the Cloud it
@@ -186,7 +231,7 @@ impl Cloud {
         base: Option<&str>,
         method: &str,
         path: &str,
-        body: Option<Value>,
+        body: Body,
     ) -> Result<Value, CloudFailure> {
         if !path.starts_with("/v1/") || path.contains("..") {
             return Err(CloudFailure::new(
@@ -220,8 +265,14 @@ impl Cloud {
         if let Some(token) = &token {
             req = req.bearer_auth(token);
         }
-        if let Some(body) = body {
-            req = req.json(&body);
+        match body {
+            Body::None => {}
+            Body::Json(body) => req = req.json(&body),
+            Body::Raw(bytes, content_type) => {
+                req = req
+                    .header(reqwest::header::CONTENT_TYPE, content_type)
+                    .body(bytes);
+            }
         }
         let res = req.send().await.map_err(CloudFailure::network)?;
         let status = res.status();
@@ -826,6 +877,35 @@ pub async fn cloud_request(
     cloud.request(&method, &path, body).await
 }
 
+/// Uploads raw bytes to Raptr Cloud's HTTP API (a profile picture), signed in as this
+/// computer. The body is the bytes themselves (no JSON); the headers say where and what:
+/// `Raptr-Method` (PUT unless given), `Raptr-Path` and `Raptr-Content-Type`.
+#[tauri::command]
+pub async fn cloud_upload(
+    cloud: State<'_, Arc<Cloud>>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Value, CloudFailure> {
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let method = header("raptr-method").unwrap_or_else(|| "PUT".into());
+    let path = header("raptr-path").unwrap_or_default();
+    let content_type = header("raptr-content-type").unwrap_or_default();
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(CloudFailure::new(
+            400,
+            "bad_request",
+            "Send the picture's bytes.",
+        ));
+    };
+    let bytes = bytes.clone();
+    cloud.upload(&method, &path, &content_type, bytes).await
+}
+
 #[tauri::command]
 pub fn cloud_url(cloud: State<'_, Arc<Cloud>>) -> String {
     cloud.url()
@@ -903,7 +983,7 @@ pub async fn cloud_sign_in_start(
             Some(&base),
             "POST",
             "/v1/device/code",
-            Some(json!({
+            Body::Json(json!({
                 "name": format!("Raptr on {host}"),
                 "public_key": e2e::p256_raw(&key.public_key()),
             })),
@@ -963,7 +1043,7 @@ async fn poll_sign_in(
                 Some(base),
                 "POST",
                 "/v1/device/token",
-                Some(json!({ "device_code": device_code })),
+                Body::Json(json!({ "device_code": device_code })),
             )
             .await
         {
@@ -1103,6 +1183,100 @@ mod tests {
             close_ending(1006, "", Duration::ZERO),
             Ending::Retry { away: false, .. }
         ));
+    }
+
+    /// One HTTP request, read whole (head and body), answered with `answer`.
+    async fn one_request(
+        answer: &'static str,
+    ) -> (String, tokio::sync::oneshot::Receiver<(String, Vec<u8>)>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            let (head, body) = loop {
+                let n = stream.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..end]).to_string();
+                    let length = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < end + 4 + length {
+                        let n = stream.read(&mut chunk).await.unwrap();
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    break (head, buf[end + 4..end + 4 + length].to_vec());
+                }
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            let _ = tx.send((head, body));
+        });
+        (url, rx)
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_uploaded_as_raw_bytes_with_the_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = Cloud::new(Paths::at(dir.path().to_path_buf()));
+        let (url, got) = one_request(r#"{"avatar_url":"https://x/v1/avatars/usr_1?v=1"}"#).await;
+        cloud
+            .update(|s| {
+                s.url = Some(url);
+                s.token = Some("rdt_test".into());
+            })
+            .unwrap();
+        let bytes = b"RIFF\0\0\0\0WEBPVP8 picture".to_vec();
+        let r = cloud
+            .upload("PUT", "/v1/me/avatar", "image/webp", bytes.clone())
+            .await
+            .unwrap();
+        assert_eq!(r["avatar_url"], "https://x/v1/avatars/usr_1?v=1");
+        let (head, body) = got.await.unwrap();
+        let head = head.to_ascii_lowercase();
+        assert!(head.starts_with("put /v1/me/avatar "), "{head}");
+        assert!(head.contains("content-type: image/webp"), "{head}");
+        assert!(head.contains("authorization: bearer rdt_test"), "{head}");
+        assert!(head.contains("x-raptr: 1"), "{head}");
+        assert_eq!(body, bytes);
+    }
+
+    #[tokio::test]
+    async fn only_small_pictures_are_uploaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = Cloud::new(Paths::at(dir.path().to_path_buf()));
+        let e = cloud
+            .upload("PUT", "/v1/me/avatar", "image/gif", vec![1])
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "unsupported_media_type");
+        let e = cloud
+            .upload("PUT", "/v1/me/avatar", "image/png", vec![0; MAX_UPLOAD + 1])
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "payload_too_large");
+        let e = cloud
+            .upload(
+                "PUT",
+                "https://elsewhere/v1/me/avatar",
+                "image/png",
+                vec![1],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "bad_request");
     }
 
     #[test]
